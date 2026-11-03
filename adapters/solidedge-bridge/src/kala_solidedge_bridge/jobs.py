@@ -24,6 +24,7 @@ Rules encoded here:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -46,6 +47,7 @@ from .errors import (
     UnavailableError,
 )
 from .protocol import (
+    BUILD_ID_PATTERN,
     MAX_ARTIFACTS,
     MAX_TRACE_STEPS,
     MAX_WARNINGS,
@@ -63,6 +65,8 @@ from .protocol import (
 )
 from .version import BRIDGE_VERSION
 from .workspace import ArtifactStore, atomic_write_json, ensure_private_dir, read_json
+
+LOGGER: Final[logging.Logger] = logging.getLogger("kala_solidedge_bridge.jobs")
 
 _TERMINAL_STATES: Final[frozenset[JobState]] = frozenset(
     {
@@ -324,10 +328,26 @@ class JobManager:
             job_payload = read_json(job_dir / "job.json")
             if not isinstance(request_payload, dict) or not isinstance(job_payload, dict):
                 continue
+            # The recovery path trusts nothing from job.json. A build id is
+            # used as the name of one directory under the jobs directory, so
+            # it must be a single safe path component that matches the
+            # directory it was found in. Anything else is skipped: a
+            # `../../victim` id would otherwise make `_persist` write outside
+            # the jobs directory. The warning names no submitted content.
+            raw_build_id = job_payload.get("build_id")
+            if (
+                not isinstance(raw_build_id, str)
+                or BUILD_ID_PATTERN.fullmatch(raw_build_id) is None
+                or raw_build_id != job_dir.name
+            ):
+                LOGGER.warning(
+                    "the Solid Edge bridge skipped a job directory whose build id is invalid"
+                )
+                continue
             try:
                 request = BuildRequest.model_validate(request_payload)
                 job = _Job(
-                    build_id=str(job_payload["build_id"]),
+                    build_id=raw_build_id,
                     request=request,
                     digest=str(job_payload["digest"]),
                     state=JobState(str(job_payload["state"])),

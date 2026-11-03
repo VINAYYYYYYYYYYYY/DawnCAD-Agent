@@ -192,6 +192,67 @@ async fn mints_and_uses_the_token_file_when_the_environment_is_absent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_launch_on_a_busy_port_never_replaces_the_token_file() {
+    let work = tempfile::tempdir().unwrap();
+    let data_dir = work.path().join("data");
+    let port = free_port();
+    let spawn = |data_dir: &std::path::Path| {
+        Command::new(binary())
+            .arg("--port")
+            .arg(port.to_string())
+            .arg("--data-dir")
+            .arg(data_dir)
+            .env_clear()
+            .env("PATH", "")
+            .env("KALA_STUDIO_GEOMETRY_WORKER", ABSENT_WORKER)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn kala-studio")
+    };
+    let mut first = spawn(&data_dir);
+    let _banner = read_banner(&mut first).await;
+    wait_ready(port).await;
+    let token = std::fs::read_to_string(data_dir.join("studio-token")).unwrap();
+    let token = token.trim().to_owned();
+    assert_eq!(token.len(), 43);
+
+    // No KALA_STUDIO_TOKEN is set, so before the fix the second launch would
+    // mint a fresh token and replace the file before its bind failed. The
+    // listener must be bound first, so the failed launch never touches it.
+    let second = spawn(&data_dir);
+    let output = tokio::time::timeout(Duration::from_secs(15), second.wait_with_output())
+        .await
+        .expect("the second launch exits promptly")
+        .expect("the second launch is waitable");
+    assert!(!output.status.success(), "the second launch must fail");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("could not bind"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(data_dir.join("studio-token")).unwrap(),
+        format!("{token}\n")
+    );
+
+    // The running server still accepts the token its token file names.
+    let address = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut preview = RequestSpec::default();
+    preview
+        .headers
+        .push(("Authorization".to_owned(), format!("Bearer {token}")));
+    preview
+        .headers
+        .push(("content-type".to_owned(), "application/json".to_owned()));
+    preview.body = Some(br#"{"kind":"box"}"#.to_vec());
+    let response = common::request(address, "POST", "/api/studio/preview", preview).await;
+    assert_eq!(response.status, 503);
+    assert_eq!(response.json()["code"], "geometry_worker_unavailable");
+    terminate(&mut first).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_data_dir_flag_wins_over_every_environment_row() {
     // `--data-dir` is used as-is; KALA_STUDIO_DATA_DIR, KALA_AGENT_DATA_DIR,
     // XDG_DATA_HOME and HOME all point somewhere else and must be ignored.

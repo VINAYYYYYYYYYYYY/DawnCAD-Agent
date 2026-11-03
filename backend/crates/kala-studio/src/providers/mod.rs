@@ -9,6 +9,7 @@ pub mod opencode_cli;
 pub mod remote;
 pub mod usage;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::schemas::ProviderId;
@@ -356,6 +357,13 @@ pub fn list_provider_records(
 /// providers keep their own 180 s budget: the argument is unused on their
 /// route, so it cannot lengthen or shorten a subprocess.
 ///
+/// Every non-local provider is an egress route, so the prompt is passed
+/// through the accepted model-gateway redactor before it leaves the process.
+/// It is the same pattern set and the same `<redacted>` marker the core
+/// gateway uses (threat model T2.6, review1 H10); Studio keeps no second
+/// copy. The local deterministic helper never leaves the process and keeps
+/// its input verbatim.
+///
 /// # Errors
 ///
 /// Returns the typed provider failure the route maps onto a sanitized body.
@@ -370,6 +378,11 @@ pub async fn dispatch(
     transport: &dyn HttpTransport,
     timeout: std::time::Duration,
 ) -> Result<ChatOutcome, ProviderFailure> {
+    let prompt: Cow<'_, str> = match provider {
+        ProviderId::Local => Cow::Borrowed(prompt),
+        _ => Cow::Owned(kala_runtime::gateway::redact::redact_secrets(prompt).0),
+    };
+    let prompt = prompt.as_ref();
     match provider {
         ProviderId::Local => local::local_chat(prompt, model),
         ProviderId::OpenAi => {

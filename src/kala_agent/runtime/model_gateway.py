@@ -22,6 +22,7 @@ from kala_agent.kernel.budget import (
     BudgetReservationUnknownError,
 )
 from kala_agent.kernel.policy import PolicyEngine, PolicyRequest
+from kala_agent.redaction import is_secret_name, redact_secrets
 from kala_agent.tools.protocol import (
     JsonEnvelopeError,
     JSONValue,
@@ -53,45 +54,6 @@ LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "ip6-localhost",
 EGRESS_CAPABILITIES: Final[tuple[str, ...]] = ("model.egress",)
 MAX_ENDPOINT_LENGTH: Final[int] = 2_048
 
-_SECRET_VALUE: Final[str] = r"[\"']?(?!<redacted>)[^\s\"',;]+[\"']?"
-_SECRET_ASSIGNMENT: Final[str] = rf"[\"']?\s*[:=]\s*{_SECRET_VALUE}"
-_SECRET_KEYS: Final[str] = (
-    r"aws[_-]?(?:secret[_-]?access[_-]?key|access[_-]?key[_-]?id|session[_-]?token)"
-    r"|api[_-]?key|api[_-]?secret|client[_-]?secret|secret[_-]?key|private[_-]?key"
-    r"|access[_-]?key|passphrase|password|passwd|secret|token|credentials?|authorization"
-)
-# Underscores and hyphens separate name segments, so OPENAI_API_KEY and
-# db-password name secrets; a regex \b would treat them as word characters.
-_SECRET_NAME: Final[str] = (
-    rf"(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:{_SECRET_KEYS})(?![A-Za-z0-9])"
-)
-_SECRET_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    (
-        re.compile(
-            r"-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?"
-            r"(?:-----END(?: [A-Z0-9]+)* PRIVATE KEY-----|\Z)"
-        ),
-        "<redacted>",
-    ),
-    (
-        re.compile(
-            r"(?im)(?P<header>\b(?:proxy-)?authorization[ \t]*+:[ \t]*+)(?!<redacted>)[^\r\n]+"
-        ),
-        r"\g<header><redacted>",
-    ),
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}"), "<redacted>"),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{12,}"), "<redacted>"),
-    (re.compile(r"(?i)\bgh[pousr]_[A-Za-z0-9]{16,}"), "<redacted>"),
-    (re.compile(r"(?i)\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[0-9A-Z]{16}\b"), "<redacted>"),
-    (
-        re.compile(
-            rf"(?i)\"(?P<key>{_SECRET_NAME})\"(?P<sep>\s*:\s*)\"(?!<redacted>\")(?:[^\"\\]|\\.)+\""
-        ),
-        r'"\g<key>"\g<sep>"<redacted>"',
-    ),
-    (re.compile(rf"(?i){_SECRET_NAME}{_SECRET_ASSIGNMENT}"), "<redacted>"),
-)
-_SECRET_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(rf"(?i){_SECRET_NAME}")
 _IDENTIFIER_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 TranscriptCallback: TypeAlias = Callable[["ModelTranscript"], None]
@@ -244,24 +206,11 @@ def _thaw_json(value: object) -> JSONValue:
     return cast(JSONValue, value)
 
 
-def redact_secrets(text: str) -> tuple[str, int]:
-    findings = 0
-    result = text
-    for pattern, replacement in _SECRET_PATTERNS:
-        result, count = pattern.subn(replacement, result)
-        findings += count
-    return result, findings
-
-
 def truncate_encoded(text: str, maximum_bytes: int) -> str:
     encoded = text.encode("utf-8")
     if len(encoded) <= maximum_bytes:
         return text
     return encoded[:maximum_bytes].decode("utf-8", errors="ignore")
-
-
-def is_secret_name(value: str) -> bool:
-    return _SECRET_NAME_PATTERN.search(value) is not None
 
 
 def _redact_metadata(value: Mapping[str, JSONValue]) -> tuple[ArtifactMetadata, int]:

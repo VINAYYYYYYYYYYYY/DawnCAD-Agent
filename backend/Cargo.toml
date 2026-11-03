@@ -21,6 +21,10 @@ exclude = [
     "crates/kala-cad-providers",
     "crates/kala-design-intent",
     "crates/kala-studio-journal",
+    # The model runtime is consumed read-only by path for the shared secret
+    # redactor; it keeps its own workspace and lockfile, and its own
+    # standalone siblings (kernel, tools) come with it.
+    "crates/kala-runtime",
 ]
 resolver = "3"
 

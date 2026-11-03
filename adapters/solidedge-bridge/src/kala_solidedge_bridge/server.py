@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import sys
+import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,15 +33,20 @@ from .errors import (
     UnavailableError,
 )
 from .jobs import ChildProcessBackend, JobManager
-from .protocol import BuildRequest, ErrorCode, ErrorResponse
+from .protocol import BUILD_ID_PATTERN, BuildRequest, ErrorCode, ErrorResponse
 from .version import BRIDGE_VERSION
 from .workspace import default_data_dir
 
 MAX_REQUEST_BYTES: Final[int] = 256 * 1024
-_SOCKET_TIMEOUT_SECONDS: Final[float] = 15.0
+#: The read timeout of every accepted connection: request line, headers and
+#: body. An idle local connection is closed instead of holding a handler
+#: thread forever.
+SOCKET_TIMEOUT_SECONDS: Final[float] = 10.0
+#: The largest number of handler threads. A connection that cannot get a
+#: slot is closed at once; the accept loop never waits for one.
+MAX_CONCURRENT_HANDLERS: Final[int] = 32
 _BEARER_PATTERN: Final[re.Pattern[str]] = re.compile(r"Bearer ([A-Za-z0-9_-]{16,256})")
 _CONTENT_LENGTH_PATTERN: Final[re.Pattern[str]] = re.compile(r"[0-9]{1,12}")
-_BUILD_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 _ARTIFACT_PATTERN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
@@ -65,12 +72,25 @@ def _status_for(error: BridgeError) -> HTTPStatus:
 
 
 class BridgeHTTPServer(ThreadingHTTPServer):
+    """The loopback HTTP server with bounded handler threads.
+
+    ``ThreadingHTTPServer`` spawns one thread per accepted connection with no
+    cap and no per-connection timeout, so an idle local socket could hold a
+    daemon thread forever. Every accepted socket gets
+    :data:`SOCKET_TIMEOUT_SECONDS` (applied by the handler's ``setup``), and
+    at most :data:`MAX_CONCURRENT_HANDLERS` handlers run at once. A connection
+    that arrives when every slot is taken is closed immediately instead of
+    queueing behind the accept loop, so a stale connection can never starve a
+    token-gated route for longer than its own read timeout.
+    """
+
     daemon_threads = True
     allow_reuse_address = True
 
     def __init__(self, address: tuple[str, int], manager: JobManager, token: str) -> None:
         self.manager = manager
         self.bearer_token = token
+        self._handler_slots = threading.BoundedSemaphore(MAX_CONCURRENT_HANDLERS)
         super().__init__(address, BridgeRequestHandler)
 
     @property
@@ -78,11 +98,34 @@ class BridgeHTTPServer(ThreadingHTTPServer):
         host, port = self.server_address[0], self.server_address[1]
         return f"{host!s}:{port}"
 
+    def process_request(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+        if not self._handler_slots.acquire(blocking=False):
+            # No free handler slot: refuse this connection now. Waiting here
+            # would block the accept loop and, with it, every routed request.
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._handler_slots.release()
+            raise
+
+    def process_request_thread(
+        self, request: socket.socket, client_address: tuple[str, int]
+    ) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._handler_slots.release()
+
 
 class BridgeRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"kala-se-bridge/{BRIDGE_VERSION}"
     sys_version = ""
+    #: Applied by ``StreamRequestHandler.setup`` before the request line is
+    #: read, so it covers the request line, the headers and the body.
+    timeout = SOCKET_TIMEOUT_SECONDS
 
     server: BridgeHTTPServer
 
@@ -221,8 +264,18 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
             )
         if length == 0:
             return b""
-        self.connection.settimeout(_SOCKET_TIMEOUT_SECONDS)
-        data = self.rfile.read(length)
+        # The handler's per-connection timeout (set in `setup`) already
+        # bounds this read; it is not shortened or lengthened per route. A
+        # client that stalls mid-body gets an honest 408, not an internal
+        # error.
+        try:
+            data = self.rfile.read(length)
+        except TimeoutError as error:
+            raise _HTTPProblem(
+                HTTPStatus.REQUEST_TIMEOUT,
+                ErrorCode.INVALID_REQUEST,
+                "the request body was not received in time",
+            ) from error
         if len(data) != length:
             raise _HTTPProblem(
                 HTTPStatus.BAD_REQUEST,
@@ -260,7 +313,7 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
             return
         if len(parts) == 4 and parts[2] == "builds":
             build_id = parts[3]
-            if _BUILD_ID_PATTERN.fullmatch(build_id) is None:
+            if BUILD_ID_PATTERN.fullmatch(build_id) is None:
                 raise _HTTPProblem(
                     HTTPStatus.BAD_REQUEST, ErrorCode.INVALID_REQUEST, "invalid build id"
                 )
@@ -275,7 +328,7 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
             )
         if len(parts) == 5 and parts[2] == "builds" and parts[4] == "cancel":
             build_id = parts[3]
-            if _BUILD_ID_PATTERN.fullmatch(build_id) is None:
+            if BUILD_ID_PATTERN.fullmatch(build_id) is None:
                 raise _HTTPProblem(
                     HTTPStatus.BAD_REQUEST, ErrorCode.INVALID_REQUEST, "invalid build id"
                 )
@@ -292,7 +345,7 @@ class BridgeRequestHandler(BaseHTTPRequestHandler):
             raise _HTTPProblem(HTTPStatus.NOT_FOUND, ErrorCode.INVALID_REQUEST, "not found")
         if len(parts) == 6 and parts[2] == "builds" and parts[4] == "artifacts" and method == "GET":
             build_id, name = parts[3], parts[5]
-            if _BUILD_ID_PATTERN.fullmatch(build_id) is None:
+            if BUILD_ID_PATTERN.fullmatch(build_id) is None:
                 raise _HTTPProblem(
                     HTTPStatus.BAD_REQUEST, ErrorCode.INVALID_REQUEST, "invalid build id"
                 )

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ DEFAULT_PORT: Final[int] = 8765
 MIN_PORT: Final[int] = 1
 MAX_PORT: Final[int] = 65_535
 LOG_LEVEL: Final[str] = "warning"
+LISTEN_BACKLOG: Final[int] = 2048
 UVICORN_MODULE_NAME: Final[str] = "uvicorn"
 WORKER_DATA_DIR_REQUIRED_MESSAGE: Final[str] = (
     "--worker requires an explicit --data-dir or KALA_STUDIO_DATA_DIR; the "
@@ -88,6 +90,32 @@ def load_uvicorn() -> ModuleType:
         raise RuntimeError(
             "the studio CLI needs uvicorn; install it with 'pip install kala-agent[serve]'"
         ) from error
+
+
+def _bind_listener(target: ServeTarget) -> socket.socket:
+    """Bind the loopback listener before the launch token is minted.
+
+    A second launch on the same data directory and port must fail at the
+    socket, not by replacing the running server's ``studio-token`` file with
+    a token no process accepts. The listener is handed to ``uvicorn`` as a
+    pre-bound socket, so the bind happens exactly once.
+    """
+    family = socket.AF_INET6 if ":" in target.host else socket.AF_INET
+    listener = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":
+            # Windows `SO_REUSEADDR` would let a second process bind the same
+            # port; exclusive use is what makes the failed-launch contract
+            # hold there. POSIX reuses the address after a clean restart.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((target.host, target.port))
+        listener.listen(LISTEN_BACKLOG)
+    except OSError:
+        listener.close()
+        raise
+    return listener
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -203,31 +231,44 @@ def main(
         err.write(f"{error}\n")
         return EXIT_ERROR
     data_dir = _resolve_data_dir(arguments)
-    app: FastAPI = create_studio_app(data_dir=data_dir)
-    _emit(
-        out,
-        {
-            "host": target.host,
-            "loopback": True,
-            "port": target.port,
-            "url": target.url,
-            "token_environment_variable": STUDIO_TOKEN_ENV_VAR,
-            "data_dir": str(data_dir),
-        },
-    )
     try:
-        uvicorn.run(
-            app,
-            host=target.host,
-            port=target.port,
-            log_level=LOG_LEVEL,
-            access_log=False,
-            proxy_headers=False,
-            forwarded_allow_ips="",  # explicit: refuse forwarded headers
-        )
+        listener = _bind_listener(target)
     except OSError as error:
         err.write(f"the studio could not bind {target.url}: {error}\n")
         return EXIT_ERROR
+    try:
+        # The token is minted (and stored) by ``create_studio_app`` only now
+        # that the socket is ours: a failed bind never touches the token file
+        # of a server that is already running on this data directory.
+        app: FastAPI = create_studio_app(data_dir=data_dir)
+        _emit(
+            out,
+            {
+                "host": target.host,
+                "loopback": True,
+                "port": target.port,
+                "url": target.url,
+                "token_environment_variable": STUDIO_TOKEN_ENV_VAR,
+                "data_dir": str(data_dir),
+            },
+        )
+        try:
+            config = uvicorn.Config(
+                app,
+                log_level=LOG_LEVEL,
+                access_log=False,
+                proxy_headers=False,
+                forwarded_allow_ips="",  # explicit: refuse forwarded headers
+            )
+            uvicorn.Server(config).run(sockets=[listener])
+        except KeyboardInterrupt:
+            # Same contract as `uvicorn.run`: Ctrl-C is a clean stop.
+            pass
+        except OSError as error:
+            err.write(f"the studio could not bind {target.url}: {error}\n")
+            return EXIT_ERROR
+    finally:
+        listener.close()
     return EXIT_OK
 
 

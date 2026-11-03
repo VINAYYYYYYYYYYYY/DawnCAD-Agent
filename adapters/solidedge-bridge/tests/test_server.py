@@ -10,10 +10,13 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+import pytest
 
 from kala_solidedge_bridge.auth import ensure_token
 from kala_solidedge_bridge.jobs import (
@@ -32,7 +35,13 @@ from kala_solidedge_bridge.protocol import (
     JobState,
     StepTrace,
 )
-from kala_solidedge_bridge.server import BridgeHTTPServer, create_server
+from kala_solidedge_bridge.server import (
+    MAX_CONCURRENT_HANDLERS,
+    SOCKET_TIMEOUT_SECONDS,
+    BridgeHTTPServer,
+    BridgeRequestHandler,
+    create_server,
+)
 from support import build_request
 
 
@@ -449,6 +458,70 @@ def test_a_missing_calibration_is_a_typed_refusal(tmp_path: Path) -> None:
         assert status == 503
         assert json.loads(body)["code"] == "calibration_required"
         assert active.backend.submitted == []
+
+
+def test_the_socket_timeout_and_handler_cap_are_bounded_constants() -> None:
+    assert SOCKET_TIMEOUT_SECONDS == 10.0
+    assert MAX_CONCURRENT_HANDLERS == 32
+    assert BridgeRequestHandler.timeout == SOCKET_TIMEOUT_SECONDS
+
+
+def test_an_idle_connection_is_closed_by_the_socket_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(BridgeRequestHandler, "timeout", 0.2)
+    with harness(tmp_path) as active:
+        with socket.create_connection(("127.0.0.1", active.port), timeout=5) as idle:
+            idle.settimeout(2.0)
+            # The handler's setup timeout ends the request-line read, so the
+            # server closes the socket instead of holding a thread forever.
+            assert idle.recv(1) == b""
+
+
+def test_the_handler_cap_refuses_excess_connections_without_starving_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("kala_solidedge_bridge.server.MAX_CONCURRENT_HANDLERS", 1)
+    monkeypatch.setattr(BridgeRequestHandler, "timeout", 1.0)
+    with harness(tmp_path) as active:
+        held = socket.create_connection(("127.0.0.1", active.port), timeout=5)
+        held.sendall(
+            (
+                f"POST /v1/builds HTTP/1.1\r\nHost: 127.0.0.1:{active.port}\r\n"
+                f"Authorization: Bearer {active.token}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 100\r\n"
+                "Connection: close\r\n\r\n"
+            ).encode("ascii")
+        )
+        # Wait until the one handler slot is held by the incomplete body.
+        deadline = time.monotonic() + 2.0
+        while active.server._handler_slots._value != 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert active.server._handler_slots._value == 0
+
+        # The next connection gets no handler and is closed at once instead
+        # of queueing behind the accept loop.
+        extra = socket.create_connection(("127.0.0.1", active.port), timeout=5)
+        extra.settimeout(2.0)
+        started = time.monotonic()
+        assert extra.recv(1) == b""
+        assert time.monotonic() - started < 1.0
+        extra.close()
+
+        # The held handler ends at its read timeout with an honest 408; a
+        # token-gated route is then served normally, so the cap never starves
+        # the bridge.
+        held.settimeout(3.0)
+        response = b""
+        while True:
+            chunk = held.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        assert response.startswith(b"HTTP/1.1 408"), response
+        held.close()
+        status, _, _ = request(active, "GET", "/v1/health", token=active.token)
+        assert status == 200
 
 
 def test_importing_the_http_surface_never_loads_com_modules() -> None:

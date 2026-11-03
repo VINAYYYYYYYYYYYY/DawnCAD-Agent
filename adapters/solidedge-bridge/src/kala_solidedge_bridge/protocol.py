@@ -40,6 +40,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from enum import StrEnum
 from typing import Annotated, ClassVar, Final, Literal, Self
 
@@ -71,7 +72,13 @@ MAX_TRACE_STEPS: Final[int] = 600
 MAX_ARTIFACTS: Final[int] = 2 * MAX_PARTS + 2
 MAX_WARNINGS: Final[int] = 16
 
-_SAFE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+#: The one shape of a build id: a string that is a single safe path
+#: component. The HTTP path validates it before a route can name a build, and
+#: the durable ledger validates it again before a recovered job is restored.
+_SAFE_ID_START = r"[A-Za-z0-9]"
+_SAFE_ID_BODY = r"[A-Za-z0-9._:-]"
+BUILD_ID_PATTERN: Final[re.Pattern[str]] = re.compile(rf"{_SAFE_ID_START}{_SAFE_ID_BODY}{{0,63}}")
+_SAFE_ID_PATTERN = rf"^{_SAFE_ID_START}{_SAFE_ID_BODY}*$"
 _PART_NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]*$"
 _OP_NAME_PATTERN = r"^[a-z][a-z0-9._]*$"
 _ARTIFACT_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"

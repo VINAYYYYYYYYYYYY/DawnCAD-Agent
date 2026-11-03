@@ -332,6 +332,50 @@ fn push_ok(transport: &MockTransport, body: Vec<u8>) {
     }));
 }
 
+/// Credential-shaped text a prompt must never carry to a provider.
+const SECRET_PROMPT: &str = concat!(
+    "please use sk-live-0123456789abcdef and\n",
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz\n",
+    "-----BEGIN RSA PRIVATE KEY-----\n",
+    "MIIEow\n",
+    "-----END RSA PRIVATE KEY-----\n",
+);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_remote_prompt_is_redacted_before_it_leaves_the_machine() {
+    let (server, transport, _work) = remote_server().await;
+    push_ok(
+        &transport,
+        br#"{"model":"served-model","choices":[{"message":{"content":"remote reply"}}]}"#.to_vec(),
+    );
+    let response = chat(
+        server.addr,
+        serde_json::json!({
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "prompt": SECRET_PROMPT,
+            "allow_remote": true
+        }),
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    let body = String::from_utf8(requests[0].body.clone()).unwrap();
+    assert!(body.contains("<redacted>"), "{body}");
+    for secret in [
+        "sk-live-0123456789abcdef",
+        "abcdefghijklmnopqrstuvwxyz",
+        "MIIEow",
+    ] {
+        assert!(
+            !body.contains(secret),
+            "{secret} reached the provider: {body}"
+        );
+    }
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn provider_response_dto_validation_matches_the_source() {
     let (server, transport, _work) = remote_server().await;

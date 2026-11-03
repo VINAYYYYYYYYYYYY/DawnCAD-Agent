@@ -541,6 +541,54 @@ def test_the_route_runs_the_cli_when_the_operator_consented(tmp_path: Path) -> N
     assert outcome.model == "default"
 
 
+SECRET_PROMPT = (
+    "please use sk-live-0123456789abcdef and\n"
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz\n"
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEow\n"
+    "-----END RSA PRIVATE KEY-----\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("provider", "name", "body"),
+    [
+        ("claude_code", "claude", 'print(\'{"result":"ok"}\')'),
+        (
+            "codex_cli",
+            "codex",
+            'print(\'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\')',
+        ),
+        (
+            "opencode_cli",
+            "opencode",
+            'print(\'{"type":"text","part":{"type":"text","text":"ok"}}\')',
+        ),
+    ],
+)
+def test_every_subscription_cli_receives_a_redacted_prompt(
+    tmp_path: Path, provider: str, name: str, body: str
+) -> None:
+    """The prompt on the CLI's stdin never carries a credential."""
+    cli = write_fake_cli(tmp_path / "bin", name, body)
+    outcome = dispatch_chat(
+        provider=provider,
+        model=None,
+        prompt=SECRET_PROMPT,
+        allow_remote=True,
+        environ={"PATH": str(cli.parent), "HOME": str(tmp_path)},
+    )
+    assert outcome.text == "ok"
+    stdin = read_records(tmp_path / "bin")["stdin.txt"]
+    assert "<redacted>" in stdin
+    for secret in (
+        "sk-live-0123456789abcdef",
+        "abcdefghijklmnopqrstuvwxyz",
+        "MIIEow",
+    ):
+        assert secret not in stdin, f"{provider} received {secret}: {stdin}"
+
+
 def test_the_codex_alias_runs_the_same_cli_as_the_codex_cli_id(tmp_path: Path) -> None:
     """``codex`` and ``codex_cli`` are two names for one CLI."""
     cli = write_fake_cli(

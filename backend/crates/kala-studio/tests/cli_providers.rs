@@ -623,6 +623,77 @@ async fn the_route_runs_the_cli_when_the_operator_consented() {
     server.stop().await;
 }
 
+/// Credential-shaped text a prompt must never carry to a provider.
+const SECRET_PROMPT: &str = concat!(
+    "please use sk-live-0123456789abcdef and\n",
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz\n",
+    "-----BEGIN RSA PRIVATE KEY-----\n",
+    "MIIEow\n",
+    "-----END RSA PRIVATE KEY-----\n",
+);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_subscription_cli_receives_a_redacted_prompt() {
+    let work = tempfile::tempdir().unwrap();
+    for (index, (provider, spec_env, name, output)) in [
+        (
+            "claude_code",
+            claude_cli::SPEC.path_override_env,
+            "claude",
+            CLAUDE_RESULT,
+        ),
+        (
+            "codex_cli",
+            codex_cli::SPEC.path_override_env,
+            "codex",
+            CODEX_EVENTS,
+        ),
+        (
+            "opencode_cli",
+            opencode_cli::SPEC.path_override_env,
+            "opencode",
+            OPENCODE_EVENTS,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fake = FakeCli::new(name, &format!("cat <<'JSON'\n{output}\nJSON"));
+        let mut environ = environment();
+        with_fake(spec_env, &fake, &mut environ);
+        let server = common::TestServer::start(
+            work.path().join(format!("data-{index}")),
+            TOKEN,
+            64 * 1024,
+            environ.into_iter().collect(),
+        )
+        .await;
+        let response = chat(
+            server.addr,
+            serde_json::json!({
+                "provider": provider,
+                "prompt": SECRET_PROMPT,
+                "allow_remote": true
+            }),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{provider}: {}", response.body_text());
+        let stdin = fake.stdin();
+        assert!(stdin.contains("<redacted>"), "{provider}: {stdin}");
+        for secret in [
+            "sk-live-0123456789abcdef",
+            "abcdefghijklmnopqrstuvwxyz",
+            "MIIEow",
+        ] {
+            assert!(
+                !stdin.contains(secret),
+                "{provider}: {secret} reached the CLI: {stdin}"
+            );
+        }
+        server.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_route_refuses_the_codex_alias_without_remote_consent() {
     let work = tempfile::tempdir().unwrap();

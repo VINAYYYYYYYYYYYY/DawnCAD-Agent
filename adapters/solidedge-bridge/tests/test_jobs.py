@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -400,6 +402,52 @@ def test_restart_marks_a_never_submitted_queued_job_interrupted(tmp_path: Path) 
     # A queued build never reached COM, so it does not block new admission.
     restarted.submit(build_request("allowed-after-queued-restart"))
     restarted.close()
+
+
+@pytest.mark.parametrize(
+    "tampered_build_id",
+    ["../../victim", "another-build-id", "..", "bad id", "a" * 65],
+)
+def test_recovery_skips_a_tampered_build_id_without_writing_outside_the_jobs_dir(
+    tmp_path: Path, tampered_build_id: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    manager = make_manager(tmp_path, ScriptedBackend())
+    accepted = manager.submit(build_request())
+    manager.close()
+    job_dir = tmp_path / "jobs" / accepted.build_id
+    payload = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
+    payload["build_id"] = tampered_build_id
+    (job_dir / "job.json").write_text(json.dumps(payload), encoding="utf-8")
+    before = {path.name for path in (tmp_path / "jobs").iterdir()}
+
+    with caplog.at_level(logging.WARNING, logger="kala_solidedge_bridge.jobs"):
+        restarted = JobManager(
+            tmp_path,
+            lambda: ScriptedBackend(),
+            readiness_provider=ready,
+            start_supervisor=False,
+            clock=FakeClock(),
+        )
+    try:
+        # The tampered job was never restored under the attacker's id.
+        with pytest.raises(KeyError):
+            restarted.status(accepted.build_id)
+    finally:
+        restarted.close()
+
+    # No recovery write created a directory or file outside the jobs dir, and
+    # the warning never echoes the submitted content.
+    assert {path.name for path in (tmp_path / "jobs").iterdir()} == before
+    assert not (tmp_path / "victim").exists()
+    assert not (tmp_path / "job.json").exists()
+    bridge_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "kala_solidedge_bridge.jobs"
+    ]
+    assert bridge_messages
+    assert all(tampered_build_id not in message for message in bridge_messages)
+    assert "skipped a job directory" in caplog.text
 
 
 def test_lost_submission_acknowledgement_is_indeterminate_and_blocks(

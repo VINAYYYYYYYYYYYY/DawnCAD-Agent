@@ -25,6 +25,7 @@ from kala_agent.studio.providers.base import (
     ProviderTimeoutError,
     TooLargeResponseError,
 )
+from kala_agent.studio.providers.dispatch import chat as dispatch_chat
 from kala_agent.studio.providers.openai_compat import (
     MAX_HTTP_RESPONSE_BYTES,
     OPENAI_DEFAULT_ENDPOINT,
@@ -155,6 +156,44 @@ def test_openrouter_success_uses_fixed_endpoint(
     call = opener.calls[0]
     assert call["url"] == OPENROUTER_DEFAULT_ENDPOINT
     assert call["authorization"] == "Bearer " + OPENROUTER_KEY
+
+
+SECRET_PROMPT = (
+    "please use sk-live-0123456789abcdef and\n"
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz\n"
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEow\n"
+    "-----END RSA PRIVATE KEY-----\n"
+)
+
+
+@pytest.mark.parametrize("provider", ["openai", "openrouter"])
+def test_the_dispatch_redacts_secrets_before_a_remote_request(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """The prompt reaches the provider redacted, never verbatim."""
+    opener = _install(monkeypatch, _FakeOpener(response=_FakeResponse(_success_body("ok"))))
+    outcome = dispatch_chat(
+        provider=provider,
+        model="gpt-4o-mini" if provider == "openai" else "anthropic/claude-3-haiku",
+        prompt=SECRET_PROMPT,
+        allow_remote=True,
+        environ={
+            "OPENAI_API_KEY": OPENAI_KEY,
+            "OPENROUTER_API_KEY": OPENROUTER_KEY,
+        },
+    )
+    assert outcome.text == "ok"
+    assert len(opener.calls) == 1
+    sent = json.loads(opener.calls[0]["data"].decode("utf-8"))
+    content = sent["messages"][0]["content"]
+    assert "<redacted>" in content
+    for secret in (
+        "sk-live-0123456789abcdef",
+        "abcdefghijklmnopqrstuvwxyz",
+        "MIIEow",
+    ):
+        assert secret not in content
 
 
 def test_success_body_never_contains_the_key(

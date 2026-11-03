@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Final
 
+from kala_agent.redaction import redact_secrets
 from kala_agent.studio.design.intent import (
     DESIGN_INTENT_INSTRUCTION,
     DesignIntent,
@@ -1031,36 +1032,59 @@ def provider_call(
     The two API-key routes use the fixed OpenAI-compatible endpoint; the
     four subscription routes run the operator's own CLI. Both keep the same
     signature, so the design-intent flow does not care which one answered.
+
+    Every provider this function builds is an egress route, so the text of
+    each call is redacted before it can leave the machine. The redaction is
+    the core model gateway's own control (review1 H10, threat model T2.6):
+    the same pattern set and the same ``<redacted>`` marker, never a second
+    copy. It also covers the repair prompt, which carries the operator's
+    original request again.
     """
     if provider in SUBSCRIPTION_PROVIDER_IDS:
         runner = _SUBSCRIPTION_RUNNERS[provider]
 
         def cli_call(text: str, timeout: float | None) -> ChatOutcome:
             del timeout
-            return runner(model, text, environ)
+            return runner(model, _redacted_for_egress(text), environ)
 
         return cli_call
 
     def api_call(text: str, timeout: float | None) -> ChatOutcome:
+        prompt = _redacted_for_egress(text)
         if timeout is None:
             # A plain chat leaves the provider's own default budget alone.
             return openai_compat_chat(
                 provider,
                 model=model or "",
-                prompt=text,
+                prompt=prompt,
                 allow_remote=allow_remote,
                 environ=environ,
             )
         return openai_compat_chat(
             provider,
             model=model or "",
-            prompt=text,
+            prompt=prompt,
             allow_remote=allow_remote,
             environ=environ,
             timeout=timeout,
         )
 
     return api_call
+
+
+def _redacted_for_egress(text: str) -> str:
+    """Return ``text`` with credential-shaped values replaced.
+
+    The Studio's chat and design routes are egress paths, exactly like the
+    core model gateway. They reuse :func:`kala_agent.redaction.redact_secrets`
+    (the same pattern set the core gateway uses) so a key, a PEM block or an
+    ``Authorization:`` line is never sent to a remote API or written to a
+    subscription CLI's standard input. The count is dropped: the chat
+    response has no warnings channel, and the secret itself is never logged
+    or journalled.
+    """
+    redacted, _findings = redact_secrets(text)
+    return redacted
 
 
 def _remote_turn(

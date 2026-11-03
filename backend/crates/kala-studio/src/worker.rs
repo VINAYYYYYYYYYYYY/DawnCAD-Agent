@@ -47,7 +47,7 @@ use std::time::Duration;
 
 use kala_process::{CancelToken, ChildEnvironment, ProcessSpec};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
@@ -70,6 +70,16 @@ pub const WORKER_TOKEN_BYTES: usize = 32;
 pub const WORKER_TOKEN_LENGTH: usize = WORKER_TOKEN_BYTES * 2;
 /// The bounded time the front door waits for the readiness line.
 pub const WORKER_START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The largest readiness line the front door accepts, in bytes.
+///
+/// The line is read through a bounded reader, so a worker that writes an
+/// endless stream without a newline can never grow the front door's memory.
+pub const MAX_READINESS_LINE_BYTES: usize = 4 * 1024;
+/// The largest worker version the front door accepts and republishes.
+///
+/// `/api/studio/health` echoes this string, so it is bounded here rather
+/// than at the response boundary: a version is short, printable ASCII.
+pub const MAX_WORKER_VERSION_CHARS: usize = 128;
 /// The first restart delay after a worker exit.
 pub const WORKER_RESTART_MIN_DELAY: Duration = Duration::from_millis(250);
 /// The largest restart delay the backoff grows to.
@@ -333,6 +343,11 @@ pub struct WorkerReadiness {
 /// Returns a message when the line does not carry the three documented
 /// fields with the documented types.
 pub fn parse_readiness_line(line: &str) -> Result<WorkerReadiness, String> {
+    if line.len() > MAX_READINESS_LINE_BYTES {
+        return Err(format!(
+            "the readiness line exceeds {MAX_READINESS_LINE_BYTES} bytes"
+        ));
+    }
     let trimmed = line.trim_end_matches(['\r', '\n']);
     let Some(payload) = trimmed.strip_prefix(WORKER_READY_PREFIX) else {
         return Err("the worker did not print a readiness line".to_owned());
@@ -351,6 +366,16 @@ pub fn parse_readiness_line(line: &str) -> Result<WorkerReadiness, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "the readiness line has no version".to_owned())?
         .to_owned();
+    if version.chars().count() > MAX_WORKER_VERSION_CHARS
+        || !version
+            .chars()
+            .all(|character| character.is_ascii_graphic() || character == ' ')
+    {
+        return Err(
+            "the readiness line has an invalid version: it must be at most 128 printable ASCII characters"
+                .to_owned(),
+        );
+    }
     let design_available = parsed
         .get("design_available")
         .and_then(Value::as_bool)
@@ -360,6 +385,32 @@ pub fn parse_readiness_line(line: &str) -> Result<WorkerReadiness, String> {
         version,
         design_available,
     })
+}
+
+/// Read and discard one child pipe, one bounded line at a time.
+///
+/// The worker's stdout and stderr are not part of the wire contract after
+/// the readiness line. Draining them must still be bounded: a worker that
+/// writes an endless line would otherwise pin the front door's memory for
+/// the life of the process. The pipe is read as raw bytes: a worker (or a
+/// CAD library it loads) that prints non-UTF-8 output must not stop the
+/// drain, or the pipe would fill and block the worker on its next write.
+async fn drain_bounded<R>(reader: R)
+where
+    R: AsyncRead + Unpin,
+{
+    let mut reader = BufReader::new(reader);
+    let mut discarded = Vec::new();
+    loop {
+        discarded.clear();
+        let mut bounded = (&mut reader).take((MAX_READINESS_LINE_BYTES + 1) as u64);
+        match bounded.read_until(b'\n', &mut discarded).await {
+            Ok(0) | Err(_) => break,
+            // The trailing part of an over-long line is discarded by the next
+            // turn of this loop; the buffer never exceeds one bounded chunk.
+            Ok(_) => {}
+        }
+    }
 }
 
 /// The lifecycle state the worker is in.
@@ -613,12 +664,10 @@ impl GeometryWorker {
             .map_err(|error| format!("the geometry worker could not be launched: {error}"))?;
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    // The worker logs to stderr; the front door never echoes a
-                    // worker log line into an HTTP response.
-                    let _ = line;
-                }
+                // The worker logs to stderr; the front door never echoes a
+                // worker log line into an HTTP response, and it never buffers
+                // an unbounded one.
+                drain_bounded(stderr).await;
             });
         }
         let stdout = child
@@ -629,7 +678,10 @@ impl GeometryWorker {
         let deadline = tokio::time::Instant::now() + WORKER_START_TIMEOUT;
         loop {
             let mut line = String::new();
-            let next = tokio::time::timeout_at(deadline, reader.read_line(&mut line)).await;
+            // Read at most one byte past the cap: a line that does not end
+            // before it is refused without ever being buffered whole.
+            let mut bounded = (&mut reader).take((MAX_READINESS_LINE_BYTES + 1) as u64);
+            let next = tokio::time::timeout_at(deadline, bounded.read_line(&mut line)).await;
             match next {
                 Ok(Ok(0)) => {
                     return Err(
@@ -645,6 +697,12 @@ impl GeometryWorker {
                     return Err("the geometry worker did not announce readiness in time".to_owned());
                 }
             }
+            if line.len() > MAX_READINESS_LINE_BYTES {
+                let _ = child.start_kill();
+                return Err(format!(
+                    "the geometry worker readiness line exceeds {MAX_READINESS_LINE_BYTES} bytes"
+                ));
+            }
             let line = line.trim_end_matches(['\r', '\n']).to_owned();
             if line.trim().is_empty() {
                 continue;
@@ -659,8 +717,7 @@ impl GeometryWorker {
             // stderr after the readiness line, but a closed pipe would turn
             // a late write into a broken pipe.
             tokio::spawn(async move {
-                let mut lines = reader.lines();
-                while let Ok(Some(_line)) = lines.next_line().await {}
+                drain_bounded(reader).await;
             });
             let stdin = child.stdin.take();
             let endpoint = WorkerEndpoint {
@@ -773,6 +830,102 @@ mod tests {
         assert!(readiness.design_available);
         assert!(parse_readiness_line("not ready").is_err());
         assert!(parse_readiness_line("KALA_WORKER_READY {\"port\":0}").is_err());
+    }
+
+    fn readiness_line(version: &str) -> String {
+        format!(
+            "{WORKER_READY_PREFIX} {}",
+            serde_json::json!({
+                "port": 48525,
+                "version": version,
+                "design_available": true,
+            })
+        )
+    }
+
+    #[test]
+    fn the_readiness_version_is_bounded_and_printable_ascii() {
+        let longest = "v".repeat(MAX_WORKER_VERSION_CHARS);
+        assert_eq!(
+            parse_readiness_line(&readiness_line(&longest))
+                .unwrap()
+                .version,
+            longest
+        );
+        assert!(
+            parse_readiness_line(&readiness_line(&"v".repeat(MAX_WORKER_VERSION_CHARS + 1)))
+                .is_err()
+        );
+        // A control character and a non-ASCII character are both refused.
+        assert!(parse_readiness_line(&readiness_line("0.1\u{1b}[31m")).is_err());
+        assert!(parse_readiness_line(&readiness_line("0.1\u{2013}beta")).is_err());
+    }
+
+    #[test]
+    fn an_overlong_readiness_line_is_refused() {
+        let line = format!(
+            "{WORKER_READY_PREFIX} {}",
+            "x".repeat(MAX_READINESS_LINE_BYTES)
+        );
+        assert!(line.len() > MAX_READINESS_LINE_BYTES);
+        let error = parse_readiness_line(&line).expect_err("refused");
+        assert!(error.contains("exceeds"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_drain_keeps_reading_past_non_utf8_output() {
+        // A drain that stopped at the first invalid UTF-8 byte would leave the
+        // pipe full and block this writer: the duplex buffer is far smaller
+        // than what follows the invalid bytes.
+        let (mut writer, reader) = tokio::io::duplex(1024);
+        let drain = tokio::spawn(drain_bounded(reader));
+        let write = async move {
+            use tokio::io::AsyncWriteExt;
+            writer
+                .write_all(b"\xff\xfe not utf-8 \x80\n")
+                .await
+                .unwrap();
+            let line = vec![b'x'; 200];
+            for _ in 0..1000 {
+                writer.write_all(&line).await.unwrap();
+                writer.write_all(b"\n").await.unwrap();
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), write)
+            .await
+            .expect("the drain keeps consuming after non-UTF-8 bytes");
+        tokio::time::timeout(Duration::from_secs(5), drain)
+            .await
+            .expect("the drain ends at EOF")
+            .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_endless_readiness_stream_is_refused_by_the_bounded_read() {
+        let work = tempfile::tempdir().unwrap();
+        let workspace = work.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let command = WorkerCommand::new(
+            "/bin/sh",
+            vec![
+                "-c".to_owned(),
+                format!("printf '{WORKER_READY_PREFIX} '; head -c 100000 /dev/zero | tr '\\0' 'a'"),
+            ],
+        )
+        .unwrap();
+        let worker = GeometryWorker::new(
+            command,
+            work.path().join("data"),
+            workspace,
+            Vec::new(),
+            crate::step_limit::DEFAULT_MAX_STEP_BYTES,
+        );
+        let error = tokio::time::timeout(Duration::from_secs(5), worker.launch())
+            .await
+            .expect("the bounded read fails promptly")
+            .expect_err("an over-long readiness line is refused");
+        assert!(error.contains("exceeds"), "{error}");
     }
 
     #[test]

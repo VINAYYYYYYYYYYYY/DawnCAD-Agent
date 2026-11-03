@@ -201,6 +201,33 @@ pub fn main() -> i32 {
                 }
             },
         };
+        // A failed launch must never touch the running server's token file.
+        // The listener is bound first; `StudioService::new` mints and stores
+        // the token, and it runs only once the socket is ours. An explicitly
+        // supplied token is validated before the socket exists, so a
+        // malformed one is still reported before any network state changes.
+        if let Some(value) = environ_view.get(STUDIO_TOKEN_ENV_VAR) {
+            let trimmed = pytext::trim(value);
+            if !trimmed.is_empty() {
+                if let Err(error) = crate::boundary::validate_studio_token(trimmed) {
+                    eprintln!("{error}");
+                    if let Some(worker) = worker.as_ref() {
+                        worker.shutdown().await;
+                    }
+                    return EXIT_ERROR;
+                }
+            }
+        }
+        let listener = match TcpListener::bind((target.host.as_str(), target.port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("the studio could not bind {}: {error}", target.url());
+                if let Some(worker) = worker.as_ref() {
+                    worker.shutdown().await;
+                }
+                return EXIT_ERROR;
+            }
+        };
         let service = match StudioService::new(StudioConfig {
             data_dir: Some(data_dir.clone()),
             api_token: None,
@@ -214,16 +241,6 @@ pub fn main() -> i32 {
             Ok(service) => service,
             Err(error) => {
                 eprintln!("{error}");
-                if let Some(worker) = worker.as_ref() {
-                    worker.shutdown().await;
-                }
-                return EXIT_ERROR;
-            }
-        };
-        let listener = match TcpListener::bind((target.host.as_str(), target.port)).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                eprintln!("the studio could not bind {}: {error}", target.url());
                 if let Some(worker) = worker.as_ref() {
                     worker.shutdown().await;
                 }

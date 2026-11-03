@@ -58,6 +58,10 @@ kala-json = { path = "../kala-json" }
 # exactly the way the Python journal canonicalises it.
 kala-persistence = { path = "../kala-persistence", optional = true }
 kala-process = { path = "../kala-process" }
+# The accepted model runtime's secret redactor, consumed read-only. Studio
+# chat/design egress reuses the same pattern set and replacement marker as the
+# core gateway instead of maintaining a second copy.
+kala-runtime = { path = "../kala-runtime" }
 # The Studio session journal and its content-addressed artifact store.
 kala-studio-journal = { path = "../kala-studio-journal", optional = true }
 kala-step = { path = "../kala-step", optional = true }
