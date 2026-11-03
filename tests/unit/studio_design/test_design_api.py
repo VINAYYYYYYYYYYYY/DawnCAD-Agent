@@ -100,7 +100,6 @@ def client(data_dir: Path) -> Iterator[TestClient]:
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
         max_body_bytes=64 * 1024,
-        static_root=None,
     )
     with TestClient(
         app,
@@ -187,7 +186,6 @@ def test_a_restarted_server_restores_the_measured_area_from_the_journal(
                 data_dir=data_dir,
                 api_token=LAUNCH_TOKEN,
                 max_body_bytes=64 * 1024,
-                static_root=None,
             ),
             base_url=LOOPBACK_BASE_URL,
             headers=AUTH,

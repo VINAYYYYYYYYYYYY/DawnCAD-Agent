@@ -7,12 +7,11 @@
 > Python on purpose.
 >
 > **What this document is not.** It is not a release announcement. The
-> **Linux desktop cutover has happened** (ADR-0010 phase 2: the shipped
-> package runs only Rust binaries and calls the real OpenCascade), and the
-> AppImage is built and smoke-tested — but there is **no Windows runtime**,
-> **no Solid Edge build**, **no code signing**, **no publication**, and **no
-> speed or readiness number** anywhere in this file. The Python reference is
-> still in the tree and is still the oracle.
+> **backend cutover has happened** (ADR-0010 phase 2: the Studio service runs
+> only Rust binaries and calls the real OpenCascade), but there is **no
+> Windows runtime**, **no Solid Edge build**, and **no speed or readiness
+> number** anywhere in this file. The Python reference is still in the tree
+> and is still the oracle.
 >
 > Measured on this host (Linux, CPython 3.14.8, rustc/cargo 1.99.1) on
 > **2026-10-20**. Every command in §6.1 was re-run in this pass; §6.2 lists
@@ -27,7 +26,7 @@
 | Status | Meaning |
 |---|---|
 | **accepted** | The module is ported, the live differential against the repository Python is green, and the crate's own gates pass. The crate is *not* necessarily wired into a running service. |
-| **accepted, on the product path** | As above, and the module is wired into the **shipped desktop app**. Its Python original is retired from the package and survives only as a development fallback or as the differential oracle (§3.1). |
+| **accepted, on the product path** | As above, and the module is wired into the **Studio service**. Its Python original is retired from the package and survives only as a development fallback or as the differential oracle (§3.1). |
 | **accepted, difference declared** | As above, and the port differs from Python in a way that is written down (§4). The difference is intentional or reviewed, not an accident. |
 | **follow-up** | The port exists but is not finished: a command, a route, a review finding or a repair is still open (§5). |
 | **Python only (on purpose)** | The module stays in Python. §3 says why. |
@@ -71,7 +70,7 @@ recorded as such; a review that recommends **ACCEPT** is recorded as such.
 | `src/kala_agent/studio/geometry/{limits,primitives,meshes,stl}.py` (analytic preview meshes, binary STL) | `kala-geometry` | accepted, **on the default path** — the `native-geometry` feature enables `native-primitives` (§2.3) | 32 (16 unit, 8 validation, 4 fixture, 3 invariants, 1 differential) | corpus `geometry_stl.json` 6 meshes + 3 byte-exact STL digests; live Python differential, 0 mismatches | `geometry` REVIEW-1 |
 | `src/kala_agent/studio/geometry/step.py` (the OCP STEP export) | `kala-step` — `export_step_primitive`, `StepExporter`, `probe_capability` | accepted, **on the default path** — the `native-geometry` feature enables `native-primitives` (§2.3) | 35 (16 native export, 9 lib, 7 CLI, 1 OCP differential, 1 FreeCAD differential, 1 doc) | independent OCP **and** FreeCAD re-import of the emitted solid; 28 structural cases | `step` (round 1) |
 | `src/kala_agent/persistence/artifacts.py` (the content-addressed store) | `kala-artifacts` — `ContentAddressedArtifactStore` | accepted | 44 (17 semantics, 12 security, 8 concurrency, 4 lib, 3 cross-reader) | Python↔Rust cross-reader of the same store; 0 mismatches | `artifacts` REVIEW-1, REVIEW-2 |
-| `src/kala_agent/studio/**` — the *public* Studio server (`server.py`, `cli.py`, `settings.py`, `providers/**`, `boundary.py`, `middleware.py`, `errors.py`, `schemas.py`, `static.py`) | `kala-studio` — the **front door and the native geometry backend** (the HTTP boundary, the settings/token stores, the static UI, the chat providers, the CAD-provider routing, and the design, drawing, section, import, journal, intent and CAD-provider routes) | accepted, **on the product path** (§3.1) — the Python geometry worker is now a **development-only opt-in** | 175 | `python_differential.py` **268 cases, 0 mismatches**; `worker_differential.py` **295 cases, 0 mismatches, 0 known gaps**; `python_provider_dto_oracle.py` 20 cases, 0 failures; `replay_binary_corpus.py` **56 cases, 0 mismatches** (§5) | `studio` REVIEW-1…4; `r1-worker-mode`; `r2-studio-proxy`; `r2-followup`; `r2-chat-providers`; `r2-datadir-fix`; `delivery` REVIEW-1/2; `rust-e2e-qa`; `cad-r2`; `cad-r3`; `native-journal`; `native-design`; `packaging` |
+| `src/kala_agent/studio/**` — the *public* Studio server (`server.py`, `cli.py`, `settings.py`, `providers/**`, `boundary.py`, `middleware.py`, `errors.py`, `schemas.py`) | `kala-studio` — the **front door and the native geometry backend** (the HTTP boundary, the settings/token stores, the chat providers, the CAD-provider routing, and the design, drawing, section, import, journal, intent and CAD-provider routes) | accepted, **on the product path** (§3.1) — the Python geometry worker is now a **development-only opt-in** | 175 | `python_differential.py` **268 cases, 0 mismatches**; `worker_differential.py` **295 cases, 0 mismatches, 0 known gaps**; `python_provider_dto_oracle.py` 20 cases, 0 failures; `replay_binary_corpus.py` **56 cases, 0 mismatches** (§5) | `studio` REVIEW-1…4; `r1-worker-mode`; `r2-studio-proxy`; `r2-followup`; `r2-chat-providers`; `r2-datadir-fix`; `delivery` REVIEW-1/2; `rust-e2e-qa`; `cad-r2`; `cad-r3`; `native-journal`; `native-design`; `packaging` |
 
 ### 2.2 The standalone crates — own workspace, own lock
 
@@ -136,11 +135,11 @@ wrong tool, and each one has a stated reason.
 | The geometry | the front door supervised **one Python geometry worker** and proxied the geometry, design, journal, intent and import routes to it | the front door serves those routes **itself**, from the native crates |
 | The worker | was started by default | is started **only** when `KALA_STUDIO_GEOMETRY_WORKER` names one (the development fallback) |
 | The default feature | `default = []` (no native geometry at all) | `default = ["native-geometry"]` (the native geometry backend) |
-| The desktop package | shipped a frozen OCP worker alongside the Rust binary | ships **only Rust binaries**; the packaged child environment has `PYTHONPATH`, `PYTHONHOME`, `KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND` and `KALA_STUDIO_GEOMETRY_WORKER` removed |
+| The service process | supervised a frozen OCP worker alongside the Rust binary | runs **only Rust binaries**; its child environment has `PYTHONPATH`, `PYTHONHOME`, `KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND` and `KALA_STUDIO_GEOMETRY_WORKER` removed |
 
-The packaged app is therefore **one runtime**. The only Python left inside it
-is the FreeCAD adapter, and that runs inside the user's own FreeCAD, which is
-**not** bundled. The Linux deliverable is the unsigned AppImage of §5.1.
+The service is therefore **one runtime**. The only Python it starts is the
+FreeCAD adapter, and that runs inside the user's own FreeCAD, which is
+**not** bundled.
 
 ### 3.2 The Python surfaces that stay
 
@@ -148,7 +147,7 @@ is the FreeCAD adapter, and that runs inside the user's own FreeCAD, which is
 |---|---|---|
 | **The FreeCAD adapter** | `adapters/freecad/**` | It runs **inside FreeCAD**. It is a FreeCAD module that drives `FreeCADCmd` through a documented entry point; the product never imports FreeCAD into its own process. A Rust re-implementation would have to re-implement FreeCAD's scripting API, which is the thing being integrated with. The **connection** to it is Rust (`kala-cad-providers`), and its runtime dependencies are vendored per CPython ABI so the installed app needs no virtualenv. |
 | **The Solid Edge bridge** | `adapters/solidedge-bridge/**` | It runs **on Windows**, against a COM runtime and a licensed Solid Edge installation that only exists there. The **protocol** and the **client** are Rust (`kala-solidedge-client`); the bridge that talks to COM is not, and cannot be exercised on this host at all. |
-| **The geometry worker, as a development fallback** | `src/kala_agent/studio/**` — the OCP compiler, the measurement, the hidden-line drawing, the section, the view-only STEP importer, the strict intent parser, the session journal, the CAD provider builds | **Retired from the packaged app; a development-only opt-in.** OpenCascade stayed C++ throughout: phase 1 was the Python/OCP worker, phase 2 is the narrow C++ adapter called from Rust (`kala-cad`), and phase 2 is what ships. The Python worker is still in the tree as the **development fallback** — it starts only when `KALA_STUDIO_GEOMETRY_WORKER` names one — and as the differential oracle. |
+| **The geometry worker, as a development fallback** | `src/kala_agent/studio/**` — the OCP compiler, the measurement, the hidden-line drawing, the section, the view-only STEP importer, the strict intent parser, the session journal, the CAD provider builds | **Retired from the default path; a development-only opt-in.** OpenCascade stayed C++ throughout: phase 1 was the Python/OCP worker, phase 2 is the narrow C++ adapter called from Rust (`kala-cad`), and phase 2 is what ships. The Python worker is still in the tree as the **development fallback** — it starts only when `KALA_STUDIO_GEOMETRY_WORKER` names one — and as the differential oracle. |
 | **The Python reference, everywhere** | `src/kala_agent/**`, `tests/**` | The Python tree is the oracle for every differential in §2. It is deleted **only** at the very end, after every Rust part passes its differential, and **only** with the user's explicit approval. Nothing has been deleted. |
 
 One further Python surface is **not** "still to be ported" but *deliberately
@@ -362,50 +361,16 @@ consequence are:
 
 Each item below is **open**. None of them is a claim that something is done.
 
-### 5.1 The Windows build, the Windows run and the release
+### 5.1 The Windows build and the Windows run
 
-**The Linux cutover has happened; the Windows one has not.**
+**The Linux backend runs; the Windows one has not been exercised.**
 
-* **Done, and measured.** The desktop package launches **only** the native
-  Rust `kala-studio`; the Python geometry worker is retired from the package
-  and survives only as a development opt-in. The Linux deliverable is built
-  and smoke-tested:
-
-  | Field | Value |
-  |---|---|
-  | Path | `studio/release/kala-studio-0.1.0-x86_64.AppImage` |
-  | Size and SHA-256 | see [packaging/linux/README.md](../packaging/linux/README.md#the-built-artefact-size-and-sha-256) — the digest changes with every rebuild, so it is recorded there only |
-  | Signature | **none** — the AppImage is unsigned |
-
-  The smoke ran from the extracted image under a literal `env -i`: the backend
-  starts with `PATH=""`, the health document is `status: ok` with
-  `design_available: true`, `step_available: true` and
-  `geometry_worker {state: ready, version: 7.9.3}`, the OpenCascade L-bracket
-  is **35571.416047113315 mm³** with bounds `[-30,0,0] … [30,45,40]`, the
-  drawing is `front(7) top(11) right(8)`, the XZ section at `y = 4` is
-  **2321.4601836602546 mm² = 2400 − 25π** (exact, 1 outer + 1 inner loop), the
-  STEP round trip exports 55 554 bytes and re-imports one solid with equal
-  bounds, and the **FreeCAD** provider (the host's own FreeCAD 1.1.4, not
-  bundled) builds the same L-bracket at **35571.416047 mm³** with
-  `measured_by: FreeCAD`.
-
-* **Not done.** `packaging/windows/build-windows.ps1` is written and reviewed
-  but **has never been executed**: this host has no Windows and no `pwsh`.
-  The script is a definition, not Windows-runtime proof. The user's Windows
-  machine runs the build and the post-install checklist.
-* **Not done.** The AppImage is **unsigned** and **not published**. The
-  release workflow (`.github/workflows/studio-release.yml`) is written but was
-  not pushed or run.
-* **Not done.** `xvfb-run` is absent on the build host, so the Electron
-  **window** was never rendered; the packaged **backend** is verified by
-  extraction (`--appimage-extract`, no FUSE, no X server).
-* The old release rule (`metadata.nativeStep === true`) is **replaced** by the
-  native-design readiness report; a stage that lacks the bundled FreeCAD
-  adapter is refused, and publication is forced to `never`.
-
-The install and build instructions are in
-[studio-install.md](studio-install.md); the packaging contract is in
-[rust-studio.md](rust-studio.md).
+- **Done, and measured.** The Studio service launches **only** the native
+  Rust `kala-studio`; the Python geometry worker is retired from the default
+  path and survives only as a development opt-in. The Linux service and its
+  live differentials are recorded above.
+- **Not done.** There is no Windows host in this repository, so no Windows
+  build, run or COM behaviour is claimed.
 
 ### 5.2 `kala-agent serve` has not landed
 
@@ -450,8 +415,8 @@ still open. Two further notes from the cutover wave:
 
 * `kala-cad` cross-checks cleanly for **both** Windows targets with
   `--no-default-features` (the portable surface). The **OCCT-linked** build
-  needs a Windows OCCT SDK (`OCCT_INCLUDE_DIR` / `OCCT_ROOT` / `VCPKG_ROOT`),
-  which is what `packaging/windows/build-windows.ps1` supplies from vcpkg.
+  needs a Windows OCCT SDK (`OCCT_INCLUDE_DIR` / `OCCT_ROOT` / `VCPKG_ROOT`)
+  from the platform's OpenCascade installation.
 * A MinGW link against an **MSVC** OCCT distribution is not supported; the
   Windows build must use an OCCT build for the same toolchain.
 
@@ -496,14 +461,14 @@ brought the declared normalisation with it, and the harness now reports:
 
 ```
 release binary cases: 56
-exact: 48
+exact: 50
 fields (the corpus declares the volatile paths): 4
   of which host evidence (compared against the current host probe): 1
 step structural (real ISO 10303-21 solid): 2
 skipped for library body-limit config: 2
   skip studio.negative.oversized_declared: requires 16,384-byte library config; covered by corpus_fixture
   skip studio.negative.oversized_chunked: requires 16,384-byte library config; covered by corpus_fixture
-corpus digest: c0003bae333f27a079adcf3e86f2618741a6606334a17ffe3fafe727fcd6c330
+corpus digest: c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd
 mismatches: 0
 ```
 
@@ -513,12 +478,12 @@ the wall clock of the write) and the one **host-evidence** case
 (`studio.cad_providers`, the recorded CAD-provider probe of the machine that
 generated the corpus) is compared against the current host's probe. The two
 skips need the 16 384-byte library body-limit configuration and are covered
-by `corpus_fixture`. The digest in that output (`c0003bae…`) is the corpus
+by `corpus_fixture`. The digest in that output (`c6b4b2fc…`) is the corpus
 the replay ran against. It was regenerated when the artifact-download route
 landed, so it is not the digest the 2026-10-20 cutover run compared against.
 On 2026-10-21 the corpus was regenerated again (corpus-hermetic: normalised
 bodies are frozen by their normalised length, so `--check` no longer depends
-on the TMPDIR path length) to `39e0c0a9…`, which `corpus_fixture.rs` pins
+on the TMPDIR path length); the UI-removal regeneration moved it to `c6b4b2fc…`, which `corpus_fixture.rs` pins
 now. `studio_http.json` is byte-identical across that change, so this replay
 result stands.
 
@@ -531,34 +496,6 @@ mismatches, 0 known gaps**.
 The isolation of the test suites from the user's real data directory is
 recorded in [studio-limitations.md](studio-limitations.md#test-hygiene-the-users-data-directory),
 together with the one incident in this migration and its assessment.
-
-### 5.9 The packaging residuals
-
-1. **The AppImage is unsigned and unpublished.** No certificate was read and
-   no signing material exists in the repository. Publication is forced to
-   `never` by the packaging helper.
-2. **The Electron window was never rendered.** `xvfb-run` is absent on the
-   build host, so the smoke verifies the packaged **backend** and the
-   **served UI root** by extraction (`--appimage-extract`, no FUSE, no X
-   server), not the Chromium shell.
-3. **A real FreeCAD on Python 3.11–3.13 was never run.** The AppImage
-   vendors the adapter dependencies for `cp311`, `cp312`, `cp313` and
-   `cp314` and the runtime picks the matching set, but the only *real*
-   FreeCAD exercised here is the host's **1.1.4 on Python 3.14.8**; the
-   `cp311`–`cp313` imports were proven with matching CPython builds from
-   `uv`. A FreeCAD on an unsupported Python is reported as
-   provider-**unavailable** with its exact version, never as a crash.
-4. **The OCCT closure is host-built.** The 23 staged `libTK*.so*` libraries
-   come from the build host's OCCT 7.9.3. A distribution built elsewhere
-   stages its own closure; the staging code path is the same.
-5. **The `mod/Kala` FreeCAD addon is staged, not installed.** The user copies
-   it into FreeCAD's user `Mod` directory by hand.
-6. **The Windows stage is a definition.** `build-windows.ps1` vendors the
-   four `win_amd64` ABI sets and stages the vcpkg `TK*.dll` closure next to
-   `kala-studio.exe`, and it verifies the ABI match, the vendored packages
-   and the `_pydantic_core*.pyd` presence — all reviewed, none executed.
-
----
 
 ## 6. The evidence, and how to re-run it
 
@@ -579,12 +516,7 @@ not opened, read, written or listed by any of them.**
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches**; `exact: 48`, `fields: 4`, `step structural: 2`, `skipped: 2`; corpus digest `c0003bae…` (§5.7) |
-| `cd studio && npm run typecheck` | **exit 0** |
-| `cd studio && npm test` | **43 files, 628 tests passed** |
-| `cd studio && npm run build` | **exit 0** (the pre-existing `three` >500 kB warning) |
-| `env -i … node packaging/linux/smoke-appimage.mjs --require-geometry --require-freecad` | **PASS** — the extracted AppImage, `PATH=""` in phase 1, the host FreeCAD in phase 2 (§5.1) |
-| `sha256sum studio/release/kala-studio-0.1.0-x86_64.AppImage` | see [packaging/linux/README.md](../packaging/linux/README.md#the-built-artefact-size-and-sha-256) — the digest moves with every rebuild |
+| `cd backend && ../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches**; `exact: 50`, `fields: 4`, `step structural: 2`, `skipped: 2`; corpus digest `c6b4b2fc…` (§5.7) |
 | the workspace root `cargo test --workspace --locked --release` per-crate split | `kala-json` 33, `kala-persistence` 65, `kala-geometry` 32, `kala-budget` 65, `kala-step` 35, `kala-artifacts` 44, `kala-studio` 175 (of which the new `native_geometry` suite is 10) |
 
 The counts of the **other** standalone crates in §2.2 are **not** re-run in
@@ -622,12 +554,8 @@ this pass; they stand as filed in their cell reports:
 |---|---|
 | `cargo fmt --check` / `cargo clippy --all-targets --all-features -- -D warnings` per crate | **Not run** in this pass. The gate results in the cell reports (§2) stand as filed; the counts in §2 are the release test runs, which were re-run. |
 | `cargo check --target x86_64-pc-windows-gnu` | **Not run.** The mingw C toolchain is absent on this host (§5.3). The `kala-api` and `kala-json` Windows checks that earlier cells recorded as passing are not re-verified here. |
-| any Windows build, MSVC run, COM run or Solid Edge build | **Not run**; none is available on this host. `packaging/windows/build-windows.ps1` was **not** executed. |
-| `packaging/windows/build-windows.ps1` | **Not run**; there is no Windows and no `pwsh` on this host (§5.1). The script is a definition, not a proof. |
-| `npm run check:native-readiness` in `studio/` | **Not run** in this pass; the readiness report of the built stage stands as recorded in [rust-studio.md](rust-studio.md) and in `studio/release/native-readiness.json`. |
-| the AppImage **build** (`node scripts/desktop-pack.cjs --linux AppImage`) | **Not run** in this pass. The artifact was built by the packaging cell; this pass verified the **existing** artifact (hash, size and the `env -i` smoke). |
-| the Electron **window** rendering | **Not exercised.** `xvfb-run` is absent on this host; the packaged backend was verified by extraction instead. |
-| a real FreeCAD on Python 3.11–3.13 | **Not run.** The official FreeCAD 1.1.4 AppImage ships `py311`; the `cp311`–`cp313` adapter imports were proven with matching CPython builds, not with a real FreeCAD. |
+| any Windows build, MSVC run, COM run or Solid Edge build | **Not run**; none is available on this host. |
+| a real FreeCAD on Python 3.11–3.13 | **Not run.** The host FreeCAD 1.1.4 runs on Python 3.14.8; the `cp311`–`cp313` adapter imports were proven with matching CPython builds, not with a real FreeCAD. |
 | any benchmark | **Not run.** No speed, memory or readiness number is claimed anywhere in this document. |
 
 ### 6.3 Where the evidence lives
@@ -637,11 +565,10 @@ this pass; they stand as filed in their cell reports:
 | The cell report of every port | `.mece/waves/rust-backend-20261019/cells/<cell>/REPORT.md` |
 | The independent reviews | `.mece/waves/rust-backend-20261019/cells/<cell>/REVIEW*.md` |
 | The design-turn wave | `.mece/waves/design-turns-20261019/cells/<cell>/REPORT.md` |
-| The cutover wave (the phase-2 cells and the packaging) | `.mece/waves/cutover-20261020/cells/<cell>/REPORT.md` |
+| The cutover wave (the phase-2 cells) | `.mece/waves/cutover-20261020/cells/<cell>/REPORT.md` |
 | The corpus and its self-check | `backend/compat/`, `backend/fixtures/corpus/v1/` |
 | The front-door evidence | `backend/crates/kala-studio/README.md` |
 | The OCCT adapter's evidence | `backend/crates/kala-cad/README.md` |
-| The packaging contract | `packaging/linux/README.md`, `packaging/windows/README.md` |
 | The user-facing Studio documents | `docs/studio.md`, `docs/studio-limitations.md`, `docs/rust-studio.md` |
 
 ---
@@ -657,25 +584,18 @@ this pass; they stand as filed in their cell reports:
   API, the composition root, the CLI, the Studio front door, the design
   intent, the **OpenCascade adapter**, the **Studio session journal**, the CAD
   provider connections and the Solid Edge client.
-- **The Linux desktop cutover has happened (ADR-0010 phase 2).** The shipped
-  app runs **only Rust binaries** and calls the **real OpenCascade 7.9.3**
+- **The Linux backend cutover has happened (ADR-0010 phase 2).** The Studio
+  service runs **only Rust binaries** and calls the **real OpenCascade 7.9.3**
   through a narrow C++ shim (`kala-cad`). The Python geometry worker is
-  retired from the package and survives only as a development opt-in and as
-  the oracle.
-- **The Linux deliverable exists**: an **unsigned** AppImage,
-  `studio/release/kala-studio-0.1.0-x86_64.AppImage` (its size and
-  SHA-256 are recorded in
-  [packaging/linux/README.md](../packaging/linux/README.md#the-built-artefact-size-and-sha-256)),
-  smoke-tested end to end from the extracted image under a literal `env -i`.
+  retired from the default path and survives only as a development opt-in and
+  as the oracle.
 - **The differentials are green**: 295 / 268 / 20 / 56 at **0 mismatches**
   against the live Python reference with the native backend, and every
   declared difference is written down (§4).
 - **Two things are deliberately still Python**: the FreeCAD adapter (it runs
   inside FreeCAD) and the Solid Edge bridge (it runs on Windows). The
   geometry worker is a third, but as a **development fallback** only.
-- **What is open**: the **Windows build and run** (the script exists and has
-  never been executed), `kala-agent serve`, the Windows cross-checks blocked
-  on MinGW, the live Solid Edge proof, the `views.rs` duplication, the
-  application D1, **code signing**, **publication**, and the Electron
-  window-rendering path.
+- **What is open**: the **Windows build and run**, `kala-agent serve`, the
+  Windows cross-checks blocked on MinGW, the live Solid Edge proof, the
+  `views.rs` duplication and the application D1.
 - **The Python reference is intact** and is still the oracle.

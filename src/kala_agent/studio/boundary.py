@@ -8,10 +8,10 @@ both POSIX and Windows without relying on ``os.fchmod``. The file itself is
 restricted to the current user on both hosts: by mode bits on POSIX and by an
 ``icacls`` ACL on Windows, where a mode bit is not an access control.
 
-A caller can also pass an explicit token through ``KALA_STUDIO_TOKEN`` for
-the Electron shell, in which case no disk copy is made. The token is read
-back the same way: either from the explicit environment, or from the
-launch-time file inside the studio data directory.
+A caller can also pass an explicit token through ``KALA_STUDIO_TOKEN``, in
+which case no disk copy is made. The token is read back the same way:
+either from the explicit environment, or from the launch-time file inside
+the studio data directory.
 """
 
 from __future__ import annotations
@@ -92,8 +92,8 @@ def _tighten_directory_mode(path: Path) -> None:
     """Set owner-only permissions on ``path`` when the platform supports it."""
     if IS_WINDOWS:
         # POSIX mode bits are not meaningful on Windows; ACLs are out of
-        # scope for the portable launcher. The Electron shell is expected
-        # to install per-user protections at the bundle level.
+        # scope for this portable reference server, whose caller is
+        # responsible for per-user protections.
         return
     try:
         os.chmod(path, TOKEN_DIR_MODE)

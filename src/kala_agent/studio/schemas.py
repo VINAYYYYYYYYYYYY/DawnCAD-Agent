@@ -693,10 +693,10 @@ class HandoffResponse(_StrictModel):
 class ErrorResponse(_StrictModel):
     """The flat studio error envelope.
 
-    The shape is intentionally flat (``code`` / ``message`` / ``details``)
-    so the browser UI can render a single message without unwrapping a
-    nested object. The envelope never carries a traceback, a submitted
-    value, or credential-shaped text.
+    The shape is intentionally flat (``code`` / ``message`` / ``details``),
+    so a client can show a single message without unwrapping a nested
+    object. The envelope never carries a traceback, a submitted value, or
+    credential-shaped text.
     """
 
     code: Annotated[str, Field(min_length=1, max_length=64)]

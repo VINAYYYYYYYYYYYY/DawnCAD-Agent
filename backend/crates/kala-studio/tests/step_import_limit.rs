@@ -52,7 +52,6 @@ async fn an_absent_setting_keeps_the_default() {
         data_dir: Some(work.path().join("data")),
         api_token: Some(TOKEN.to_owned()),
         max_body_bytes: 262_144,
-        static_root: None,
         environ: Some(HashMap::new()),
         import_max_bytes: None,
         step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -70,7 +69,6 @@ async fn an_override_is_used_by_the_front_door() {
         data_dir: Some(work.path().join("data")),
         api_token: Some(TOKEN.to_owned()),
         max_body_bytes: 262_144,
-        static_root: None,
         environ: Some(environ_with_limit("1048576")),
         import_max_bytes: None,
         step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -93,7 +91,6 @@ async fn an_unusable_setting_refuses_startup_with_the_workers_message() {
             data_dir: Some(work.path().join("data")),
             api_token: Some(TOKEN.to_owned()),
             max_body_bytes: 262_144,
-            static_root: None,
             environ: Some(environ_with_limit(value)),
             import_max_bytes: None,
             step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -113,7 +110,6 @@ async fn a_body_at_the_limit_reaches_the_worker_and_one_byte_over_is_refused() {
         work.path().join("data"),
         TOKEN,
         262_144,
-        None,
         environ_with_limit(&IMPORT_LIMIT.to_string()),
     )
     .await;
@@ -182,7 +178,6 @@ async fn the_import_route_uses_its_own_ceiling_not_the_shared_one() {
         work.path().join("data"),
         TOKEN,
         1_024,
-        None,
         environ_with_limit("4096"),
     )
     .await;

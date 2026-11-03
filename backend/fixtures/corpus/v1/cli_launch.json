@@ -895,21 +895,6 @@
   "studio": {
     "default_host": "127.0.0.1",
     "default_port": 8765,
-    "electron_launch_contract": {
-      "arguments": [
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "<port>"
-      ],
-      "authorization_environment_variable": "KALA_STUDIO_TOKEN",
-      "loopback_only": true,
-      "packaged_backend_path": "resources/backend/kala-studio[.exe]",
-      "readiness_timeout_seconds": 15,
-      "source": "migration audit inventory; not re-measured by this corpus",
-      "stdout": "one JSON launch banner before serving",
-      "termination": "SIGTERM, then SIGKILL after 3 seconds"
-    },
     "exit_codes": {
       "error": 1,
       "ok": 0,
@@ -920,8 +905,8 @@
       "description": "Run the Kala Studio standalone HTTP service on a loopback interface. The host defaults to 127.0.0.1 and is refused for anything else; the token is taken from KALA_STUDIO_TOKEN or minted into the studio data directory. With --worker the same command runs the internal geometry worker instead (ADR-0010).",
       "epilog": "Exit codes: 0 served; 1 the uvicorn module is not installed; 2 a usage error occurred.",
       "help_first_line": "usage: python -m kala_agent.studio [-h] [--host HOST] [--port PORT]",
-      "help_length": 1620,
-      "help_sha256": "c136b87c0dc4b7c11b1942e531d27c8a7bdb6bce31299316f60d4104d6b9ef27",
+      "help_length": 1349,
+      "help_sha256": "e0c244d33118f92b2cc2fae5c56290496980588d520637c9478924c43c944130",
       "prog": "python -m kala_agent.studio",
       "top_level_options": [
         {
@@ -975,21 +960,9 @@
         },
         {
           "choices": null,
-          "default": null,
-          "dest": "static_dist",
-          "help": "override the static UI directory; otherwise the studio uses the frozen or repo-relative dist directory",
-          "nargs": null,
-          "option_strings": [
-            "--static-dist"
-          ],
-          "required": false,
-          "type": null
-        },
-        {
-          "choices": null,
           "default": false,
           "dest": "worker",
-          "help": "run the internal geometry worker (ADR-0010): bind 127.0.0.1:0, require KALA_WORKER_TOKEN (at least 32 characters), and print one KALA_WORKER_READY line; --host, --port, and --static-dist are ignored",
+          "help": "run the internal geometry worker (ADR-0010): bind 127.0.0.1:0, require KALA_WORKER_TOKEN (at least 32 characters), and print one KALA_WORKER_READY line; --host and --port are ignored",
           "nargs": 0,
           "option_strings": [
             "--worker"

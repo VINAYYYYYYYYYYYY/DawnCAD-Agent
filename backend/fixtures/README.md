@@ -18,7 +18,7 @@ backend/fixtures/corpus/v1/
   stl/                       byte-exact default box/cylinder/sphere binary STL
   domain_provenance.json     LEGACY Python package/source digests
   cli_launch.json            command/option/exit-code/launch contract
-  studio_http.json          16 Studio routes + gates, 59 cases
+  studio_http.json          16 Studio routes + gates, 56 cases
   core_http.json             17 live core routes + gates, 49 cases
 ```
 
@@ -35,7 +35,7 @@ the manifest's own file list and refuses a mismatch. The current corpus
 digest is
 
 ```
-39e0c0a90f9d03704945c79cdb9e777e77549ef208ac2177d3f7bb003dade3fa
+c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd
 ```
 
 The corpus was regenerated on 2026-10-20 by the `compat-drift` cell. That
@@ -58,6 +58,11 @@ changes move the source pin). The same run absorbed the concurrent
 `python-parity` cell's provider-list rows and Codex wording, which had
 already been visible as differential drift. The digest moved from
 `53dcb9da…` to `61328f91…`; the Studio corpus is still 56 cases / 15 routes.
+
+The UI-removal change regenerated it on 2026-11-03: the three static-file
+cases were removed from `studio_http.json` (the API-prefix 404 case remains),
+the Studio CLI lost `--static-dist`, and the digest moved to
+`c6b4b2fc…`; the Studio corpus is now 56 cases over 16 routes.
 
 The `corpus-hermetic` cell regenerated it on 2026-10-21 without a product
 change: `studio_http.json` is byte-identical and the source pin did not move.
@@ -123,9 +128,9 @@ routes and the core corpus 49 cases over 17 routes.
    them as Rust source identity.
 10. **CLI contract is command/exit-code first.** `cli_launch.json` records 12
     core commands, option contracts, exit codes 0/1/2/3, representative
-    output, Studio/Electron `--host`/`--port`/`KALA_STUDIO_TOKEN` promises,
-    and launch target validation. The serve command is not started.
-11. **The Studio corpus covers 16 routes and 59 cases; the core corpus 17
+    output, Studio `--host`/`--port`/`KALA_STUDIO_TOKEN` promises, and launch
+    target validation. The serve command is not started.
+11. **The Studio corpus covers 16 routes and 56 cases; the core corpus 17
     routes and 49 cases.** A Studio case is a **record of a run**, not
     always a contract: read `body_deterministic` and `volatile_fields` on
     every case before you compare it. Three of the four cases the 2026-10-20
@@ -193,9 +198,9 @@ routes and the core corpus 49 cases over 17 routes.
 
 `self_check.py` regenerates the whole corpus **in a temporary directory** and
 compares it with the checked-in files, so it never writes into
-`backend/fixtures/`. Observed on 2026-10-21: **exit 0, `self-check OK`**, with
-`corpus_sha256 39e0c0a9…` (after the `corpus-hermetic` cell's normalised
-`/health` length; previously `c0003bae…`), 59 Studio cases / 16 Studio routes
+`backend/fixtures/`. Observed on 2026-11-03: **exit 0, `self-check OK`**, with
+`corpus_sha256 c6b4b2fc…` (after the UI-removal regeneration; previously
+`39e0c0a9…`), 56 Studio cases / 16 Studio routes
 and 49 core cases / 17 core routes. `generate_corpus.py --check` passed with
 `TMPDIR=/tmp` and with an 82-character `TMPDIR` (a 126-character generator
 data directory), which previously differed by 78 bytes in the `/health`

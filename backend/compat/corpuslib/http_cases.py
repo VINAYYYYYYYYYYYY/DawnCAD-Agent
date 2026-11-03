@@ -828,19 +828,12 @@ def _studio_cases(work_root: Path) -> list[dict[str, object]]:
     from kala_agent.studio.server import create_studio_app
 
     data_dir = work_root / "studio-data"
-    static_dir = work_root / "static"
-    static_dir.mkdir(parents=True, exist_ok=True)
-    (static_dir / "index.html").write_text(
-        "<!doctype html><html><body>corpus</body></html>", encoding="utf-8"
-    )
-    (static_dir / "asset.txt").write_text("asset\n", encoding="utf-8")
     step_workdir = work_root / "step-work"
 
     app = create_studio_app(
         data_dir=data_dir,
         api_token=STUDIO_TOKEN,
         max_body_bytes=16_384,
-        static_root=static_dir,
         environ={},
     )
     cases: list[dict[str, object]] = []
@@ -1124,10 +1117,7 @@ def _studio_cases(work_root: Path) -> list[dict[str, object]]:
                 "/api/studio/health",
                 headers={"Origin": "http://127.0.0.1"},
             )
-            add("studio.static.index", "GET", "/")
-            add("studio.static.asset", "GET", "/asset.txt")
-            add("studio.static.spa_fallback", "GET", "/missing")
-            add("studio.static.api_prefix_reserved", "GET", "/api/not-a-route")
+            add("studio.route.api_prefix_reserved", "GET", "/api/not-a-route")
 
             # --- ADR-0009 and ADR-0011 routes ------------------------------
             # These are the design-turn, journal and CAD-provider routes. The

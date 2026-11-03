@@ -1,7 +1,7 @@
 """The add-on has to find the adapter and its dependencies by itself.
 
-The Kala design box is installed in three shapes: copied out of the AppImage
-into FreeCAD's ``Mod`` directory, linked into it (the developer flow), and
+The Kala design box is installed in three shapes: copied into FreeCAD's
+``Mod`` directory, linked into it (the developer flow), and
 pointed at an explicit ``KALA_FREECAD_SYS_PATH``. All three are resolved by
 ``mod/Kala/kala_paths.py``, and none of them may fall back to a guessed
 repository root or to a virtualenv.

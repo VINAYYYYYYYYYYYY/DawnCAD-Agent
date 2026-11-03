@@ -70,7 +70,6 @@ def client(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
         max_body_bytes=64 * 1024,
-        static_root=None,
     )
     with TestClient(
         app,
@@ -100,33 +99,6 @@ def test_health_reflects_step_capability(client: TestClient) -> None:
     assert body["step_available"] is probe_step_capability().available
 
 
-def test_health_echoes_the_launch_nonce_header(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The readiness probe can prove it reached the child this shell spawned."""
-    monkeypatch.setenv("KALA_STUDIO_LAUNCH_NONCE", "launch-nonce-0123456789abcdef")
-
-    response = client.get("/api/studio/health")
-
-    assert response.status_code == 200
-    assert response.headers["X-Kala-Launch-Nonce"] == "launch-nonce-0123456789abcdef"
-    # The nonce is proof about the process, not a liveness fact: the body
-    # schema must not change.
-    assert "launch-nonce-0123456789abcdef" not in response.text
-
-
-def test_health_never_invents_a_launch_nonce(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without the environment variable no header is emitted at all."""
-    monkeypatch.delenv("KALA_STUDIO_LAUNCH_NONCE", raising=False)
-
-    response = client.get("/api/studio/health")
-
-    assert response.status_code == 200
-    assert "X-Kala-Launch-Nonce" not in response.headers
-
-
 def test_health_publishes_the_real_design_turn_budget(client: TestClient) -> None:
     """The published budget is the backend's own worst case, not a guess."""
     from kala_agent.studio.design.providers.freecad import (
@@ -147,8 +119,7 @@ def test_health_publishes_the_real_design_turn_budget(client: TestClient) -> Non
     assert DESIGN_TURN_BUILD_ATTEMPTS == 2
     assert design_turn_budget_seconds() == 3_960
     assert design_turn_budget_seconds() == int(
-        DESIGN_TURN_BUILD_ATTEMPTS
-        * (STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS + FREECAD_BUILD_SECONDS)
+        DESIGN_TURN_BUILD_ATTEMPTS * (STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS + FREECAD_BUILD_SECONDS)
     )
 
     response = client.get("/api/studio/health")
@@ -660,7 +631,6 @@ def test_token_is_never_echoed_in_any_response(client: TestClient, data_dir: Pat
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
         max_body_bytes=4096,
-        static_root=None,
     )
     with TC(app, base_url=LOOPBACK_BASE_URL, headers=AUTH, raise_server_exceptions=False) as fresh:
         for path, method in (

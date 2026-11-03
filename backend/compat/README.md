@@ -49,6 +49,7 @@ digest from the manifest's own file list and refuses a mismatch.
 | after design-budget (500/64 step budget, exact cut count, 512 KiB tool string) | `e86c7d93157fb844af0e4cf8711824df4e75a782ac9f88b94318d57f21df0f6b` |
 | after downloads-cancel (`design_turn_budget_seconds`, artifact download cases) | `c0003bae333f27a079adcf3e86f2618741a6606334a17ffe3fafe727fcd6c330` |
 | after corpus-hermetic (normalised `body_length`/`content-length` for `/health`) | `39e0c0a90f9d03704945c79cdb9e777e77549ef208ac2177d3f7bb003dade3fa` |
+| after UI removal (static-file cases removed) | `c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd` |
 
 The corpus-hermetic regeneration changes no fixture content except the core
 `/health` length fields and the two metadata tables that explain them: the

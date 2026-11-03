@@ -83,7 +83,6 @@ def client(data_dir: Path) -> Iterator[TestClient]:
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
         max_body_bytes=4096,
-        static_root=None,
     )
     with TestClient(
         app,
@@ -108,7 +107,6 @@ def _client_no_auth(data_dir: Path) -> Iterator[TestClient]:
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
         max_body_bytes=4096,
-        static_root=None,
     )
     with TestClient(
         app,

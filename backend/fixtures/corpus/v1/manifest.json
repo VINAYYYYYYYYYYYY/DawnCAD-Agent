@@ -1,6 +1,6 @@
 {
   "corpus_schema_version": 1,
-  "corpus_sha256": "5914b484af8dd705ee3fecea91262ad699ea70050ed7dd509e3da32f1812a999",
+  "corpus_sha256": "c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd",
   "corpus_sha256_scope": "SHA-256 over the sorted (path, digest) list of the indexed fixture files; the SQLite fixture's file bytes are recorded as not-asserted because the SQLite library version changes them",
   "coverage": {
     "canonical_json_cases": 66,
@@ -155,7 +155,7 @@
     "domain_packages": 3,
     "geometry_meshes": 6,
     "studio_body_comparisons": {
-      "exact": 53,
+      "exact": 50,
       "fields": 4,
       "structural": 2
     },
@@ -348,9 +348,9 @@
     },
     {
       "path": "cli_launch.json",
-      "sha256": "40d10700d7fa182b59c50e989abc2f3221fd4f0f6cfa7880cc0f0aa6b979d592",
+      "sha256": "11ddfd2ccffcbe766683169628231cc471cf7dfb2a0ce62c131c39dc46ed58ca",
       "sha256_role": "exact",
-      "size_bytes": 58801
+      "size_bytes": 57862
     },
     {
       "path": "core_http.json",
@@ -408,9 +408,9 @@
     },
     {
       "path": "studio_http.json",
-      "sha256": "080494768679d120d5d3ab2b7c025a9eb802cc4c4d74d13eee2164f7dfa74bc5",
+      "sha256": "e87083be56cb0d34903035c324fa9b17551207da637de0cefbb36b938adbb983",
       "sha256_role": "exact",
-      "size_bytes": 315924
+      "size_bytes": 311301
     }
   ],
   "fixture_root": "backend/fixtures/corpus/v1",
@@ -497,66 +497,70 @@
   },
   "source_state": {
     "git": {
-      "commit": "2ca57bbb56b23e359813025f90c0e79ebfa77824",
+      "commit": "ce9da5b7d93af8b3acaf27a04d43f5e5a495cd66",
       "dirty": true,
       "tracked_changes": [
-        ".mece/waves/as1100-sheet-20261021/",
-        "backend/crates/kala-studio/src/chat_design.rs",
-        "backend/crates/kala-studio/src/providers/claude_cli.rs",
-        "backend/crates/kala-studio/src/providers/codex_cli.rs",
-        "backend/crates/kala-studio/src/providers/mod.rs",
-        "backend/crates/kala-studio/src/providers/opencode_cli.rs",
-        "backend/crates/kala-studio/src/providers/remote.rs",
-        "backend/crates/kala-studio/src/providers/usage.rs",
-        "backend/crates/kala-studio/src/schemas.rs",
+        ".gitattributes",
+        ".github/workflows/studio-release.yml",
+        ".github/workflows/studio.yml",
+        ".gitignore",
+        ".venv",
+        "README.md",
+        "backend/README.md",
+        "backend/compat/README.md",
+        "backend/compat/corpuslib/cli_cases.py",
+        "backend/compat/corpuslib/http_cases.py",
+        "backend/crates/kala-studio/README.md",
+        "backend/crates/kala-studio/src/cli.rs",
+        "backend/crates/kala-studio/src/lib.rs",
         "backend/crates/kala-studio/src/server.rs",
+        "backend/crates/kala-studio/src/static_files.rs",
         "backend/crates/kala-studio/tests/chat_and_remote.rs",
+        "backend/crates/kala-studio/tests/chat_mock_provider_design.rs",
+        "backend/crates/kala-studio/tests/cli_launch.rs",
         "backend/crates/kala-studio/tests/cli_providers.rs",
+        "backend/crates/kala-studio/tests/common/mod.rs",
+        "backend/crates/kala-studio/tests/corpus_fixture.rs",
+        "backend/crates/kala-studio/tests/design_cancel.rs",
         "backend/crates/kala-studio/tests/edit_turns.rs",
+        "backend/crates/kala-studio/tests/geometry_exports.rs",
+        "backend/crates/kala-studio/tests/json_encoding.rs",
+        "backend/crates/kala-studio/tests/model_catalog.rs",
+        "backend/crates/kala-studio/tests/native_geometry.rs",
+        "backend/crates/kala-studio/tests/python_differential.py",
         "backend/crates/kala-studio/tests/python_provider_dto_oracle.py",
+        "backend/crates/kala-studio/tests/replay_binary_corpus.py",
+        "backend/crates/kala-studio/tests/security_boundaries.rs",
+        "backend/crates/kala-studio/tests/settings_token.rs",
+        "backend/crates/kala-studio/tests/step_export_ocp.rs",
+        "backend/crates/kala-studio/tests/step_import_limit.rs",
+        "backend/crates/kala-studio/tests/worker_differential.py",
+        "backend/fixtures/README.md",
+        "backend/fixtures/corpus/v1/cli_launch.json",
+        "backend/fixtures/corpus/v1/manifest.json",
         "backend/fixtures/corpus/v1/studio_http.json",
+        "docs/cad-providers.md",
+        "docs/rust-migration-status.md",
+        "docs/rust-studio.md",
+        "docs/studio-limitations.md",
+        "docs/studio-providers.md",
+        "docs/studio.md",
+        "pyproject.toml",
+        "rust-implementation.md",
+        "src/kala_agent/studio/__init__.py",
+        "src/kala_agent/studio/boundary.py",
+        "src/kala_agent/studio/cli.py",
+        "src/kala_agent/studio/middleware.py",
         "src/kala_agent/studio/schemas.py",
-        "studio/src/api/client.ts",
-        "studio/src/api/validators.ts",
-        "studio/src/components/bottombar/BottomBar.tsx",
-        "studio/src/components/chat/ChatPanel.tsx",
-        "studio/src/components/chat/DesignAgentCard.tsx",
-        "studio/src/components/dock/",
-        "studio/src/components/drafting/DraftingSheet.tsx",
-        "studio/src/components/drafting/ScalePill.tsx",
-        "studio/src/components/drafting/ToolStrip.tsx",
-        "studio/src/components/drafting/ViewSwitcher.tsx",
-        "studio/src/components/drafting/scaleBus.ts",
-        "studio/src/components/ortho/",
-        "studio/src/components/prompt/",
-        "studio/src/components/shell/AppShell.tsx",
-        "studio/src/components/shell/SheetFrame.tsx",
-        "studio/src/components/shell/anchors.ts",
-        "studio/src/components/tabs/",
-        "studio/src/components/titleblock/",
-        "studio/src/state/chatTurn.ts",
-        "studio/src/state/designs.ts",
-        "studio/src/state/scriptBuild.ts",
-        "studio/src/state/store.ts",
-        "studio/src/styles/base.css",
-        "studio/src/styles/layout.css",
-        "studio/src/styles/tokens.css",
-        "studio/src/types/studio.ts",
-        "studio/test/AgentWorkspace.dom.test.tsx",
-        "studio/test/AppJournalPollerGate.dom.test.tsx",
-        "studio/test/AppShellMeshStability.dom.test.tsx",
-        "studio/test/ChatAgentCard.dom.test.tsx",
-        "studio/test/DesignAgentCard.dom.test.tsx",
-        "studio/test/DraftingSheet.dom.test.tsx",
-        "studio/test/SheetFrame.dom.test.tsx",
-        "studio/test/anchors.dom.test.tsx",
-        "studio/test/chatTurn.dom.test.tsx",
-        "studio/test/designApi.test.ts",
-        "studio/test/layoutCss.test.ts",
-        "studio/test/scriptBuild.test.ts",
-        "studio/test/shellStubs.dom.test.tsx",
-        "studio/test/store.test.ts",
-        "studio/test/storePersistence.dom.test.ts"
+        "src/kala_agent/studio/server.py",
+        "src/kala_agent/studio/static.py",
+        "tests/security/test_studio_security.py",
+        "tests/unit/studio_design/test_cad_providers.py",
+        "tests/unit/studio_design/test_design_api.py",
+        "tests/unit/test_data_dir_isolation.py",
+        "tests/unit/test_studio_probe_latency.py",
+        "tests/unit/test_studio_server.py",
+        "tests/unit/test_studio_static.py"
       ]
     },
     "python_sources": {
@@ -576,7 +580,7 @@
         },
         {
           "path": "src/kala_agent/api/boundary.py",
-          "sha256": "2abdc34dce25abb9b2d019d99059ea05d6e430277060ae9546ff58fc35eaac0e"
+          "sha256": "014d4b2a2793cf9376dfa5f45c4bac785e4b5fbf7d1849f60643c9063ed09b46"
         },
         {
           "path": "src/kala_agent/api/dependencies.py",
@@ -724,7 +728,7 @@
         },
         {
           "path": "src/kala_agent/persistence/artifacts.py",
-          "sha256": "4a197dc7834a3ad2da930423a69759580791f0791c5680940581b79e00631b63"
+          "sha256": "2dd790639cee623d908b167a127be36957b33cd34254c774d76e2e8292f8da7d"
         },
         {
           "path": "src/kala_agent/persistence/chain.py",
@@ -743,6 +747,10 @@
           "sha256": "4814a0c8ad513ed6749180ab9f43a5eac4d1c64d14dd75ee567772180b674e99"
         },
         {
+          "path": "src/kala_agent/private_files.py",
+          "sha256": "33698bb86976bac1ee000695228d8af0f2fe22fdbdbf55d59a2f86566c2a67fd"
+        },
+        {
           "path": "src/kala_agent/runtime/__init__.py",
           "sha256": "ae7f9c10f7c013de7630fdb5f9931a0f27f6b3cbe03d2bbf2887112bf76148f7"
         },
@@ -756,7 +764,7 @@
         },
         {
           "path": "src/kala_agent/studio/__init__.py",
-          "sha256": "9737755b65894727833a8518507989069f69062a770d7be76354ee8ae492f056"
+          "sha256": "2c0f2220fa67f7b2b13cd92b15e3d04878b7db262a383a6c5164540e6e1d1a66"
         },
         {
           "path": "src/kala_agent/studio/__main__.py",
@@ -764,11 +772,11 @@
         },
         {
           "path": "src/kala_agent/studio/boundary.py",
-          "sha256": "fdb04a73d1cb39fdf439b17ecaa1bd4683f01ccec9c7a7c441257bfe46b8d66a"
+          "sha256": "0f03fe8dfeb3785a36146aef5e9039d2e1f8eaa8f051f6b40d0c53bf351bac4c"
         },
         {
           "path": "src/kala_agent/studio/cli.py",
-          "sha256": "c7183da2096acc0465a10b500b7a7a8a914468b2bc9a3d5f7864c3cb0fbcdb1c"
+          "sha256": "0a89790c260df966c9cf041e833e3acabd80f0ca8e8d8805c265944a9611c407"
         },
         {
           "path": "src/kala_agent/studio/design/__init__.py",
@@ -872,7 +880,7 @@
         },
         {
           "path": "src/kala_agent/studio/middleware.py",
-          "sha256": "9ed81eadc0f00231ec2dc71d28f4be285feb64d711f023f65991bafcde951b80"
+          "sha256": "5ee6649ce9fbe1fb265b57c0eb5f8a0b002aa5704ea25858e240003c69910d0d"
         },
         {
           "path": "src/kala_agent/studio/providers/__init__.py",
@@ -912,11 +920,11 @@
         },
         {
           "path": "src/kala_agent/studio/schemas.py",
-          "sha256": "cda57bbf11ebfef038eae36ab3b2eff741a19596c3292927c71ae01c01f3338c"
+          "sha256": "8d42a5e227987d967dc04822db9a91546dcbed99626ce8c19c2e24057241708a"
         },
         {
           "path": "src/kala_agent/studio/server.py",
-          "sha256": "bb491e1f4257f6d6f04058a9204a6801fc33140595f79bba9d3d25f93c4ec343"
+          "sha256": "e05cd56dbbe4b4901de43e82bbfcb3f6cb4253e601e4921bf2321fd8ea7ce5e2"
         },
         {
           "path": "src/kala_agent/studio/session_journal.py",
@@ -925,10 +933,6 @@
         {
           "path": "src/kala_agent/studio/settings.py",
           "sha256": "b226662c2077a1f41a770b0861cba31f0792a9abc48caa85b2606050b123d2b6"
-        },
-        {
-          "path": "src/kala_agent/studio/static.py",
-          "sha256": "1b0d5761a20038035a59b68024a37e9e4550868287935edc313d8c9ba420d456"
         },
         {
           "path": "src/kala_agent/studio/worker.py",
@@ -940,7 +944,7 @@
         },
         {
           "path": "src/kala_agent/tools/executor.py",
-          "sha256": "c052a55af8762b27cf35cab2ce189405738717f27c166a995e2469393c56d17f"
+          "sha256": "3dfa4c69e38882f340a3b87391e5ec2b6db212787451ea1a6b3c60f649209c99"
         },
         {
           "path": "src/kala_agent/tools/protocol.py",
@@ -952,7 +956,7 @@
         },
         {
           "path": "src/kala_agent/tools/sandbox.py",
-          "sha256": "42656242eb4b37947b05d8f719c865e0bcabfd6acb9c4c309e477c73ed087423"
+          "sha256": "5744a1478949fd5a7f7ea303c3acd1d86faf66538fe65030325b2bc5d025bd24"
         },
         {
           "path": "src/kala_agent/tools/simulator.py",
@@ -960,7 +964,7 @@
         }
       ],
       "root": "src/kala_agent",
-      "tree_digest": "eb5da150652db25016ee65e6c7f0c0d2f1381d735296a6daedf62b1690a6c146"
+      "tree_digest": "e276e81fc9d3bdac5111d947e5e0ba6df0d2468ec3b6a3a5c50c918b7f1af4af"
     }
   },
   "status": "compatibility-fixture preparation only; no Rust product code and no packaging cutover is authorized by this corpus"

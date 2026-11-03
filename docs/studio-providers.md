@@ -253,7 +253,7 @@ Configuration:
 - `OPENAI_API_KEY` can be set directly in the Studio UI (**API Keys** button in the Mechanical Engineering Agent header or the **Providers** workspace in the left sidebar) via `POST /api/studio/settings`, or inherited from the backend's process environment.
 - When saved through Studio settings, the key is written atomically to `<studio-data-dir>/studio-settings.json` with `0o600` (owner-only) permissions.
 - The route returns a `missing_api_key` error when no key is configured; the studio does not refuse to start, so other providers remain usable.
-- The renderer cannot read stored or environment keys: `GET /api/studio/settings` and `POST /api/studio/settings` return only `configured: true | false` and `source: "stored" | "environment" | "none"`.
+- The client cannot read stored or environment keys: `GET /api/studio/settings` and `POST /api/studio/settings` return only `configured: true | false` and `source: "stored" | "environment" | "none"`.
 - The route requires `model`. The studio does not pre-approve any
   model; the user supplies the identifier and the studio forwards
   it to the configured endpoint.
@@ -382,7 +382,7 @@ counts alone.
 Every call to `POST /api/studio/chat` with `provider` other than
 `local` requires `allow_remote: true` in the body. If the field
 is missing or `false`, the backend refuses the request. The
-renderer surfaces a consent dialog before sending the request.
+client surfaces a consent dialog before sending the request.
 
 This is an opt-in double-step:
 
@@ -411,13 +411,13 @@ are met.
 
 ## What the studio never does
 
-- Sends a credential back to the renderer. The renderer is told only
+- Sends a credential back to the client. The client is told only
   the boolean `configured: true | false` and `source: "stored" | "environment" | "none"`.
 - Reads a CLI's credential store. The probe reads only the exit status of
   the CLI's own status command, and the CLI's own text never reaches a
   response — so the studio can say *that* a CLI is signed in, never *as
   whom*.
-- Auto-selects a **language-model** provider. The renderer's default is
+- Auto-selects a **language-model** provider. The client's default is
   `local`. A remote provider must be picked explicitly.
 - Auto-selects a **CAD** provider. The CAD target starts empty and
   must be chosen in the composer; with no choice the design turn asks
@@ -473,12 +473,10 @@ eligibility is the provider's decision, not the studio's.
   the development fallback, the geometry-worker token). The Solid Edge
   provider reaches only a
   loopback bridge and reads its token without logging it.
-- The desktop shell only injects a bearer token. It has no access
-  to provider credentials.
-- The renderer has no access to `process.env`, `fs`, or
-  `child_process` in Electron production builds (sandbox: true,
-  nodeIntegration: false, contextIsolation: true).
-- The release workflow does not upload any environment variable, does
-  not authenticate against any provider, and does not enable any
-  API/credentials workflow. See
-  [studio-limitations.md](studio-limitations.md).
+- A client only supplies the bearer token. It has no access to provider
+  credentials.
+- The service keeps provider credentials in its private settings store and
+  never returns them in a response.
+- CI does not upload any environment variable, does not authenticate
+  against any provider, and does not enable any API/credentials workflow.
+  See [studio-limitations.md](studio-limitations.md).

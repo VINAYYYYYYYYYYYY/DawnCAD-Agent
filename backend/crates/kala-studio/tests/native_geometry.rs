@@ -65,7 +65,6 @@ async fn start_native(data_dir: PathBuf) -> TestServer {
         data_dir,
         TOKEN,
         262_144,
-        None,
         empty_environ(),
         kala_studio::geometry::default_step_exporter(),
         None,

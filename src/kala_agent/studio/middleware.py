@@ -7,21 +7,16 @@ exact match between the request ``Origin`` and the loopback authority in
 that lets a browser in the same origin drive the API; the other choices
 (every-origin, wildcard, host-list) would either relinquish the boundary or
 introduce a footgun a future change could trip on. The studio also enforces
-a fixed security header set and serves a static-file directory without path
-traversal. The ``/api/*`` prefix is reserved; the static fallback never
-answers an API request.
+a fixed security header set.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import mimetypes
-import posixpath
 import secrets
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Final
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -63,8 +58,6 @@ SECURITY_HEADERS: Final[Mapping[str, str]] = {
     "x-frame-options": "DENY",
 }
 STRIPPED_RESPONSE_HEADERS: Final[frozenset[bytes]] = frozenset({b"server", b"x-powered-by"})
-STUDIO_API_PATH_PREFIX: Final[str] = "/api"
-STUDIO_SPA_FALLBACK_NAME: Final[str] = "index.html"
 ALLOWED_ORIGIN_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 
 
@@ -456,135 +449,6 @@ def _presented_credential(scope: Scope) -> bytes | None:
     return token.encode("utf-8")
 
 
-class StaticFileMiddleware:
-    """Serve a server-controlled static directory without path traversal."""
-
-    def __init__(
-        self,
-        app: ASGIApp,
-        *,
-        root: Path | None,
-        fallback_filename: str = STUDIO_SPA_FALLBACK_NAME,
-        api_prefix: str = STUDIO_API_PATH_PREFIX,
-    ) -> None:
-        self._app = app
-        self._api_prefix = api_prefix.rstrip("/")
-        self._fallback_filename = fallback_filename
-        self._root: Path | None = None
-        self._root_resolved: Path | None = None
-        if root is not None:
-            resolved = root.resolve()
-            if resolved.is_dir():
-                self._root = resolved
-                self._root_resolved = resolved
-
-    @property
-    def root(self) -> Path | None:
-        """Return the configured static root, or None when serving is off."""
-        return self._root
-
-    def _safe_join(self, requested: str) -> Path | None:
-        """Resolve ``requested`` under the static root, refusing traversal."""
-        if self._root is None or self._root_resolved is None:
-            return None
-        relative = requested.lstrip("/")
-        if not relative:
-            return self._root / self._fallback_filename
-        candidate = (self._root / relative).resolve()
-        try:
-            candidate.relative_to(self._root_resolved)
-        except ValueError:
-            return None
-        return candidate
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self._app(scope, receive, send)
-            return
-        if self._root is None:
-            await self._app(scope, receive, send)
-            return
-        method = scope.get("method")
-        if method not in {"GET", "HEAD"}:
-            await self._app(scope, receive, send)
-            return
-        path = scope.get("path", "")
-        if path == self._api_prefix or path.startswith(f"{self._api_prefix}/"):
-            await self._app(scope, receive, send)
-            return
-        raw = scope.get("raw_path") or path.encode("utf-8")
-        try:
-            decoded = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-        except UnicodeDecodeError:
-            await self._not_found(send)
-            return
-        clean_path, _, _ = decoded.partition("?")
-        normalised = posixpath.normpath(clean_path)
-        if normalised == ".." or normalised.startswith("../") or "/../" in normalised:
-            await self._not_found(send)
-            return
-        target = self._safe_join(normalised)
-        if target is None:
-            await self._not_found(send)
-            return
-        if target.is_dir():
-            target = target / self._fallback_filename
-        if not target.is_file():
-            fallback = self._root / self._fallback_filename if self._root else None
-            if fallback is None or not fallback.is_file():
-                await self._not_found(send)
-                return
-            target = fallback
-        await self._serve_file(target, method=method, send=send)
-
-    async def _serve_file(self, path: Path, *, method: str, send: Send) -> None:
-        import asyncio
-
-        try:
-            data = await asyncio.to_thread(path.read_bytes)
-        except OSError:
-            await self._not_found(send)
-            return
-        media_type, _ = mimetypes.guess_type(str(path))
-        if media_type is None:
-            media_type = "application/octet-stream"
-        if not media_type.startswith("text/") and not media_type.startswith("application/"):
-            media_type = "application/octet-stream"
-        headers: list[tuple[bytes, bytes]] = [
-            (b"content-length", str(len(data)).encode("latin-1")),
-            (b"content-type", media_type.encode("latin-1")),
-        ]
-        for name, value in SECURITY_HEADERS.items():
-            headers.append(
-                (name.encode("latin-1"), value[:MAX_HEADER_VALUE_LENGTH].encode("latin-1"))
-            )
-        await send({"type": "http.response.start", "status": 200, "headers": headers})
-        if method == "HEAD":
-            await send({"type": "http.response.body", "body": b""})
-        else:
-            await send({"type": "http.response.body", "body": data})
-
-    async def _not_found(self, send: Send) -> None:
-        body_text = json.dumps(
-            error_response("not_found", "the requested resource does not exist").model_dump(
-                mode="json"
-            ),
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        body = body_text.encode("utf-8")
-        headers: list[tuple[bytes, bytes]] = [
-            (b"content-length", str(len(body)).encode("latin-1")),
-            (b"content-type", b"application/json"),
-        ]
-        for name, value in SECURITY_HEADERS.items():
-            headers.append(
-                (name.encode("latin-1"), value[:MAX_HEADER_VALUE_LENGTH].encode("latin-1"))
-            )
-        await send({"type": "http.response.start", "status": 404, "headers": headers})
-        await send({"type": "http.response.body", "body": body})
-
-
 def build_security_headers() -> tuple[tuple[bytes, bytes], ...]:
     """Return the studio security header pairs for response tweaking."""
     return tuple(
@@ -600,15 +464,12 @@ __all__ = (
     "MAX_REQUEST_BODY_BYTES",
     "MIN_REQUEST_BODY_BYTES",
     "SECURITY_HEADERS",
-    "STUDIO_API_PATH_PREFIX",
     "STUDIO_BEARER_REALM",
-    "STUDIO_SPA_FALLBACK_NAME",
     "BearerTokenMiddleware",
     "HostGuardMiddleware",
     "MaxBodySizeMiddleware",
     "SameOriginGuardMiddleware",
     "SecurityHeadersMiddleware",
-    "StaticFileMiddleware",
     "StudioAPIError",
     "StudioUnauthorizedError",
     "StudioUnsupportedError",

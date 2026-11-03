@@ -62,16 +62,16 @@ This is the rule the whole model turns on:
   STEP, tessellates it for display, and renders the section cut and the
   hidden-line pencil view of that imported shape. It reports **no** volume,
   area or centroid for an imported model.
-* **If a provider reports no property, the UI shows `—`.** A missing value is
-  `null` with the check status `not_reported`. It is never filled in from
-  another engine, and `not_reported` is neither a pass nor a failure.
-* The viewer label is a separate statement from the measurer label. The
-  viewport, the HLR sheet and the AuxView footer say that the picture is
-  the **OpenCascade import** of the provider's STEP — `view: OpenCascade
-  import (view-only) of the FreeCAD STEP`, `VIEW: OCC IMPORT OF FREECAD
-  STEP` — **for every provider**, the opt-in OpenCascade build included.
-  The label never claims that the OpenCascade kernel built the geometry on
-  screen.
+* **If a provider reports no property, the response carries `null`.** A
+  missing value is `null` with the check status `not_reported`. It is never
+  filled in from another engine, and `not_reported` is neither a pass nor a
+  failure.
+* The display label is a separate statement from the measurer label. The
+  response and the hidden-line output say that the displayed geometry is the
+  **OpenCascade import** of the provider's STEP — `view: OpenCascade import
+  (view-only) of the FreeCAD STEP` — **for every provider**, the opt-in
+  OpenCascade build included. The label never claims that the OpenCascade
+  kernel built the geometry being displayed.
 
 ## `opencascade` — the opt-in builder
 
@@ -142,14 +142,13 @@ the **installed app carries the adapter with it**:
   support cp311, cp312, cp313, cp314 only. Install a FreeCAD build with a
   supported Python.` (The exact wording names the detected version and the
   supported set.)
-* The `mod/Kala` addon is **staged, not installed**: the app never writes
-  into FreeCAD's directories. There is exactly **one supported install
-  method** — copy the staged add-on and its payload into FreeCAD's user
-  `Mod` directory:
+* The `mod/Kala` addon is **staged, not installed**: the service never
+  writes into FreeCAD's directories. The supported install method is to copy
+  the add-on from the repository's `adapters/freecad` tree into FreeCAD's
+  user `Mod` directory, with the Python dependencies for the matching ABI:
 
   ```bash
-  ./kala-studio-0.1.0-x86_64.AppImage --appimage-extract
-  ADAPTER=./squashfs-root/resources/backend/adapters/freecad
+  ADAPTER="$PWD/adapters/freecad"
   ABI=$(FreeCADCmd -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
   MOD="${XDG_DATA_HOME:-$HOME/.local/share}/FreeCAD"
   [ -d "$MOD/v1-1" ] && MOD="$MOD/v1-1"
@@ -159,22 +158,15 @@ the **installed app carries the adapter with it**:
   cp -r "$ADAPTER/site-packages-$ABI" "$MOD/Mod/Kala/site-packages-$ABI"
   ```
 
-  Only the wheel set that matches the user's FreeCAD is copied (about
-  9 MiB); the other three ABIs stay inside the AppImage. The add-on finds
-  its payload next to itself, one level above itself (the developer
-  symlink) or through `KALA_FREECAD_SYS_PATH`; it never reads a repository
-  checkout and never uses a virtualenv. When the payload is missing, the
-  design box says so in its status line instead of failing with a
-  traceback. The same procedure is in
-  [studio-install.md](studio-install.md#installing-the-freecad-add-on-the-one-supported-method)
-  and in [packaging/linux/README.md](../packaging/linux/README.md).
+  The add-on finds its payload next to itself or through
+  `KALA_FREECAD_SYS_PATH`; it never uses a virtualenv. When the payload is
+  missing, the design response says so in its status field instead of
+  failing with a traceback.
 
-This is proven from the **extracted AppImage** under a literal `env -i`: the
-provider is available, the L-bracket is `35571.416047 mm³` with
-`measured_by: FreeCAD`, the drawing and the section match the OpenCascade
-ones exactly, and the STEP round trip re-imports one solid with equal bounds
-— with no repository, no virtualenv, no `PYTHONPATH` and no
-`KALA_FREECAD_SYS_PATH` in the child environment.
+This is proven on the development host: the provider is available, the
+L-bracket is `35571.416047 mm³` with `measured_by: FreeCAD`, the drawing and
+the section match the OpenCascade ones exactly, and the STEP round trip
+re-imports one solid with equal bounds.
 
 ### How it builds
 
@@ -328,7 +320,7 @@ The row is appended **only** for that failure, so a passing design keeps
 its exact check list. A design with a dead cut is `verified: false` and
 the repair round of the turn is spent on it.
 
-The warnings shown on screen are bounded to 16 entries (the first 14
+The warnings in the response are bounded to 16 entries (the first 14
 verbatim, then at most two summary lines such as
 `… and 486 more pockets removed no material`), but the **exact** number
 of ineffective cuts is preserved, so `cuts_effective` stays exact even for
@@ -679,5 +671,4 @@ The composer's **CAD-target selector** is the only way to choose a provider.
 - The **Python** provider implementation, kept as the differential oracle:
   `src/kala_agent/studio/design/providers/` (`base.py`, `opencascade.py`,
   `freecad.py`, `solidedge.py`) and `src/kala_agent/studio/design/service.py`.
-- The packaging contract for the bundled adapter:
-  `packaging/linux/README.md` and `packaging/windows/README.md`.
+- The adapter source and its install notes: `adapters/freecad/README.md`.

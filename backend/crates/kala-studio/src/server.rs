@@ -2,8 +2,8 @@
 //!
 //! Request processing order is the security policy and matches the Python
 //! stack: security headers wrap everything, then Host, body size, Origin,
-//! bearer token, static files and finally the router. Static files use the
-//! raw path; API routing uses the percent-decoded path.
+//! bearer token and finally the router. API routing uses the percent-decoded
+//! path.
 //!
 //! # Which routes are native and which are proxied (ADR-0010)
 //!
@@ -76,7 +76,6 @@ use crate::settings::{
     CredentialStatus, StoredKeys, WriteKeyError, describe_provider_credentials, effective_environ,
     fallback_settings_dir, read_stored_keys_checked, write_stored_key,
 };
-use crate::static_files::{StaticLookup, StaticRoot, is_reserved_api_path, lookup, media_type_for};
 
 pub const STUDIO_PREFIX: &str = "/api/studio";
 pub const STUDIO_VERSION: &str = "0.1.0";
@@ -116,7 +115,6 @@ pub struct StudioConfig {
     pub data_dir: Option<PathBuf>,
     pub api_token: Option<String>,
     pub max_body_bytes: usize,
-    pub static_root: Option<PathBuf>,
     /// `Some` uses this environment view exclusively; `None` reads the
     /// process environment at request time.
     pub environ: Option<HashMap<String, String>>,
@@ -143,7 +141,6 @@ impl Default for StudioConfig {
             data_dir: None,
             api_token: None,
             max_body_bytes: MAX_REQUEST_BODY_BYTES,
-            static_root: None,
             environ: None,
             import_max_bytes: None,
             step_exporter: crate::geometry::default_step_exporter(),
@@ -315,7 +312,6 @@ struct State {
     token: String,
     max_body_bytes: usize,
     import_max_bytes: usize,
-    static_root: Option<StaticRoot>,
     custom_environ: Option<BTreeMap<String, String>>,
     step_exporter: Arc<dyn crate::geometry::StepExporter>,
     transport: Arc<dyn HttpTransport>,
@@ -352,7 +348,7 @@ impl StudioService {
     /// # Errors
     ///
     /// Returns a sanitized startup error for an invalid body limit, token,
-    /// data directory, static root configuration or HTTPS client.
+    /// data directory or HTTPS client.
     pub fn new(config: StudioConfig) -> Result<Self, StartupError> {
         let limit =
             StudioConfig::validate_body_limit(config.max_body_bytes).map_err(StartupError)?;
@@ -393,7 +389,6 @@ impl StudioService {
             )
             .map_err(StartupError)?,
         };
-        let static_root = config.static_root.and_then(StaticRoot::new);
         let transport = match config.transport {
             Some(transport) => transport,
             None => Arc::new(ReqwestTransport::new().map_err(StartupError)?),
@@ -404,7 +399,6 @@ impl StudioService {
                 token,
                 max_body_bytes: limit,
                 import_max_bytes,
-                static_root,
                 custom_environ: config.environ.map(|environ| environ.into_iter().collect()),
                 step_exporter: config.step_exporter,
                 transport,
@@ -507,18 +501,6 @@ impl OutResponse {
             status,
             headers: vec![
                 ("content-type".to_owned(), "application/json".to_owned()),
-                ("content-length".to_owned(), body.len().to_string()),
-            ],
-            body,
-            challenge: None,
-        }
-    }
-
-    fn binary(status: StatusCode, content_type: &str, body: Vec<u8>) -> Self {
-        Self {
-            status,
-            headers: vec![
-                ("content-type".to_owned(), content_type.to_owned()),
                 ("content-length".to_owned(), body.len().to_string()),
             ],
             body,
@@ -662,18 +644,7 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
         );
     }
 
-    // 5. Static files before the router, only for GET/HEAD and never /api.
-    if let Some(static_root) = &state.static_root {
-        if (method == Method::GET || method == Method::HEAD) && !is_reserved_api_path(&decoded_path)
-        {
-            return finish(
-                serve_static(static_root, &raw_path).await,
-                method == Method::HEAD,
-            );
-        }
-    }
-
-    // 6. Router.
+    // 5. Router.
     let Some((kind, design_id)) = classified else {
         if let Some(alternate) = redirect_alternate(&decoded_path) {
             if let Some((alternate_kind, _)) = classify(&alternate) {
@@ -710,7 +681,7 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
         );
     }
 
-    // 7. The read-only design, journal, CAD provider and model-catalog
+    // 6. The read-only design, journal, CAD provider and model-catalog
     //    routes carry their own bearer gate, like the source's
     //    `_require_bearer`.
     if kind.requires_route_bearer() && !bearer_matches(&headers.values(AUTHORIZATION), &state.token)
@@ -770,10 +741,10 @@ fn finish(response: OutResponse, head_request: bool) -> Response<Full<Bytes>> {
             STUDIO_BEARER_REALM.to_owned(),
         ));
     }
-    // The front door's own header set always wins. A proxied worker answer, a
-    // static file or a route handler may add headers, but none of them may
-    // replace a security header: the worker is a separate, less trusted
-    // component, and the origin that carries the bearer token is this one.
+    // The front door's own header set always wins. A proxied worker answer
+    // or a route handler may add headers, but none of them may replace a
+    // security header: the worker is a separate, less trusted component, and
+    // the origin that carries the bearer token is this one.
     headers.retain(|(name, _)| {
         let lowered = name.to_ascii_lowercase();
         !SECURITY_HEADERS
@@ -938,39 +909,6 @@ fn hex_value(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
-}
-
-async fn serve_static(root: &StaticRoot, raw_path: &str) -> OutResponse {
-    let root = root.clone();
-    let raw_path = raw_path.to_owned();
-    let lookup_result = tokio::task::spawn_blocking(move || lookup(&root, &raw_path))
-        .await
-        .unwrap_or(StaticLookup::Missing);
-    match lookup_result {
-        StaticLookup::File(path) => {
-            let read = tokio::task::spawn_blocking(move || {
-                let data = std::fs::read(&path)?;
-                let media = media_type_for(&path);
-                Ok::<_, io::Error>((data, media))
-            })
-            .await;
-            match read {
-                Ok(Ok((data, media))) => OutResponse::binary(StatusCode::OK, media, data),
-                _ => static_not_found(),
-            }
-        }
-        StaticLookup::Blocked | StaticLookup::Missing => static_not_found(),
-    }
-}
-
-fn static_not_found() -> OutResponse {
-    // StaticFileMiddleware builds this body with json.dumps(sort_keys=True).
-    sorted(FlatError::new(
-        404,
-        "not_found",
-        UNKNOWN_ROUTE_MESSAGE,
-        Vec::new(),
-    ))
 }
 
 async fn route(
@@ -2060,9 +1998,9 @@ mod tests {
 
     #[test]
     fn the_front_door_security_headers_always_win() {
-        let mut response = OutResponse::binary(StatusCode::OK, "application/json", b"{}".to_vec());
-        // A route or static handler may try to relax the header set; it must
-        // not succeed.
+        let mut response = OutResponse::json(StatusCode::OK, b"{}".to_vec());
+        // A route handler may try to relax the header set; it must not
+        // succeed.
         response
             .headers
             .push(("x-frame-options".to_owned(), "ALLOWALL".to_owned()));

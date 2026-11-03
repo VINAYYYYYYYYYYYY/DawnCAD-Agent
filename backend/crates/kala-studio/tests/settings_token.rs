@@ -35,7 +35,6 @@ async fn token_file_is_minted_atomically_and_guards_mutations() {
         data_dir: Some(data_dir.clone()),
         api_token: None,
         max_body_bytes: 16_384,
-        static_root: None,
         environ: Some(empty_environ()),
         import_max_bytes: None,
         step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -98,7 +97,6 @@ async fn explicit_env_token_does_not_overwrite_the_file() {
         data_dir: Some(data_dir.clone()),
         api_token: None,
         max_body_bytes: 16_384,
-        static_root: None,
         environ: Some(environ),
         import_max_bytes: None,
         step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -136,7 +134,6 @@ async fn invalid_tokens_fail_startup_without_echoing_the_value() {
             data_dir: Some(work.path().join("data")),
             api_token: Some(token.to_owned()),
             max_body_bytes: 16_384,
-            static_root: None,
             environ: Some(empty_environ()),
             import_max_bytes: None,
             step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -162,7 +159,6 @@ async fn minted_token_replaces_a_symlink_without_touching_the_target() {
         data_dir: Some(data_dir.clone()),
         api_token: None,
         max_body_bytes: 16_384,
-        static_root: None,
         environ: Some(empty_environ()),
         import_max_bytes: None,
         step_exporter: std::sync::Arc::new(kala_studio::geometry::UnavailableStepExporter),
@@ -184,7 +180,7 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
     let mut environ = HashMap::new();
     environ.insert("OPENAI_API_KEY".to_owned(), "sk-env-openai".to_owned());
     environ.insert("OPENROUTER_API_KEY".to_owned(), "   ".to_owned());
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, environ).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, environ).await;
 
     let response = common::request(server.addr, "GET", "/api/studio/settings", {
         let mut spec = RequestSpec::default();
@@ -274,7 +270,7 @@ async fn valid_large_settings_survive_the_former_one_mib_boundary() {
     payload.push_str(&" ".repeat(2 * 1024 * 1024));
     fs::write(data_dir.join(STUDIO_SETTINGS_FILE_NAME), &payload).unwrap();
 
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, HashMap::new()).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
     let response = common::request(
         server.addr,
         "GET",
@@ -351,7 +347,7 @@ async fn invalid_utf8_settings_match_the_source_failure_class() {
         "'utf-8' codec can't decode byte 0xff in position 15: invalid start byte"
     );
 
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, HashMap::new()).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
     for route in [
         "/api/studio/settings",
         "/api/studio/health",
@@ -404,7 +400,7 @@ async fn escaped_surrogate_keys_survive_the_routes_like_python() {
     )
     .unwrap();
 
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, HashMap::new()).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
 
     let settings = common::request(server.addr, "GET", "/api/studio/settings", {
         let mut spec = RequestSpec::default();
@@ -514,7 +510,7 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     )
     .unwrap();
 
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, HashMap::new()).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
     let settings = common::request(server.addr, "GET", "/api/studio/settings", {
         let mut spec = RequestSpec::default();
         spec.headers
@@ -630,7 +626,7 @@ async fn integer_limited_settings_match_the_source_failure_class_on_the_routes()
         format!(r#"{{"api_keys":{{"openai":"sk-synthetic-valid-0009"}},"unused":{digits}}}"#);
     fs::write(&path, &integer_payload).unwrap();
 
-    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, None, HashMap::new()).await;
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
     for route in [
         "/api/studio/settings",
         "/api/studio/health",

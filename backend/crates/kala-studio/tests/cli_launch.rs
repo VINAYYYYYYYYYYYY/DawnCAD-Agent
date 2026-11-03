@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -65,7 +64,7 @@ async fn terminate(child: &mut Child) {
     assert!(status.success());
     let exit = tokio::time::timeout(Duration::from_secs(15), child.wait())
         .await
-        .expect("graceful shutdown within Electron's 15s readiness window")
+        .expect("graceful shutdown within the 15s readiness window")
         .unwrap();
     assert!(exit.success(), "exit status {exit:?}");
 }
@@ -77,18 +76,10 @@ async fn terminate(child: &mut Child) {
 /// whose worker cannot start.
 const ABSENT_WORKER: &str = "/nonexistent/kala-studio-geometry-worker";
 
-fn write_static(root: &Path) {
-    std::fs::create_dir_all(root).unwrap();
-    std::fs::write(root.join("index.html"), "<html>cli-spa</html>").unwrap();
-    std::fs::write(root.join("asset.txt"), "cli-asset\n").unwrap();
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn launches_serves_and_shuts_down_without_python() {
     let work = tempfile::tempdir().unwrap();
     let data_dir = work.path().join("data");
-    let static_dir = work.path().join("static");
-    write_static(&static_dir);
     let port = free_port();
     let mut child = Command::new(binary())
         .arg("--host")
@@ -97,8 +88,6 @@ async fn launches_serves_and_shuts_down_without_python() {
         .arg(port.to_string())
         .arg("--data-dir")
         .arg(&data_dir)
-        .arg("--static-dist")
-        .arg(&static_dir)
         .env_clear()
         .env("PATH", "")
         .env("KALA_STUDIO_TOKEN", TOKEN)
@@ -113,10 +102,6 @@ async fn launches_serves_and_shuts_down_without_python() {
     assert_eq!(banner["loopback"], true);
     assert_eq!(banner["url"], format!("http://127.0.0.1:{port}"));
     assert_eq!(banner["token_environment_variable"], "KALA_STUDIO_TOKEN");
-    assert_eq!(
-        banner["static_dist_environment_variable"],
-        "KALA_STUDIO_DIST"
-    );
     assert_eq!(
         banner["data_dir"].as_str(),
         Some(data_dir.display().to_string().as_str())
@@ -152,12 +137,6 @@ async fn launches_serves_and_shuts_down_without_python() {
     // with a clear message, never a fabricated mesh.
     assert_eq!(response.status, 503);
     assert_eq!(response.json()["code"], "geometry_worker_unavailable");
-
-    let index = common::request(address, "GET", "/", RequestSpec::default()).await;
-    assert_eq!(index.status, 200);
-    assert_eq!(index.body_text(), "<html>cli-spa</html>");
-    let asset = common::request(address, "GET", "/asset.txt", RequestSpec::default()).await;
-    assert_eq!(asset.body_text(), "cli-asset\n");
 
     assert!(!data_dir.join("studio-token").exists());
     terminate(&mut child).await;
@@ -382,7 +361,7 @@ fn help_is_available_with_exit_0() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for flag in ["--host", "--port", "--data-dir", "--static-dist"] {
+    for flag in ["--host", "--port", "--data-dir"] {
         assert!(stdout.contains(flag), "help is missing {flag}");
     }
 }

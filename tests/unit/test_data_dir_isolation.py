@@ -53,7 +53,6 @@ def test_studio_app_default_resolves_under_the_isolated_home(isolated_home: Path
     app = create_studio_app(
         api_token=TOKEN,
         max_body_bytes=4096,
-        static_root=None,
         environ={"HOME": str(isolated_home)},
     )
     expected = (isolated_home / ".local" / "share" / "kala-agent" / "studio").resolve(strict=False)

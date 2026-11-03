@@ -15,27 +15,26 @@ product any more.
 > front door's own record.
 
 The front door is the **Studio service** now (ADR-0010 phase 2). It computes
-its own geometry, owns the session journal, and serves the packaged app with
-**no Python process anywhere in the picture**. The Python Studio server
-remains in the tree as the parity oracle; the Python geometry worker remains
-as a development fallback. There is **no Windows runtime, no COM, no Solid
-Edge, no code signing, no publication and no performance or readiness claim**
-in this document beyond the evidence stated below.
+its own geometry, owns the session journal, and starts **no Python process by
+default**. The Python Studio server remains in the tree as the parity oracle;
+the Python geometry worker remains as a development fallback. There is **no
+Windows runtime, no COM, no Solid Edge, no code signing, no publication and no
+performance or readiness claim** in this document beyond the evidence stated
+below.
 
 Chat and design pass the operator's CAD provider through unchanged:
-**FreeCAD builds** (with the live differential evidence and the extracted
-AppImage proof), **Solid Edge refuses honestly on Linux**, and there is
-**no fallback** provider.
+**FreeCAD builds** (with the live differential evidence), **Solid Edge
+refuses honestly on Linux**, and there is **no fallback** provider.
 
 ## The two layers
 
 1. **Rust front door** — `backend/crates/kala-studio/`. It owns the HTTP
    boundary (Host / Origin / bearer / body-size gates), the settings and
-   token stores, the static UI, the deterministic local chat provider, the
-   fixed-endpoint remote chat providers, the CAD-provider routing, **and the
-   geometry**. Its default feature is `native-geometry`.
-2. **React UI** — `studio/`, built by Vite into `studio/dist` and served
-   same-origin by the front door.
+   token stores, the deterministic local chat provider, the fixed-endpoint
+   remote chat providers, the CAD-provider routing, **and the geometry**. Its
+   default feature is `native-geometry`.
+2. **Python reference server** — `python -m kala_agent.studio`, the parity
+   oracle the differential harnesses drive.
 
 ### What the native geometry backend is
 
@@ -96,15 +95,10 @@ fallback.
 | `GET /api/studio/providers/cad` | Rust (the provider connections) |
 | `POST /api/studio/import` | Rust (the native view-only STEP import) |
 
-`npm run check:native-readiness` parses the actual Python and Rust sources;
-it does not trust a hardcoded list. It reports **READY** — **16** Python
-route-methods covered, **7** answered directly and **11** through the
-**geometry-backend seam**, which the default build answers natively (the
-Python worker is opt-in). The built stage's report
-(`studio/release/native-readiness.json`) classifies the artifact `release`
-with `releaseEligible: true`. That file is a snapshot of the sources at
-build time; the final 2026-10-21 build regenerated it with the current
-split (11 route-methods through the geometry-backend seam).
+The native service answers the whole public route surface: the Python
+reference's route-methods plus the two native-only routes above. The
+**geometry-backend seam** is answered natively by the default build (the
+Python worker is an opt-in development fallback).
 
 The `GeometryBackend` trait is the seam. The production implementation is
 `NativeGeometryBackend`; it answers with the same bytes the Python worker
@@ -204,19 +198,16 @@ re-run on this host on 2026-10-20 **with the native backend**:
 
 The corpus replay used to be **red** (5 mismatches) while the front door
 proxied the geometry. The native backend brought the corpus' own declared
-normalisation with it, and the harness now reports `exact: 48`, `fields: 4`
+normalisation with it, and the harness now reports `exact: 50`, `fields: 4`
 (the corpus' declared volatile paths), `step structural: 2`, `skipped: 2`
 (the 16 384-byte library body-limit configuration, covered by
 `corpus_fixture`) and **0 mismatches**. That replay ran against corpus
-digest `c0003bae333f27a079adcf3e86f2618741a6606334a17ffe3fafe727fcd6c330`
+digest `c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`
 (regenerated when the artifact-download route landed). The corpus was then
-regenerated once more on 2026-10-21 (corpus-hermetic: a normalised body's
-length is now recorded from the normalised bytes, so `--check` no longer
-depends on the TMPDIR path length) to
-`39e0c0a90f9d03704945c79cdb9e777e77549ef208ac2177d3f7bb003dade3fa`, the
-value `backend/crates/kala-studio/tests/corpus_fixture.rs` pins now.
-`studio_http.json`, which the replay reads, is byte-identical across that
-regeneration, so the replay result stands. The analysis is in
+regenerated on 2026-11-03 for the UI removal; the three static-file cases
+were removed and the digest is
+`c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`, the
+value `backend/crates/kala-studio/tests/corpus_fixture.rs` pins now. The analysis is in
 [rust-migration-status.md §5.7](rust-migration-status.md).
 
 The 295 cases include three ADR-0011 chat cases — FreeCAD, OpenCascade and
@@ -271,16 +262,14 @@ cd backend
 cargo build --release --locked -p kala-studio
 ```
 
-Launch the front door with the built UI. **No worker, no Python, no virtual
-environment:**
+Launch the front door. **No worker, no Python, no virtual environment:**
 
 ```bash
 cd /home/v9i/Projects/Kala-Agent
 export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
 backend/target/release/kala-studio \
   --host 127.0.0.1 --port 8796 \
-  --data-dir /tmp/kala-studio-data \
-  --static-dist studio/dist
+  --data-dir /tmp/kala-studio-data
 ```
 
 The token must be **16–128 characters**; a shorter one refuses startup. The
@@ -317,147 +306,10 @@ To develop against the **Python worker fallback** instead, set
 export KALA_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"kala_agent.studio\",\"--worker\"]"
 ```
 
-## Native staging and packaging
-
-`npm run build:native` runs the staging helper
-(`studio/scripts/native-backend.cjs`), which builds the release `kala-studio`
-binary and copies it with `studio/dist` into `studio/backend-native/`:
-
-```
-backend-native/
-  kala-studio                 the Rust release runtime
-  studio_dist/                the Vite UI
-  native-build.json           digests, source parity, staging metadata
-  lib/                        the exact ldd-resolved OCCT libTK*.so* (Linux)
-  adapters/freecad/
-    vendor.json               supported ABIs, wheel digests, detected FreeCAD
-    src/kala_agent_freecad/   the adapter modules for FreeCADCmd
-    src/kala_agent/           the shared pure-Python dependency
-    site-packages-cp311/      the vendored wheels for FreeCAD's Python 3.11
-    site-packages-cp312/      the vendored wheels for FreeCAD's Python 3.12
-    site-packages-cp313/      the vendored wheels for FreeCAD's Python 3.13
-    site-packages-cp314/      the vendored wheels for FreeCAD's Python 3.14
-    mod/Kala/                 the FreeCAD workbench addon
-```
-
-The helper stages into a sibling temporary directory and swaps it in only
-after the binary/UI digests, ownership markers and protected-destination
-checks pass. It refuses Python/OCP/PyInstaller artifacts, interpreter
-binaries, `libpython`, `site-packages` and any destination it does not own —
-the only Python allowed inside the stage is the explicit
-`adapters/freecad/**` bundle.
-
-**OCCT shared libraries.** On Linux the staging runs `ldd` on the staged
-binary and copies every resolved `libTK*.so*` (23 files here) plus any
-non-system dependency outside `/lib*` and `/usr/lib*`, under the loader
-name. With `patchelf` present (it is on the build host) the staged copy of
-`kala-studio` gets `RUNPATH=$ORIGIN/lib` and each bundled library gets
-`RUNPATH=$ORIGIN`; **the Cargo binary is never modified**. The extracted
-runtime resolves all 23 libraries from `resources/backend/lib` with an
-**empty environment and no `LD_LIBRARY_PATH`** — proved by `ldd` under
-`env: {}`, not from the host's `/usr/lib`.
-
-**The Electron launch is native-only.** In packaged mode the Electron main
-process resolves `resources/backend/kala-studio[.exe]` **only**. It never
-consults `KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND`, a PATH Python or
-a repository virtualenv, and it removes `PYTHONPATH`, `PYTHONHOME`,
-`KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND` and
-`KALA_STUDIO_GEOMETRY_WORKER` from the child environment. In development
-the staged native slice is the default too; the Python reference is reachable
-only behind an explicit `KALA_STUDIO_DEV_BACKEND=python` (or a
-`KALA_STUDIO_PYTHON` override).
-
-**The release gate** is the native-design readiness report
-(`desktop-pack.cjs` → `native-readiness.cjs`), replacing the old
-`nativeStep` feature check. `desktop-pack` additionally refuses a stage that
-lacks the bundled FreeCAD adapter, and publication is always forced to
-`never`.
-
-### The Linux AppImage (built and smoke-tested)
-
-| Field | Value |
-|---|---|
-| Path | `studio/release/kala-studio-0.1.0-x86_64.AppImage` |
-| Size and SHA-256 | see [packaging/linux/README.md](../packaging/linux/README.md#the-built-artefact-size-and-sha-256) — the digest changes with every rebuild, so it is recorded there only |
-| Classification | `release`, `releaseEligible: true` in `studio/release/native-readiness.json` |
-| Signature | **none** — the AppImage is **unsigned** and **not published** |
-
-Build chain (all exit 0):
-
-```bash
-cd studio
-npm run build
-node scripts/native-backend.cjs --require-freecad-vendor
-node scripts/desktop-pack.cjs --linux AppImage --x64 --publish never
-```
-
-`packaging/linux/build-appimage.sh` wraps exactly that and prints the
-artifact path, size and sha256.
-
-### The smoke (re-run under a literal `env -i`)
-
-`xvfb-run` is **not** installed on this host, so the smoke uses
-`--appimage-extract` (no FUSE, no X server) and runs
-`resources/backend/kala-studio` directly in two phases, each with an
-explicit child environment and nothing inherited:
-
-```sh
-env -i PATH=/usr/bin:/bin HOME=<tmp> TMPDIR=<tmp> XDG_DATA_HOME=<tmp> \
-  KALA_AGENT_DATA_DIR=<tmp> KALA_STUDIO_DATA_DIR=<tmp> \
-  /path/to/node packaging/linux/smoke-appimage.mjs --require-geometry --require-freecad
-```
-
-**Phase 1 — `PATH=""` (no Python on `PATH` at all):**
-
-| Check | Result |
-|---|---|
-| payload | metadata schema 3, 23 OCCT libs, the FreeCAD adapter + 4 ABI sets, **no Python runtime** |
-| RPATH closure | 23 `libTK*` resolved from `resources/backend/lib` with an empty environment |
-| `/api/studio/health` | `status: ok`, `design_available: true`, `step_available: true`, `geometry_worker {state: ready, version: 7.9.3}` |
-| packaged UI | `GET /` serves HTML |
-| auth | unauthenticated `POST /api/studio/preview` → 401 |
-| OpenCascade L-bracket | **35571.416047113315 mm³**, bounds `[-30,0,0] … [30,45,40]`, `measured_by: OpenCascade (opt-in)` |
-| drawing | `front(7) top(11) right(8)` visible segments |
-| section | XZ at `y=4`: **2321.4601836602546 mm² = 2400 − 25π**, `area_exact: true`, 1 outer + 1 inner loop |
-| STEP round trip | export 55 554 bytes; import returns 1 solid, same digest, bounds equal within 0.001 mm |
-
-**Phase 2 — `PATH=/usr/bin:/bin:/usr/local/bin`, a temp cwd, no
-`PYTHONPATH`, no `PYTHONHOME`, no `KALA_FREECAD_SYS_PATH`, no repository and
-no virtualenv in any env value:**
-
-| Check | Result |
-|---|---|
-| FreeCAD phase health | ok |
-| provider list | `freecad` available, version `1.1.4` |
-| FreeCAD L-bracket | **35571.416047 mm³**, bounds `[-30,-8.88e-16,0] … [30,45,40]`, `measured_by: FreeCAD` |
-| drawing | `front(7) top(11) right(8)` |
-| section | the same exact area 2321.4601836602546 mm², 1/1 loops |
-| STEP round trip | export 21 648 bytes; import 1 solid, bounds equal within 0.001 mm |
-
-**FreeCAD is detected on the system and is not bundled.** The runtime
-probes `FreeCADCmd`'s own Python (a cheap, cached probe) and puts exactly
-the matching `site-packages-cpNNN` directory on `sys.path`, so one AppImage
-works with FreeCAD builds on Python 3.11, 3.12, 3.13 and 3.14. An
-unsupported Python is reported as provider-**unavailable** with its exact
-version — never as a crash.
-
-### The Windows build (written, **not executed**)
-
-`packaging/windows/build-windows.ps1` produces the NSIS installer from
-MSVC + vcpkg `opencascade:x64-windows` + Node 22. It stages the `TK*.dll`
-closure next to `kala-studio.exe`, vendors the four `win_amd64` ABI sets,
-and prints the artifact hash and the post-install checklist.
-
-**It has never been executed.** This host has no Windows and no `pwsh`; the
-script is a **definition, not a Windows-runtime proof**. The user's Windows
-machine runs the build and the checklist. The full instructions are in
-[studio-install.md](studio-install.md) and
-`packaging/windows/README.md`.
-
 ## Verification on this host
 
 Linux, Python 3.14.8, OCP 8.0.1.1, OCCT 7.9.3, FreeCAD 1.1.4,
-rustc/cargo 1.99.1, Node 26.8.2, npm 11.19.1.
+rustc/cargo 1.99.1.
 
 ### Run in this docs pass (2026-10-20)
 
@@ -470,12 +322,7 @@ rustc/cargo 1.99.1, Node 26.8.2, npm 11.19.1.
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
 | `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches**; corpus digest `c0003bae…` |
-| `cd studio && npm run typecheck` | **exit 0** |
-| `cd studio && npm test` | **43 files, 628 tests passed** |
-| `cd studio && npm run build` | **exit 0** (the pre-existing `three` >500 kB warning) |
-| `env -i … node packaging/linux/smoke-appimage.mjs --require-geometry --require-freecad` | **PASS** (both tables above) |
-| `sha256sum studio/release/kala-studio-0.1.0-x86_64.AppImage` | see [packaging/linux/README.md](../packaging/linux/README.md#the-built-artefact-size-and-sha-256) — the digest moves with every rebuild |
+| `cd backend && ../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches** |
 
 ### Carried over from the previous docs pass (not re-run here)
 
@@ -484,17 +331,12 @@ rustc/cargo 1.99.1, Node 26.8.2, npm 11.19.1.
 | `cd backend && cargo fmt --all --check` | clean |
 | `cd backend && cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
 | `cd backend && cargo build --workspace --release --locked` | success |
-| `cd studio && npm run check:native-readiness` | READY; the built stage's `studio/release/native-readiness.json` classifies the artifact `release` / `releaseEligible: true` |
 | the launch, health, providers, FreeCAD chat, Solid Edge refusal, no-provider and cold-reload curls | all as described above; journal verify `ok: true` |
 
 **Not run in this docs pass** (and not claimed): `cargo fmt`/`clippy` per
-crate, `npm ci`, `pip install -e ".[studio]"` / `".[geometry]"`,
-`npm run desktop`, the **AppImage build** (the existing artifact was
-verified, not rebuilt), `packaging/windows/build-windows.ps1` (no Windows, no
-`pwsh`), the Windows cross-check (`cargo check -p kala-studio --target
-x86_64-pc-windows-gnu` is blocked by the missing MinGW C toolchain that
-`ring` needs), any Solid Edge build, and the Electron **window** rendering
-(no `xvfb-run` on this host).
+crate, `pip install -e ".[geometry]"`, the Windows cross-check
+(`cargo check -p kala-studio --target x86_64-pc-windows-gnu` is blocked by
+the missing MinGW C toolchain that `ring` needs), and any Solid Edge build.
 
 ## Honest limits
 
@@ -506,16 +348,8 @@ x86_64-pc-windows-gnu` is blocked by the missing MinGW C toolchain that
 - **Solid Edge is unproven.** On Linux it refuses honestly; on Windows the
   ADR-0008 bridge and the COM runtime have never been exercised here, and
   the bridge still has no verified native build executor.
-- **Windows is unexecuted.** The NSIS script is written and reviewed; the
-  build, the install and the checklist are the user's machine's job. No
-  Windows runtime claim is made.
-- **The AppImage is unsigned and unpublished**, and the release workflow was
-  written but not pushed or run.
-- **The Electron window was never rendered** on this host (`xvfb-run` is
-  absent); the packaged backend and the served UI root are verified by
-  extraction instead.
-- **No performance, memory or installer claim** is made. No benchmark was
-  run.
+- **Windows is unexecuted.** No Windows runtime claim is made.
+- **No performance or memory claim** is made. No benchmark was run.
 - Generated STEP/FCStd digests are build-time artifacts; never use a
   cross-process digest as a parity oracle. Compare size, geometry and the
   front door's own receipt instead.

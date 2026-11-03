@@ -43,10 +43,10 @@ use common::{RequestSpec, TOKEN, TestServer, empty_environ};
 /// The corpus is regenerated whenever a product source changes, so this
 /// constant moves with the corpus and a stale corpus fails the test instead
 /// of passing silently.
-const CORPUS_SHA256: &str = "5914b484af8dd705ee3fecea91262ad699ea70050ed7dd509e3da32f1812a999";
+const CORPUS_SHA256: &str = "c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd";
 
 /// The number of Studio cases in the regenerated corpus.
-const CORPUS_CASES: usize = 59;
+const CORPUS_CASES: usize = 56;
 
 /// The number of Studio routes the manifest declares.
 const STUDIO_ROUTES: usize = 16;
@@ -232,20 +232,11 @@ async fn replay_all_studio_cases() {
     assert_eq!(cases.len(), CORPUS_CASES);
 
     let work = tempfile::tempdir().unwrap();
-    let static_dir = work.path().join("static");
-    fs::create_dir(&static_dir).unwrap();
-    fs::write(
-        static_dir.join("index.html"),
-        "<!doctype html><html><body>corpus</body></html>",
-    )
-    .unwrap();
-    fs::write(static_dir.join("asset.txt"), "asset\n").unwrap();
     let data_dir = work.path().join("studio-data");
     let server = TestServer::start_with_backend(
         data_dir,
         TOKEN,
         16_384,
-        Some(static_dir),
         empty_environ(),
         kala_studio::geometry::default_step_exporter(),
         None,
@@ -374,12 +365,12 @@ async fn replay_all_studio_cases() {
     }
     server.stop().await;
     if native_step {
-        assert_eq!(exact, 47, "exact native-supported fixture cases");
+        assert_eq!(exact, 44, "exact native-supported fixture cases");
         assert_eq!(structural, 2, "structural STEP fixture cases");
         assert_eq!(dependency, 0, "no dependency cases in the native build");
         assert_eq!(proxied, 10, "the geometry-backend seam fixture cases");
     } else {
-        assert_eq!(exact, 43, "exact cases in the unavailable-step build");
+        assert_eq!(exact, 40, "exact cases in the unavailable-step build");
         assert_eq!(
             structural, 0,
             "no structural STEP cases without the feature"

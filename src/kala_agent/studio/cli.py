@@ -32,7 +32,6 @@ from kala_agent.studio.boundary import (
     is_loopback_host,
 )
 from kala_agent.studio.server import create_studio_app
-from kala_agent.studio.static import STUDIO_DIST_ENV_VAR, resolve_static_root
 
 PROGRAM_NAME: Final[str] = "python -m kala_agent.studio"
 STUDIO_DATA_DIR_ENV_VAR: Final[str] = "KALA_STUDIO_DATA_DIR"
@@ -125,20 +124,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--static-dist",
-        default=None,
-        help=(
-            "override the static UI directory; otherwise the studio "
-            "uses the frozen or repo-relative dist directory"
-        ),
-    )
-    parser.add_argument(
         "--worker",
         action="store_true",
         help=(
             "run the internal geometry worker (ADR-0010): bind 127.0.0.1:0, "
             "require KALA_WORKER_TOKEN (at least 32 characters), and print one "
-            "KALA_WORKER_READY line; --host, --port, and --static-dist are ignored"
+            "KALA_WORKER_READY line; --host and --port are ignored"
         ),
     )
     return parser
@@ -169,12 +160,6 @@ def _resolve_worker_data_dir(arguments: argparse.Namespace) -> Path:
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(WORKER_DATA_DIR_REQUIRED_MESSAGE)
     return Path(raw.strip()).expanduser().resolve(strict=False)
-
-
-def _resolve_static_root(arguments: argparse.Namespace) -> Path | None:
-    if arguments.static_dist:
-        return Path(arguments.static_dist).expanduser().resolve(strict=False)
-    return resolve_static_root(os.environ)
 
 
 def main(
@@ -218,11 +203,7 @@ def main(
         err.write(f"{error}\n")
         return EXIT_ERROR
     data_dir = _resolve_data_dir(arguments)
-    static_root = _resolve_static_root(arguments)
-    app: FastAPI = create_studio_app(
-        data_dir=data_dir,
-        static_root=static_root,
-    )
+    app: FastAPI = create_studio_app(data_dir=data_dir)
     _emit(
         out,
         {
@@ -231,7 +212,6 @@ def main(
             "port": target.port,
             "url": target.url,
             "token_environment_variable": STUDIO_TOKEN_ENV_VAR,
-            "static_dist_environment_variable": STUDIO_DIST_ENV_VAR,
             "data_dir": str(data_dir),
         },
     )

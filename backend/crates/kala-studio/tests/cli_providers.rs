@@ -574,7 +574,6 @@ async fn the_route_refuses_a_cli_turn_without_remote_consent() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environ.into_iter().collect(),
     )
     .await;
@@ -604,7 +603,6 @@ async fn the_route_runs_the_cli_when_the_operator_consented() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environ.into_iter().collect(),
     )
     .await;
@@ -632,7 +630,6 @@ async fn the_route_refuses_the_codex_alias_without_remote_consent() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environment().into_iter().collect(),
     )
     .await;
@@ -656,7 +653,6 @@ async fn the_provider_list_names_the_subscription_routes() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environment().into_iter().collect(),
     )
     .await;
@@ -847,7 +843,6 @@ async fn a_hanging_cli_never_blocks_the_provider_or_settings_route() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environ.into_iter().collect(),
     )
     .await;
@@ -941,7 +936,6 @@ async fn a_signed_in_cli_makes_the_studio_online() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environ.into_iter().collect(),
     )
     .await;
@@ -991,7 +985,6 @@ async fn a_signed_in_cli_makes_the_studio_online() {
         work.path().join("offline-data"),
         TOKEN,
         64 * 1024,
-        None,
         offline_environ.into_iter().collect(),
     )
     .await;

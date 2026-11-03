@@ -102,7 +102,6 @@ async fn start_with_fake_freecad(work: &Path) -> (TestServer, std::path::PathBuf
         data_dir,
         TOKEN,
         262_144,
-        None,
         empty_environ(),
         kala_studio::geometry::default_step_exporter(),
         None,

@@ -153,7 +153,6 @@ async fn start(
         work.join("studio-data"),
         TOKEN,
         64 * 1024,
-        None,
         provider_environment(),
         kala_studio::geometry::default_step_exporter(),
         Some(transport),

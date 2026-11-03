@@ -1,12 +1,12 @@
 //! The `kala-studio` command line adapter.
 //!
-//! Flags, loopback validation, exit codes, data/static resolution and the
-//! sorted JSON launch banner mirror `python -m kala_agent.studio`. Readiness
-//! is a health request from the desktop shell; graceful shutdown handles
-//! SIGTERM and Ctrl-C so the Electron 15 s / 3 s termination contract holds.
+//! Flags, loopback validation, exit codes and the sorted JSON launch banner
+//! mirror `python -m kala_agent.studio`. Graceful shutdown handles SIGTERM
+//! and Ctrl-C.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Parser;
@@ -19,7 +19,6 @@ use crate::geometry_backend::{GeometryBackend, PythonWorkerBackend};
 use crate::json::Json;
 use crate::pytext;
 use crate::server::{StudioConfig, StudioService};
-use crate::static_files::{STUDIO_DIST_ENV_VAR, expand_path, resolve_static_root};
 use crate::worker::{GeometryWorker, WorkerCommand, development_import_roots};
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
@@ -45,9 +44,6 @@ struct Arguments {
     /// Studio data directory; defaults to the standard data directory or temp.
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// Override the static UI directory.
-    #[arg(long)]
-    static_dist: Option<PathBuf>,
 }
 
 /// A validated bind target.
@@ -67,6 +63,41 @@ impl ServeTarget {
         };
         format!("http://{authority}:{}", self.port)
     }
+}
+
+/// Expand `~` and make a path absolute without requiring it to exist.
+fn expand_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = if trimmed == "~" {
+        crate::boundary::home_directory()?
+    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+        crate::boundary::home_directory()?.join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+    let absolute = if expanded.is_absolute() {
+        normalise_lexically(&expanded)
+    } else {
+        normalise_lexically(&std::env::current_dir().ok()?.join(expanded))
+    };
+    Some(fs::canonicalize(&absolute).unwrap_or(absolute))
+}
+
+fn normalise_lexically(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other.as_os_str()),
+        }
+    }
+    result
 }
 
 /// Resolve and validate a loopback host/port pair.
@@ -137,15 +168,6 @@ pub fn main() -> i32 {
         },
         None => default_studio_data_dir(&environ_view),
     };
-    let static_root = match &arguments.static_dist {
-        Some(path) => expand_path(&path.to_string_lossy()),
-        None => {
-            let executable_dir = std::env::current_exe()
-                .ok()
-                .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
-            resolve_static_root(&environ, executable_dir.as_deref())
-        }
-    };
     emit_banner(&target, &data_dir);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -183,7 +205,6 @@ pub fn main() -> i32 {
             data_dir: Some(data_dir.clone()),
             api_token: None,
             max_body_bytes: crate::server::MAX_REQUEST_BODY_BYTES,
-            static_root,
             environ: None,
             import_max_bytes: Some(import_max_bytes),
             step_exporter: crate::geometry::default_step_exporter(),
@@ -325,10 +346,6 @@ fn emit_banner(target: &ServeTarget, data_dir: &std::path::Path) {
         ("host".to_owned(), Json::String(target.host.clone())),
         ("loopback".to_owned(), Json::Bool(true)),
         ("port".to_owned(), Json::UInt(u64::from(target.port))),
-        (
-            "static_dist_environment_variable".to_owned(),
-            Json::String(STUDIO_DIST_ENV_VAR.to_owned()),
-        ),
         (
             "token_environment_variable".to_owned(),
             Json::String(STUDIO_TOKEN_ENV_VAR.to_owned()),

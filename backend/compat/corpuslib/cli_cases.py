@@ -292,16 +292,6 @@ def _studio_inventory() -> dict[str, object]:
         "targets": targets,
         "token_validation": token_cases,
         "parser": _parser_inventory(build_parser()),
-        "electron_launch_contract": {
-            "source": "migration audit inventory; not re-measured by this corpus",
-            "arguments": ["--host", "127.0.0.1", "--port", "<port>"],
-            "authorization_environment_variable": "KALA_STUDIO_TOKEN",
-            "readiness_timeout_seconds": 15,
-            "termination": "SIGTERM, then SIGKILL after 3 seconds",
-            "packaged_backend_path": "resources/backend/kala-studio[.exe]",
-            "loopback_only": True,
-            "stdout": "one JSON launch banner before serving",
-        },
     }
 
 

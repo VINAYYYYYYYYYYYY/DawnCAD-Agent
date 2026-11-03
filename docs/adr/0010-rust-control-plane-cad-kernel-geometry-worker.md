@@ -1,5 +1,11 @@
 # ADR-0010: Rust Control Plane; Geometry Stays in the CAD Kernel
 
+> **2026-11-03 update.** The desktop UI, the Electron shell and the desktop
+> packaging described in the later sections of this decision record were
+> removed from the repository. This is a historical record of the decision;
+> the surviving product is the `kala-studio` HTTP API and its Python
+> reference. See `docs/ui-design-dna.md` for the removed UI's design.
+
 | Field | Value |
 |---|---|
 | Status | **Proposed**. Direction set by the user on 2026-10-19. Later the same day the user widened it: "if rust will be good I want everything in rust". This ADR is now PHASE 1; phase 2 replaces the Python worker with a narrow Rust→OpenCascade C++ adapter, pending the user's explicit OK (it calls OCCT and does not rewrite it). **Phase 2 was implemented on 2026-10-20 — see "Phase 2 implemented (2026-10-20)" at the end of this ADR.** |

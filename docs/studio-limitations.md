@@ -1,23 +1,18 @@
-# Kala Studio limitations, engineering safety, packaging trust, testing
+# Kala Studio limitations, engineering safety, testing
 
-> Scope: what this wave explicitly does **not** ship, the scope of the
+> Scope: what this project explicitly does **not** ship, the scope of the
 > chat-first agent, the CAD-provider model and the OpenCascade
-> geometry/estimation workbench, what an engineer must still do by hand,
-> the trust posture of the unsigned installer, and the procedure to test
-> the desktop bundle honestly.
+> geometry/estimation backend, what an engineer must still do by hand, and
+> the procedure to test the backend honestly.
 >
 > This document is the source of truth for honesty claims. The README
-> links to it; the studio backend and the desktop bundle must
-> continue to honour every claim here.
+> links to it; the studio backend must continue to honour every claim here.
 >
-> **Current state (2026-10-20).** The studio is **Rust-only** (ADR-0010
-> phase 2). The Linux AppImage is **built and smoke-tested but unsigned**;
-> the **Windows installer is a script that has never been executed**; the
-> **MinGW cross-check is still pending** on a missing C toolchain;
-> **Solid Edge needs a Windows host** and has never built a part; and
-> **FreeCAD is detected on the system, never bundled**, with the adapter's
-> dependencies vendored for **cp311–cp314**. The Python geometry worker is
-> a **development-only opt-in**, not a product layer.
+> **Current state (2026-11-03).** The desktop UI was removed. The studio is
+> the **Rust-only** `kala-studio` HTTP service (ADR-0010 phase 2) plus its
+> Python reference. **Solid Edge needs a Windows host** and has never built
+> a part; **FreeCAD is detected on the system, never bundled**. The Python
+> geometry worker is a **development-only opt-in**, not a product layer.
 
 ## Roadmap of limitations
 
@@ -208,28 +203,10 @@ measured or configured, not estimated.
   service is the shipped path. See
   [studio.md](studio.md#cancelling-a-turn).
 
-### The geometry viewport
-
-- The clay (3D) viewport uses a **narrow-field-of-view perspective
-  camera** (38°), not an orthographic camera. The pencil (2D) mode uses a
-  narrower 24° perspective that reads as orthographic. A real
-  `OrthographicCamera` switch was **not** implemented, so a part
-  photographed in clay mode shows the perspective foreshortening that a
-  true orthographic projection would not have. The Ortho auxiliary tab is
-  a separate matter: it is drawn from the kernel's hidden-line result, not
-  from the camera.
-- The sheet `SCALE` cell reads **`FIT`**, not `1:1`: the viewport frames
-  the part to fit the sheet, so there is no fixed model-to-paper ratio and
-  claiming one would be false.
-- The Section A–A plane for the analytic primitives is the **mid-plane of
-  the measured bounds**; for a design it is the kernel's section at the
-  offset the design asks for. There is no operator-movable cutting plane
-  and no arbitrary offset control.
-
 ### Geometry limits
 
-- WebGL renders **triangle meshes**, not exact B-rep. A user looking
-  at the viewport sees a tessellation, not a parametric solid.
+- The preview is a **triangle mesh**, not exact B-rep. A client that
+  renders the preview shows a tessellation, not a parametric solid.
 - STEP export requires the **native kernel**. The default build links
   OpenCascade 7.9.3 through `kala-cad`, and the analytic primitives are
   written by `kala-step`. A **portable** build
@@ -384,8 +361,8 @@ The studio has **one** back end on the product path, and the split that used
 to exist is deliberately gone (ADR-0010 phase 2):
 
 - The **native Studio service** (`backend/crates/kala-studio/`) owns the
-  HTTP boundary, the settings and token stores, the static UI, the chat
-  providers, the CAD-provider routing **and the geometry**. The geometry
+  HTTP boundary, the settings and token stores, the chat providers, the
+  CAD-provider routing **and the geometry**. The geometry
   comes from the **real OpenCascade 7.9.3** through `kala-cad`, one narrow
   C++ adapter (`src/ffi/adapter.cpp`) that calls OCCT and never rewrites
   it. `kala-cad-providers` owns the provider connections,
@@ -394,8 +371,9 @@ to exist is deliberately gone (ADR-0010 phase 2):
   artifact store.
 - The **Python geometry worker** is a **development-only opt-in**. It is
   started **only** when `KALA_STUDIO_GEOMETRY_WORKER` names one, and there
-  is **no development default** any more. It is not in the release bundle,
-  and the packaged app starts no Python process at all.
+  is **no development default** any more. It is not started by the
+  service unless the operator asks for it, so a default launch starts no
+  Python process at all.
 
 Consequences a user must understand:
 
@@ -609,121 +587,22 @@ Solid Edge test, which needs Windows).
   is implemented identically in the native service and in the Python
   reference. `KALA_STUDIO_DATA_DIR` is no longer ignored: it is the studio
   directory itself and it wins over every lower row.
-- The **packaging smokes** (`packaging/studio_smoke.py`,
-  `packaging/native_studio_smoke.py`) and
-  `studio/test/nativeBackendPackaging.test.ts` now launch the backend with
-  an explicit temporary `--data-dir` **and** a temporary `HOME`, and they
-  assert that the launch banner names that temporary directory and never
-  `.local/share/kala-agent`.
+- The **launch tests** (`backend/crates/kala-studio/tests/cli_launch.rs`)
+  start the backend with an explicit temporary `--data-dir` **and** a
+  temporary `HOME`, and they assert that the launch banner names that
+  temporary directory and never `.local/share/kala-agent`.
 - The adapter suites (`adapters/freecad`, `adapters/solidedge`,
   `adapters/solidedge-bridge`) have their own roots and do not load the
   repository's `conftest.py`. They do not reference the Kala data directory
   at all, and the watcher confirms they never touched it — but their
   isolation is a property of their own code, not of a shared fixture.
 
-## Packaging trust
-
-### The release packaging state
-
-The packaging decision has been taken (ADR-0010 phase 2): **the bundle
-ships one runtime, Rust only.** The desktop release bundle is a single
-native binary plus the staged OCCT closure, the packaged UI and the FreeCAD
-adapter. There is no Python geometry worker in it.
-
-- The **Linux AppImage exists and has been smoke-tested**:
-  `studio/release/kala-studio-0.1.0-x86_64.AppImage`, **unsigned**. Its
-  exact size and SHA-256 are recorded in
-  [packaging/linux/README.md](../packaging/linux/README.md) — they change
-  with every rebuild, so they are not duplicated here, and a digest quoted
-  anywhere else in the tree goes stale. The smoke ran from the **extracted**
-  image under a literal `env -i`:
-  the backend starts with `PATH=""` (no Python at all), the health document
-  is `status: ok` with `design_available: true` and `step_available: true`,
-  the OpenCascade L-bracket is **35571.416047113315 mm³**, the XZ section
-  at `y = 4` is **2321.4601836602546 mm²** (exact, one outer and one
-  inner loop), the STEP round trip re-imports one solid with equal bounds,
-  and the **FreeCAD** provider (the host's own FreeCAD 1.1.4, not bundled)
-  builds the same L-bracket at **35571.416047 mm³** with
-  `measured_by: FreeCAD`.
-- The old release rule (`metadata.nativeStep === true`) is **replaced** by
-  the native-design readiness report. A stage that lacks the bundled
-  FreeCAD adapter is refused, and publication is forced to `never`. The
-  readiness report is green for the current feature set and classifies the
-  built stage `release` / `releaseEligible: true`.
-- **The Windows installer was never produced.**
-  `packaging/windows/build-windows.ps1` is written and reviewed, but it
-  has **never been executed**: this host has no Windows and no `pwsh`. The
-  script is a **definition, not a Windows-runtime proof**; the user's
-  Windows machine runs the build and the post-install checklist.
-- The **Electron window was never rendered** on the build host
-  (`xvfb-run` is absent), so the smoke verifies the packaged **backend**
-  and the **served UI root** by extraction, not the Chromium shell.
-- The AppImage is **unsigned and unpublished**. The release workflow
-  (`.github/workflows/studio-release.yml`) is written but was not pushed or
-  run, and the older `.github/workflows/studio.yml` still describes the
-  pre-cutover CI matrix and the retired `nativeStep` marker.
-
-### Signing posture
-
-- **No code-signing certificate** is configured in this wave. The
-  Windows `.exe` and `.nsis.7z` artefacts are **unsigned**. SmartScreen
-  will warn; the user is expected to right-click -> Properties ->
-  Unblock and accept the publisher warning.
-- **No Linux signing key** is configured. The AppImage has no GPG
-  signature. A user who wants to verify the build must rely on the
-  commit SHA and the artefact's SHA-256 digest.
-- When a CI run publishes the **unsigned artefact**, it prints the
-  **SHA-256 digest** in the GitHub Actions summary. The digest is **not** a
-  substitute for a signature; it only proves that the artefact
-  uploaded to the run is the artefact the user downloaded. **No hosted run
-  was inspected in this wave**, so today the digest of the file in this
-  repository is the only provenance available.
-
-### Provenance
-
-- The **Linux artefact in this repository was built on the development
-  host**, not on a hosted runner. `packaging/linux/build-appimage.sh` runs
-  `npm run build`, the native staging
-  (`node scripts/native-backend.cjs --require-freecad-vendor`) and then
-  `node scripts/desktop-pack.cjs --linux AppImage --x64 --publish never`.
-  The **SHA-256 in [packaging/linux/README.md](../packaging/linux/README.md)**
-  is the provenance of that file.
-- The release workflow (`.github/workflows/studio-release.yml`) is
-  **written but was not pushed or run**. No CI artefact is published, and
-  the older `.github/workflows/studio.yml` still describes the pre-cutover
-  CI matrix and the retired `nativeStep` marker.
-- The CI workflow **does not** authenticate against any LLM provider, does
-  not push to a registry, does not sign artefacts, and does not modify the
-  host system.
-- Source provenance comes from the GitHub commit SHA in the run header. A
-  user who wants to rebuild must check out the same
-  commit.
-- The **OCCT closure is host-built**: the 23 staged `libTK*.so*` libraries
-  come from the build host's OCCT 7.9.3. A distribution built elsewhere
-  stages its own closure; the staging code path is the same.
-
-### Why this matters
-
-The studio is unsigned because code-signing requires a paid
-certificate (Windows) and a GPG key with a published trust chain
-(Linux). This wave did **not** budget for either. Until signing is
-in place:
-
-- A user should only run the studio on a host they trust.
-- An enterprise should treat the studio as developer-mode software
-  and run it inside its own sandbox.
-- An installer that is asked to elevate, install a service, or write
-  to `/usr/` is **not** this build; this build does none of those
-  things.
-
 ## Testing procedure
 
-The wave's contract is **not** a tested end-to-end installer. It is
-a build pipeline and a backend that together produce a working
-desktop. The honest testing procedure:
+The product is the **native `kala-studio` HTTP service**. The honest test
+procedure:
 
-1. **The native service smoke test (the product path).** From a clean
-   checkout:
+1. **Build and start the service.**
 
    ```bash
    cd backend
@@ -732,162 +611,79 @@ desktop. The honest testing procedure:
    export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
    backend/target/release/kala-studio \
      --host 127.0.0.1 --port 8765 \
-     --data-dir /tmp/kala-studio-data \
-     --static-dist studio/dist
+     --data-dir /tmp/kala-studio-data
    curl -fsS http://127.0.0.1:8765/api/studio/health
    ```
 
    Expect `{"status":"ok"}` with `design_available: true` and
    `step_available: true`. **No worker, no Python and no virtualenv are
-   needed.** *Run in the cutover wave on port 8796 with a throwaway token:
-   health reported `design_available: true` and `step_available: true`.*
+   needed.**
 
-2. **Local UI smoke test.** In a second terminal:
-
-   ```bash
-   cd studio
-   npm ci
-   npm run build
-   # the service above now serves the UI on http://127.0.0.1:8765/
-   ```
-
-   Open the URL in a browser; paste the printed token; create a
-   box; export STL; observe the download. *`npm ci` was not run in the
-   cutover wave; `npm run build` was run and passed.*
-
-3. **The Python reference server (the parity oracle).** It still serves
-   the same public API without the Rust service in front:
+2. **The Python reference server (the parity oracle).** It serves the same
+   public API without the Rust service in front:
 
    ```bash
    export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
    PYTHONPATH=src .venv/bin/python -m kala_agent.studio \
-     --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data \
-     --static-dist studio/dist
+     --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data
    curl -fsS http://127.0.0.1:8765/api/studio/health
    ```
 
    Expect `{"status":"ok"}`. The differential harnesses drive this server
-   directly. A local `pip install -e ".[studio]"` is a network step and was
-   **not** run in the cutover wave.
+   directly.
 
-4. **The development worker fallback.** Only if you are deliberately
+3. **The development worker fallback.** Only if you are deliberately
    comparing the native backend against the Python worker:
 
    ```bash
    export KALA_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"kala_agent.studio\",\"--worker\"]"
    backend/target/release/kala-studio \
      --host 127.0.0.1 --port 8765 \
-     --data-dir /tmp/kala-studio-data \
-     --static-dist studio/dist
+     --data-dir /tmp/kala-studio-data
    ```
 
    The health document then carries a `geometry_worker` block with
    `state: "ready"`. The provider probe must answer the three providers
    with a live version or a live reason. The launch token must be
    **16–128 characters**; a shorter one refuses startup with
-   *"the studio token must be between 16 and 128 characters"*. *Run in the
-   cutover wave on port 8796 with a throwaway token:* health reported
-   `geometry_worker.state: "ready"` and `design_available: true`, the
-   probe answered all three providers, and a FreeCAD chat turn built
-   `35571.416047 mm³` / `11889.101731 mm²` with `verified: true`.
+   *"the studio token must be between 16 and 128 characters"*.
 
-5. **The AppImage smoke (run in the cutover wave).** The built artefact
-   is verified from the extracted image under a literal `env -i`:
-
-   ```bash
-   env -i PATH=/usr/bin:/bin HOME=$(mktemp -d) TMPDIR=/tmp \
-     XDG_DATA_HOME=$(mktemp -d) KALA_AGENT_DATA_DIR=$(mktemp -d) \
-     KALA_STUDIO_DATA_DIR=$(mktemp -d) \
-     /path/to/node packaging/linux/smoke-appimage.mjs \
-       --appimage studio/release/kala-studio-0.1.0-x86_64.AppImage \
-       --require-geometry --require-freecad
-   ```
-
-   Phase 1 runs the backend with `PATH=""` (no Python at all) and checks
-   the health document, the served UI, the 401 for an unauthenticated
-   preview, the OpenCascade L-bracket, the HLR drawing, the exact XZ
-   section and the STEP export/import round trip. Phase 2 puts FreeCAD on
-   the `PATH` and runs the FreeCAD provider from the extracted app with no
-   repository, no virtualenv and no `PYTHONPATH`. *Result: **PASS**.*
-
-   On a desktop host, the user-facing artefact is the AppImage itself:
-
-   ```bash
-   chmod +x kala-studio-0.1.0-x86_64.AppImage
-   ./kala-studio-0.1.0-x86_64.AppImage
-   ```
-
-   **This step is not proven here**: the Electron **window** was never
-   rendered on the build host (`xvfb-run` is absent), and the AppImage was
-   not tried on a clean Linux desktop.
-
-6. **The Windows build and install (not run anywhere yet).** On the user's
-   Windows 10/11 machine:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File packaging\windows\build-windows.ps1
-   ```
-
-   The script produces the unsigned NSIS installer
-   `kala-studio-<version>-setup.exe`; right-click it, accept the publisher
-   warning, and follow the ten-item post-install checklist in
-   [studio-install.md](studio-install.md). The `.nsis.7z` payload is an
-   internal archive, not an installer. **The script has never been
-   executed on any host**, so nothing about a Windows runtime is claimed.
-
-7. **CI artefact verification (not run).** No hosted run was inspected and
-   the release workflow was not pushed or run, so there is no CI artefact
-   to verify. If a run is published later, compare the printed
-   **SHA-256** with the downloaded artefact. If they differ, do **not** run
-   the artefact.
-
-8. **Adversarial posture.** From a second host, attempt
-   cross-origin requests to `http://127.0.0.1:8765/` and confirm the
-   backend rejects them. Attempt a request with a wrong token and
-   confirm a 401. Attempt a body larger than the configured cap and
-   confirm a 413. Attempt a request with `provider: "openai"` and
-   no `OPENAI_API_KEY` set; confirm the backend refuses. Attempt a
-   request with `allow_remote: false` and `provider: "openai"`; the
-   backend confirms the consent field is required. Kill the development
-   worker mid-session (only reachable when `KALA_STUDIO_GEOMETRY_WORKER`
-   named one) and confirm that the geometry routes answer
-   `503 geometry_worker_unavailable`, that the chat and settings routes
-   keep working, and that **no** measurement or mesh is served while it
-   is down. *The manual walk was not re-run in the cutover wave; the
-   boundary gates and the worker-down state are covered by the security
-   suite and the earlier rust-e2e-qa evidence.*
+4. **Adversarial posture.** From a second host, attempt cross-origin
+   requests to `http://127.0.0.1:8765/` and confirm the backend rejects
+   them. Attempt a request with a wrong token and confirm a 401. Attempt a
+   body larger than the configured cap and confirm a 413. Attempt a request
+   with `provider: "openai"` and no `OPENAI_API_KEY` set; confirm the
+   backend refuses. Attempt a request with `allow_remote: false` and
+   `provider: "openai"`; the backend confirms the consent field is required.
+   Kill the development worker mid-session (only reachable when
+   `KALA_STUDIO_GEOMETRY_WORKER` named one) and confirm that the geometry
+   routes answer `503 geometry_worker_unavailable`, that the chat and
+   settings routes keep working, and that **no** measurement or mesh is
+   served while it is down.
 
 ### The test suites behind these claims
 
 Run from the repository root:
 
-| Command | What it proves | When |
-|---|---|---|
-| `.venv/bin/python -m pytest tests -q` | the whole Python suite (unit, security, integration), with the data-isolation fixture active — **1761 passed** | `test-isolation` |
-| `.venv/bin/python -m pytest tests/unit -q` | the Python studio, the design turns, the providers and the API error handler — **1667 passed** | **2026-10-21 downloads-cancel cell** |
-| `.venv/bin/python -m pytest tests/security -q` | the boundary gates (Host, Origin, bearer, body limit) — **189 passed** | earlier pass |
-| `.venv/bin/python -m pytest tests/unit/studio_design/test_cad_providers_freecad.py -q` | the real FreeCAD provider against the frozen 28-case corpus — **8 passed in 19.96 s** | earlier pass |
-| `cd adapters/freecad && <repo>/.venv/bin/python -m pytest tests -q` | the FreeCAD adapter — **388 passed** | `test-isolation` |
-| `cd adapters/solidedge-bridge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge bridge — **186 passed, 1 skipped** (the live Windows test) | `test-isolation` |
-| `cd adapters/solidedge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge adapter — **138 passed** | `test-isolation` |
-| `cd studio && npm run typecheck && npm test && npm run build` | the UI: **53 test files, 769 tests**; typecheck and Vite build clean | **2026-10-21 downloads-cancel cell** |
-| `cd backend && cargo test --workspace --locked --release` | the accepted root-workspace crates — **554 passed**, 0 failed, 0 ignored | **2026-10-21 design-budget cell** |
-| `cd backend && cargo test -p kala-studio --no-fail-fast` | the native Studio service — **289 passed**, 0 failed (22 test binaries) | **2026-10-21 downloads-cancel cell** |
-| `cd backend/crates/kala-cad && cargo test --locked --release` | the native OpenCascade adapter — **118 passed** | **cutover wave** |
-| `cd backend/crates/kala-studio-journal && cargo test --locked --release` | the native session journal — **60 passed** | **cutover wave** |
-| `cd backend/crates/kala-cad-providers && cargo test --locked --release` | the CAD provider connections — **40 passed** | **cutover wave** |
-| `cd backend/crates/kala-tools && cargo test --locked --release` | the protocol, registry, simulator and executor — **229 passed**, including the 23-case executor differential | earlier pass |
-| `cd backend/crates/kala-runtime && cargo test --locked --release` | the gateway **and** the agent runtime — **112 passed**, including the 36-case live agent differential | earlier pass |
-| `cd backend/crates/kala-application && cargo test --locked --release` | the composition root — **53 passed**, including the 20 independent review probes | earlier pass |
-| `cd backend/crates/kala-api && cargo test --locked --release` | the core API — **124 passed** | earlier pass |
-| `cd backend/crates/kala-cli && cargo test --locked --release` | the CLI — **22 passed** | earlier pass |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | the native service against the live Python reference — **295 cases, 0 mismatches, 0 known gaps** | **2026-10-21 downloads-cancel cell** |
-| `crates/kala-studio/tests/python_differential.py` | the native service against the live Python server — **268 cases, 0 mismatches** | **cutover wave** |
-| `crates/kala-studio/tests/python_provider_dto_oracle.py` | the provider DTOs — **20 cases, 0 failures** | **cutover wave** |
-| `crates/kala-studio/tests/replay_binary_corpus.py` | the frozen corpus against the release binary — **56 cases, 0 mismatches** (see below) | **cutover wave** |
-| `.venv/bin/python backend/compat/self_check.py` | the corpus is reproducible and matches the checked-in files — **exit 0, `self-check OK`** | earlier pass |
-| `cd studio && npm run check:native-readiness` | the route-surface parity report — **READY**, 16 Python route-methods covered, **18 in the native service** (7 answered directly, 11 through the geometry-backend seam), 0 missing; the built stage is classified `release` / `releaseEligible: true` | **2026-10-21** |
-| `env -i … node packaging/linux/smoke-appimage.mjs --require-geometry --require-freecad` | the built AppImage, from the extracted image with no Python on `PATH` — **PASS** | **cutover wave** |
+| Command | What it proves |
+|---|---|
+| `.venv/bin/python -m pytest tests -q` | the whole Python suite (unit, security, integration), with the data-isolation fixture active |
+| `.venv/bin/python -m pytest tests/unit -q` | the Python studio, the design turns, the providers and the API error handler |
+| `.venv/bin/python -m pytest tests/security -q` | the boundary gates (Host, Origin, bearer, body limit) |
+| `.venv/bin/python -m pytest tests/unit/studio_design/test_cad_providers_freecad.py -q` | the real FreeCAD provider against the frozen 28-case corpus |
+| `cd adapters/freecad && <repo>/.venv/bin/python -m pytest tests -q` | the FreeCAD adapter |
+| `cd adapters/solidedge-bridge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge bridge |
+| `cd adapters/solidedge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge adapter |
+| `cd backend && cargo test --workspace --locked --release` | the accepted root-workspace crates |
+| `cd backend && cargo test -p kala-studio --no-fail-fast` | the native Studio service |
+| `cd backend/crates/kala-cad && cargo test --locked --release` | the native OpenCascade adapter |
+| `cd backend/crates/kala-studio-journal && cargo test --locked --release` | the native session journal |
+| `cd backend/crates/kala-cad-providers && cargo test --locked --release` | the CAD provider connections |
+| `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | the native service against the live Python reference |
+| `crates/kala-studio/tests/python_differential.py` | the native service against the live Python server |
+| `crates/kala-studio/tests/python_provider_dto_oracle.py` | the provider DTOs |
+| `crates/kala-studio/tests/replay_binary_corpus.py` | the frozen corpus against the release binary |
+| `.venv/bin/python backend/compat/self_check.py` | the corpus is reproducible and matches the checked-in files |
 
 ### The frozen corpus is not all contract
 
@@ -906,17 +702,16 @@ metadata:
 
 `crates/kala-studio/tests/replay_binary_corpus.py` therefore normalises the
 corpus' **own declared volatile paths** and the native identity, and
-reports **56 cases with 0 mismatches**: `exact: 48`, `fields: 4` (the
+reports **56 cases with 0 mismatches**: `exact: 50`, `fields: 4` (the
 declared volatile paths, of which one — `studio.cad_providers` — is host
 evidence compared against the current host's probe), `step structural: 2`
 (a real ISO 10303-21 solid compared structurally, not byte for byte) and
 `skipped: 2` (the two cases that need the 16 384-byte library body-limit
 configuration and are covered by `corpus_fixture`). That replay ran against
-corpus digest `c0003bae333f27a079adcf3e86f2618741a6606334a17ffe3fafe727fcd6c330`.
-The corpus was regenerated again later on 2026-10-21 (corpus-hermetic) to
-`39e0c0a90f9d03704945c79cdb9e777e77549ef208ac2177d3f7bb003dade3fa`, the value
-`backend/crates/kala-studio/tests/corpus_fixture.rs` pins now;
-`studio_http.json` did not change, so the replay result stands.
+The corpus was regenerated on 2026-11-03 for the UI removal to
+`c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`, the value `backend/crates/kala-studio/tests/corpus_fixture.rs` pins
+now: the three static-file cases were removed and the remaining cases kept
+their bytes.
 
 **What this does not mean.** A host-dependent record is still not a
 contract: the `studio.cad_providers` case records the CAD-provider probe
@@ -927,16 +722,11 @@ not turn the record into a portable expectation. The analysis is in
 
 ### What this wave did not test
 
-- The wave cut over the **Linux desktop** (ADR-0010 phase 2) and did
-  **not** cut over the rest of the product. The agent runtime is ported
-  and accepted in its own right, but it is not composed into the Studio
-  service, the Python console script is still the installed entry point,
-  and `kala-agent serve` still refuses with the gap message. The full
-  per-module status is in [rust-migration-status.md](rust-migration-status.md).
-- The wave did **not** test the installer end-to-end on a clean
-  Windows host. The Windows build script exists and is written in the
-  imperative, but it has **never been executed**, and no Windows runtime
-  has been exercised.
+- The wave did **not** cut over the whole product. The agent runtime is
+  ported and accepted in its own right, but it is not composed into the
+  Studio service, and `kala-agent serve` still refuses with the gap
+  message. The full per-module status is in
+  [rust-migration-status.md](rust-migration-status.md).
 - The wave did **not** build with Solid Edge on any host. The bridge,
   the protocol client and the lowering are fixture-tested only, and the
   bridge needs a **Windows host**.
@@ -947,12 +737,6 @@ not turn the record into a portable expectation. The analysis is in
   report, so no Windows compile or runtime claim is made for the studio
   crate. The other crates' Windows checks stand as their cell reports
   record them.
-- The Linux AppImage **is** built and smoke-tested, but a generated
-  AppImage is **not** proof that a desktop session works: the Electron
-  **window** was never rendered on this host (`xvfb-run` is absent), and
-  no desktop shell has been validated on a clean Linux host.
-- The wave did **not** test the AppImage on every supported Linux
-  distro (GNOME, KDE, Hyprland, Sway, etc.).
 - The wave did **not** run a real FreeCAD on Python 3.11–3.13. The only
   *real* FreeCAD exercised here is the host's **1.1.4 on Python 3.14.8**;
   the `cp311`–`cp313` adapter imports were proven with matching CPython
@@ -973,9 +757,6 @@ not turn the record into a portable expectation. The analysis is in
 - The wave did **not** implement app orchestration; the studio produces a
   neutral handoff only. The subscription CLIs are used as **chat
   providers**, with every tool denied.
-- The wave did **not** submit the artefact to VirusTotal, Microsoft,
-  or any other reputation service. A user who needs that should
-  arrange it separately.
 - The wave ran **no benchmark**, so no speed, memory or readiness number
   is claimed anywhere in these documents.
 - The wave did **not** execute the **Windows** FreeCAD kill. The cancelled

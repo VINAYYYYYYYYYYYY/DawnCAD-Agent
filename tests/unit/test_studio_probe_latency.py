@@ -55,7 +55,6 @@ def _app(data_dir: Path, environ: dict[str, str]) -> TestClient:
         data_dir=data_dir,
         api_token=TOKEN,
         max_body_bytes=64 * 1024,
-        static_root=None,
         environ=environ,
     )
     return TestClient(app, base_url=BASE_URL, headers=AUTH, raise_server_exceptions=False)
