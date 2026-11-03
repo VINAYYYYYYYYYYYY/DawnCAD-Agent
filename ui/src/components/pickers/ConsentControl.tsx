@@ -1,0 +1,49 @@
+import { useId } from 'react';
+
+export interface ConsentControlProps {
+  /** `false` for the local helper, which never leaves this machine. */
+  required: boolean;
+  granted: boolean;
+  providerId: string | null;
+  onConsentChange(granted: boolean): void;
+  disabled?: boolean;
+  /** Keep the control visible after it was granted (used inside the popover). */
+  alwaysVisible?: boolean;
+  className?: string;
+}
+
+/**
+ * The explicit egress control (SPEC §1 rule 6). It names the provider and says
+ * the prompt leaves the machine; nothing else sets `allow_remote`.
+ */
+export function ConsentControl({
+  required,
+  granted,
+  providerId,
+  onConsentChange,
+  disabled = false,
+  alwaysVisible = false,
+  className,
+}: ConsentControlProps) {
+  const inputId = useId();
+  if (!required || providerId === null) return null;
+  if (granted && !alwaysVisible) return null;
+
+  const classes = ['chat-consent', className ?? ''].filter(Boolean).join(' ');
+  return (
+    <div className={classes}>
+      <input
+        id={inputId}
+        className="chat-consent__input"
+        type="checkbox"
+        checked={granted}
+        disabled={disabled}
+        onChange={(event) => onConsentChange(event.currentTarget.checked)}
+      />
+      <label className="chat-consent__text" htmlFor={inputId}>
+        Allow <span className="mono">{providerId}</span> to receive this prompt. It leaves this
+        machine.
+      </label>
+    </div>
+  );
+}

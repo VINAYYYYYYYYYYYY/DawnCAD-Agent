@@ -75,6 +75,20 @@ mode where supported. The process prints one sorted JSON launch banner before
 binding and exits 0 on SIGTERM/Ctrl-C, 1 on startup failure, and 2 on usage
 errors.
 
+The built UI can be served from the same loopback origin with
+`--static-dist <dir>` (the directory must contain an `index.html`), or
+`KALA_STUDIO_DIST`, or a walk up from the executable and working directory to
+`ui/dist`. The banner names the chosen root as `static_root` (or `null`).
+Static serving is `GET`/`HEAD` for non-`/api` paths only, after the Host,
+Origin and mutating-bearer guards; the root is fixed and traversal- or
+symlink-escaping lookups are refused. `index.html` is `no-cache`, hashed
+assets are immutable, and HTML carries the API CSP plus `worker-src 'self'
+blob:`. See `src/static_files.rs`.
+
+When `KALA_STUDIO_LAUNCH_NONCE` is set, `GET /api/studio/health` echoes it in
+the `x-kala-launch-nonce` header and never in the body, so a desktop shell can
+prove the listener is its own child.
+
 ## Routes
 
 All routes live under `/api/studio`.
@@ -91,9 +105,10 @@ supervised Python worker when `KALA_STUDIO_GEOMETRY_WORKER` names one.
 The middleware order is the security policy and matches the Python source:
 security headers, loopback Host guard (421), declared/streamed body cap
 (413), same-origin guard (403), bearer token on DELETE/PATCH/POST/PUT (401 +
-`Bearer realm="kala-studio"`), router. The read-only design, journal and CAD
-provider routes carry their own bearer gate (401 + `Bearer`), like the
-source's `_require_bearer`. Forwarded headers are never trusted.
+`Bearer realm="kala-studio"`), static files for `GET`/`HEAD` outside `/api`,
+and finally the router. The read-only design, journal and CAD provider routes
+carry their own bearer gate (401 + `Bearer`), like the source's
+`_require_bearer`. Forwarded headers are never trusted.
 
 `POST /api/studio/import` (the view-only STEP import) has its own body
 limit instead of the shared Studio limit. The limit is the shared STEP

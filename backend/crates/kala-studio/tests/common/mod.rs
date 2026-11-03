@@ -113,14 +113,28 @@ impl TestServer {
         max_body_bytes: usize,
         environ: HashMap<String, String>,
     ) -> Self {
-        Self::start_with(
-            data_dir,
-            token,
+        Self::start_with_static(data_dir, token, max_body_bytes, None, environ).await
+    }
+
+    /// Start with a static UI root (the `--static-dist` / `ui/dist` seam).
+    pub async fn start_with_static(
+        data_dir: PathBuf,
+        token: &str,
+        max_body_bytes: usize,
+        static_root: Option<PathBuf>,
+        environ: HashMap<String, String>,
+    ) -> Self {
+        Self::start_config(StudioConfig {
+            data_dir: Some(data_dir),
+            api_token: Some(token.to_owned()),
             max_body_bytes,
-            environ,
-            kala_studio::geometry::default_step_exporter(),
-            None,
-        )
+            static_root,
+            environ: Some(environ),
+            import_max_bytes: None,
+            step_exporter: kala_studio::geometry::default_step_exporter(),
+            transport: None,
+            geometry_backend: Some(Arc::new(StubBackend)),
+        })
         .await
     }
 
@@ -178,6 +192,7 @@ impl TestServer {
             data_dir: Some(data_dir),
             api_token: Some(token.to_owned()),
             max_body_bytes,
+            static_root: None,
             environ: Some(environ),
             import_max_bytes: None,
             step_exporter,

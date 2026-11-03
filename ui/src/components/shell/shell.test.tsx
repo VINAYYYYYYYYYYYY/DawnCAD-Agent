@@ -1,0 +1,141 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { Banner } from './Banner';
+import { BootCard } from './BootCard';
+import { Splitter } from './Splitter';
+import { StatusBar } from './StatusBar';
+
+describe('StatusBar', () => {
+  it('shows only the facts the backend reported', () => {
+    const onOpenConnection = vi.fn();
+    render(
+      <StatusBar
+        status="connected"
+        health={{
+          status: 'ok',
+          service: 'kala-studio',
+          version: '0.1.0',
+          offline: true,
+          step_available: true,
+          design_available: true,
+          integrations: [],
+          providers: ['local'],
+          geometry_worker: { state: 'ready', version: '7.9.3', design_available: true },
+        }}
+        runningBuildCount={1}
+        designCount={3}
+        appVersion="0.1.0"
+        onOpenConnection={onOpenConnection}
+      />,
+    );
+    expect(screen.getByText('Connected')).toBeInTheDocument();
+    expect(screen.getByText('backend v0.1.0')).toBeInTheDocument();
+    expect(screen.getByText('worker ready 7.9.3')).toBeInTheDocument();
+    expect(screen.getByText('STEP ✓')).toBeInTheDocument();
+    expect(screen.getByText(/1 build running/)).toBeInTheDocument();
+    expect(screen.getByText(/3 designs this session/)).toBeInTheDocument();
+    expect(screen.getByText('no telemetry')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Connected/ }));
+    expect(onOpenConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it('prints an em dash for an unknown backend version', () => {
+    render(
+      <StatusBar
+        status="disconnected"
+        health={null}
+        runningBuildCount={0}
+        designCount={0}
+        appVersion="0.1.0"
+        onOpenConnection={() => undefined}
+      />,
+    );
+    expect(screen.getByText('backend v—')).toBeInTheDocument();
+    expect(screen.getByText('Disconnected')).toBeInTheDocument();
+  });
+});
+
+describe('BootCard', () => {
+  it('accepts a pasted token, connects with the page origin and clears the field', async () => {
+    const onConnect = vi.fn(async () => true);
+    render(
+      <BootCard
+        phase="needs-token"
+        error={null}
+        authLost={false}
+        baseUrl="http://127.0.0.1:5173"
+        bridgeAvailable={false}
+        onConnect={onConnect}
+        onRetry={() => undefined}
+        onOpenSetup={() => undefined}
+        appVersion="0.1.0"
+      />,
+    );
+    const token = screen.getByLabelText('Session token');
+    await userEvent.type(token, 'token-0123456789abcdef');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1));
+    expect(onConnect).toHaveBeenCalledWith('http://127.0.0.1:5173', 'token-0123456789abcdef');
+    expect(token).toHaveValue('');
+  });
+
+  it('shows the restart message after a 401', () => {
+    render(
+      <BootCard
+        phase="needs-token"
+        error={null}
+        authLost
+        baseUrl={null}
+        bridgeAvailable={false}
+        onConnect={async () => false}
+        onRetry={() => undefined}
+        onOpenSetup={() => undefined}
+        appVersion="0.1.0"
+      />,
+    );
+    expect(
+      screen.getByText('The backend restarted and this session’s token is no longer valid.'),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('Splitter', () => {
+  it('resizes with the arrow keys and resets on double click', () => {
+    const onResize = vi.fn();
+    const onReset = vi.fn();
+    render(
+      <Splitter width={420} min={320} max={720} onResize={onResize} onReset={onReset} />,
+    );
+    const splitter = screen.getByRole('separator', { name: 'Resize result panel' });
+    fireEvent.keyDown(splitter, { key: 'ArrowLeft' });
+    expect(onResize).toHaveBeenCalledWith(436);
+    fireEvent.keyDown(splitter, { key: 'ArrowRight' });
+    expect(onResize).toHaveBeenCalledWith(404);
+    fireEvent.doubleClick(splitter);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Banner', () => {
+  it('carries the state in words and offers its actions', async () => {
+    const onAction = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <Banner
+        tone="warning"
+        message="Local history is off. This conversation will disappear when you quit."
+        actionLabel="Turn on"
+        onAction={onAction}
+        dismissible
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Local history is off');
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss banner' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});

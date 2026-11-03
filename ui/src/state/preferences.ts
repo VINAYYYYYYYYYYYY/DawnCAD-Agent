@@ -1,0 +1,252 @@
+/**
+ * Persisted appearance and layout preferences. This is the only localStorage
+ * writer in the product, and it stores no secret, prompt or geometry.
+ */
+
+import { create } from 'zustand';
+
+import { applyMotion } from '../lib/motion';
+import type { MotionPreference } from '../lib/motion';
+
+export type ThemePreference = 'light' | 'dark' | 'system';
+export type Density = 'comfortable' | 'compact';
+export type StartupPreference = 'new' | 'restore';
+
+export const PREFERENCES_STORAGE_KEY = 'kala-studio.preferences.v1';
+export const PANEL_DEFAULT_WIDTH = 420;
+export const PANEL_MIN_WIDTH = 320;
+export const PANEL_MAX_WIDTH = 720;
+
+export interface PreferencesState {
+  theme: ThemePreference;
+  density: Density;
+  motion: MotionPreference;
+  sidebarCollapsed: boolean;
+  panelWidth: number;
+  localHistory: boolean;
+  /** Start with a fresh chat or the last conversation (SPEC §5.10.1). */
+  startup: StartupPreference;
+  /** Last model chosen per provider. Model ids are public; no secret. */
+  defaultModels: Readonly<Record<string, string>>;
+  setTheme(theme: ThemePreference): void;
+  setDensity(density: Density): void;
+  setMotion(motion: MotionPreference): void;
+  setSidebarCollapsed(collapsed: boolean): void;
+  toggleSidebar(): void;
+  setPanelWidth(width: number): void;
+  setLocalHistory(enabled: boolean): void;
+  setStartup(startup: StartupPreference): void;
+  rememberModel(providerId: string, modelId: string | null): void;
+  reset(): void;
+}
+
+interface PersistedPreferences {
+  theme: ThemePreference;
+  density: Density;
+  motion: MotionPreference;
+  sidebarCollapsed: boolean;
+  panelWidth: number;
+  localHistory: boolean;
+  startup: StartupPreference;
+  defaultModels: Record<string, string>;
+}
+
+const DEFAULTS: PersistedPreferences = {
+  theme: 'system',
+  density: 'comfortable',
+  motion: 'system',
+  sidebarCollapsed: false,
+  panelWidth: PANEL_DEFAULT_WIDTH,
+  localHistory: true,
+  startup: 'new',
+  defaultModels: {},
+};
+
+function clampWidth(width: number): number {
+  if (!Number.isFinite(width)) return PANEL_DEFAULT_WIDTH;
+  return Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
+}
+
+function isTheme(value: unknown): value is ThemePreference {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
+function isDensity(value: unknown): value is Density {
+  return value === 'comfortable' || value === 'compact';
+}
+
+function isMotion(value: unknown): value is MotionPreference {
+  return value === 'system' || value === 'reduced' || value === 'full';
+}
+
+function isStartup(value: unknown): value is StartupPreference {
+  return value === 'new' || value === 'restore';
+}
+
+function readDefaultModels(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const models: Record<string, string> = {};
+  for (const [provider, modelId] of Object.entries(value)) {
+    if (typeof modelId === 'string' && modelId.length > 0) models[provider] = modelId;
+  }
+  return models;
+}
+
+function readPersisted(): PersistedPreferences {
+  if (typeof window === 'undefined' || !window.localStorage) return { ...DEFAULTS };
+  try {
+    const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    if (!raw) return { ...DEFAULTS };
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
+    const record = value as Record<string, unknown>;
+    return {
+      theme: isTheme(record['theme']) ? record['theme'] : DEFAULTS.theme,
+      density: isDensity(record['density']) ? record['density'] : DEFAULTS.density,
+      motion: isMotion(record['motion']) ? record['motion'] : DEFAULTS.motion,
+      sidebarCollapsed:
+        typeof record['sidebarCollapsed'] === 'boolean'
+          ? record['sidebarCollapsed']
+          : DEFAULTS.sidebarCollapsed,
+      panelWidth:
+        typeof record['panelWidth'] === 'number'
+          ? clampWidth(record['panelWidth'])
+          : DEFAULTS.panelWidth,
+      localHistory:
+        typeof record['localHistory'] === 'boolean'
+          ? record['localHistory']
+          : DEFAULTS.localHistory,
+      startup: isStartup(record['startup']) ? record['startup'] : DEFAULTS.startup,
+      defaultModels: readDefaultModels(record['defaultModels']),
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+function writePersisted(preferences: PersistedPreferences): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
+  } catch {
+    /* A full or blocked storage keeps the in-memory preference. */
+  }
+}
+
+/** Resolve and write the theme, density and motion attributes. */
+export function applyAppearance(): void {
+  if (typeof document === 'undefined') return;
+  const { theme, density, motion } = usePreferences.getState();
+  const systemDark =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const resolved = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', resolved);
+  root.setAttribute('data-theme-preference', theme);
+  root.setAttribute('data-density', density);
+  applyMotion(motion);
+}
+
+let systemThemeListening = false;
+
+/** Follow the OS theme live while the preference is System (SPEC §2.1). */
+export function installSystemThemeListener(): void {
+  if (systemThemeListening || typeof window === 'undefined') return;
+  if (typeof window.matchMedia !== 'function') return;
+  systemThemeListening = true;
+  const query = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = (): void => {
+    if (usePreferences.getState().theme === 'system') applyAppearance();
+  };
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+  } else if (typeof query.addListener === 'function') {
+    query.addListener(onChange);
+  }
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onMotion = (): void => {
+    if (usePreferences.getState().motion === 'system') applyAppearance();
+  };
+  if (typeof motionQuery.addEventListener === 'function') {
+    motionQuery.addEventListener('change', onMotion);
+  } else if (typeof motionQuery.addListener === 'function') {
+    motionQuery.addListener(onMotion);
+  }
+}
+
+const initial = readPersisted();
+
+function persistCurrent(): void {
+  const state = usePreferences.getState();
+  writePersisted({
+    theme: state.theme,
+    density: state.density,
+    motion: state.motion,
+    sidebarCollapsed: state.sidebarCollapsed,
+    panelWidth: state.panelWidth,
+    localHistory: state.localHistory,
+    startup: state.startup,
+    defaultModels: { ...state.defaultModels },
+  });
+}
+
+/** The theme, density and motion preferences (SPEC §2.1, §3.7, §8.4). */
+export const usePreferences = create<PreferencesState>()((set, get) => ({
+  ...initial,
+  setTheme: (theme) => {
+    set({ theme });
+    persistCurrent();
+    applyAppearance();
+  },
+  setDensity: (density) => {
+    set({ density });
+    persistCurrent();
+    applyAppearance();
+  },
+  setMotion: (motion) => {
+    set({ motion });
+    persistCurrent();
+    applyAppearance();
+  },
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    set({ sidebarCollapsed });
+    persistCurrent();
+  },
+  toggleSidebar: () => {
+    set({ sidebarCollapsed: !get().sidebarCollapsed });
+    persistCurrent();
+  },
+  setPanelWidth: (panelWidth) => {
+    set({ panelWidth: clampWidth(panelWidth) });
+    persistCurrent();
+  },
+  setLocalHistory: (localHistory) => {
+    set({ localHistory });
+    persistCurrent();
+  },
+  setStartup: (startup) => {
+    set({ startup });
+    persistCurrent();
+  },
+  rememberModel: (providerId, modelId) => {
+    const defaultModels = { ...get().defaultModels };
+    if (modelId && modelId.length > 0) defaultModels[providerId] = modelId;
+    else delete defaultModels[providerId];
+    set({ defaultModels });
+    persistCurrent();
+  },
+  reset: () => {
+    set({ ...DEFAULTS });
+    persistCurrent();
+    applyAppearance();
+  },
+}));
+
+/** Cycle Light → Dark → System for the sidebar's quick switch. */
+export function nextTheme(theme: ThemePreference): ThemePreference {
+  if (theme === 'light') return 'dark';
+  if (theme === 'dark') return 'system';
+  return 'light';
+}

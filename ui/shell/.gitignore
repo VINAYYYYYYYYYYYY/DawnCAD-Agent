@@ -1,0 +1,2 @@
+# Development fallback log directory (production uses app.getPath('logs')).
+logs/

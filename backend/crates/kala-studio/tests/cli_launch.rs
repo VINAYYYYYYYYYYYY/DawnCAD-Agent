@@ -44,14 +44,34 @@ async fn wait_ready(port: u16) {
         if tokio::time::Instant::now() > deadline {
             panic!("health did not become ready within 15s");
         }
-        if tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_ok()
+        // A TCP connect can succeed against the listener backlog before the
+        // service polls its shutdown future. Requiring a real `/health`
+        // answer removes that race, so a following SIGTERM is always caught
+        // by the installed handler.
+        if let Ok(Some(200)) =
+            tokio::time::timeout(Duration::from_secs(2), health_status(port)).await
         {
             return;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+async fn health_status(port: u16) -> Option<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .ok()?;
+    stream
+        .write_all(
+            b"GET /api/studio/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        )
+        .await
+        .ok()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    text.lines().next()?.split_whitespace().nth(1)?.parse().ok()
 }
 
 async fn terminate(child: &mut Child) {
@@ -422,7 +442,116 @@ fn help_is_available_with_exit_0() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for flag in ["--host", "--port", "--data-dir"] {
+    for flag in ["--host", "--port", "--data-dir", "--static-dist"] {
         assert!(stdout.contains(flag), "help is missing {flag}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn serves_the_static_ui_named_by_the_flag_and_logs_the_root() {
+    let work = tempfile::tempdir().unwrap();
+    let data_dir = work.path().join("data");
+    let dist = work.path().join("ui").join("dist");
+    std::fs::create_dir_all(dist.join("assets")).unwrap();
+    std::fs::write(dist.join("index.html"), "<html>flag-spa</html>").unwrap();
+    std::fs::write(dist.join("assets/app-1a2b3c4d.js"), "console.log(1);").unwrap();
+    let port = free_port();
+    let mut child = Command::new(binary())
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .arg("--static-dist")
+        .arg(&dist)
+        .env_clear()
+        .env("PATH", "")
+        .env("KALA_STUDIO_TOKEN", TOKEN)
+        .env("KALA_STUDIO_GEOMETRY_WORKER", ABSENT_WORKER)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn kala-studio");
+    let banner = read_banner(&mut child).await;
+    let logged = banner["static_root"].as_str().expect("logged static root");
+    assert_eq!(
+        std::fs::canonicalize(&dist).unwrap().display().to_string(),
+        logged
+    );
+    wait_ready(port).await;
+
+    let address = format!("127.0.0.1:{port}").parse().unwrap();
+    let index = common::request(address, "GET", "/", RequestSpec::default()).await;
+    assert_eq!(index.status, 200);
+    assert_eq!(index.body_text(), "<html>flag-spa</html>");
+    let asset = common::request(
+        address,
+        "GET",
+        "/assets/app-1a2b3c4d.js",
+        RequestSpec::default(),
+    )
+    .await;
+    assert_eq!(asset.status, 200);
+    assert_eq!(asset.body_text(), "console.log(1);");
+    // The launch banner names only the root, never the token.
+    assert!(!banner.to_string().contains(TOKEN));
+    assert!(!index.body_text().contains(TOKEN));
+    terminate(&mut child).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn serves_the_static_ui_named_by_the_environment() {
+    let work = tempfile::tempdir().unwrap();
+    let data_dir = work.path().join("data");
+    let dist = work.path().join("env-ui").join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("index.html"), "<html>env-spa</html>").unwrap();
+    let port = free_port();
+    let mut child = Command::new(binary())
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .env_clear()
+        .env("PATH", "")
+        .env("KALA_STUDIO_TOKEN", TOKEN)
+        .env("KALA_STUDIO_DIST", &dist)
+        .env("KALA_STUDIO_GEOMETRY_WORKER", ABSENT_WORKER)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn kala-studio");
+    let banner = read_banner(&mut child).await;
+    let logged = banner["static_root"].as_str().expect("logged static root");
+    assert_eq!(
+        std::fs::canonicalize(&dist).unwrap().display().to_string(),
+        logged
+    );
+    wait_ready(port).await;
+    let address = format!("127.0.0.1:{port}").parse().unwrap();
+    let index = common::request(address, "GET", "/", RequestSpec::default()).await;
+    assert_eq!(index.status, 200);
+    assert_eq!(index.body_text(), "<html>env-spa</html>");
+    terminate(&mut child).await;
+}
+
+#[test]
+fn a_static_dist_without_an_index_refuses_startup_with_exit_2() {
+    let work = tempfile::tempdir().unwrap();
+    let dist = work.path().join("empty-dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    let output = std::process::Command::new(binary())
+        .arg("--data-dir")
+        .arg(work.path().join("data"))
+        .arg("--static-dist")
+        .arg(&dist)
+        .env_clear()
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("index.html"),
+        "stderr must name the missing index: {stderr}"
+    );
 }

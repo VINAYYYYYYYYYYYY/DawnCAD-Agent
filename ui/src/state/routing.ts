@@ -1,0 +1,106 @@
+/**
+ * The routing of one turn: chat provider, model, explicit egress consent and
+ * the CAD target (SPEC §1 rules 6–7).
+ *
+ * Consent is per provider, is granted only by a control the user ticked, and
+ * is cleared by a provider change or an app restart. The CAD target starts
+ * unset in every session and is never chosen on the user's behalf.
+ */
+
+import { create } from 'zustand';
+
+import { isCadProviderId } from '../lib/ids';
+
+export interface RoutingState {
+  providerId: string | null;
+  modelId: string | null;
+  /** The provider the user ticked consent for, or null. */
+  consentProviderId: string | null;
+  cadProviderId: string | null;
+  /** The stored design an edit turn revises (ADR-0012). */
+  baseDesignId: string | null;
+  focus: string | null;
+  setProvider(providerId: string | null): void;
+  setModel(modelId: string | null): void;
+  grantConsent(): void;
+  revokeConsent(): void;
+  setCadProvider(cadProviderId: string | null): void;
+  beginEdit(baseDesignId: string, focus?: string | null): void;
+  /** Update the selected feature without leaving edit mode. */
+  setFocus(focus: string | null): void;
+  clearEdit(): void;
+  reset(): void;
+}
+
+export const useRouting = create<RoutingState>()((set, get) => ({
+  providerId: null,
+  modelId: null,
+  consentProviderId: null,
+  cadProviderId: null,
+  baseDesignId: null,
+  focus: null,
+
+  setProvider: (providerId) => {
+    const previous = get().providerId;
+    set({
+      providerId,
+      modelId: previous === providerId ? get().modelId : null,
+      consentProviderId: previous === providerId ? get().consentProviderId : null,
+    });
+  },
+
+  setModel: (modelId) => set({ modelId }),
+
+  grantConsent: () => {
+    const { providerId } = get();
+    if (!providerId || providerId === 'local') return;
+    set({ consentProviderId: providerId });
+  },
+
+  revokeConsent: () => set({ consentProviderId: null }),
+
+  setCadProvider: (cadProviderId) => {
+    if (cadProviderId !== null && !isCadProviderId(cadProviderId)) {
+      throw new Error(`unknown CAD provider '${cadProviderId}'`);
+    }
+    set({ cadProviderId });
+  },
+
+  beginEdit: (baseDesignId, focus = null) =>
+    set({ baseDesignId, focus: focus && focus.trim().length > 0 ? focus.trim() : null }),
+
+  setFocus: (focus) => set({ focus: focus && focus.length > 0 ? focus : null }),
+
+  clearEdit: () => set({ baseDesignId: null, focus: null }),
+
+  reset: () =>
+    set({
+      providerId: null,
+      modelId: null,
+      consentProviderId: null,
+      cadProviderId: null,
+      baseDesignId: null,
+      focus: null,
+    }),
+}));
+
+/** `local` needs no egress consent; every other provider does. */
+export function consentRequired(providerId: string | null): boolean {
+  return providerId !== null && providerId !== 'local';
+}
+
+/** The `allow_remote` value for the next turn. */
+export function allowRemoteFor(state: Pick<RoutingState, 'providerId' | 'consentProviderId'>): boolean {
+  return (
+    state.providerId !== null &&
+    state.providerId !== 'local' &&
+    state.consentProviderId === state.providerId
+  );
+}
+
+/** Whether the current turn can be sent without another decision. */
+export function routingReady(state: RoutingState): boolean {
+  if (!state.providerId) return false;
+  if (consentRequired(state.providerId) && !allowRemoteFor(state)) return false;
+  return true;
+}

@@ -76,6 +76,10 @@ use crate::settings::{
     CredentialStatus, StoredKeys, WriteKeyError, describe_provider_credentials, effective_environ,
     fallback_settings_dir, read_stored_keys_checked, write_stored_key,
 };
+use crate::static_files::{
+    STATIC_HTML_CSP, StaticLookup, StaticRoot, cache_control_for, is_html_asset,
+    is_reserved_api_path, lookup, media_type_for,
+};
 
 pub const STUDIO_PREFIX: &str = "/api/studio";
 pub const STUDIO_VERSION: &str = "0.1.0";
@@ -90,19 +94,28 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 262_144;
 /// challenge the source uses.
 pub const ROUTE_BEARER_CHALLENGE: &str = "Bearer";
 
+/// The launch nonce the desktop shell sets on the backend's environment and
+/// reads back from `/health` as [`LAUNCH_NONCE_HEADER`].
+pub const LAUNCH_NONCE_ENV_VAR: &str = "KALA_STUDIO_LAUNCH_NONCE";
+/// The response header that echoes [`LAUNCH_NONCE_ENV_VAR`].
+pub const LAUNCH_NONCE_HEADER: &str = "x-kala-launch-nonce";
+/// A nonce is echoed only when it fits a header and is visible ASCII (a
+/// base64url token); anything else is ignored.
+pub const MAX_LAUNCH_NONCE_LENGTH: usize = 256;
+
 /// The error code of a refused geometry route.
 pub const GEOMETRY_UNAVAILABLE_CODE: &str = "geometry_worker_unavailable";
 /// The error message of a refused geometry route.
 pub const GEOMETRY_UNAVAILABLE_MESSAGE: &str =
     "the geometry worker is not available; the studio cannot compute geometry without it";
 
+/// The CSP of every API response (SPEC §10.3).
+pub const API_CSP: &str = "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
 /// Exact security header set from the Python middleware.
 pub const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("cache-control", "no-store"),
-    (
-        "content-security-policy",
-        "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    ),
+    ("content-security-policy", API_CSP),
     ("cross-origin-opener-policy", "same-origin"),
     ("cross-origin-resource-policy", "same-origin"),
     ("referrer-policy", "no-referrer"),
@@ -115,6 +128,8 @@ pub struct StudioConfig {
     pub data_dir: Option<PathBuf>,
     pub api_token: Option<String>,
     pub max_body_bytes: usize,
+    /// The static UI directory (`ui/dist`) to serve, when one is configured.
+    pub static_root: Option<PathBuf>,
     /// `Some` uses this environment view exclusively; `None` reads the
     /// process environment at request time.
     pub environ: Option<HashMap<String, String>>,
@@ -141,6 +156,7 @@ impl Default for StudioConfig {
             data_dir: None,
             api_token: None,
             max_body_bytes: MAX_REQUEST_BODY_BYTES,
+            static_root: None,
             environ: None,
             import_max_bytes: None,
             step_exporter: crate::geometry::default_step_exporter(),
@@ -312,6 +328,8 @@ struct State {
     token: String,
     max_body_bytes: usize,
     import_max_bytes: usize,
+    static_root: Option<StaticRoot>,
+    launch_nonce: Option<String>,
     custom_environ: Option<BTreeMap<String, String>>,
     step_exporter: Arc<dyn crate::geometry::StepExporter>,
     transport: Arc<dyn HttpTransport>,
@@ -376,6 +394,8 @@ impl StudioService {
         std::fs::create_dir_all(&data_dir).map_err(|_| {
             StartupError("the studio data directory could not be created".to_owned())
         })?;
+        let static_root = config.static_root.and_then(StaticRoot::new);
+        let launch_nonce = launch_nonce_from(&state_env);
         let token = match config.api_token {
             Some(token) => {
                 // An explicitly supplied token is validated verbatim, like
@@ -399,6 +419,8 @@ impl StudioService {
                 token,
                 max_body_bytes: limit,
                 import_max_bytes,
+                static_root,
+                launch_nonce,
                 custom_environ: config.environ.map(|environ| environ.into_iter().collect()),
                 step_exporter: config.step_exporter,
                 transport,
@@ -488,11 +510,43 @@ fn is_transient_accept_error(error: &io::Error) -> bool {
     )
 }
 
+/// The launch nonce, when the environment carries a header-safe one.
+///
+/// The shell mints a base64url token and requires it back on `/health` to
+/// prove that the process answering is its own child. The value never enters
+/// the response body, and a value that could not be written as a header is
+/// ignored rather than sanitized into a different token.
+fn launch_nonce_from(environ: &BTreeMap<String, String>) -> Option<String> {
+    let raw = environ.get(LAUNCH_NONCE_ENV_VAR)?;
+    let nonce = pytext::trim(raw);
+    if nonce.is_empty() || nonce.len() > MAX_LAUNCH_NONCE_LENGTH {
+        return None;
+    }
+    if !nonce.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+        return None;
+    }
+    Some(nonce.to_owned())
+}
+
+/// Which security header profile a response carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeaderProfile {
+    /// The API header set: `cache-control: no-store` and the SPEC §10.3 CSP.
+    Api,
+    /// A static file: the same headers, with the file's cache policy and,
+    /// for HTML, the CSP that allows a same-origin or blob worker.
+    Static {
+        html: bool,
+        cache_control: &'static str,
+    },
+}
+
 struct OutResponse {
     status: StatusCode,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     challenge: Option<String>,
+    profile: HeaderProfile,
 }
 
 impl OutResponse {
@@ -505,6 +559,29 @@ impl OutResponse {
             ],
             body,
             challenge: None,
+            profile: HeaderProfile::Api,
+        }
+    }
+
+    /// A successful static file answer.
+    fn static_file(
+        media_type: &str,
+        cache_control: &'static str,
+        html: bool,
+        body: Vec<u8>,
+    ) -> Self {
+        Self {
+            status: StatusCode::OK,
+            headers: vec![
+                ("content-type".to_owned(), media_type.to_owned()),
+                ("content-length".to_owned(), body.len().to_string()),
+            ],
+            body,
+            challenge: None,
+            profile: HeaderProfile::Static {
+                html,
+                cache_control,
+            },
         }
     }
 
@@ -517,6 +594,7 @@ impl OutResponse {
             ],
             body: Vec::new(),
             challenge: None,
+            profile: HeaderProfile::Api,
         }
     }
 
@@ -644,7 +722,20 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
         );
     }
 
-    // 5. Router.
+    // 5. Static UI files: GET/HEAD only, never /api, and only after the Host,
+    //    Origin and mutating-bearer gates above. A static GET carries no
+    //    bearer token: a page load cannot send one. Without a configured
+    //    root a non-/api GET falls through to the router's JSON 404.
+    if (method == Method::GET || method == Method::HEAD) && !is_reserved_api_path(&decoded_path) {
+        if let Some(static_root) = &state.static_root {
+            return finish(
+                serve_static(static_root, &raw_path).await,
+                method == Method::HEAD,
+            );
+        }
+    }
+
+    // 6. Router.
     let Some((kind, design_id)) = classified else {
         if let Some(alternate) = redirect_alternate(&decoded_path) {
             if let Some((alternate_kind, _)) = classify(&alternate) {
@@ -681,7 +772,7 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
         );
     }
 
-    // 6. The read-only design, journal, CAD provider and model-catalog
+    // 7. The read-only design, journal, CAD provider and model-catalog
     //    routes carry their own bearer gate, like the source's
     //    `_require_bearer`.
     if kind.requires_route_bearer() && !bearer_matches(&headers.values(AUTHORIZATION), &state.token)
@@ -741,18 +832,18 @@ fn finish(response: OutResponse, head_request: bool) -> Response<Full<Bytes>> {
             STUDIO_BEARER_REALM.to_owned(),
         ));
     }
-    // The front door's own header set always wins. A proxied worker answer
-    // or a route handler may add headers, but none of them may replace a
-    // security header: the worker is a separate, less trusted component, and
-    // the origin that carries the bearer token is this one.
+    // The front door's own header set always wins. A proxied worker answer,
+    // a static file or a route handler may add headers, but none of them may
+    // replace a security header: the worker is a separate, less trusted
+    // component, and the origin that carries the bearer token is this one.
     headers.retain(|(name, _)| {
         let lowered = name.to_ascii_lowercase();
         !SECURITY_HEADERS
             .iter()
             .any(|(security, _)| *security == lowered)
     });
-    for (name, value) in SECURITY_HEADERS {
-        headers.push(((*name).to_owned(), (*value).to_owned()));
+    for (name, value) in security_headers(response.profile) {
+        headers.push((name.to_owned(), value));
     }
     for (name, value) in headers {
         builder = builder.header(name, value);
@@ -767,6 +858,31 @@ fn finish(response: OutResponse, head_request: bool) -> Response<Full<Bytes>> {
             b"{\"code\":\"internal_error\",\"message\":\"the studio request could not be completed\",\"details\":[]}",
         )))
     })
+}
+
+/// The security header set of one response profile.
+///
+/// The API answers `no-store`. A static `index.html` must revalidate so a
+/// rebuild is picked up, and a content-hashed asset is immutable; the HTML
+/// CSP adds `worker-src 'self' blob:` to the API CSP while keeping every
+/// script same-origin.
+fn security_headers(profile: HeaderProfile) -> Vec<(&'static str, String)> {
+    let (cache_control, csp) = match profile {
+        HeaderProfile::Api => ("no-store", API_CSP),
+        HeaderProfile::Static {
+            html,
+            cache_control,
+        } => (cache_control, if html { STATIC_HTML_CSP } else { API_CSP }),
+    };
+    vec![
+        ("cache-control", cache_control.to_owned()),
+        ("content-security-policy", csp.to_owned()),
+        ("cross-origin-opener-policy", "same-origin".to_owned()),
+        ("cross-origin-resource-policy", "same-origin".to_owned()),
+        ("referrer-policy", "no-referrer".to_owned()),
+        ("x-content-type-options", "nosniff".to_owned()),
+        ("x-frame-options", "DENY".to_owned()),
+    ]
 }
 
 struct SavedHeaders {
@@ -909,6 +1025,47 @@ fn hex_value(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
+}
+
+/// Serve one static GET/HEAD request from the fixed root.
+///
+/// The lookup and the read run on the blocking pool: a static file is read
+/// once per request and must not stall the async accept loop. A lookup that
+/// is hostile, missing, or unreadable answers the standard sorted 404.
+async fn serve_static(root: &StaticRoot, raw_path: &str) -> OutResponse {
+    let root = root.clone();
+    let raw_path = raw_path.to_owned();
+    let found = tokio::task::spawn_blocking(move || lookup(&root, &raw_path))
+        .await
+        .unwrap_or(StaticLookup::Missing);
+    let StaticLookup::File(path) = found else {
+        return static_not_found();
+    };
+    let read = tokio::task::spawn_blocking(move || {
+        let data = std::fs::read(&path)?;
+        Ok::<_, io::Error>((
+            data,
+            media_type_for(&path),
+            cache_control_for(&path),
+            is_html_asset(&path),
+        ))
+    })
+    .await;
+    match read {
+        Ok(Ok((data, media, cache, html))) => OutResponse::static_file(media, cache, html, data),
+        _ => static_not_found(),
+    }
+}
+
+fn static_not_found() -> OutResponse {
+    // The static middleware answers the same sorted JSON refusal as the
+    // router, so a missing asset is never mistaken for a page.
+    sorted(FlatError::new(
+        404,
+        "not_found",
+        UNKNOWN_ROUTE_MESSAGE,
+        Vec::new(),
+    ))
 }
 
 async fn route(
@@ -1091,7 +1248,16 @@ async fn health(state: &State) -> OutResponse {
             ]),
         ),
     ]);
-    json_response(StatusCode::OK, &body)
+    let mut response = json_response(StatusCode::OK, &body);
+    // The shell's launch nonce proves the listener is its own child. It is
+    // proof about the process, not a liveness fact, so it travels only in
+    // the header and never in the body.
+    if let Some(nonce) = &state.launch_nonce {
+        response
+            .headers
+            .push((LAUNCH_NONCE_HEADER.to_owned(), nonce.clone()));
+    }
+    response
 }
 
 fn integrations_response() -> OutResponse {
@@ -1436,6 +1602,7 @@ fn worker_response(response: WorkerResponse) -> OutResponse {
         headers,
         body: response.body,
         challenge: None,
+        profile: HeaderProfile::Api,
     }
 }
 
@@ -2024,5 +2191,85 @@ mod tests {
             1,
             "the relaxed value is replaced, not duplicated"
         );
+    }
+
+    #[test]
+    fn static_responses_change_only_the_cache_and_the_html_csp() {
+        let asset = finish(
+            OutResponse::static_file(
+                "text/javascript; charset=utf-8",
+                crate::static_files::STATIC_IMMUTABLE_CACHE,
+                false,
+                b"console.log(1);".to_vec(),
+            ),
+            false,
+        );
+        assert_eq!(
+            asset
+                .headers()
+                .get("cache-control")
+                .and_then(|value| value.to_str().ok()),
+            Some(crate::static_files::STATIC_IMMUTABLE_CACHE)
+        );
+        assert_eq!(
+            asset
+                .headers()
+                .get("content-security-policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(API_CSP)
+        );
+        for name in [
+            "cross-origin-opener-policy",
+            "cross-origin-resource-policy",
+            "referrer-policy",
+            "x-content-type-options",
+            "x-frame-options",
+        ] {
+            assert!(asset.headers().get(name).is_some(), "{name} is present");
+        }
+
+        let html = finish(
+            OutResponse::static_file(
+                "text/html; charset=utf-8",
+                crate::static_files::STATIC_NO_CACHE,
+                true,
+                b"<!doctype html>".to_vec(),
+            ),
+            false,
+        );
+        assert_eq!(
+            html.headers()
+                .get("content-security-policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(STATIC_HTML_CSP)
+        );
+        assert!(STATIC_HTML_CSP.contains("worker-src 'self' blob:"));
+        assert!(STATIC_HTML_CSP.contains("img-src 'self' data: blob:"));
+        assert_eq!(
+            html.headers()
+                .get("cache-control")
+                .and_then(|value| value.to_str().ok()),
+            Some(crate::static_files::STATIC_NO_CACHE)
+        );
+    }
+
+    #[test]
+    fn the_launch_nonce_is_header_safe_or_absent() {
+        let mut environ = BTreeMap::new();
+        assert_eq!(launch_nonce_from(&environ), None);
+        environ.insert(LAUNCH_NONCE_ENV_VAR.to_owned(), "  ".to_owned());
+        assert_eq!(launch_nonce_from(&environ), None);
+        environ.insert(
+            LAUNCH_NONCE_ENV_VAR.to_owned(),
+            " nonce-abc_123 ".to_owned(),
+        );
+        assert_eq!(
+            launch_nonce_from(&environ).as_deref(),
+            Some("nonce-abc_123")
+        );
+        environ.insert(LAUNCH_NONCE_ENV_VAR.to_owned(), "bad\nnonce".to_owned());
+        assert_eq!(launch_nonce_from(&environ), None);
+        environ.insert(LAUNCH_NONCE_ENV_VAR.to_owned(), "a".repeat(257));
+        assert_eq!(launch_nonce_from(&environ), None);
     }
 }

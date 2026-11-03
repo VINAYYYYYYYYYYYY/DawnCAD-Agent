@@ -1,0 +1,47 @@
+import { formatTimer } from '../../lib/format';
+
+export interface WorkingRowProps {
+  elapsedMs: number | null;
+  stageLines: readonly string[];
+  stopping?: boolean;
+}
+
+/**
+ * Honest waiting: an indeterminate indicator, the elapsed clock and up to
+ * three real journal lines. There is no percentage, no fake progress and no
+ * streamed text (SPEC §1 rule 8, §5.3 CV-23–24).
+ */
+export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingRowProps) {
+  return (
+    <div className="chat-working">
+      <div className="chat-working__head">
+        <span className="chat-dots" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+        <span className="chat-working__title">{stopping ? 'Stopping…' : 'Working…'}</span>
+        <span className="visually-hidden" role="status">
+          {stopping ? 'Stopping' : 'Working'}
+        </span>
+        <span className="chat-working__clock mono" aria-hidden="true">
+          {formatTimer(elapsedMs)}
+        </span>
+      </div>
+      {stopping ? (
+        <p className="chat-working__note">
+          Waiting for the backend. A build that already started may still finish.
+        </p>
+      ) : null}
+      {stageLines.length > 0 ? (
+        <ul className="chat-stages" aria-live="polite">
+          {stageLines.map((line, index) => (
+            <li key={`${line}-${index}`}>{line}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="chat-stages__empty">No journal stage has been reported for this turn yet.</p>
+      )}
+    </div>
+  );
+}

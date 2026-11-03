@@ -45,6 +45,7 @@ pub mod schemas;
 pub mod server;
 pub mod settings;
 pub mod settings_json;
+pub mod static_files;
 pub mod step_limit;
 pub mod tls;
 pub mod worker;

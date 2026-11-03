@@ -1,0 +1,3 @@
+# Native staging output and electron-builder artifacts are generated.
+stage/
+release/

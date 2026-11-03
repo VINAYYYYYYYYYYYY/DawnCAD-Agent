@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Kala Studio application icon (SPEC §3.6).
+
+  The mark is a 28 × 28 rounded square (radius 6) filled with the Prussian
+  blue token (#2B5B84) with the K in the sheet token (#F6F3EB). Nothing is
+  shaded and there is no gradient. `512x512.png`, `256x256.png` and
+  `32x32.png` are generated from this file with rsvg-convert; the favicon in
+  ui/public is the UI's own small copy of the same mark.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Kala Studio</title>
+  <desc>A Prussian-blue rounded square with a vellum K, the Kala Studio application mark.</desc>
+  <rect width="512" height="512" rx="96" fill="#2B5B84" />
+  <g fill="none" stroke="#F6F3EB" stroke-width="38.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 160 128 V 384" />
+    <path d="M 160 264 L 320 128" />
+    <path d="M 160 248 L 320 384" />
+  </g>
+</svg>

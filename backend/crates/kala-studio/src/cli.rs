@@ -5,8 +5,7 @@
 //! and Ctrl-C.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -19,6 +18,7 @@ use crate::geometry_backend::{GeometryBackend, PythonWorkerBackend};
 use crate::json::Json;
 use crate::pytext;
 use crate::server::{StudioConfig, StudioService};
+use crate::static_files::{expand_path, resolve_static_root, usable_static_root};
 use crate::worker::{GeometryWorker, WorkerCommand, development_import_roots};
 
 pub const DEFAULT_HOST: &str = "127.0.0.1";
@@ -44,6 +44,10 @@ struct Arguments {
     /// Studio data directory; defaults to the standard data directory or temp.
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    /// Static UI directory to serve (the built ui/dist); defaults to
+    /// KALA_STUDIO_DIST or a discovered ui/dist.
+    #[arg(long)]
+    static_dist: Option<PathBuf>,
 }
 
 /// A validated bind target.
@@ -63,41 +67,6 @@ impl ServeTarget {
         };
         format!("http://{authority}:{}", self.port)
     }
-}
-
-/// Expand `~` and make a path absolute without requiring it to exist.
-fn expand_path(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let expanded = if trimmed == "~" {
-        crate::boundary::home_directory()?
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        crate::boundary::home_directory()?.join(rest)
-    } else {
-        PathBuf::from(trimmed)
-    };
-    let absolute = if expanded.is_absolute() {
-        normalise_lexically(&expanded)
-    } else {
-        normalise_lexically(&std::env::current_dir().ok()?.join(expanded))
-    };
-    Some(fs::canonicalize(&absolute).unwrap_or(absolute))
-}
-
-fn normalise_lexically(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            other => result.push(other.as_os_str()),
-        }
-    }
-    result
 }
 
 /// Resolve and validate a loopback host/port pair.
@@ -168,7 +137,38 @@ pub fn main() -> i32 {
         },
         None => default_studio_data_dir(&environ_view),
     };
-    emit_banner(&target, &data_dir);
+    // The static UI root: the flag wins, then KALA_STUDIO_DIST, then a walk
+    // up from the executable and the working directory to ui/dist. An
+    // explicitly named root must exist; an unusable environment value is
+    // ignored so a stale variable cannot keep the server from starting.
+    let static_root = match &arguments.static_dist {
+        Some(path) => {
+            let expanded = expand_path(&path.to_string_lossy());
+            match expanded.as_deref().and_then(usable_static_root) {
+                Some(root) => Some(root),
+                None => {
+                    eprintln!(
+                        "the static UI directory must be a directory with an index.html: {}",
+                        path.display()
+                    );
+                    return EXIT_USAGE;
+                }
+            }
+        }
+        None => {
+            let executable_dir = std::env::current_exe()
+                .ok()
+                .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+            let cwd = std::env::current_dir().ok();
+            resolve_static_root(
+                None,
+                &environ_view,
+                executable_dir.as_deref(),
+                cwd.as_deref(),
+            )
+        }
+    };
+    emit_banner(&target, &data_dir, static_root.as_deref());
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -232,6 +232,7 @@ pub fn main() -> i32 {
             data_dir: Some(data_dir.clone()),
             api_token: None,
             max_body_bytes: crate::server::MAX_REQUEST_BODY_BYTES,
+            static_root,
             environ: None,
             import_max_bytes: Some(import_max_bytes),
             step_exporter: crate::geometry::default_step_exporter(),
@@ -354,7 +355,11 @@ fn worker_opted_in(environ: &BTreeMap<String, String>) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
-fn emit_banner(target: &ServeTarget, data_dir: &std::path::Path) {
+fn emit_banner(
+    target: &ServeTarget,
+    data_dir: &std::path::Path,
+    static_root: Option<&std::path::Path>,
+) {
     let document = Json::Object(vec![
         (
             "data_dir".to_owned(),
@@ -363,6 +368,13 @@ fn emit_banner(target: &ServeTarget, data_dir: &std::path::Path) {
         ("host".to_owned(), Json::String(target.host.clone())),
         ("loopback".to_owned(), Json::Bool(true)),
         ("port".to_owned(), Json::UInt(u64::from(target.port))),
+        (
+            "static_root".to_owned(),
+            match static_root {
+                Some(path) => Json::String(path.display().to_string()),
+                None => Json::Null,
+            },
+        ),
         (
             "token_environment_variable".to_owned(),
             Json::String(STUDIO_TOKEN_ENV_VAR.to_owned()),

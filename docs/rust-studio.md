@@ -306,6 +306,47 @@ To develop against the **Python worker fallback** instead, set
 export KALA_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"kala_agent.studio\",\"--worker\"]"
 ```
 
+### Serving the new UI (option A, restored 2026-11-03)
+
+`kala-studio` serves the built UI from the same loopback origin as
+`/api/studio`, so the page passes the Origin guard and its `connect-src
+'self'` CSP. The root is resolved in this order:
+
+1. `--static-dist <dir>`, which must contain an `index.html` (a bad value
+   refuses startup with exit code 2);
+2. `KALA_STUDIO_DIST`, when it names a usable directory (an unusable value
+   is ignored so a stale variable cannot block a launch);
+3. a walk up from the executable's directory, then the working directory,
+   looking for `ui/dist`;
+4. nothing: the server then has no static route at all.
+
+```bash
+backend/target/release/kala-studio \
+  --host 127.0.0.1 --port 8796 \
+  --data-dir /tmp/kala-studio-data \
+  --static-dist ui/dist
+```
+
+The chosen root (or `null`) appears once in the JSON launch banner as
+`static_root`. Static serving applies to `GET`/`HEAD` on non-`/api` paths
+only and runs after the Host, Origin and mutating-bearer gates; a page load
+needs no bearer token, while `/api` keeps every guard. The root is fixed,
+traversal and symlink escapes are refused, directories are never listed, an
+extensionless route falls back to `index.html`, and a missing asset with an
+extension is a `404`. `index.html` is `Cache-Control: no-cache`; a
+content-hashed asset is immutable; every static response carries the API
+security headers, and HTML carries the API CSP plus `worker-src 'self'
+blob:`.
+
+### Launch nonce
+
+When `KALA_STUDIO_LAUNCH_NONCE` is set in the backend's environment (a
+desktop shell mints one per launch), `GET /api/studio/health` echoes it in
+the `x-kala-launch-nonce` response header and never in the body. A value
+that cannot be written as a header is ignored. The shell uses the echo to
+prove that the process answering is the child it spawned rather than a stale
+listener on the same port.
+
 ## Verification on this host
 
 Linux, Python 3.14.8, OCP 8.0.1.1, OCCT 7.9.3, FreeCAD 1.1.4,

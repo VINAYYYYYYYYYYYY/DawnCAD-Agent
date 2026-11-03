@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  ValidationError,
+  assertDesignId,
+  assertFocus,
+  assertJournalLimit,
+  assertPlane,
+  assertPrompt,
+  assertViews,
+  parseChatResponse,
+  parseDesignResult,
+  parseHealth,
+  parseJournalPage,
+  parseJournalVerify,
+  parseModelCatalog,
+  parseSettings,
+} from './validators';
+import type { DesignResult } from './types';
+
+const DESIGN_ID = 'a'.repeat(64);
+
+function health(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    status: 'ok',
+    service: 'kala-studio',
+    version: '0.1.0',
+    offline: true,
+    design_turn_budget_seconds: 3960,
+    step_available: true,
+    design_available: true,
+    integrations: ['freecad'],
+    providers: ['local'],
+    geometry_worker: {
+      state: 'ready',
+      version: '0.1.0',
+      design_available: true,
+    },
+    ...overrides,
+  };
+}
+
+function design(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    design_id: DESIGN_ID,
+    label: 'L-bracket 03',
+    provider: 'freecad',
+    provider_version: '1.1.4',
+    measured_by: 'FreeCAD',
+    script: { version: 1 },
+    measured: {
+      volume_mm3: 84120.0,
+      surface_area_mm2: 18450.0,
+      centroid_mm: [20, 20, 10],
+      bounds: { min: [0, 0, 0], max: [60, 45, 40] },
+      size_mm: [60, 45, 40],
+      valid: true,
+      solid_count: 1,
+      mass_g: 227.1,
+    },
+    checks: [
+      {
+        id: 'volume',
+        label: 'Volume',
+        expected: [83000, 85000],
+        measured: 84120,
+        tolerance: 10,
+        unit: 'mm3',
+        passed: true,
+        status: 'passed',
+      },
+    ],
+    verified: true,
+    view: {
+      positions: [0, 0, 0],
+      normals: [0, 0, 1],
+      indices: [0, 0, 0],
+      vertex_count: 1,
+      triangle_count: 0,
+      deflection_mm: 0.1,
+      engine: 'ocp',
+      bounds: { min: [0, 0, 0], max: [60, 45, 40] },
+      solids: 1,
+      warnings: [],
+    },
+    artifacts: {
+      script_sha256: 'b'.repeat(64),
+      step_sha256: 'c'.repeat(64),
+      native_sha256: null,
+      native_kind: null,
+    },
+    journal_head: 'd'.repeat(64),
+    material: 'AL 6061-T6',
+    tolerances: [],
+    declared_envelope: null,
+    cached: false,
+    warnings: [],
+    component_count: 1,
+    fused: true,
+    ...overrides,
+  };
+}
+
+describe('health', () => {
+  it('parses the full document', () => {
+    const parsed = parseHealth(health());
+    expect(parsed.version).toBe('0.1.0');
+    expect(parsed.design_turn_budget_seconds).toBe(3960);
+    expect(parsed.geometry_worker?.state).toBe('ready');
+  });
+
+  it('keeps an absent design_available absent for the older-backend path', () => {
+    const record = health();
+    delete record['design_available'];
+    delete record['geometry_worker'];
+    const parsed = parseHealth(record);
+    expect(parsed.design_available).toBeUndefined();
+    expect(parsed.geometry_worker).toBeUndefined();
+  });
+
+  it('refuses an unknown worker state', () => {
+    expect(() =>
+      parseHealth(
+        health({ geometry_worker: { state: 'sleeping', version: null, design_available: false } }),
+      ),
+    ).toThrow(ValidationError);
+  });
+
+  it('refuses a missing version', () => {
+    const record = health();
+    delete record['version'];
+    expect(() => parseHealth(record)).toThrow(ValidationError);
+  });
+});
+
+describe('design result', () => {
+  it('parses a complete design', () => {
+    const parsed: DesignResult = parseDesignResult(design());
+    expect(parsed.design_id).toBe(DESIGN_ID);
+    expect(parsed.verified).toBe(true);
+    expect(parsed.view.triangle_count).toBe(0);
+    expect(parsed.checks[0]?.status).toBe('passed');
+  });
+
+  it('refuses a malformed design rather than half-rendering it', () => {
+    expect(() => parseDesignResult(design({ design_id: 'short' }))).toThrow(ValidationError);
+    expect(() =>
+      parseDesignResult(design({ view: { ...(design()['view'] as object), positions: undefined } })),
+    ).toThrow(ValidationError);
+    expect(() =>
+      parseDesignResult(
+        design({
+          checks: [
+            {
+              id: 'x',
+              label: 'x',
+              expected: 1,
+              measured: null,
+              tolerance: 0,
+              unit: 'mm',
+              passed: false,
+              status: 'maybe',
+            },
+          ],
+        }),
+      ),
+    ).toThrow(ValidationError);
+  });
+
+  it('keeps unreported numbers null', () => {
+    const parsed = parseDesignResult(
+      design({
+        measured: {
+          volume_mm3: null,
+          surface_area_mm2: null,
+          centroid_mm: null,
+          bounds: null,
+          size_mm: null,
+          valid: null,
+          solid_count: null,
+          mass_g: null,
+        },
+      }),
+    );
+    expect(parsed.measured.volume_mm3).toBeNull();
+    expect(parsed.measured.solid_count).toBeNull();
+  });
+});
+
+describe('chat response', () => {
+  it('parses usage, a null design and a one-sided count', () => {
+    const parsed = parseChatResponse({
+      text: 'hello',
+      provider: 'local',
+      model: null,
+      offline: true,
+      design: null,
+      usage: { input_tokens: null, output_tokens: 4 },
+    });
+    expect(parsed.design).toBeNull();
+    expect(parsed.usage).toEqual({ input_tokens: null, output_tokens: 4 });
+  });
+
+  it('accepts a chat body whose design was built', () => {
+    const parsed = parseChatResponse({
+      text: 'built',
+      provider: 'freecad',
+      model: null,
+      offline: false,
+      design: design(),
+      usage: null,
+    });
+    expect(parsed.design?.design_id).toBe(DESIGN_ID);
+    expect(parsed.usage).toBeNull();
+  });
+});
+
+describe('settings, models and journal', () => {
+  it('parses provider availability as null, never available', () => {
+    const parsed = parseSettings({
+      credentials: [
+        { provider: 'openai', env_var: 'OPENAI_API_KEY', configured: false, source: 'none' },
+      ],
+      providers: [
+        {
+          id: 'local',
+          name: 'Local helper',
+          configured: true,
+          notes: '',
+          available: null,
+          reason: null,
+          source: null,
+        },
+      ],
+      offline: true,
+    });
+    expect(parsed.providers[0]?.available).toBeNull();
+    expect(parsed.credentials[0]?.source).toBe('none');
+  });
+
+  it('parses a model catalog with optional fields', () => {
+    const parsed = parseModelCatalog({
+      provider: 'openrouter',
+      source: 'openrouter',
+      fetched_at: '2026-11-03T10:00:00Z',
+      models: [{ id: 'x/y', name: 'X', free: false }],
+    });
+    expect(parsed.models[0]?.context_length).toBeUndefined();
+    expect(parsed.error).toBeUndefined();
+  });
+
+  it('parses a journal page and a verify verdict', () => {
+    const parsed = parseJournalPage({
+      events: [
+        {
+          sequence: 1,
+          event_type: 'design.checked',
+          aggregate_id: DESIGN_ID,
+          payload: { verified: true },
+          digest: 'a'.repeat(64),
+          occurred_at: '2026-11-03T14:32:00Z',
+          previous_event_digest: 'b'.repeat(64),
+          event_digest: 'c'.repeat(64),
+        },
+      ],
+      next_after: 1,
+      has_more: false,
+      limit: 200,
+    });
+    expect(parsed.events[0]?.payload?.['verified']).toBe(true);
+    const verdict = parseJournalVerify({
+      ok: false,
+      event_count: 4,
+      head_digest: null,
+      first_bad_sequence: 3,
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.first_bad_sequence).toBe(3);
+  });
+});
+
+describe('request guards', () => {
+  it('validates ids, planes, views, prompts and journal bounds', () => {
+    expect(assertDesignId(DESIGN_ID)).toBe(DESIGN_ID);
+    expect(() => assertDesignId('x')).toThrow(ValidationError);
+    expect(assertPlane('XZ')).toBe('XZ');
+    expect(() => assertPlane('AB')).toThrow(ValidationError);
+    expect(assertViews(['front', 'iso'])).toEqual(['front', 'iso']);
+    expect(() => assertViews(['left'])).toThrow(ValidationError);
+    expect(() => assertPrompt('')).toThrow(ValidationError);
+    expect(() => assertPrompt('x'.repeat(4097))).toThrow(ValidationError);
+    expect(() => assertJournalLimit(0)).toThrow(ValidationError);
+    expect(() => assertJournalLimit(501)).toThrow(ValidationError);
+  });
+
+  it('trims focus and refuses control characters other than newline', () => {
+    expect(assertFocus('  the hole\n  ')).toBe('the hole');
+    expect(assertFocus('   ')).toBeUndefined();
+    expect(() => assertFocus('a\tb')).toThrow(ValidationError);
+  });
+});

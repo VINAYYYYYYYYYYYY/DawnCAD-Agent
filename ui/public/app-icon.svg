@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Kala Studio">
+  <rect width="32" height="32" rx="6" fill="#2B5B84" />
+  <path d="M10 8v16M10 16.5 20 8M10 15.5 20 24" fill="none" stroke="#F6F3EB" stroke-width="2.4" stroke-linecap="round" />
+</svg>

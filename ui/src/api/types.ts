@@ -1,0 +1,328 @@
+/**
+ * The wire DTOs of the Studio routes (SPEC §10.6–§10.7, ADR-0012 and the Rust
+ * `schemas.rs`). `null` always means "the backend did not report it".
+ */
+
+import type { ArtifactKind, DrawingViewName, ExportFormat, SectionPlane } from '../lib/ids';
+
+export type WorkerState = 'starting' | 'ready' | 'restarting' | 'stopped' | 'failed';
+
+export interface GeometryWorkerHealth {
+  state: WorkerState;
+  version: string | null;
+  design_available: boolean;
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  version: string;
+  offline: boolean;
+  /** Absent on an older backend: the client falls back to 70 minutes. */
+  design_turn_budget_seconds?: number;
+  step_available: boolean;
+  /** Absent on an older backend: design features are hidden with one note. */
+  design_available?: boolean;
+  integrations: string[];
+  providers: string[];
+  geometry_worker?: GeometryWorkerHealth;
+}
+
+export interface IntegrationRecord {
+  id: string;
+  name: string;
+  category: string;
+  platforms: string[];
+  status: string;
+  capabilities: string[];
+  notes: string;
+}
+
+export interface ProviderRecord {
+  id: string;
+  name: string;
+  configured: boolean;
+  notes: string;
+  /** `null` means not probed — never "available". */
+  available: boolean | null;
+  reason: string | null;
+  source: string | null;
+}
+
+export type CredentialSource = 'none' | 'environment' | 'stored' | 'subscription';
+
+export interface CredentialStatus {
+  provider: string;
+  env_var: string;
+  configured: boolean;
+  source: CredentialSource;
+}
+
+export interface SettingsResponse {
+  credentials: CredentialStatus[];
+  providers: ProviderRecord[];
+  offline: boolean;
+}
+
+export interface ModelPricing {
+  prompt: number;
+  completion: number;
+}
+
+export interface ModelRow {
+  id: string;
+  name: string;
+  context_length?: number;
+  pricing?: ModelPricing;
+  free: boolean;
+  supports_tools?: boolean;
+}
+
+export interface ModelCatalog {
+  provider: string;
+  source: string;
+  fetched_at?: string;
+  models: ModelRow[];
+  error?: string;
+}
+
+export interface CadProviderRecord {
+  id: string;
+  name: string;
+  available: boolean;
+  version: string | null;
+  reason: string | null;
+  measured_by: string;
+  mode: string;
+}
+
+export type CheckValue = boolean | number | [number, number];
+
+export interface ChatUsage {
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
+export interface Bounds {
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+export interface DesignMeasured {
+  volume_mm3: number | null;
+  surface_area_mm2: number | null;
+  centroid_mm: [number, number, number] | null;
+  bounds: Bounds | null;
+  size_mm: [number, number, number] | null;
+  valid: boolean | null;
+  solid_count: number | null;
+  mass_g: number | null;
+}
+
+export interface DesignCheck {
+  id: string;
+  label: string;
+  expected: CheckValue;
+  measured: CheckValue | null;
+  tolerance: number;
+  unit: string;
+  passed: boolean;
+  status: 'passed' | 'failed' | 'not_reported';
+}
+
+export interface DesignView {
+  positions: number[];
+  normals: number[];
+  indices: number[];
+  vertex_count: number;
+  triangle_count: number;
+  deflection_mm: number;
+  engine: string;
+  bounds: Bounds;
+  solids: number;
+  warnings: string[];
+}
+
+export interface DesignArtifacts {
+  script_sha256: string;
+  step_sha256: string | null;
+  native_sha256: string | null;
+  native_kind: string | null;
+}
+
+export interface DesignResult {
+  design_id: string;
+  label: string;
+  provider: string;
+  provider_version: string | null;
+  measured_by: string;
+  script: Record<string, unknown>;
+  measured: DesignMeasured;
+  checks: DesignCheck[];
+  verified: boolean;
+  view: DesignView;
+  artifacts: DesignArtifacts;
+  journal_head: string | null;
+  material: string | null;
+  tolerances: string[];
+  declared_envelope: Bounds | null;
+  cached: boolean;
+  warnings: string[];
+  component_count: number;
+  fused: boolean;
+}
+
+export interface ChatRequest {
+  provider: string;
+  model?: string;
+  prompt: string;
+  allow_remote: boolean;
+  cad_provider?: string;
+  base_design_id?: string;
+  focus?: string;
+}
+
+export interface ChatResponse {
+  text: string;
+  provider: string;
+  model: string | null;
+  offline: boolean;
+  design: DesignResult | null;
+  usage: ChatUsage | null;
+}
+
+export interface DrawingPolyline {
+  points: [number, number][];
+  closed: boolean;
+  point_count: number;
+}
+
+export interface DrawingView {
+  name: string;
+  visible: DrawingPolyline[];
+  hidden: DrawingPolyline[];
+  truncated: boolean;
+  point_count: number;
+  polyline_count: number;
+}
+
+export interface DrawingResponse {
+  design_id: string;
+  views: DrawingView[];
+  chord_tolerance_mm: number;
+  max_points: number;
+  point_count: number;
+}
+
+export interface SectionBounds2D {
+  min_u: number;
+  min_v: number;
+  max_u: number;
+  max_v: number;
+  width: number;
+  height: number;
+  center_u: number;
+  center_v: number;
+}
+
+export interface SectionLoop {
+  points: [number, number][];
+  area_mm2: number;
+  area_exact: boolean;
+  outer: boolean;
+  bounds: SectionBounds2D;
+  centroid: [number, number];
+  point_count: number;
+}
+
+export interface SectionResponse {
+  design_id: string;
+  plane: SectionPlane | string;
+  offset_mm: number;
+  loops: SectionLoop[];
+  area_mm2: number;
+  area_exact: boolean;
+  chord_tolerance_mm: number;
+  truncated: boolean;
+  outer_loop_count: number;
+  inner_loop_count: number;
+  point_count: number;
+}
+
+export interface JournalEvent {
+  sequence: number;
+  event_type: string;
+  aggregate_id: string;
+  payload: Record<string, unknown> | null;
+  digest: string;
+  occurred_at: string;
+  previous_event_digest: string;
+  event_digest: string;
+}
+
+export interface JournalPage {
+  events: JournalEvent[];
+  next_after: number;
+  has_more: boolean;
+  limit: number;
+}
+
+export interface JournalVerify {
+  ok: boolean;
+  event_count: number;
+  head_digest: string | null;
+  first_bad_sequence: number | null;
+}
+
+export interface ImportView {
+  positions: number[];
+  normals: number[];
+  indices: number[];
+  bounds: Bounds;
+}
+
+export interface ImportResponse {
+  view: ImportView;
+  step_sha256: string;
+  solids: number;
+  warnings: string[];
+}
+
+export interface PreviewResponse {
+  positions: number[];
+  normals: number[];
+  indices: number[];
+  bounds: Bounds;
+  engine: string;
+  warnings: string[];
+}
+
+export interface PrimitiveRequest {
+  kind: 'box' | 'cylinder' | 'sphere';
+  parameters?: Record<string, number | string>;
+}
+
+export interface ExportDesignRequest {
+  design_id: string;
+  format: ExportFormat;
+}
+
+export interface HandoffRequest {
+  integration_id: string;
+  kind: 'box' | 'cylinder' | 'sphere';
+  parameters?: Record<string, number | string>;
+  format: ExportFormat;
+}
+
+export interface DrawingQuery {
+  views?: DrawingViewName[];
+}
+
+export interface SectionQuery {
+  plane: SectionPlane;
+  offset?: number;
+}
+
+export interface ArtifactQuery {
+  kind: ArtifactKind;
+}

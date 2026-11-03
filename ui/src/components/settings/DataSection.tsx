@@ -1,0 +1,169 @@
+import { useState } from 'react';
+
+import { Button } from '../shared/Button';
+import { Confirm } from '../shared/Confirm';
+import { Toggle } from '../shared/Toggle';
+import {
+  MISSING,
+  SettingsGroup,
+  SettingsNotice,
+  SettingsSectionShell,
+} from './settings-ui';
+
+export interface DataSectionProps {
+  conversationCount: number;
+  localHistory: boolean;
+  onLocalHistoryChange(enabled: boolean): void;
+  onClearHistory(): void;
+  /**
+   * Whether this dialog asks for its own confirmation before clear. Default
+   * false because the app shell already wraps `onClearHistory` in a confirm.
+   * Set true when this dialog must own the only confirmation.
+   */
+  confirmClearHistory?: boolean | undefined;
+  onOpenDataFolder?: (() => void) | undefined;
+  dataFolderPath?: string | null | undefined;
+}
+
+export function DataSection({
+  conversationCount,
+  localHistory,
+  onLocalHistoryChange,
+  onClearHistory,
+  confirmClearHistory = false,
+  onOpenDataFolder,
+  dataFolderPath,
+}: DataSectionProps) {
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const clear = (): void => {
+    onClearHistory();
+    setConfirmClear(false);
+  };
+
+  return (
+    <SettingsSectionShell
+      title="Data & privacy"
+      description="Everything here stays on this machine. Nothing leaves it unless you tick consent for a remote provider and send a prompt."
+    >
+      <SettingsGroup title="Local history">
+        <Toggle
+          checked={localHistory}
+          onCheckedChange={onLocalHistoryChange}
+          label="Keep conversation history on this device"
+          description={
+            localHistory
+              ? 'Conversations, messages and drafts are written to IndexedDB on this device.'
+              : 'Off: conversations and messages live in memory for this session only; nothing is written to IndexedDB.'
+          }
+        />
+        <SettingsNotice tone="info">
+          Turning local history off does not delete what is already stored. Use Clear history for
+          that; it is a separate action.
+        </SettingsNotice>
+      </SettingsGroup>
+
+      <SettingsGroup title="Clear local history">
+        <div className="settings-data-actions">
+          <Button
+            variant="danger"
+            disabled={conversationCount === 0}
+            onClick={() => {
+              if (confirmClearHistory) setConfirmClear(true);
+              else onClearHistory();
+            }}
+          >
+            Clear history ({conversationCount})
+          </Button>
+          <span className="settings-section__hint">
+            {conversationCount === 0
+              ? 'Nothing is stored in this window.'
+              : `${conversationCount} ${
+                  conversationCount === 1 ? 'conversation is' : 'conversations are'
+                } stored locally.`}
+          </span>
+        </div>
+        <p className="settings-section__hint">
+          Clearing removes the local conversation store, drafts and saved model preferences. It does
+          not delete backend designs, artifacts, the journal or API keys.
+        </p>
+      </SettingsGroup>
+
+      <SettingsGroup title="What is stored where">
+        <div className="settings-table-scroll">
+          <table className="data-table settings-storage" aria-label="Where Kala Studio stores data">
+            <thead>
+              <tr>
+                <th scope="col">Data</th>
+                <th scope="col">Where</th>
+                <th scope="col">Survives restart</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Bearer token</td>
+                <td>This window&apos;s memory</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>API keys</td>
+                <td>Backend data directory (studio-settings.json)</td>
+                <td>Yes, until cleared</td>
+              </tr>
+              <tr>
+                <td>Conversations, messages, drafts</td>
+                <td>This device (IndexedDB)</td>
+                <td>Yes, unless history is off</td>
+              </tr>
+              <tr>
+                <td>Designs, artifacts, journal</td>
+                <td>Backend data directory (studio-journal.sqlite3, artifacts/)</td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Theme, density, motion, start-up, panel widths, model preference</td>
+                <td>This device (localStorage)</td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Telemetry</td>
+                <td>Nowhere — none is collected</td>
+                <td>{MISSING}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="Data folder">
+        <div className="settings-data-actions">
+          <Button
+            size="sm"
+            disabled={onOpenDataFolder === undefined}
+            onClick={onOpenDataFolder}
+          >
+            Open data folder
+          </Button>
+          <span className="settings-data-path">{dataFolderPath ?? MISSING}</span>
+        </div>
+        <p className="settings-section__hint">
+          {onOpenDataFolder === undefined
+            ? 'Only the desktop shell can open the folder. The path is shown as read-only text when the shell or backend reports it.'
+            : 'The folder opens through the desktop shell. It contains backend settings, the journal and artifacts.'}
+        </p>
+      </SettingsGroup>
+
+      <Confirm
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title="Clear local history?"
+        paragraph={`${conversationCount} ${
+          conversationCount === 1 ? 'conversation' : 'conversations'
+        } and their messages are removed from this machine.`}
+        consequence="Backend designs, artifacts, the journal and API keys are kept. Local history is not turned off."
+        confirmLabel="Clear history"
+        onConfirm={clear}
+      />
+    </SettingsSectionShell>
+  );
+}

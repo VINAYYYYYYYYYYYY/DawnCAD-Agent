@@ -1,0 +1,40 @@
+import { Check, Copy } from 'lucide-react';
+
+import { EM_DASH, formatTimestamp } from '../../lib/format';
+import type { ChatMessage } from '../../state/conversations';
+import { useCopyFeedback } from './clipboard';
+
+export interface UserMessageProps {
+  message: ChatMessage;
+}
+
+/** A right-aligned local user message with copy-on-hover (CV-06, CV-07). */
+export function UserMessage({ message }: UserMessageProps) {
+  const { copied, copy } = useCopyFeedback();
+  return (
+    <article className="chat-row chat-row--user" aria-label="Your message">
+      <div className="chat-user">
+        <div className="chat-user__meta">
+          <span>You</span>
+          <span className="mono">{formatTimestamp(message.createdAt)}</span>
+        </div>
+        <p className="chat-user__text">{message.text.trim().length > 0 ? message.text : EM_DASH}</p>
+        <div className="chat-actions">
+          <button
+            type="button"
+            className="chat-action"
+            aria-label="Copy message"
+            title="Copy message"
+            onClick={() => copy(message.text, 'message')}
+          >
+            {copied ? (
+              <Check size={14} strokeWidth={1.5} aria-hidden="true" />
+            ) : (
+              <Copy size={14} strokeWidth={1.5} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}

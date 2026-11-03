@@ -1,0 +1,883 @@
+/**
+ * Runtime validators for every response the UI renders and every value it
+ * sends (SPEC §10.5: validate responses before use, validate before sending).
+ *
+ * A `ValidationError` becomes a `malformed_response` API error for responses
+ * and an `invalid_request` error for local values; the UI never half-renders a
+ * payload that failed validation.
+ */
+
+import {
+  DRAWING_VIEWS,
+  EXPORT_FORMATS,
+  MAX_FOCUS_LENGTH,
+  MAX_MODEL_ID_LENGTH,
+  MAX_PROMPT_LENGTH,
+  isArtifactKind,
+  isCadProviderId,
+  isChatProviderId,
+  isDesignId,
+  isDrawingViewName,
+  isExportFormat,
+  isSectionPlane,
+} from '../lib/ids';
+import type {
+  ArtifactKind,
+  CadProviderId,
+  ChatProviderId,
+  DrawingViewName,
+  ExportFormat,
+  SectionPlane,
+} from '../lib/ids';
+import type {
+  Bounds,
+  CadProviderRecord,
+  ChatResponse,
+  ChatUsage,
+  CheckValue,
+  CredentialSource,
+  CredentialStatus,
+  DesignArtifacts,
+  DesignCheck,
+  DesignMeasured,
+  DesignResult,
+  DesignView,
+  DrawingPolyline,
+  DrawingResponse,
+  DrawingView,
+  GeometryWorkerHealth,
+  HandoffRequest,
+  HealthResponse,
+  ImportResponse,
+  IntegrationRecord,
+  JournalEvent,
+  JournalPage,
+  JournalVerify,
+  ModelCatalog,
+  ModelPricing,
+  ModelRow,
+  PreviewResponse,
+  PrimitiveRequest,
+  ProviderRecord,
+  SectionBounds2D,
+  SectionLoop,
+  SectionResponse,
+  SettingsResponse,
+  WorkerState,
+} from './types';
+
+export class ValidationError extends Error {
+  readonly path: string;
+
+  constructor(path: string, message: string) {
+    super(`${path}: ${message}`);
+    this.name = 'ValidationError';
+    this.path = path;
+  }
+}
+
+function fail(path: string, message: string): never {
+  throw new ValidationError(path, message);
+}
+
+export function asObject(value: unknown, path: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    fail(path, 'expected an object');
+  }
+  return value as Record<string, unknown>;
+}
+
+export function asArray(value: unknown, path: string): unknown[] {
+  if (!Array.isArray(value)) fail(path, 'expected an array');
+  return value;
+}
+
+function field(record: Record<string, unknown>, key: string, path: string): unknown {
+  void path;
+  return record[key];
+}
+
+export function requireString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const value = field(record, key, path);
+  if (typeof value !== 'string') fail(`${path}.${key}`, 'expected a string');
+  return value;
+}
+
+export function optionalString(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): string | null {
+  const value = field(record, key, path);
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') fail(`${path}.${key}`, 'expected a string or null');
+  return value;
+}
+
+export function requireNumber(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number {
+  const value = field(record, key, path);
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(`${path}.${key}`, 'expected a finite number');
+  }
+  return value;
+}
+
+export function optionalNumber(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number | null {
+  const value = field(record, key, path);
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(`${path}.${key}`, 'expected a finite number or null');
+  }
+  return value;
+}
+
+export function requireInteger(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number {
+  const value = requireNumber(record, key, path);
+  if (!Number.isInteger(value)) fail(`${path}.${key}`, 'expected an integer');
+  return value;
+}
+
+export function optionalInteger(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): number | null {
+  const value = optionalNumber(record, key, path);
+  if (value === null) return null;
+  if (!Number.isInteger(value)) fail(`${path}.${key}`, 'expected an integer');
+  return value;
+}
+
+export function requireBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): boolean {
+  const value = field(record, key, path);
+  if (typeof value !== 'boolean') fail(`${path}.${key}`, 'expected a boolean');
+  return value;
+}
+
+export function optionalBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): boolean | null {
+  const value = field(record, key, path);
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'boolean') fail(`${path}.${key}`, 'expected a boolean or null');
+  return value;
+}
+
+export function stringArray(value: unknown, path: string): string[] {
+  return asArray(value, path).map((entry, index) => {
+    if (typeof entry !== 'string') fail(`${path}[${index}]`, 'expected a string');
+    return entry;
+  });
+}
+
+export function numberArray(value: unknown, path: string): number[] {
+  return asArray(value, path).map((entry, index) => {
+    if (typeof entry !== 'number' || !Number.isFinite(entry)) {
+      fail(`${path}[${index}]`, 'expected a finite number');
+    }
+    return entry;
+  });
+}
+
+export function indexArray(value: unknown, path: string): number[] {
+  return asArray(value, path).map((entry, index) => {
+    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0) {
+      fail(`${path}[${index}]`, 'expected a non-negative integer');
+    }
+    return entry;
+  });
+}
+
+export function triple(value: unknown, path: string): [number, number, number] {
+  const entries = asArray(value, path);
+  if (entries.length !== 3) fail(path, 'expected exactly three numbers');
+  const [first, second, third] = entries;
+  for (const entry of [first, second, third]) {
+    if (typeof entry !== 'number' || !Number.isFinite(entry)) {
+      fail(path, 'expected exactly three finite numbers');
+    }
+  }
+  return [first as number, second as number, third as number];
+}
+
+export function pair(value: unknown, path: string): [number, number] {
+  const entries = asArray(value, path);
+  if (entries.length !== 2) fail(path, 'expected exactly two numbers');
+  const [first, second] = entries;
+  if (
+    typeof first !== 'number' ||
+    !Number.isFinite(first) ||
+    typeof second !== 'number' ||
+    !Number.isFinite(second)
+  ) {
+    fail(path, 'expected exactly two finite numbers');
+  }
+  return [first, second];
+}
+
+export function optionalTriple(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): [number, number, number] | null {
+  const value = field(record, key, path);
+  return value === undefined || value === null ? null : triple(value, `${path}.${key}`);
+}
+
+export function bounds(value: unknown, path: string): Bounds {
+  const record = asObject(value, path);
+  return {
+    min: triple(field(record, 'min', path), `${path}.min`),
+    max: triple(field(record, 'max', path), `${path}.max`),
+  };
+}
+
+export function optionalBounds(
+  record: Record<string, unknown>,
+  key: string,
+  path: string,
+): Bounds | null {
+  const value = field(record, key, path);
+  return value === undefined || value === null ? null : bounds(value, `${path}.${key}`);
+}
+
+function enumString<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  path: string,
+): T {
+  if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
+    fail(path, `expected one of ${allowed.join(', ')}`);
+  }
+  return value as T;
+}
+
+const WORKER_STATES: readonly WorkerState[] = [
+  'starting',
+  'ready',
+  'restarting',
+  'stopped',
+  'failed',
+];
+
+const CREDENTIAL_SOURCES: readonly CredentialSource[] = [
+  'none',
+  'environment',
+  'stored',
+  'subscription',
+];
+
+const CHECK_STATUSES = ['passed', 'failed', 'not_reported'] as const;
+
+/* ------------------------------------------------------------------ health */
+
+export function parseHealth(value: unknown): HealthResponse {
+  const path = 'health';
+  const record = asObject(value, path);
+  const health: HealthResponse = {
+    status: requireString(record, 'status', path),
+    service: requireString(record, 'service', path),
+    version: requireString(record, 'version', path),
+    offline: requireBoolean(record, 'offline', path),
+    step_available: requireBoolean(record, 'step_available', path),
+    integrations: stringArray(field(record, 'integrations', path), `${path}.integrations`),
+    providers: stringArray(field(record, 'providers', path), `${path}.providers`),
+  };
+  const budget = optionalInteger(record, 'design_turn_budget_seconds', path);
+  if (budget !== null) health.design_turn_budget_seconds = budget;
+  const designAvailable = optionalBoolean(record, 'design_available', path);
+  if (designAvailable !== null) health.design_available = designAvailable;
+  const worker = field(record, 'geometry_worker', path);
+  if (worker !== undefined && worker !== null) {
+    health.geometry_worker = parseGeometryWorker(worker);
+  }
+  return health;
+}
+
+function parseGeometryWorker(value: unknown): GeometryWorkerHealth {
+  const path = 'health.geometry_worker';
+  const record = asObject(value, path);
+  return {
+    state: enumString(field(record, 'state', path), WORKER_STATES, `${path}.state`),
+    version: optionalString(record, 'version', path),
+    design_available: requireBoolean(record, 'design_available', path),
+  };
+}
+
+/* ---------------------------------------------------------- integrations */
+
+export function parseIntegrations(value: unknown): IntegrationRecord[] {
+  const path = 'integrations';
+  const record = asObject(value, path);
+  return asArray(field(record, 'integrations', path), `${path}.integrations`).map(
+    (entry, index) => {
+      const rowPath = `${path}.integrations[${index}]`;
+      const row = asObject(entry, rowPath);
+      return {
+        id: requireString(row, 'id', rowPath),
+        name: requireString(row, 'name', rowPath),
+        category: requireString(row, 'category', rowPath),
+        platforms: stringArray(field(row, 'platforms', rowPath), `${rowPath}.platforms`),
+        status: requireString(row, 'status', rowPath),
+        capabilities: stringArray(
+          field(row, 'capabilities', rowPath),
+          `${rowPath}.capabilities`,
+        ),
+        notes: requireString(row, 'notes', rowPath),
+      };
+    },
+  );
+}
+
+/* --------------------------------------------------------------- providers */
+
+export function parseProviderRecord(value: unknown, path: string): ProviderRecord {
+  const record = asObject(value, path);
+  return {
+    id: requireString(record, 'id', path),
+    name: requireString(record, 'name', path),
+    configured: requireBoolean(record, 'configured', path),
+    notes: requireString(record, 'notes', path),
+    available: optionalBoolean(record, 'available', path),
+    reason: optionalString(record, 'reason', path),
+    source: optionalString(record, 'source', path),
+  };
+}
+
+export function parseProviders(value: unknown): ProviderRecord[] {
+  const path = 'providers';
+  const record = asObject(value, path);
+  return asArray(field(record, 'providers', path), `${path}.providers`).map((entry, index) =>
+    parseProviderRecord(entry, `${path}.providers[${index}]`),
+  );
+}
+
+export function parseCadProviders(value: unknown): CadProviderRecord[] {
+  const path = 'cad_providers';
+  const record = asObject(value, path);
+  return asArray(field(record, 'providers', path), `${path}.providers`).map(
+    (entry, index) => {
+      const rowPath = `${path}.providers[${index}]`;
+      const row = asObject(entry, rowPath);
+      return {
+        id: requireString(row, 'id', rowPath),
+        name: requireString(row, 'name', rowPath),
+        available: requireBoolean(row, 'available', rowPath),
+        version: optionalString(row, 'version', rowPath),
+        reason: optionalString(row, 'reason', rowPath),
+        measured_by: requireString(row, 'measured_by', rowPath),
+        mode: requireString(row, 'mode', rowPath),
+      };
+    },
+  );
+}
+
+function parsePricing(value: unknown, path: string): ModelPricing {
+  const record = asObject(value, path);
+  return {
+    prompt: requireNumber(record, 'prompt', path),
+    completion: requireNumber(record, 'completion', path),
+  };
+}
+
+export function parseModelCatalog(value: unknown): ModelCatalog {
+  const path = 'model_catalog';
+  const record = asObject(value, path);
+  const catalog: ModelCatalog = {
+    provider: requireString(record, 'provider', path),
+    source: requireString(record, 'source', path),
+    models: asArray(field(record, 'models', path), `${path}.models`).map((entry, index) => {
+      const rowPath = `${path}.models[${index}]`;
+      const row = asObject(entry, rowPath);
+      const model: ModelRow = {
+        id: requireString(row, 'id', rowPath),
+        name: requireString(row, 'name', rowPath),
+        free: requireBoolean(row, 'free', rowPath),
+      };
+      const contextLength = optionalInteger(row, 'context_length', rowPath);
+      if (contextLength !== null) model.context_length = contextLength;
+      const pricing = field(row, 'pricing', rowPath);
+      if (pricing !== undefined && pricing !== null) {
+        model.pricing = parsePricing(pricing, `${rowPath}.pricing`);
+      }
+      const supportsTools = optionalBoolean(row, 'supports_tools', rowPath);
+      if (supportsTools !== null) model.supports_tools = supportsTools;
+      return model;
+    }),
+  };
+  const fetchedAt = optionalString(record, 'fetched_at', path);
+  if (fetchedAt !== null) catalog.fetched_at = fetchedAt;
+  const error = optionalString(record, 'error', path);
+  if (error !== null) catalog.error = error;
+  return catalog;
+}
+
+/* ---------------------------------------------------------------- settings */
+
+export function parseSettings(value: unknown): SettingsResponse {
+  const path = 'settings';
+  const record = asObject(value, path);
+  return {
+    credentials: asArray(field(record, 'credentials', path), `${path}.credentials`).map(
+      (entry, index) => {
+        const rowPath = `${path}.credentials[${index}]`;
+        const row = asObject(entry, rowPath);
+        const credential: CredentialStatus = {
+          provider: requireString(row, 'provider', rowPath),
+          env_var: requireString(row, 'env_var', rowPath),
+          configured: requireBoolean(row, 'configured', rowPath),
+          source: enumString(
+            field(row, 'source', rowPath),
+            CREDENTIAL_SOURCES,
+            `${rowPath}.source`,
+          ),
+        };
+        return credential;
+      },
+    ),
+    providers: asArray(field(record, 'providers', path), `${path}.providers`).map(
+      (entry, index) => parseProviderRecord(entry, `${path}.providers[${index}]`),
+    ),
+    offline: requireBoolean(record, 'offline', path),
+  };
+}
+
+/* ------------------------------------------------------------------ design */
+
+export function parseCheckValue(value: unknown, path: string): CheckValue {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return pair(value, path);
+  fail(path, 'expected a boolean, a number or a pair of numbers');
+}
+
+function parseMeasured(value: unknown): DesignMeasured {
+  const path = 'design.measured';
+  const record = asObject(value, path);
+  return {
+    volume_mm3: optionalNumber(record, 'volume_mm3', path),
+    surface_area_mm2: optionalNumber(record, 'surface_area_mm2', path),
+    centroid_mm: optionalTriple(record, 'centroid_mm', path),
+    bounds: optionalBounds(record, 'bounds', path),
+    size_mm: optionalTriple(record, 'size_mm', path),
+    valid: optionalBoolean(record, 'valid', path),
+    solid_count: optionalInteger(record, 'solid_count', path),
+    mass_g: optionalNumber(record, 'mass_g', path),
+  };
+}
+
+function parseCheck(value: unknown, path: string): DesignCheck {
+  const record = asObject(value, path);
+  const measured = field(record, 'measured', path);
+  return {
+    id: requireString(record, 'id', path),
+    label: requireString(record, 'label', path),
+    expected: parseCheckValue(field(record, 'expected', path), `${path}.expected`),
+    measured:
+      measured === undefined || measured === null
+        ? null
+        : parseCheckValue(measured, `${path}.measured`),
+    tolerance: requireNumber(record, 'tolerance', path),
+    unit: requireString(record, 'unit', path),
+    passed: requireBoolean(record, 'passed', path),
+    status: enumString(field(record, 'status', path), CHECK_STATUSES, `${path}.status`),
+  };
+}
+
+function parseDesignView(value: unknown): DesignView {
+  const path = 'design.view';
+  const record = asObject(value, path);
+  return {
+    positions: numberArray(field(record, 'positions', path), `${path}.positions`),
+    normals: numberArray(field(record, 'normals', path), `${path}.normals`),
+    indices: indexArray(field(record, 'indices', path), `${path}.indices`),
+    vertex_count: requireInteger(record, 'vertex_count', path),
+    triangle_count: requireInteger(record, 'triangle_count', path),
+    deflection_mm: requireNumber(record, 'deflection_mm', path),
+    engine: requireString(record, 'engine', path),
+    bounds: bounds(field(record, 'bounds', path), `${path}.bounds`),
+    solids: requireInteger(record, 'solids', path),
+    warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+  };
+}
+
+function parseArtifacts(value: unknown): DesignArtifacts {
+  const path = 'design.artifacts';
+  const record = asObject(value, path);
+  return {
+    script_sha256: requireString(record, 'script_sha256', path),
+    step_sha256: optionalString(record, 'step_sha256', path),
+    native_sha256: optionalString(record, 'native_sha256', path),
+    native_kind: optionalString(record, 'native_kind', path),
+  };
+}
+
+export function parseDesignResult(value: unknown, path = 'design'): DesignResult {
+  const record = asObject(value, path);
+  const designId = requireString(record, 'design_id', path);
+  if (!isDesignId(designId)) fail(`${path}.design_id`, 'expected a sha256 design id');
+  const label = requireString(record, 'label', path);
+  if (label.length === 0) fail(`${path}.label`, 'expected a non-empty label');
+  return {
+    design_id: designId,
+    label,
+    provider: requireString(record, 'provider', path),
+    provider_version: optionalString(record, 'provider_version', path),
+    measured_by: requireString(record, 'measured_by', path),
+    script: asObject(field(record, 'script', path), `${path}.script`),
+    measured: parseMeasured(field(record, 'measured', path)),
+    checks: asArray(field(record, 'checks', path), `${path}.checks`).map((entry, index) =>
+      parseCheck(entry, `${path}.checks[${index}]`),
+    ),
+    verified: requireBoolean(record, 'verified', path),
+    view: parseDesignView(field(record, 'view', path)),
+    artifacts: parseArtifacts(field(record, 'artifacts', path)),
+    journal_head: optionalString(record, 'journal_head', path),
+    material: optionalString(record, 'material', path),
+    tolerances: stringArray(field(record, 'tolerances', path), `${path}.tolerances`),
+    declared_envelope: optionalBounds(record, 'declared_envelope', path),
+    cached: requireBoolean(record, 'cached', path),
+    warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+    component_count: requireInteger(record, 'component_count', path),
+    fused: requireBoolean(record, 'fused', path),
+  };
+}
+
+/* -------------------------------------------------------------------- chat */
+
+export function parseUsage(value: unknown, path: string): ChatUsage | null {
+  if (value === undefined || value === null) return null;
+  const record = asObject(value, path);
+  return {
+    input_tokens: optionalInteger(record, 'input_tokens', path),
+    output_tokens: optionalInteger(record, 'output_tokens', path),
+  };
+}
+
+export function parseChatResponse(value: unknown): ChatResponse {
+  const path = 'chat';
+  const record = asObject(value, path);
+  const design = field(record, 'design', path);
+  return {
+    text: requireString(record, 'text', path),
+    provider: requireString(record, 'provider', path),
+    model: optionalString(record, 'model', path),
+    offline: requireBoolean(record, 'offline', path),
+    design:
+      design === undefined || design === null
+        ? null
+        : parseDesignResult(design, `${path}.design`),
+    usage: parseUsage(field(record, 'usage', path), `${path}.usage`),
+  };
+}
+
+/* ----------------------------------------------------------------- drawing */
+
+function parsePolyline(value: unknown, path: string): DrawingPolyline {
+  const record = asObject(value, path);
+  return {
+    points: asArray(field(record, 'points', path), `${path}.points`).map((entry, index) =>
+      pair(entry, `${path}.points[${index}]`),
+    ),
+    closed: requireBoolean(record, 'closed', path),
+    point_count: requireInteger(record, 'point_count', path),
+  };
+}
+
+export function parseDrawingResponse(value: unknown): DrawingResponse {
+  const path = 'drawing';
+  const record = asObject(value, path);
+  const designId = requireString(record, 'design_id', path);
+  if (!isDesignId(designId)) fail(`${path}.design_id`, 'expected a sha256 design id');
+  return {
+    design_id: designId,
+    views: asArray(field(record, 'views', path), `${path}.views`).map((entry, index) => {
+      const rowPath = `${path}.views[${index}]`;
+      const row = asObject(entry, rowPath);
+      const view: DrawingView = {
+        name: requireString(row, 'name', rowPath),
+        visible: asArray(field(row, 'visible', rowPath), `${rowPath}.visible`).map(
+          (line, lineIndex) => parsePolyline(line, `${rowPath}.visible[${lineIndex}]`),
+        ),
+        hidden: asArray(field(row, 'hidden', rowPath), `${rowPath}.hidden`).map(
+          (line, lineIndex) => parsePolyline(line, `${rowPath}.hidden[${lineIndex}]`),
+        ),
+        truncated: requireBoolean(row, 'truncated', rowPath),
+        point_count: requireInteger(row, 'point_count', rowPath),
+        polyline_count: requireInteger(row, 'polyline_count', rowPath),
+      };
+      return view;
+    }),
+    chord_tolerance_mm: requireNumber(record, 'chord_tolerance_mm', path),
+    max_points: requireInteger(record, 'max_points', path),
+    point_count: requireInteger(record, 'point_count', path),
+  };
+}
+
+/* ----------------------------------------------------------------- section */
+
+function parseSectionBounds(value: unknown, path: string): SectionBounds2D {
+  const record = asObject(value, path);
+  return {
+    min_u: requireNumber(record, 'min_u', path),
+    min_v: requireNumber(record, 'min_v', path),
+    max_u: requireNumber(record, 'max_u', path),
+    max_v: requireNumber(record, 'max_v', path),
+    width: requireNumber(record, 'width', path),
+    height: requireNumber(record, 'height', path),
+    center_u: requireNumber(record, 'center_u', path),
+    center_v: requireNumber(record, 'center_v', path),
+  };
+}
+
+function parseSectionLoop(value: unknown, path: string): SectionLoop {
+  const record = asObject(value, path);
+  return {
+    points: asArray(field(record, 'points', path), `${path}.points`).map((entry, index) =>
+      pair(entry, `${path}.points[${index}]`),
+    ),
+    area_mm2: requireNumber(record, 'area_mm2', path),
+    area_exact: requireBoolean(record, 'area_exact', path),
+    outer: requireBoolean(record, 'outer', path),
+    bounds: parseSectionBounds(field(record, 'bounds', path), `${path}.bounds`),
+    centroid: pair(field(record, 'centroid', path), `${path}.centroid`),
+    point_count: requireInteger(record, 'point_count', path),
+  };
+}
+
+export function parseSectionResponse(value: unknown): SectionResponse {
+  const path = 'section';
+  const record = asObject(value, path);
+  const designId = requireString(record, 'design_id', path);
+  if (!isDesignId(designId)) fail(`${path}.design_id`, 'expected a sha256 design id');
+  return {
+    design_id: designId,
+    plane: requireString(record, 'plane', path),
+    offset_mm: requireNumber(record, 'offset_mm', path),
+    loops: asArray(field(record, 'loops', path), `${path}.loops`).map((entry, index) =>
+      parseSectionLoop(entry, `${path}.loops[${index}]`),
+    ),
+    area_mm2: requireNumber(record, 'area_mm2', path),
+    area_exact: requireBoolean(record, 'area_exact', path),
+    chord_tolerance_mm: requireNumber(record, 'chord_tolerance_mm', path),
+    truncated: requireBoolean(record, 'truncated', path),
+    outer_loop_count: requireInteger(record, 'outer_loop_count', path),
+    inner_loop_count: requireInteger(record, 'inner_loop_count', path),
+    point_count: requireInteger(record, 'point_count', path),
+  };
+}
+
+/* ----------------------------------------------------------------- journal */
+
+function parseJournalEvent(value: unknown, path: string): JournalEvent {
+  const record = asObject(value, path);
+  const payload = field(record, 'payload', path);
+  return {
+    sequence: requireInteger(record, 'sequence', path),
+    event_type: requireString(record, 'event_type', path),
+    aggregate_id: requireString(record, 'aggregate_id', path),
+    payload:
+      payload === undefined || payload === null
+        ? null
+        : asObject(payload, `${path}.payload`),
+    digest: requireString(record, 'digest', path),
+    occurred_at: requireString(record, 'occurred_at', path),
+    previous_event_digest: requireString(record, 'previous_event_digest', path),
+    event_digest: requireString(record, 'event_digest', path),
+  };
+}
+
+export function parseJournalPage(value: unknown): JournalPage {
+  const path = 'journal';
+  const record = asObject(value, path);
+  return {
+    events: asArray(field(record, 'events', path), `${path}.events`).map((entry, index) =>
+      parseJournalEvent(entry, `${path}.events[${index}]`),
+    ),
+    next_after: requireInteger(record, 'next_after', path),
+    has_more: requireBoolean(record, 'has_more', path),
+    limit: requireInteger(record, 'limit', path),
+  };
+}
+
+export function parseJournalVerify(value: unknown): JournalVerify {
+  const path = 'journal_verify';
+  const record = asObject(value, path);
+  return {
+    ok: requireBoolean(record, 'ok', path),
+    event_count: requireInteger(record, 'event_count', path),
+    head_digest: optionalString(record, 'head_digest', path),
+    first_bad_sequence: optionalInteger(record, 'first_bad_sequence', path),
+  };
+}
+
+/* ------------------------------------------------------ import / preview */
+
+export function parsePreviewResponse(value: unknown): PreviewResponse {
+  const path = 'preview';
+  const record = asObject(value, path);
+  return {
+    positions: numberArray(field(record, 'positions', path), `${path}.positions`),
+    normals: numberArray(field(record, 'normals', path), `${path}.normals`),
+    indices: indexArray(field(record, 'indices', path), `${path}.indices`),
+    bounds: bounds(field(record, 'bounds', path), `${path}.bounds`),
+    engine: requireString(record, 'engine', path),
+    warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+  };
+}
+
+export function parseImportResponse(value: unknown): ImportResponse {
+  const path = 'import';
+  const record = asObject(value, path);
+  const view = asObject(field(record, 'view', path), `${path}.view`);
+  const digest = requireString(record, 'step_sha256', path);
+  if (!isDesignId(digest)) fail(`${path}.step_sha256`, 'expected a sha256 digest');
+  return {
+    view: {
+      positions: numberArray(field(view, 'positions', `${path}.view`), `${path}.view.positions`),
+      normals: numberArray(field(view, 'normals', `${path}.view`), `${path}.view.normals`),
+      indices: indexArray(field(view, 'indices', `${path}.view`), `${path}.view.indices`),
+      bounds: bounds(field(view, 'bounds', `${path}.view`), `${path}.view.bounds`),
+    },
+    step_sha256: digest,
+    solids: requireInteger(record, 'solids', path),
+    warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+  };
+}
+
+/* ------------------------------------------------- validate before sending */
+
+function invalid(message: string): never {
+  throw new ValidationError('invalid_request', message);
+}
+
+export function assertDesignId(value: string, label = 'design id'): string {
+  if (!isDesignId(value)) invalid(`the ${label} is not a sha256 digest`);
+  return value;
+}
+
+export function assertChatProvider(value: string): ChatProviderId {
+  if (!isChatProviderId(value)) invalid(`unknown chat provider '${value}'`);
+  return value;
+}
+
+export function assertCadProvider(value: string): CadProviderId {
+  if (!isCadProviderId(value)) invalid(`unknown CAD provider '${value}'`);
+  return value;
+}
+
+export function assertPlane(value: string): SectionPlane {
+  if (!isSectionPlane(value)) invalid('the section plane must be XY, XZ or YZ');
+  return value;
+}
+
+export function assertOffset(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isFinite(value) || Math.abs(value) > 10_000) {
+    invalid('the section offset must be finite and within ±10,000 mm');
+  }
+  return value;
+}
+
+export function assertViews(views: readonly string[] | undefined): DrawingViewName[] | undefined {
+  if (views === undefined) return undefined;
+  for (const view of views) {
+    if (!isDrawingViewName(view)) {
+      invalid(`unknown drawing view '${view}' (expected ${DRAWING_VIEWS.join(', ')})`);
+    }
+  }
+  return views as DrawingViewName[];
+}
+
+export function assertArtifactKind(value: string): ArtifactKind {
+  if (!isArtifactKind(value)) invalid(`unknown artifact kind '${value}'`);
+  return value;
+}
+
+export function assertExportFormat(value: string): ExportFormat {
+  if (!isExportFormat(value)) {
+    invalid(`unknown export format '${value}' (expected ${EXPORT_FORMATS.join(', ')})`);
+  }
+  return value;
+}
+
+export function assertJournalAfter(value: number): number {
+  if (!Number.isInteger(value) || value < 0) invalid('journal after must be an integer ≥ 0');
+  return value;
+}
+
+export function assertJournalLimit(value: number): number {
+  if (!Number.isInteger(value) || value < 1 || value > 500) {
+    invalid('journal limit must be an integer between 1 and 500');
+  }
+  return value;
+}
+
+export function assertPrompt(value: string): string {
+  if (value.length < 1 || value.length > MAX_PROMPT_LENGTH) {
+    invalid(`the prompt must be between 1 and ${MAX_PROMPT_LENGTH} characters`);
+  }
+  return value;
+}
+
+export function assertModelId(value: string): string {
+  if (value.length > MAX_MODEL_ID_LENGTH) {
+    invalid(`the model id must be at most ${MAX_MODEL_ID_LENGTH} characters`);
+  }
+  if (!/^[A-Za-z0-9._:/-]{1,256}$/.test(value)) {
+    invalid('the model id contains a character the backend refuses');
+  }
+  return value;
+}
+
+export function assertFocus(value: string | null | undefined): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const text = value.trim();
+  if (text.length === 0) return undefined;
+  if (text.length > MAX_FOCUS_LENGTH) {
+    invalid(`the focus must be at most ${MAX_FOCUS_LENGTH} characters`);
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(text)) {
+    invalid('the focus must not contain control characters other than newline');
+  }
+  return text;
+}
+
+export function assertPrimitive(request: PrimitiveRequest): PrimitiveRequest {
+  if (request.kind !== 'box' && request.kind !== 'cylinder' && request.kind !== 'sphere') {
+    invalid(`unknown primitive kind '${request.kind}'`);
+  }
+  return request;
+}
+
+export function assertHandoff(request: HandoffRequest): HandoffRequest {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(request.integration_id)) {
+    invalid('the integration id is not valid');
+  }
+  assertPrimitive({ kind: request.kind });
+  assertExportFormat(request.format);
+  return request;
+}
