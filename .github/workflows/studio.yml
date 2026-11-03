@@ -1,45 +1,35 @@
 name: studio
 
-# Build and validate the native Kala Studio backend and Electron shell.
+# Build and validate the native Kala Studio backend and the Python reference.
 #
-# The product target is a native Rust runtime, and the native front door now
-# answers the whole public surface itself: 17 route-methods (the 15 of the
-# Python reference plus the view-only STEP import and the provider model
-# catalog), all in-process, with the Python geometry worker opt-in. So:
-#   - development defaults to the NATIVE runtime;
-#   - the Python reference stays available as the explicit
-#     development-only parity oracle;
-#   - Windows NSIS/release generation stays behind the native-design
-#     readiness gate below.
+# The desktop UI was removed on 2026-11-03; its look and feel is recorded in
+# docs/ui-design-dna.md. The product target is now the native Rust HTTP
+# service: it answers the whole public API itself, with the Python geometry
+# worker opt-in for development.
 #
-# Linux is development/testing only. This is not a Solid Edge release, not a
-# Linux CAD product, and not a packaging cutover.
-#
-# Python remains available only as the reference/parity oracle and for
-# the existing Python reference tests. The native stage never contains a
-# Python interpreter, site-packages, OCP, or PyInstaller output.
+# Python remains available only as the reference/parity oracle and for the
+# Python reference tests. The native stage never contains a Python
+# interpreter, site-packages, OCP, or PyInstaller output.
 #
 # Nothing here signs, publishes, deploys, or installs on a clean host.
-# This workflow definition is not evidence that a hosted run executed;
-# the Windows installer and real Windows/COM behavior remain host-gated.
 
 "on":
   push:
     branches: [main]
     paths:
-      - "studio/**"
+      - "adapters/freecad/**"
       - "backend/**"
       - "src/kala_agent/studio/**"
-      - "packaging/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/studio.yml"
   pull_request:
     branches: [main]
     paths:
-      - "studio/**"
+      - "adapters/freecad/**"
       - "backend/**"
       - "src/kala_agent/studio/**"
-      - "packaging/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/studio.yml"
   workflow_dispatch:
@@ -57,7 +47,7 @@ env:
 
 jobs:
   native-linux-dev:
-    name: native dev checks (ubuntu)
+    name: native backend checks (ubuntu)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -84,19 +74,28 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           # Python is the reference/oracle here, not the product runtime.
-          python -m pip install -e ".[dev,studio,geometry]"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: studio/package-lock.json
+          python -m pip install -e ".[dev,geometry]"
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Build OpenCascade SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match the native adapter's tested OCCT version; the OCP wheel
+          # supplies a Python oracle, not the C++ headers and libraries.
+          git clone --depth 1 --branch V7_9_3 https://github.com/Open-Cascade-SAS/OCCT.git "$RUNNER_TEMP/occt-src"
+          cmake -S "$RUNNER_TEMP/occt-src" -B "$RUNNER_TEMP/occt-build" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/occt" \
+            -DBUILD_MODULE_Draw=OFF -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_DETools=OFF \
+            -DUSE_FREETYPE=OFF -DUSE_TCL=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
+          cmake --build "$RUNNER_TEMP/occt-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/occt-build"
+          echo "OCCT_ROOT=$RUNNER_TEMP/occt" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/occt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Configure optional FreeCAD second-reader
         shell: bash
@@ -110,33 +109,6 @@ jobs:
           else
             echo "KALA_STEP_SKIP_FREECAD=1" >> "$GITHUB_ENV"
           fi
-
-      - name: Install npm dependencies
-        working-directory: studio
-        shell: bash
-        run: npm ci
-
-      - name: Build UI
-        working-directory: studio
-        shell: bash
-        run: npm run build
-
-      - name: Type-check UI
-        working-directory: studio
-        shell: bash
-        run: npm run typecheck
-
-      - name: Build native Studio backend and stage it
-        working-directory: studio
-        shell: bash
-        run: npm run build:native
-
-      - name: Test UI and native lifecycle
-        working-directory: studio
-        shell: bash
-        # The native stage exists, so the real BackendProcess health/shutdown
-        # test runs instead of being skipped.
-        run: npm test
 
       - name: Rust format check
         working-directory: backend
@@ -158,317 +130,6 @@ jobs:
         shell: bash
         run: cargo build --release --workspace --locked
 
-      - name: Frozen-backend smoke from an unrelated cwd (Python-free child PATH)
-        shell: bash
-        run: |
-          set -euo pipefail
-          PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
-          SMOKE_DIR="$(mktemp -d)"
-          cd "$SMOKE_DIR"
-          # The child inherits an empty PATH: the native runtime must work
-          # without any Python interpreter, OCP, or vendor tree.
-          PATH="" "$PYTHON_BIN" \
-            "$GITHUB_WORKSPACE/packaging/studio_smoke.py" \
-            --backend "$GITHUB_WORKSPACE/studio/backend-native/kala-studio" \
-            --timeout 120
-
-      - name: Native packaged-layout smoke (Python-free child PATH)
-        shell: bash
-        run: |
-          set -euo pipefail
-          PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
-          SMOKE_DIR="$(mktemp -d)"
-          cd "$SMOKE_DIR"
-          PATH="" "$PYTHON_BIN" \
-            "$GITHUB_WORKSPACE/packaging/native_studio_smoke.py" \
-            --stage-dir "$GITHUB_WORKSPACE/studio/backend-native" \
-            --timeout 120
-
-      - name: Build unpacked desktop bundle (development check, no release artifact)
-        working-directory: studio
-        shell: bash
-        run: npm run desktop:pack -- --dir
-
-      - name: Verify unpacked resources contain only the native runtime/UI
-        shell: bash
-        run: |
-          set -euo pipefail
-          UNPACKED="$(find studio/release -maxdepth 1 -type d -name '*-unpacked' | head -1)"
-          test -n "${UNPACKED}"
-          test -f "${UNPACKED}/resources/backend/kala-studio"
-          test -f "${UNPACKED}/resources/backend/studio_dist/index.html"
-          test -f "${UNPACKED}/resources/backend/native-build.json"
-          if find "${UNPACKED}/resources/backend" \
-              \( -name '*.py' -o -name '*.pyc' -o -name 'python*' -o \
-                 -name 'site-packages' -o -name 'OCP' -o -name 'FreeCAD' \) \
-              -print -quit | grep -q .; then
-            echo "::error::Python/OCP/vendor artifacts found in packaged resources/backend"
-            exit 1
-          fi
-          echo "Native packaged resources verified: ${UNPACKED}/resources/backend"
-
-      - name: Smoke the unpacked packaged layout
-        shell: bash
-        run: |
-          set -euo pipefail
-          PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
-          UNPACKED="$(find studio/release -maxdepth 1 -type d -name '*-unpacked' | head -1)"
-          SMOKE_DIR="$(mktemp -d)"
-          cd "$SMOKE_DIR"
-          PATH="" "$PYTHON_BIN" \
-            "$GITHUB_WORKSPACE/packaging/native_studio_smoke.py" \
-            --stage-dir "$GITHUB_WORKSPACE/${UNPACKED}/resources/backend" \
-            --timeout 120
-
-      - name: Report current-feature native readiness (development, pending gate)
-        working-directory: studio
-        shell: bash
-        # Linux is a development/testing job. It reports the current 14-route
-        # Python versus native nine-route drift so the pending expanded port is
-        # visible in every run; the Windows release job below turns the same
-        # check into a blocking gate.
-        run: npm run check:native-readiness -- --report-only
-
-  native-windows:
-    name: native Windows build (unsigned)
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python (reference oracle only)
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-
-      - name: Expose absolute Python oracle paths
-        shell: bash
-        run: |
-          set -euo pipefail
-          PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
-          for name in KALA_PYTHON KALA_GEOMETRY_PYTHON KALA_STEP_ORACLE_PYTHON KALA_STUDIO_OCP_PYTHON; do
-            echo "${name}=${PYTHON_BIN}" >> "$GITHUB_ENV"
-          done
-
-      - name: Install Python reference dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          # OCP is a test oracle on Windows too; FreeCAD remains optional
-          # and is not installed by this job.
-          python -m pip install -e ".[dev,studio,geometry]"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: studio/package-lock.json
-
-      - name: Set up Rust (MSVC)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-          components: rustfmt, clippy
-
-      - name: Ensure NASM for ring on MSVC
-        shell: pwsh
-        # rustls/ring needs NASM for its Windows assembly. windows-latest
-        # usually provides it; install only when absent. MSVC Build Tools
-        # and the Windows SDK are expected from the runner image.
-        run: |
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm -y --no-progress
-            "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-            $env:PATH = "C:\Program Files\NASM;$env:PATH"
-          }
-          rustc -vV
-          where.exe cl
-          where.exe link
-          where.exe nasm
-
-      - name: Configure optional FreeCAD second-reader
-        shell: pwsh
-        # FreeCAD is optional and is not installed by this job. The accepted
-        # test prints a loud explicit skip when it is absent; that skip is not
-        # FreeCAD or Windows proof. OCP remains mandatory.
-        run: |
-          $freecad = Get-Command FreeCADCmd -ErrorAction SilentlyContinue
-          if ($freecad) {
-            "KALA_STEP_FREECAD=$($freecad.Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          } else {
-            "KALA_STEP_SKIP_FREECAD=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
-
-      - name: Install npm dependencies
-        working-directory: studio
-        shell: bash
-        run: npm ci
-
-      - name: Build UI
-        working-directory: studio
-        shell: bash
-        run: npm run build
-
-      - name: Type-check UI
-        working-directory: studio
-        shell: bash
-        run: npm run typecheck
-
-      - name: Build native Studio backend and stage it
-        working-directory: studio
-        shell: bash
-        run: npm run build:native
-
-      - name: Test UI and native lifecycle
-        working-directory: studio
-        shell: bash
-        run: npm test
-
-      - name: Rust format check
-        working-directory: backend
-        shell: bash
-        run: cargo fmt --all --check
-
-      - name: Rust workspace tests (release, locked, real Python oracles)
-        working-directory: backend
-        shell: bash
-        # The absolute KALA_*_PYTHON paths set above replace the Linux-only
-        # .venv/bin/python defaults. No Windows test is called proof unless
-        # it actually runs; the OCP differential is mandatory here.
-        run: cargo test --release --workspace --locked -j2
-
-      - name: Rust all-target clippy
-        working-directory: backend
-        shell: bash
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Rust release build
-        working-directory: backend
-        shell: bash
-        run: cargo build --release --workspace --locked
-
-      - name: Python Studio reference tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python -m pytest -q --no-header --no-summary \
-            tests/security/test_studio*.py \
-            tests/unit/test_studio*.py
-
-      - name: Frozen-backend smoke from an unrelated cwd (Python-free child PATH)
-        shell: pwsh
-        run: |
-          $python = (Get-Command python).Source
-          $stage = Join-Path $env:GITHUB_WORKSPACE "studio\backend-native"
-          $smokeDir = Join-Path $env:RUNNER_TEMP ("kala-native-smoke-" + [guid]::NewGuid())
-          New-Item -ItemType Directory -Path $smokeDir | Out-Null
-          $env:PATH = ""
-          Push-Location $smokeDir
-          try {
-            & $python (Join-Path $env:GITHUB_WORKSPACE "packaging\studio_smoke.py") `
-              --backend (Join-Path $stage "kala-studio.exe") --timeout 120
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
-          }
-
-      - name: Native packaged-layout smoke (Python-free child PATH)
-        shell: pwsh
-        run: |
-          $python = (Get-Command python).Source
-          $stage = Join-Path $env:GITHUB_WORKSPACE "studio\backend-native"
-          $smokeDir = Join-Path $env:RUNNER_TEMP ("kala-native-layout-" + [guid]::NewGuid())
-          New-Item -ItemType Directory -Path $smokeDir | Out-Null
-          $env:PATH = ""
-          Push-Location $smokeDir
-          try {
-            & $python (Join-Path $env:GITHUB_WORKSPACE "packaging\native_studio_smoke.py") `
-              --stage-dir $stage --timeout 120
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
-          }
-
-      - name: Check current-feature native readiness (release gate)
-        id: readiness
-        working-directory: studio
-        shell: bash
-        # BLOCKING release gate. The accepted native slice covers the original
-        # nine route-methods; the current Python reference has ADR-0009
-        # design/drawing/section/journal routes plus design DTO fields. While
-        # those are missing, no NSIS/release artifact may be produced. This
-        # step intentionally fails the job after build/test/smoke evidence has
-        # run; keep the Python reference as the working default.
-        continue-on-error: true
-        run: npm run check:native-readiness
-
-      - name: Build unsigned NSIS installer
-        if: steps.readiness.outcome == 'success'
-        working-directory: studio
-        shell: bash
-        # desktop-pack re-checks integrity, source parity and the readiness
-        # gate, and always injects `--publish never`. Signing credentials are
-        # never configured, so the installer is unsigned.
-        run: npm run desktop:pack -- --win nsis --x64
-
-      - name: Verify installer and native backend digest
-        if: steps.readiness.outcome == 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha256sum studio/backend-native/kala-studio.exe > studio/backend-native.sha256
-          test -f studio/backend-native/kala-studio.exe
-          test -f studio/backend-native/studio_dist/index.html
-          test -n "$(find studio/release -maxdepth 1 -name '*.exe' -print -quit)"
-          cat studio/backend-native.sha256
-
-      - name: Upload unsigned native artifacts
-        if: steps.readiness.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: studio-native-windows-unsigned
-          path: |
-            studio/release/*.exe
-            studio/release/*.blockmap
-            studio/release/native-readiness.json
-            studio/backend-native/kala-studio.exe
-            studio/backend-native/native-build.json
-            studio/backend-native.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Enforce current-feature release gate
-        if: steps.readiness.outcome != 'success'
-        shell: bash
-        run: |
-          echo "::error::Current-feature native parity is pending (Python ADR-0009 design/journal routes). Refusing NSIS/release generation; the Python reference remains the working default."
-          exit 1
-
-      - name: Summarise
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## Kala Studio native Windows build (unsigned)"
-            echo ""
-            echo "**Status:** ${{ job.status }}"
-            echo "**Signing:** none (unsigned)."
-            echo "**Installer execution:** not run; a clean Windows host is still required."
-            echo ""
-            echo "Built the native kala-studio release binary, staged the UI beside it,"
-            echo "ran the Rust workspace tests with absolute Python oracle paths, and"
-            echo "ran the frozen/native smokes with a Python-free child PATH."
-            echo ""
-            echo "The current-feature readiness gate is blocking: the native slice covers"
-            echo "the original nine Studio route-methods while the Python reference has 14"
-            echo "plus ADR-0009 design DTOs. NSIS generation/upload only runs when that gate"
-            echo "passes. No sign, publish, deploy, install, or live provider/model call was"
-            echo "performed."
-          } >> "$GITHUB_STEP_SUMMARY"
-
   python-reference-linux:
     name: Python reference tests (ubuntu)
     runs-on: ubuntu-latest
@@ -487,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,studio,geometry]"
+          python -m pip install -e ".[dev,geometry]"
 
       - name: Lint and type-check Studio Python reference
         shell: bash
@@ -531,12 +192,11 @@ jobs:
           cache: pip
 
       - name: Install adapter dev extras
-        working-directory: adapters/freecad
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e . -e "./adapters/freecad[dev]"
 
       - name: Run FreeCAD adapter test suite
         working-directory: adapters/freecad

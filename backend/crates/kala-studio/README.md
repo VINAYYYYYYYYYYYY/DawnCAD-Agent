@@ -2,7 +2,7 @@
 
 Native Kala Studio backend. This crate is the Studio **front door**: a
 real Axum-free Hyper/Tokio binary and library that owns the HTTP boundary,
-the settings and token stores, the static UI serving, the deterministic local
+the settings and token stores, the deterministic local
 chat provider and the fixed-endpoint remote OpenAI-compatible provider.
 
 It is the seventh member of the root `backend/` workspace; `backend/Cargo.lock`
@@ -59,30 +59,21 @@ request body and the original content type unchanged.
 
 ## Run
 
-Build from the root workspace or through the desktop staging helper:
+Build from the root workspace:
 
 ```bash
 cd backend
 cargo build --release --locked -p kala-studio
 ./target/release/kala-studio \
   --host 127.0.0.1 --port 8765 \
-  --data-dir /tmp/kala-studio-data \
-  --static-dist ../studio/dist
-
-cd ../studio
-npm run build:native
-backend-native/kala-studio --host 127.0.0.1 --port 8765
+  --data-dir /tmp/kala-studio-data
 ```
-
-The staging helper copies `studio/dist` beside the binary as `studio_dist/`,
-which is the layout used by the packaged Electron app. See
-`docs/rust-studio.md` for the desktop resolver and packaging contract.
 
 `KALA_STUDIO_TOKEN` supplies the bearer token (no token file is written when
 it is set); otherwise the process mints a `studio-token` file with owner-only
-mode where supported. `KALA_STUDIO_DIST` can override the static UI root.
-The process prints one sorted JSON launch banner before binding and exits 0
-on SIGTERM/Ctrl-C, 1 on startup failure, and 2 on usage errors.
+mode where supported. The process prints one sorted JSON launch banner before
+binding and exits 0 on SIGTERM/Ctrl-C, 1 on startup failure, and 2 on usage
+errors.
 
 ## Routes
 
@@ -100,12 +91,9 @@ supervised Python worker when `KALA_STUDIO_GEOMETRY_WORKER` names one.
 The middleware order is the security policy and matches the Python source:
 security headers, loopback Host guard (421), declared/streamed body cap
 (413), same-origin guard (403), bearer token on DELETE/PATCH/POST/PUT (401 +
-`Bearer realm="kala-studio"`), static files, router. The read-only design,
-journal and CAD provider routes carry their own bearer gate (401 + `Bearer`),
-like the source's `_require_bearer`. Forwarded headers are never trusted.
-Static serving is GET/HEAD only, `/api` is reserved, missing paths fall back
-to `index.html`, and lookup canonicalizes the target and refuses path or
-symlink escapes.
+`Bearer realm="kala-studio"`), router. The read-only design, journal and CAD
+provider routes carry their own bearer gate (401 + `Bearer`), like the
+source's `_require_bearer`. Forwarded headers are never trusted.
 
 `POST /api/studio/import` (the view-only STEP import) has its own body
 limit instead of the shared Studio limit. The limit is the shared STEP
@@ -287,11 +275,6 @@ cargo build -p kala-studio --no-default-features         # the portable surface
   `kala-design-intent` message with the `value_error` kind, where Pydantic
   would name a more specific kind (`greater_than`, `string_type`, ...); the
   message text and the location are the same.
-- Static MIME types use a host-independent subset of Python's host database;
-  exotic extensions fall back to `application/octet-stream` (which the Python
-  middleware also forces for non-`text/*`/`application/*` types). A symlinked
-  directory `index.html` that escapes the root is refused here, while the
-  Python source could follow it.
 - Remote network error class names and HTTP reason phrases are approximated
   where reqwest/rustls do not expose urllib's exact names. On Windows,
   CPython also enumerates the enterprise/group-policy/services/`USERS`
@@ -301,7 +284,7 @@ cargo build -p kala-studio --no-default-features         # the portable surface
   compile-gated and compile-checked, not executed.
 - Windows code paths are behind `cfg` (mode bits, atomic replacement,
   home-directory discovery, certificate stores) but were not executed on a
-  Windows host. Tests are run on Linux; no Windows/COM or packaging cutover
+  Windows host. Tests are run on Linux; no Windows/COM cutover
   is claimed. The worker lifecycle (readiness, the token, the restart and
   the stdin lifeline) is proven on Linux only.
 - The `clap` help text differs from argparse. An invalid token exits 1 with

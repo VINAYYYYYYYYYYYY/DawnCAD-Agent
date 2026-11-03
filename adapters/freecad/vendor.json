@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "kind": "dependency-matrix",
-  "generatedBy": "studio/scripts/freecad-python-vendor.cjs",
+  "generatedBy": "adapters/freecad vendored dependency matrix",
   "generatedAt": "2026-10-20T04:50:23.451Z",
   "layout": "site-packages-{abi}",
   "supportedAbis": [

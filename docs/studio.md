@@ -1,178 +1,69 @@
 # Kala Studio
 
-> Status: **preview**. This document states what the studio actually
-> builds, measures and shows today, and the limits a user must understand
-> before trusting anything on the screen.
+> Status: **preview**. This document states what the Studio backend actually
+> builds and measures today, and the limits a client must understand before
+> trusting any number.
 >
-> **Current state (2026-10-21).** The studio is **Rust-only** (ADR-0010
-> phase 2). The shipped app runs the native `kala-studio` service and
-> **no Python process at all**; the geometry comes from the **real
+> **Current state (2026-11-03).** The desktop UI was removed. What remains
+> is the **Rust-only** `kala-studio` HTTP service (ADR-0010 phase 2) and its
+> **development-only Python reference**; the geometry comes from the **real
 > OpenCascade 7.9.3** through the `kala-cad` adapter. The Python geometry
 > worker survives as a **development-only opt-in** and as the differential
-> oracle. The **Linux AppImage is built and smoke-tested but unsigned**;
-> the **Windows installer is a script that has not been executed yet**.
+> oracle. The removed UI's look and feel is recorded in
+> [ui-design-dna.md](ui-design-dna.md).
 >
 > Read with: [studio-providers.md](studio-providers.md) (language-model
-> providers), [cad-providers.md](cad-providers.md) (CAD providers),
-> [studio-limitations.md](studio-limitations.md) (the honesty sheet) and
-> [studio-install.md](studio-install.md) (how to run it).
+> providers), [cad-providers.md](cad-providers.md) (CAD providers) and
+> [studio-limitations.md](studio-limitations.md) (the honesty sheet).
 
 ## What Kala Studio is
 
-Kala Studio is a **chat-first Mechanical Engineering Agent** with a
-**Vellum drafting board** beside it. The user describes a part in chat; the
-studio turns that description into a `ConstructionScript`, hands it to a
-**CAD provider** that builds and measures the model, and shows the result on
-a real drafting sheet with a section cut, hidden-line views and a
-hash-chained session ledger.
+Kala Studio is a **chat-first Mechanical Engineering Agent** exposed as a
+loopback HTTP API. The user describes a part in chat; the studio turns that
+description into a `ConstructionScript`, hands it to a **CAD provider** that
+builds and measures the model, and returns the result with a section cut,
+hidden-line views and a hash-chained session ledger.
 
-The board is not a decoration. Every number on it was measured by the
-provider that built the model, and every stamp on it is backed by a real
-backend answer.
+Every returned number was measured by the provider that built the model, and
+every stamp is backed by a real backend answer.
 
-The studio is a **local-first, single-user desktop workspace**. It runs on
-loopback only, talks to no host unless the operator explicitly picks a
-remote language-model provider, and stores nothing outside its own data
-directory.
+The studio is a **local-first, single-user service**. It runs on loopback
+only, talks to no host unless the operator explicitly picks a remote
+language-model provider, and stores nothing outside its own data directory.
 
 ## How it is put together
 
-Two layers, and the boundary between them is deliberate:
+The boundary between the HTTP surface and the geometry is deliberate:
 
-1. **The native Studio service** (`backend/crates/kala-studio/`) that owns
-   the HTTP boundary (Host / Origin / bearer / body-limit gates), the
-   settings and token stores, the static UI, the chat providers, the
-   CAD-provider routing, the static file server — **and the geometry**.
-2. **A React + TypeScript + Vite + Three.js UI** under `studio/` that the
-   back door serves same-origin from `studio/dist`.
+1. **The native Studio service** (`backend/crates/kala-studio/`) owns the
+   HTTP boundary (Host / Origin / bearer / body-limit gates), the settings
+   and token stores, the chat providers, the CAD-provider routing **and the
+   geometry**.
+2. **The Python reference server** (`python -m kala_agent.studio`) serves
+   the same public API for parity tests.
 
 The service computes its own geometry, through the **real OpenCascade
-7.9.3**. `kala-cad` owns one narrow C++ adapter (`src/ffi/adapter.cpp`)
-that **calls** the OCCT SDK and never rewrites it; `kala-cad-providers`
-owns the CAD provider **connections** (`FreeCADCmd` out of process, the
-Solid Edge loopback bridge); `kala-design-intent` owns the intent contract
-and the strict prompt parser; and `kala-studio-journal` owns the
-hash-chained session journal and the content-addressed artifact store. The
-geometry is never re-implemented in Rust.
+7.9.3**. `kala-cad` owns one narrow C++ adapter (`src/ffi/adapter.cpp`) that
+**calls** the OCCT SDK and never rewrites it; `kala-cad-providers` owns the
+CAD provider **connections** (`FreeCADCmd` out of process, the Solid Edge
+loopback bridge); `kala-design-intent` owns the intent contract and the
+strict prompt parser; and `kala-studio-journal` owns the hash-chained session
+journal and the content-addressed artifact store. The geometry is never
+re-implemented in Rust.
 
 The **Python geometry worker** (`python -m kala_agent.studio --worker`)
-still exists in the tree, but it is **not a product layer any more**: it is
-a **development-only fallback** that the service starts **only** when
-`KALA_STUDIO_GEOMETRY_WORKER` names one. The packaged app starts no Python
-process at all.
+still exists in the tree, but it is **not a product layer any more**: it is a
+**development-only fallback** that the service starts **only** when
+`KALA_STUDIO_GEOMETRY_WORKER` names one.
 
-The **Python reference server** (`python -m kala_agent.studio`) still exists
-and is still the parity oracle: it serves the same public API without the
-Rust service in front. It is what the differential harnesses compare
-against. See [The native Studio service and the worker
-fallback](#the-native-studio-service-and-the-worker-fallback).
+The **Python reference server** (`python -m kala_agent.studio`) is the parity
+oracle: it serves the same public API without the Rust service in front. It
+is what the differential harnesses compare against. See [The native Studio
+service and the worker fallback](#the-native-studio-service-and-the-worker-fallback).
 
-The **Electron shell** (`studio/electron/`) launches the back door as a child
-process, generates a random bearer token in the parent, and exposes it to
-the renderer only through one narrow IPC channel. In the packaged app it
-resolves `resources/backend/kala-studio` **only** — never a PATH Python, a
-repository virtualenv or a worker command.
-
-## The Vellum drafting board
-
-The board is a four-zone drafting workspace. There is no top header bar and
-no application footer; the connection information lives in the journal
-footer and in the Options drawer.
-
-| Zone | Width (1440×900) | Contents |
-|---|---:|---|
-| **Left — agent chat** | 340 px | the header stamp, the engineering starter prompts, the thread, the composer with the egress consent box and the **CAD-target selector** |
-| **Centre — the drafting sheet** | flexible (780 px) | the sheet itself: the A–F / 1–8 coordinate ticks, the 50 px drafted grid, the model, redline dimensions, the title block, the small tool palette, the sheet tab strip; the sheet touches the **top edge** |
-| **Right — top** | 320 px (AuxView exactly 250 px) | the **AuxView**: `Section A–A` / `Ortho` / `Tolerance` tabs |
-| **Right — rest** | 320 px | the **Agent & Kernel Journal**: the mono ledger with chain state |
-| **Bottom bar** (centre column only) | 48 px | render-mode switch, Grid/Axes/Dims/Section toggles, Reset View, the live readout, Export STEP, the FreeCAD registry pill, the ⚙ Options trigger |
-
-At 1280×800 the columns become 280 / 740 / 260. There is exactly **one**
-WebGL canvas in the whole app and it survives mode switches, theme switches
-and drawer opens.
-
-### Render modes
-
-* **2D Pencil** — a vector drafting view. With a design active it draws the
-  kernel's hidden-line result (visible edges solid, hidden edges dashed) as
-  SVG over the sheet rather than relying on browser edge heuristics.
-* **3D Clay** — a warm clay solid in the live WebGL viewport, rendering the
-  **imported** provider STEP (see
-  [CAD providers](cad-providers.md#who-measures-what)).
-
-Switching between them re-frames the camera, because the field of view
-changes. Changing the theme, the material, or the grid/axes/dimension
-toggles does **not** re-frame and does not rebuild the GPU buffers.
-
-### The title block
-
-Real values only: sheet, part id, title, `SCALE`, units, projection, the
-declared tolerance list, revision and author. `SCALE` reads **`FIT`**, not
-`1:1` — the viewport frames the part to fit the sheet, so there is no fixed
-model-to-paper ratio and claiming one would be false. With a design active
-the block gains a **`MEASURED BY`** cell naming the provider.
-
-### The Options drawer
-
-A modal opened from the ⚙ trigger in the bottom bar. `Esc` closes it, focus
-is trapped while it is open and returns to the trigger, and it carries
-`role="dialog"` and `aria-modal="true"`. It holds four drafted cards:
-
-| Card | Title | Contents |
-|---|---|---|
-| **01** | Parametric Inspector & Primitive Controls | the primitive selector, the parameter sliders, the surface-material control |
-| **02** | Neutral-File Export & CAD/CAE Handoff | the export panel, the design export block with its digests, the integration registry |
-| **03** | Model Gateway & API Providers | provider status and API-key configuration |
-| **04** | Loopback Boot Gate & Recovery | the live origin, mode, health, version, and a reconnect/retry action |
-
-Cards 02 and 04 read the live store: the port is `NO LOOPBACK` before a
-connection exists, and the export note follows the backend's
-`step_available` flag (`STEP —` / `ISO 10303 READY` / `STEP UNAVAILABLE`).
-No token is displayed or persisted there.
-
-### Themes
-
-Two themes ship: **`vellum`** (day) and **`slate`** (night). Only the theme
-**name** is persisted, in `localStorage['kala-studio.theme']`. No origin, no
-token, no chat text and no journal content is written there. The canvas
-background follows the theme (paper by day, slate at night) so the viewport
-surface and the sheet behind it can never disagree about the paper they are
-drawn on.
-
-### The measure tool
-
-The fifth tool in the sheet palette. It is **disabled while no mesh
-exists**.
-
-* **Picking** is a real raycast against the face mesh. The picked point is
-  in model millimetres, so the number is a real length. A pointer that
-  moved more than 4 px between press and release was an orbit drag and is
-  ignored; a click that misses the mesh changes nothing.
-* The **leader** is a redline line with jaws at both ends and a mono label
-  (`20.10 mm`), projected from the same camera as the dimension labels, so
-  it follows the orbit.
-* The **sheet note** says what the tool is waiting for
-  (`MEASURE · PICK POINT 1 ON THE MESH`) or the measured distance. It never
-  invents a value while the measurement is incomplete.
-* **Escape** or a second click on the tool button clears the measurement; a
-  third pick starts a new one.
-* It measures the drawn solid only. There is no "distance to nothing".
-
-## The CAD-target selector
-
-The composer carries a **CAD-target selector**. It is the only way to pick
-a provider, and it starts with **no choice**.
-
-* The rows come from `GET /api/studio/providers/cad` — a live probe of the
-  host, never a constant.
-* An unavailable provider is **disabled** and shows the backend's reason.
-  OpenCascade is always labelled **opt-in**.
-* The choice lives in the in-memory session store only; it is never written
-  to `localStorage`.
-* With no choice, the chat request carries `cad_provider: null` and the
-  backend answers with its provider-choice prompt and builds nothing.
-
-Full detail in [cad-providers.md](cad-providers.md).
+The desktop UI was removed on 2026-11-03. Its look and feel is recorded in
+[ui-design-dna.md](ui-design-dna.md); nothing in the service depends on a
+renderer.
 
 ## Design turns
 
@@ -193,16 +84,16 @@ chat prompt ──► DesignIntent (template call, or a raw ConstructionScript
               the session journal records the turn, the build, the
               artefacts and the measurement, with chain digests
                   ▼
-              the UI: the agent card with the measured table and the check
-              rows, the sheet with the drawing, the section and the ledger
+              the response: the measured table, the check rows, the drawing,
+              the section and the journal ledger
 ```
 
-The viewer is a separate statement from the measurer. The viewport says
-`view: OpenCascade import (view-only) of the FreeCAD STEP` — or of the
-Solid Edge STEP, or of the OpenCascade (opt-in) STEP — **for every
-provider**. The picture on the screen is always the OpenCascade *import*
-of the provider's STEP; the label never claims that the OpenCascade kernel
-built the geometry the operator is looking at.
+The display view is a separate statement from the measurer. The rendering
+contract says `view: OpenCascade import (view-only) of the FreeCAD STEP` —
+or of the Solid Edge STEP, or of the OpenCascade (opt-in) STEP — **for every
+provider**. The rendered geometry is always the OpenCascade *import* of the
+provider's STEP; the label never claims that the OpenCascade kernel built
+the geometry the operator is looking at.
 
 The local helper is a **strict parser**: it reads the prompt into a
 declared intent, and when a value is missing it asks for exactly that value
@@ -335,7 +226,7 @@ plane:
 component '<name>': pocket at step index <i> on <PLANE> removed no material
 ```
 
-The warning list shown on screen is bounded to **16** entries — the first
+The warning list in the response is bounded to **16** entries — the first
 14 verbatim, then at most two summary lines
 (`… and 486 more pockets removed no material`, `… and 5 more warnings`) —
 but the **exact** number of ineffective cuts is preserved, so
@@ -488,71 +379,6 @@ The reference says so in its own `DesignService.design` docstring rather
 than pretending a cancelled turn stopped. The **native Rust service is the
 shipped path**, and the cancellation described above is native-only.
 
-## What the workspace shows you
-
-These are the behaviours of the shipped Studio UI. Each of them states a
-fact the studio can actually back.
-
-* **A live elapsed clock while a turn is in flight.** The pending row
-  carries a running counter (`0 ms`, `1.2 s`, `m:ss`) that starts when the
-  request leaves the browser and stops when the reply lands. It is a text
-  update, not an animation, and it is `aria-hidden`, so the surrounding
-  status region announces *"Awaiting response…"* once and not once a
-  second. The same formatter produces the post-reply `(1.2 s)` chip, so
-  the two can never disagree.
-* **A client deadline for a chat turn.** The deadline is **derived from
-  the backend**, not pinned in the UI: `/health` publishes the backend's
-  own worst-case design-turn budget (`design_turn_budget_seconds`), and
-  the client adds **5 minutes** to it. With the shipped budget of
-  **3 960 s** (66 min) the browser abandons an unanswered turn after
-  **71 minutes**; a backend that reports no usable budget falls back to
-  **70 minutes**. It is a *client* safety net for a wedged backend, not a
-  limit on how long a turn may take: the backend's own budget is two
-  model calls of up to 180 s each plus two CAD builds of up to 1 800 s
-  each. A timeout is reported as a timeout; an operator cancellation
-  stays a cancellation, with its own message.
-* **A download button on every stored file.** The design card and the
-  export panel each carry a `download` button next to the script, the
-  STEP and the provider's native digest chips. The button saves the
-  **stored bytes** under the backend's own filename and writes a receipt
-  (`Saved <filename>` and the digest) into the local ledger; a refusal
-  is shown verbatim.
-* **A cancellation that says what happened.** A cancelled turn reads
-  `Cancelled — the backend stopped the turn.` and the ledger records
-  `Turn cancelled — the backend stopped it`. The wording is not
-  "Request cancelled", because the backend really does stop the work.
-* **Keyboard access to the 3D viewport.** The viewport is focusable and
-  answers the **arrow keys** (orbit), **`+` / `-`** (zoom) and **`0`**
-  (reset the view). Every other key is left to the browser. The viewport
-  announces its own keys in its accessible name.
-* **Honest view and source labels.** The viewport, the HLR sheet and the
-  AuxView footer all say the same thing: the picture is the **OpenCascade
-  import** of the provider's STEP (`view: OpenCascade import (view-only)
-  of the FreeCAD STEP`, footer `VIEW: OCC IMPORT OF FREECAD STEP`), and
-  the drawing is `SOURCE: OCP HLR OF THE IMPORTED MODEL` — a hidden-line
-  view *of the imported model*. No label ever claims the kernel built the
-  geometry on screen.
-* **Honest default-model wording.** A reply that ran on the CLI's own
-  default model reads `Codex CLI default model (chosen by Codex)` (or the
-  Claude Code / OpenCode equivalent), never a model name the studio
-  invented. Under the model field the picker says that an empty field
-  means *"the CLI's own default model — the CLI does not report which
-  model it picked"*.
-* **The failed turn says so.** A `chat.turn` row that failed reads
-  `failed: <code>` instead of `design requested`, so a turn that died can
-  never read as a turn that was merely asked for.
-* **Real errors, where they happen.** A refused server preview is shown
-  in the inspector, on the drafting sheet and in the bottom bar; a failed
-  journal poll says the ledger below may be stale. The chain verdict is
-  untouched: a failed poll never claims `HASH-CHAIN OK`.
-* **One Codex row.** The provider picker shows one Codex entry, not two:
-  the historical `codex` id is the same route as `codex_cli`, and the
-  picker folds it into the canonical row.
-* **A key that cannot be cleared is not offered.** "Clear key" appears
-  only for a key the backend says it stored. A key that comes from the
-  environment carries the note that it is not stored by the Studio and
-  cannot be removed there.
-
 ## The journal, the ledger, and the two stamps
 
 The studio keeps its **own** SQLite journal and artifact store under the
@@ -595,26 +421,6 @@ Neither stamp is derived from local state. A local row, a page, or a poll
 failure never lights `HASH-CHAIN OK`; a failed check never lights
 `B-Rep Verified`.
 
-## The AuxView
-
-| Tab | With a design | Without a design |
-|---|---|---|
-| **Section A–A** | the kernel's section of the imported model: the exact area (`KERNEL AREA`), the offset, the outer/inner loop counts, a 45° ANSI hatch | the analytic profile of the active primitive |
-| **Ortho** | the kernel's hidden-line front/top/right views in third-angle order, labelled `SOURCE: OCP HLR OF THE IMPORTED MODEL` | the AABB silhouettes of the live mesh |
-| **Tolerance** | the **declared** tolerance list, labelled `declared — not analysed` | an explicit empty state |
-
-The tolerance tab never computes a fit, a limit or a GD&T call. It states
-plainly: *"The backend reports declared limits only. Kala Studio computes no
-fits, GD&T, or stack-up."*
-
-> The AuxView footer prints two honest labels: the source of the drawing
-> (`SOURCE: OCP HLR OF THE IMPORTED MODEL`) and the provenance of the model
-> it draws (`VIEW: OCC IMPORT OF FREECAD STEP`, or of the Solid Edge STEP,
-> or of the OpenCascade (opt-in) STEP). The drawing behind them is
-> produced by the native `kala-cad` adapter over the real OpenCascade
-> 7.9.3 — but it is a hidden-line view **of the imported STEP**, so the
-> label says exactly that.
-
 ## The API contract
 
 All routes live under `/api/studio`. The **Python reference surface is 16
@@ -646,18 +452,10 @@ the service, but the Python public server does not mount them. The
 readiness scanner reports them as "native-only (allowed, not parity)" and
 does not count them as a difference.
 
-`npm run check:native-readiness` in `studio/` parses the real Python and
-Rust sources and reports **READY**: **16** Python route-methods covered,
-**0** missing, **0** missing DTO capabilities, **7** answered directly and
-**11** through the **geometry-backend seam**. That seam is answered by the
-**default** native build — the supervised Python worker is a development
-opt-in — and the report now names it that way instead of calling those
-route-methods "proxied". The built stage
-(`studio/release/native-readiness.json`) classifies the artefact `release`
-with `releaseEligible: true`. That file is a snapshot of the sources at
-build time; the final 2026-10-21 build regenerated it with the current
-split (11 route-methods through the geometry-backend seam, answered
-natively).
+The native service covers the whole public route surface: the Python
+reference's route-methods, plus the two native-only routes above. The
+**geometry-backend seam** is answered by the **default** native build — the
+supervised Python worker is a development opt-in.
 
 Highlights:
 
@@ -705,7 +503,7 @@ geometry backend's ceiling; a refusal is forwarded unchanged.
 | The HTTP boundary, the Host/Origin/bearer/body gates | **Rust** (`kala-studio`) |
 | `/health`, `/integrations`, `/providers`, `/settings`, `/chat` | **Rust** |
 | CAD provider routing and the "never default to opencascade" rule | **Rust** |
-| The settings and token stores, the static UI server | **Rust** |
+| The settings and token stores | **Rust** |
 | The construction compiler, the measurement, the hidden-line drawing, the exact-area section, the view-only STEP import | **Rust** — `kala-cad`, one narrow C++ adapter over the real OCCT 7.9.3 |
 | The strict intent parser and the part templates | **Rust** — `kala-design-intent` |
 | The session journal and the artifact store | **Rust** — `kala-studio-journal` |
@@ -729,7 +527,7 @@ identical. The full list is in
 
 ### Running it in development
 
-Build the service and serve the built UI:
+Build the service:
 
 ```bash
 cd backend
@@ -739,8 +537,7 @@ cd ..
 export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef      # 16–128 characters
 backend/target/release/kala-studio \
   --host 127.0.0.1 --port 8765 \
-  --data-dir /tmp/kala-studio-data \
-  --static-dist studio/dist
+  --data-dir /tmp/kala-studio-data
 ```
 
 ```bash
@@ -760,8 +557,7 @@ supported way to run the studio:
 ```bash
 export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
 PYTHONPATH=src .venv/bin/python -m kala_agent.studio \
-  --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data \
-  --static-dist studio/dist
+  --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data
 ```
 
 ### The worker fallback
@@ -854,9 +650,9 @@ Windows.
   strict local parser for design intent and an explicit "I need these
   values" answer when something is missing.
 - **Real, provider-measured geometry.** The volume, area, bounds and solid
-  count on screen were measured by the CAD provider that built the model.
+  count were measured by the CAD provider that built the model.
 - **A real drafting view.** The hidden-line drawing, the section cut and the
-  imported 3D solid are kernel results, not browser heuristics.
+  imported 3D solid are kernel results, not client heuristics.
 - **A hash-chained session journal** with artefact digests and a verifiable
   chain.
 - **Neutral-file export** — STEP from the provider, STL for the primitives.
@@ -875,13 +671,8 @@ Windows.
   lowering are fixture-tested, and the bridge needs a **Windows host** and
   a licensed Solid Edge installation. See
   [cad-providers.md](cad-providers.md#solidedge-on-windows-the-bridge-live-proof-pending).
-- **The clay viewport is a perspective camera**, not an orthographic one —
-  see [studio-limitations.md](studio-limitations.md).
-- **The release artefact is unsigned.** The Linux AppImage is built and
-  smoke-tested, but it carries no signature and is not published; the
-  Windows installer is a script that has never been executed. The MinGW
-  cross-check is still pending on a missing C toolchain. See
-  [studio-limitations.md](studio-limitations.md#packaging-trust).
+- **The preview is a perspective-camera mesh**, not an orthographic
+  drafting view; the hidden-line drawing is a separate, measured artifact.
 - **No arbitrary LLM code execution.** Prompts are returned as text. The
   studio never evaluates prompt text as Python, CSG, or any other
   instruction language.
@@ -896,36 +687,6 @@ Windows.
   report which model they picked, so the studio says
   `Codex CLI default model (chosen by Codex)` instead of inventing a name.
   Pin a model in the picker to see it named in the reply.
-
-## How the desktop shell runs
-
-The Electron shell (`studio/electron/main.cjs`) launches the back door as a
-child process with a random bearer token. It:
-
-- sets `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`,
-  and restricts navigation and window opening;
-- exposes only one IPC channel, `getConnection`, returning the loopback
-  base URL and the bearer token for the trusted current window;
-- loads the UI from the back door over HTTP (there is no separate static
-  asset origin);
-- in the **packaged** app resolves `resources/backend/kala-studio[.exe]`
-  **only** — never `KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND`, a PATH
-  Python or a repository virtualenv — and strips `PYTHONPATH`,
-  `PYTHONHOME`, `KALA_STUDIO_PYTHON`, `KALA_STUDIO_DEV_BACKEND` and
-  `KALA_STUDIO_GEOMETRY_WORKER` from the child environment;
-- shuts the back door down on `before-quit` and on startup failure, and does
-  not terminate unrelated processes;
-- **writes the backend's output to a bounded, rotating log** in Electron's
-  own log directory (`~/.config/kala-studio/logs/backend.log` on Linux,
-  `%APPDATA%\kala-studio\logs\backend.log` on Windows; at most five files
-  of 1 MiB each), with the bearer token scrubbed out of every line;
-- **reports a startup failure in a dialog** — the missing binary, the
-  early exit and the health timeout each open a modal that names what
-  failed, where the log is and the last lines of the log, before the app
-  exits.
-
-The browser-fallback path requires manual token entry. There is no
-auto-login and no third-party auth flow.
 
 ## Primary sources
 
@@ -955,32 +716,3 @@ beyond what those sources state.
 - Codex CLI authentication:
   <https://learn.chatgpt.com/docs/auth> (redirect target of
   <https://developers.openai.com/codex/auth>).
-
-## What this wave does not ship
-
-- A signed installer, or a published artefact.
-- A tested end-to-end installer run on a clean host.
-- A validated runtime on a clean Windows host — the Windows build script
-  has **never been executed**.
-- A proof that the AppImage launches a desktop on every supported distro:
-  the **Electron window was never rendered** on the build host, so the
-  smoke verifies the packaged **backend** and the served UI root by
-  extraction.
-- A bundled FreeCAD, CalculiX, Gmsh, or any other solver binary. FreeCAD
-  is **detected on the system, never bundled**; the app carries the adapter
-  and its vendored dependencies for **cp311–cp314**.
-- A live native bridge to any commercial CAD or analysis tool.
-- A **Solid Edge** build: it needs a Windows host with the ADR-0008 bridge,
-  and no Solid Edge build has ever been executed.
-- A performance, memory or readiness number. No benchmark was run.
-- App orchestration; the studio only produces a neutral handoff.
-
-The **Linux AppImage is built and smoke-tested**:
-`studio/release/kala-studio-0.1.0-x86_64.AppImage`, **unsigned**. Its
-size and SHA-256 are recorded in
-[packaging/linux/README.md](../packaging/linux/README.md) — they change
-with every rebuild, so they are not duplicated here. The release workflow
-is written but was not pushed or run. See
-[studio-install.md](studio-install.md) and
-[studio-limitations.md](studio-limitations.md) for the complete honesty
-notes.

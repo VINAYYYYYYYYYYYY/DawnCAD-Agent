@@ -33,7 +33,7 @@ Structure the Rust code as a Cargo workspace under `crates/` with **two deployme
 ```mermaid
 flowchart TB
     subgraph Clients["Clients & Orchestrators"]
-        Studio["Kala Studio UI / Desktop"]
+        Studio["Kala Studio HTTP API"]
         CLI["kala CLI / Multi-Agent Orchestrator"]
     end
 

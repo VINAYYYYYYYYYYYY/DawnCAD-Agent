@@ -11,8 +11,8 @@ to be on ``sys.path`` before the adapter can be imported:
 
 The add-on is installed in three shapes, and all three have to work:
 
-1. **Copied out of the AppImage into FreeCAD's ``Mod`` directory.** The
-   install copies the add-on *and* its payload (``src/`` and the matching
+1. **Copied into FreeCAD's ``Mod`` directory.** The install copies the
+   add-on *and* its payload (``src/`` and the matching
    ``site-packages-<abi>/``) next to each other, so everything the add-on
    needs sits beside it.
 2. **Linked into FreeCAD's ``Mod`` directory** (the developer flow, see
@@ -175,8 +175,8 @@ def describe() -> str:
     packages = state.get("sitePackages")
     if not adapter:
         return (
-            "The Kala adapter was not found. Install the add-on from the AppImage "
-            "or set KALA_FREECAD_SYS_PATH."
+            "The Kala adapter was not found. Install the add-on from "
+            "adapters/freecad or set KALA_FREECAD_SYS_PATH."
         )
     if not packages:
         return (
@@ -193,7 +193,7 @@ def problems() -> list[str]:
     if not state.get("adapter"):
         issues.append(
             "the Kala adapter sources were not found next to the add-on "
-            "(install it from the AppImage or set KALA_FREECAD_SYS_PATH)"
+            "(install it from adapters/freecad or set KALA_FREECAD_SYS_PATH)"
         )
     if not state.get("sitePackages"):
         abi = state.get("abi") or "this interpreter"

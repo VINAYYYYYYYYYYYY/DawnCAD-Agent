@@ -654,16 +654,6 @@ def main() -> int:
     from kala_agent.studio.server import create_studio_app
 
     work = Path(tempfile.mkdtemp(prefix="kala-studio-worker-diff-"))
-    native_static = work / "native-static"
-    python_static = work / "python-static"
-    for root in (native_static, python_static):
-        root.mkdir()
-        (root / "index.html").write_text("<!doctype html><html><body>diff</body></html>")
-        (root / "asset.txt").write_text("asset\n")
-    outside = work / "outside.txt"
-    outside.write_text("outside")
-    os.symlink(outside, native_static / "escape")
-    os.symlink(outside, python_static / "escape")
 
     port = free_port()
     environment = {
@@ -687,8 +677,6 @@ def main() -> int:
             str(port),
             "--data-dir",
             str(work / "native-data"),
-            "--static-dist",
-            str(native_static),
         ],
         env=environment,
         stdout=subprocess.PIPE,
@@ -737,7 +725,6 @@ def main() -> int:
         data_dir=work / "python-data",
         api_token=TOKEN,
         max_body_bytes=262_144,
-        static_root=python_static,
         environ=worker_environment(work),
     )
     cases = build_cases()

@@ -2,8 +2,8 @@
 //!
 //! The crate is the Studio front door. It implements the HTTP boundary
 //! (loopback Host, same-origin, bearer token, bounded bodies), the settings
-//! and token stores, static UI serving, the deterministic local chat
-//! provider and the fixed-endpoint remote OpenAI-compatible provider.
+//! and token stores, the deterministic local chat provider and the
+//! fixed-endpoint remote OpenAI-compatible provider.
 //!
 //! # The geometry front door (ADR-0010, ADR-0011)
 //!
@@ -45,7 +45,6 @@ pub mod schemas;
 pub mod server;
 pub mod settings;
 pub mod settings_json;
-pub mod static_files;
 pub mod step_limit;
 pub mod tls;
 pub mod worker;

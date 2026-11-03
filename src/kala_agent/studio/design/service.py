@@ -51,7 +51,11 @@ from kala_agent.contracts.construction import (
 from kala_agent.studio.design.artifacts import (
     ARTIFACT_KINDS,
     MAX_ARTIFACT_DOWNLOAD_BYTES,
+)
+from kala_agent.studio.design.artifacts import (
     content_type as _artifact_content_type,
+)
+from kala_agent.studio.design.artifacts import (
     filename as _artifact_filename,
 )
 from kala_agent.studio.design.importer import (
@@ -70,7 +74,6 @@ from kala_agent.studio.design.intent import (
 from kala_agent.studio.design.providers import build_providers, probe_providers
 from kala_agent.studio.design.providers.base import (
     ALLOWED_PROVIDER_IDS,
-    CUT_NO_MATERIAL,
     CadProvider,
     CadProviderBuildError,
     CadProviderUnavailableError,
@@ -78,8 +81,10 @@ from kala_agent.studio.design.providers.base import (
     MeasuredProperties,
     ProviderBuild,
     ProviderStatus,
-    bound_warnings as _bounded_warning_lines,
     ineffective_cut_count,
+)
+from kala_agent.studio.design.providers.base import (
+    bound_warnings as _bounded_warning_lines,
 )
 from kala_agent.studio.session_journal import (
     DEFAULT_MAX_ARTIFACT_BYTES,
@@ -1117,9 +1122,7 @@ class DesignService:
         _validate_design_id(design_id)
         normalized = kind.strip().lower()
         if normalized not in ARTIFACT_KINDS:
-            raise DesignError(
-                "the artifact kind must be one of " + ", ".join(ARTIFACT_KINDS)
-            )
+            raise DesignError("the artifact kind must be one of " + ", ".join(ARTIFACT_KINDS))
         record = self._find_artifact_record(design_id, normalized)
         if record is None:
             raise DesignNotFoundError(f"design_id={design_id[:64]}")
@@ -1132,8 +1135,7 @@ class DesignService:
             data = self._journal.get_artifact(digest)
         except FileNotFoundError:
             raise DesignNotFoundError(
-                f"the stored {normalized} artifact is missing for "
-                f"design_id={design_id[:64]}"
+                f"the stored {normalized} artifact is missing for design_id={design_id[:64]}"
             ) from None
         except ValueError as error:
             # The content-addressed store verifies the digest on read. A
@@ -1142,16 +1144,14 @@ class DesignService:
             message = str(error)
             if "digest verification failed" in message:
                 raise ArtifactDigestMismatchError(
-                    f"the stored {normalized} artifact does not match its "
-                    "journalled digest"
+                    f"the stored {normalized} artifact does not match its journalled digest"
                 ) from None
             if "exceeds the configured size limit" in message:
                 raise ArtifactTooLargeError(
                     f"the stored {normalized} artifact exceeds the download limit"
                 ) from None
             raise DesignNotFoundError(
-                f"the stored {normalized} artifact could not be read for "
-                f"design_id={design_id[:64]}"
+                f"the stored {normalized} artifact could not be read for design_id={design_id[:64]}"
             ) from None
         if len(data) > MAX_ARTIFACT_DOWNLOAD_BYTES:
             raise ArtifactTooLargeError(
@@ -1424,9 +1424,7 @@ class DesignService:
             build=build_payload,
         )
 
-    def _find_artifact_record(
-        self, design_id: str, kind: str
-    ) -> _ArtifactRecord | None:
+    def _find_artifact_record(self, design_id: str, kind: str) -> _ArtifactRecord | None:
         """Return the label and recorded digest of one artifact kind.
 
         The completed build record is authoritative for ``script``, ``step``

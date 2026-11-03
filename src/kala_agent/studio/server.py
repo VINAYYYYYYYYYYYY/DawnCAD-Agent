@@ -44,12 +44,12 @@ from kala_agent.studio.boundary import (
     TOKEN_REQUIRED_MESSAGE,
     resolve_studio_token,
 )
+from kala_agent.studio.design.artifacts import ARTIFACT_KINDS
 from kala_agent.studio.design.providers.base import (
     CadProvider,
     CadProviderUnavailableError,
     MeasuredBounds,
 )
-from kala_agent.studio.design.artifacts import ARTIFACT_KINDS
 from kala_agent.studio.design.service import (
     DESIGN_ID_PATTERN_LENGTH,
     MAX_SECTION_OFFSET_MM,
@@ -87,7 +87,6 @@ from kala_agent.studio.middleware import (
     MaxBodySizeMiddleware,
     SameOriginGuardMiddleware,
     SecurityHeadersMiddleware,
-    StaticFileMiddleware,
     validate_max_body_bytes,
 )
 from kala_agent.studio.providers.base import (
@@ -157,7 +156,6 @@ from kala_agent.studio.settings import (
     effective_environ,
     write_stored_key,
 )
-from kala_agent.studio.static import resolve_static_root
 
 if TYPE_CHECKING:
     from kala_agent.studio.design.drawing import Drawing, Polyline, Section
@@ -167,10 +165,6 @@ if TYPE_CHECKING:
 LOGGER: Final[logging.Logger] = logging.getLogger("kala_agent.studio.server")
 STUDIO_PREFIX: Final[str] = "/api/studio"
 STUDIO_VERSION: Final[str] = "0.1.0"
-#: Environment variable carrying the Electron shell's per-launch readiness
-#: nonce. It is echoed on ``/health`` in :data:`LAUNCH_NONCE_HEADER`.
-LAUNCH_NONCE_ENV: Final[str] = "KALA_STUDIO_LAUNCH_NONCE"
-LAUNCH_NONCE_HEADER: Final[str] = "X-Kala-Launch-Nonce"
 DESIGN_UNAVAILABLE_MESSAGE: Final[str] = (
     "Design compilation requires the OCP bindings (the 'cadquery-ocp' package). "
     "The studio never fabricates a design; install 'cadquery-ocp' and restart "
@@ -255,18 +249,9 @@ router = APIRouter()
     response_model=HealthResponse,
     tags=["studio"],
 )
-def health(request: Request = None, response: Response = None) -> HealthResponse:  # type: ignore[assignment]
+def health(request: Request = None) -> HealthResponse:  # type: ignore[assignment]
     """Return liveness facts about the studio without leaking secrets."""
     env = _effective_request_environ(request)
-    # The Electron shell passes a random per-launch nonce in this process's
-    # environment and requires it back on the readiness response. Echoing it
-    # proves the listener that answered is the child the shell spawned, not a
-    # stale or hostile process that had already bound the loopback port. The
-    # body schema is unchanged; the nonce travels in a header because it is
-    # proof *about* the process, not a liveness fact.
-    launch_nonce = env.get(LAUNCH_NONCE_ENV, "")
-    if response is not None and launch_nonce:
-        response.headers[LAUNCH_NONCE_HEADER] = launch_nonce
     step_available = probe_step_capability().available
     # `offline` is an evidence-backed answer, not an API-key check: a
     # signed-in subscription CLI makes a remote turn possible even with no
@@ -660,6 +645,7 @@ def _build_and_maybe_repair(
     and journalled already, so the turn keeps it, says that the repair attempt
     failed, and answers 200.
     """
+    assert turn.design_intent is not None
     outcome: DesignOutcome | None = None
     refusal: str | None = None
     try:
@@ -1475,7 +1461,6 @@ def build_middleware_stack(
     *,
     api_token: str,
     max_body_bytes: int,
-    static_root: Path | None,
 ) -> list[Middleware]:
     """Return the studio middleware stack, outermost first.
 
@@ -1483,9 +1468,8 @@ def build_middleware_stack(
     is as complete as a success; the Host guard runs before any body is
     buffered; the size limit answers every method without consulting the
     token; the same-origin guard refuses a cross-origin browser request
-    before the router runs; the static-file middleware serves only safe
-    GET / HEAD paths and reserves the ``/api/*`` prefix; the bearer token
-    is the last guard so a mutating method is rejected before the router.
+    before the router runs; the bearer token is the last guard so a
+    mutating method is rejected before the router.
     """
     return [
         Middleware(SecurityHeadersMiddleware),
@@ -1493,7 +1477,6 @@ def build_middleware_stack(
         Middleware(MaxBodySizeMiddleware, max_body_bytes=max_body_bytes),
         Middleware(SameOriginGuardMiddleware),
         Middleware(BearerTokenMiddleware, api_token=api_token),
-        Middleware(StaticFileMiddleware, root=static_root),
     ]
 
 
@@ -1502,7 +1485,6 @@ def create_studio_app(
     data_dir: Path | None = None,
     api_token: str | None = None,
     max_body_bytes: int = 256 * 1024,
-    static_root: Path | None = None,
     environ: Mapping[str, str] | None = None,
     design_providers: Mapping[str, CadProvider] | None = None,
     max_step_bytes: int | None = None,
@@ -1521,9 +1503,6 @@ def create_studio_app(
     data_dir.mkdir(parents=True, exist_ok=True)
     token = resolve_studio_token(data_dir, environ=source) if api_token is None else api_token
     limit = validate_max_body_bytes(max_body_bytes)
-    resolved_static = static_root
-    if resolved_static is None:
-        resolved_static = resolve_static_root(source)
     design_service = DesignService(
         data_dir,
         providers=design_providers,
@@ -1543,7 +1522,6 @@ def create_studio_app(
         middleware=build_middleware_stack(
             api_token=token,
             max_body_bytes=limit,
-            static_root=resolved_static,
         ),
         docs_url=None,
         redoc_url=None,

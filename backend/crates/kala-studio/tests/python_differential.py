@@ -4,7 +4,7 @@
 This is a test oracle, not product code. It launches the real native binary
 over a loopback socket, builds the live Python FastAPI application in this
 process with an empty environment view, and replays an extended matrix of
-schema, middleware, static, settings, geometry and local-chat requests. It
+schema, middleware, settings, geometry and local-chat requests. It
 compares status, exact body bytes and stable/security headers.
 
 The two STEP download routes are compared structurally: OpenCascade's writer
@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import codecs
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -1032,14 +1031,7 @@ def build_cases() -> list[dict[str, Any]]:
                 chunked=[b"x" * 150_000, b"x" * 150_000],
                 headers=[("content-type", "application/json")],
             ),
-            case("static.index", "GET", "/"),
-            case("static.asset", "GET", "/asset.txt"),
-            case("static.fallback", "GET", "/missing"),
-            case("static.query", "GET", "/asset.txt?cache=1"),
-            case("static.head", "HEAD", "/asset.txt"),
-            case("static.api_reserved", "GET", "/api/not-a-route"),
-            case("static.traversal_encoded", "GET", "/%2e%2e/%2e%2e/etc/passwd"),
-            case("static.symlink_escape", "GET", "/escape"),
+            case("route.api_reserved", "GET", "/api/not-a-route"),
         ]
     )
 
@@ -1311,16 +1303,6 @@ def main() -> int:
         return 2
 
     work = Path(tempfile.mkdtemp(prefix="kala-studio-diff-"))
-    native_static = work / "native-static"
-    python_static = work / "python-static"
-    for root in (native_static, python_static):
-        root.mkdir()
-        (root / "index.html").write_text("<!doctype html><html><body>diff</body></html>")
-        (root / "asset.txt").write_text("asset\n")
-    outside = work / "outside.txt"
-    outside.write_text("outside")
-    os.symlink(outside, native_static / "escape")
-    os.symlink(outside, python_static / "escape")
 
     port = free_port()
     environment = {
@@ -1336,8 +1318,6 @@ def main() -> int:
             str(port),
             "--data-dir",
             str(work / "native-data"),
-            "--static-dist",
-            str(native_static),
         ],
         env=environment,
         stdout=subprocess.PIPE,
@@ -1381,7 +1361,6 @@ def main() -> int:
         data_dir=work / "python-data",
         api_token=TOKEN,
         max_body_bytes=262_144,
-        static_root=python_static,
         environ={},
     )
     cases = build_cases()

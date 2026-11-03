@@ -82,7 +82,6 @@ async fn remote_server() -> (TestServer, Arc<MockTransport>, tempfile::TempDir) 
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         provider_environment(),
         Arc::new(kala_studio::geometry::UnavailableStepExporter),
         Some(transport.clone()),
@@ -94,14 +93,8 @@ async fn remote_server() -> (TestServer, Arc<MockTransport>, tempfile::TempDir) 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn local_route_matches_the_oracle_text() {
     let work = tempfile::tempdir().unwrap();
-    let server = TestServer::start(
-        work.path().join("data"),
-        TOKEN,
-        64 * 1024,
-        None,
-        HashMap::new(),
-    )
-    .await;
+    let server =
+        TestServer::start(work.path().join("data"), TOKEN, 64 * 1024, HashMap::new()).await;
     let vectors: serde_json::Value =
         serde_json::from_str(include_str!("data/local_chat_vectors.json")).unwrap();
     let mut checked = 0;
@@ -501,7 +494,6 @@ async fn missing_and_overlong_credentials_are_configuration_errors() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         HashMap::new(),
         Arc::new(kala_studio::geometry::UnavailableStepExporter),
         Some(transport.clone()),
@@ -525,7 +517,6 @@ async fn missing_and_overlong_credentials_are_configuration_errors() {
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        None,
         environ,
         Arc::new(kala_studio::geometry::UnavailableStepExporter),
         Some(transport.clone()),

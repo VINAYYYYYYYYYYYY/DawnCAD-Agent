@@ -335,7 +335,6 @@ async fn start() -> (
         work.path().join("studio-data"),
         TOKEN,
         64 * 1024,
-        None,
         provider_environment(),
         Arc::new(kala_studio::geometry::UnavailableStepExporter),
         Some(Arc::clone(&transport) as Arc<dyn HttpTransport>),

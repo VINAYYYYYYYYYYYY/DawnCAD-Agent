@@ -168,7 +168,6 @@ def main() -> int:
         data_dir=work / "data",
         api_token=TOKEN,
         max_body_bytes=262_144,
-        static_root=None,
         environ={"OPENAI_API_KEY": "sk-synthetic-not-a-live-credential"},
     )
     failures = 0

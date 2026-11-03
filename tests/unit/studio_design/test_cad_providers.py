@@ -226,7 +226,6 @@ def _client(
         data_dir=data_dir,
         api_token=TOKEN,
         max_body_bytes=64 * 1024,
-        static_root=None,
         design_providers=providers,
         max_step_bytes=8 * 1024 * 1024,
     )

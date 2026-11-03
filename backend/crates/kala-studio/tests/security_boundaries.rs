@@ -1,10 +1,9 @@
-//! Real-socket boundary tests: Host, Origin, bearer, body caps, static paths
-//! and security headers with first-error precedence.
+//! Real-socket boundary tests: Host, Origin, bearer, body caps, routing and
+//! security headers with first-error precedence.
 
 mod common;
 
 use std::collections::HashMap;
-use std::fs;
 
 use common::{RequestSpec, TOKEN, TestServer};
 
@@ -48,18 +47,7 @@ struct Fixture {
 
 async fn fixture(limit: usize) -> Fixture {
     let work = tempfile::tempdir().unwrap();
-    let static_dir = work.path().join("static");
-    fs::create_dir(&static_dir).unwrap();
-    fs::write(static_dir.join("index.html"), "<html>spa</html>").unwrap();
-    fs::write(static_dir.join("asset.txt"), "asset\n").unwrap();
-    let server = TestServer::start(
-        work.path().join("data"),
-        TOKEN,
-        limit,
-        Some(static_dir),
-        HashMap::new(),
-    )
-    .await;
+    let server = TestServer::start(work.path().join("data"), TOKEN, limit, HashMap::new()).await;
     Fixture {
         server,
         _work: work,
@@ -397,7 +385,7 @@ async fn the_read_only_routes_carry_their_own_bearer_gate() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn routing_static_and_methods() {
+async fn routing_and_methods() {
     let fixture = fixture(16_384).await;
     let addr = fixture.server.addr;
 
@@ -421,47 +409,10 @@ async fn routing_static_and_methods() {
     assert_eq!(response.header("content-length"), Some("108"));
     assert!(response.body.is_empty());
 
-    // API reservation: the SPA is never served under /api.
+    // Unknown API paths answer the JSON 404 envelope.
     let response = common::request(addr, "GET", "/api/not-a-route", spec(None)).await;
     assert_eq!(response.status, 404);
     assert_eq!(response.header("content-type"), Some("application/json"));
-
-    // Static index, asset, SPA fallback, and query strings.
-    for (path, expected) in [
-        ("/", "<html>spa</html>"),
-        ("/missing", "<html>spa</html>"),
-        ("/asset.txt", "asset\n"),
-        ("/asset.txt?cache=1", "asset\n"),
-    ] {
-        let response = common::request(addr, "GET", path, spec(None)).await;
-        assert_eq!(response.status, 200, "path {path}");
-        assert_eq!(response.body_text(), expected, "path {path}");
-        assert_secure(&response);
-    }
-
-    let response = common::request(addr, "HEAD", "/asset.txt", spec(None)).await;
-    assert_eq!(response.status, 200);
-    assert_eq!(response.header("content-length"), Some("6"));
-    assert!(response.body.is_empty());
-    assert_secure(&response);
-
-    // Non-GET static paths fall through to the API boundary.
-    assert_eq!(
-        common::request(addr, "POST", "/asset.txt", spec(None))
-            .await
-            .status,
-        404
-    );
-    let anonymous = RequestSpec {
-        body: Some(b"{}".to_vec()),
-        ..RequestSpec::default()
-    };
-    assert_eq!(
-        common::request(addr, "POST", "/asset.txt", anonymous)
-            .await
-            .status,
-        401
-    );
 
     // Starlette redirect_slashes: known routes redirect 307 before dispatch.
     let response = common::request(addr, "GET", "/api/studio/health/", spec(None)).await;
@@ -492,34 +443,11 @@ async fn routing_static_and_methods() {
         404
     );
 
-    // Percent-encoded API path is decoded for routing but reserved in static.
+    // Percent-encoded API paths are decoded for routing.
     assert_eq!(
         common::request(addr, "GET", "/%61pi/studio/health", spec(None))
             .await
             .status,
         200
     );
-
-    // Traversal never escapes the root; missing after normalization falls
-    // back to the SPA index.
-    let response = common::request(addr, "GET", "/../../etc/passwd", spec(None)).await;
-    assert_eq!(response.status, 200);
-    assert_eq!(response.body_text(), "<html>spa</html>");
-
-    let response = common::request(addr, "GET", "/%2e%2e/%2e%2e/etc/passwd", spec(None)).await;
-    assert_eq!(response.status, 200);
-    assert_eq!(response.body_text(), "<html>spa</html>");
-
-    #[cfg(unix)]
-    {
-        let outside = fixture._work.path().join("outside.txt");
-        fs::write(&outside, "outside").unwrap();
-        std::os::unix::fs::symlink(&outside, fixture._work.path().join("static/escape")).unwrap();
-        let response = common::request(addr, "GET", "/escape", spec(None)).await;
-        assert_eq!(response.status, 404);
-        assert_eq!(
-            response.body_text(),
-            "{\"code\":\"not_found\",\"details\":[],\"message\":\"the requested resource does not exist\"}"
-        );
-    }
 }

@@ -345,7 +345,9 @@ def _for_current_platform(environ: Mapping[str, str]) -> PathSearch:
 def _candidate_names(binary: str, search: PathSearch) -> tuple[str, ...]:
     """Return the file names one program may carry in a directory."""
     lowered = binary.lower()
-    has_known_extension = any(lowered.endswith(extension.lower()) for extension in search.extensions)
+    has_known_extension = any(
+        lowered.endswith(extension.lower()) for extension in search.extensions
+    )
     names: list[str] = []
     if search.allow_bare or has_known_extension:
         names.append(binary)
@@ -896,7 +898,9 @@ def _probe_with_deadline(
     never "unavailable" and never a guess that it is signed in.
     """
     if program is None:
-        return _probe_uncached(spec, environ, None)
+        verdict = _probe_uncached(spec, environ, None)
+        assert verdict is not None
+        return verdict
     started = time.monotonic()
     verdict = _probe_uncached(spec, environ, program, deadline=started + CLI_PROBE_TIMEOUT_SECONDS)
     if verdict is None:

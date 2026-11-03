@@ -592,10 +592,6 @@ def main() -> int:
     cases = fixture["service"]["cases"]
     manifest = json.loads(arguments.manifest.read_text())
     work = Path(tempfile.mkdtemp(prefix="kala-studio-corpus-"))
-    static = work / "static"
-    static.mkdir()
-    (static / "index.html").write_text("<!doctype html><html><body>corpus</body></html>")
-    (static / "asset.txt").write_text("asset\n")
     data_dir = work / "data"
     port = free_port()
     process = subprocess.Popen(
@@ -607,8 +603,6 @@ def main() -> int:
             str(port),
             "--data-dir",
             str(data_dir),
-            "--static-dist",
-            str(static),
         ],
         env={"KALA_STUDIO_TOKEN": TOKEN, "PATH": ""},
         stdout=subprocess.PIPE,
