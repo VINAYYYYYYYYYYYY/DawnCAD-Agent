@@ -645,6 +645,7 @@ def _build_and_maybe_repair(
     and journalled already, so the turn keeps it, says that the repair attempt
     failed, and answers 200.
     """
+    assert turn.design_intent is not None
     outcome: DesignOutcome | None = None
     refusal: str | None = None
     try:

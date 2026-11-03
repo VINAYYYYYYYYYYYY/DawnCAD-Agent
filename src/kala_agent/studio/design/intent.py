@@ -463,10 +463,12 @@ def design_schema_excerpt(error: str, limit: int = 700) -> str | None:
     node, progressed = _walk_schema(design_intent_json_schema(), tokens)
     if not progressed:
         schema = design_intent_json_schema()
+        required = schema.get("required")
+        properties = schema.get("properties")
         node = {
             "type": "object",
-            "required": list(schema.get("required", [])),
-            "properties": {name: {} for name in schema.get("properties", {})},
+            "required": list(required) if isinstance(required, list) else [],
+            "properties": {name: {} for name in properties} if isinstance(properties, dict) else {},
         }
     text = json.dumps(node, indent=2, sort_keys=True, ensure_ascii=False)
     return text[:limit]
@@ -525,7 +527,7 @@ def _select_branch(schema: dict[str, object], node: object, token: str) -> objec
         branches = node.get(key)
         if not isinstance(branches, list):
             continue
-        for branch in branches:
+        for branch in list[object](branches):
             resolved = _resolve(schema, branch)
             if not isinstance(resolved, dict):
                 continue

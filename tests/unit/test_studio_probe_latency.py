@@ -82,9 +82,7 @@ def _hermetic_environment(tmp_path: Path, **values: str) -> dict[str, str]:
 
 def test_a_hanging_cli_never_blocks_the_provider_routes(tmp_path: Path) -> None:
     fake = _fake_cli(tmp_path, "claude", "sleep 300")
-    environ = _hermetic_environment(
-        tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake)
-    )
+    environ = _hermetic_environment(tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake))
     with _app(tmp_path / "data", environ) as client:
         started = time.monotonic()
         response = client.get("/api/studio/providers")
@@ -136,12 +134,9 @@ def test_a_signed_in_cli_makes_the_studio_online(tmp_path: Path) -> None:
     fake = _fake_cli(
         tmp_path,
         "claude",
-        'if [ "${1:-}" = "--version" ]; then echo "2.1.303 (Claude Code)"; exit 0; fi\n'
-        "exit 0",
+        'if [ "${1:-}" = "--version" ]; then echo "2.1.303 (Claude Code)"; exit 0; fi\nexit 0',
     )
-    environ = _hermetic_environment(
-        tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake)
-    )
+    environ = _hermetic_environment(tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake))
     environ.pop("OPENAI_API_KEY", None)
     environ.pop("OPENROUTER_API_KEY", None)
     with _app(tmp_path / "data", environ) as client:

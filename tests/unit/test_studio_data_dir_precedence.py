@@ -126,9 +126,7 @@ def test_a_file_studio_override_is_ignored(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("value", ["relative/path", ""])
-def test_an_unusable_agent_data_dir_uses_the_temporary_fallback(
-    tmp_path: Path, value: str
-) -> None:
+def test_an_unusable_agent_data_dir_uses_the_temporary_fallback(tmp_path: Path, value: str) -> None:
     """KALA_AGENT_DATA_DIR keeps its documented Settings failure path."""
     import tempfile
 
@@ -147,6 +145,4 @@ def test_an_unusable_agent_data_dir_uses_the_temporary_fallback(
 def test_without_a_home_the_temporary_fallback_is_used() -> None:
     import tempfile
 
-    assert resolve_studio_data_dir_from_env({}) == (
-        Path(tempfile.gettempdir()) / "kala-studio"
-    )
+    assert resolve_studio_data_dir_from_env({}) == (Path(tempfile.gettempdir()) / "kala-studio")

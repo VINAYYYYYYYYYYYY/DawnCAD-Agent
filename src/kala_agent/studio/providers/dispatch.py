@@ -87,6 +87,7 @@ def design_turn_budget_seconds() -> int:
         * (STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS + DESIGN_BUILD_TIMEOUT_SECONDS)
     )
 
+
 #: The provider ids the Studio publishes, in the published order.
 #:
 #: ``codex`` is the historical id of the Codex CLI route. It stays in the

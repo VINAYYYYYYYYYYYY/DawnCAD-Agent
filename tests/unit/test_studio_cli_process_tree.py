@@ -47,9 +47,7 @@ def test_a_timeout_kills_the_whole_cli_process_tree(tmp_path: Path) -> None:
     program = _fake(
         tmp_path,
         "claude",
-        f"sleep 300 & echo $! >> '{pid_file}'\n"
-        f"sleep 300 & echo $! >> '{pid_file}'\n"
-        "wait\n",
+        f"sleep 300 & echo $! >> '{pid_file}'\nsleep 300 & echo $! >> '{pid_file}'\nwait\n",
     )
     environ = _environment(tmp_path, program)
     environ[cli_runtime.CLI_TIMEOUT_ENV] = "1"
@@ -137,10 +135,7 @@ def test_a_unix_search_accepts_a_bare_program(tmp_path: Path) -> None:
         version_args=("--version",),
         auth_args=(),
     )
-    assert (
-        cli_runtime.resolve_program_with(spec, {"PATH": str(tmp_path)}, search)
-        == str(program)
-    )
+    assert cli_runtime.resolve_program_with(spec, {"PATH": str(tmp_path)}, search) == str(program)
 
 
 def test_batch_shim_detection_is_case_insensitive() -> None:
