@@ -2,6 +2,7 @@ import { Check, Copy } from 'lucide-react';
 
 import { EM_DASH, formatTimestamp } from '../../lib/format';
 import type { ChatMessage } from '../../state/conversations';
+import { usePreferences } from '../../state/preferences';
 import { useCopyFeedback } from './clipboard';
 
 export interface UserMessageProps {
@@ -11,12 +12,17 @@ export interface UserMessageProps {
 /** A right-aligned local user message with copy-on-hover (CV-06, CV-07). */
 export function UserMessage({ message }: UserMessageProps) {
   const { copied, copy } = useCopyFeedback();
+  const showTimestamps = usePreferences((state) => state.showTimestamps);
   return (
     <article className="chat-row chat-row--user" aria-label="Your message">
       <div className="chat-user">
         <div className="chat-user__meta">
           <span>You</span>
-          <span className="mono">{formatTimestamp(message.createdAt)}</span>
+          {showTimestamps ? (
+            <time className="mono" dateTime={message.createdAt}>
+              {formatTimestamp(message.createdAt)}
+            </time>
+          ) : null}
         </div>
         <p className="chat-user__text">{message.text.trim().length > 0 ? message.text : EM_DASH}</p>
         <div className="chat-actions">

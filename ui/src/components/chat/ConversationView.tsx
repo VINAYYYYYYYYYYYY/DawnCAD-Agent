@@ -14,6 +14,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { DesignResult } from '../../api/types';
 import { formatFacts, formatMeasuredBy, formatTimestamp } from '../../lib/format';
+import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import type { ConversationRecord } from '../../state/conversations';
 import type { ConversationProps } from './Conversation';
@@ -48,10 +49,8 @@ export interface ConversationViewProps extends ConversationProps {
   stageLines?: readonly string[];
   failures?: readonly TurnFailure[];
   localHistory?: boolean;
-  cadProviderId?: string | null;
   /** Fills the composer; never sends (CV-27). */
   onUsePrompt?(prompt: string): void;
-  onChooseCad?(): void;
   onRetryMessage?(messageId: string): void;
   onRevise?(designId: string): void;
   onOpenSection?(designId: string): void;
@@ -112,9 +111,7 @@ export function ConversationView({
   stageLines,
   failures,
   localHistory,
-  cadProviderId = null,
   onUsePrompt,
-  onChooseCad,
   onRetryMessage,
   onRevise,
   onOpenSection,
@@ -143,20 +140,16 @@ export function ConversationView({
   const pendingElapsed = useTurnElapsedMs(sending, elapsedMs);
 
   const lastMessage = messages[messages.length - 1];
-  const subline = formatFacts(
+  const sublineFacts = [
     activeDesign
-      ? [
-          formatMeasuredBy(activeDesign.measured_by, activeDesign.provider_version),
-          conversation?.provider,
-          conversation?.model,
-          lastMessage ? formatTimestamp(lastMessage.createdAt) : null,
-        ]
-      : [
-          conversation?.provider,
-          conversation?.model,
-          lastMessage ? formatTimestamp(lastMessage.createdAt) : null,
-        ],
-  );
+      ? formatMeasuredBy(activeDesign.measured_by, activeDesign.provider_version)
+      : null,
+    conversation?.provider ? providerDisplayName(conversation.provider) : null,
+    conversation?.model,
+    lastMessage ? formatTimestamp(lastMessage.createdAt) : null,
+  ];
+  // A brand-new chat has no facts yet; it shows no subline rather than a lone dash.
+  const subline = sublineFacts.some(Boolean) ? formatFacts(sublineFacts) : null;
 
   useEffect(() => {
     if (editing) titleRef.current?.focus();
@@ -297,7 +290,7 @@ export function ConversationView({
               </h1>
             )}
             <div className="chat-subline">
-              <span>{subline}</span>
+              {subline ? <span>{subline}</span> : null}
               {conversation.pinned ? (
                 <span className="chat-pin">
                   <Pin size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -400,11 +393,7 @@ export function ConversationView({
 
             <div className="chat-thread">
               {messages.length === 0 && !sending ? (
-                <EmptyThread
-                  onUsePrompt={onUsePrompt}
-                  cadProviderId={cadProviderId}
-                  onChooseCad={onChooseCad}
-                />
+                <EmptyThread onUsePrompt={onUsePrompt} />
               ) : (
                 messages.map((message) => {
                   const messageFailures = groupedFailures.byMessage.get(message.id) ?? [];

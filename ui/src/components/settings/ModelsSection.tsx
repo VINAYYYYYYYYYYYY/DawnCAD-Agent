@@ -1,3 +1,5 @@
+import { providerDisplayName } from '../../lib/providerNames';
+import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 
 import { formatApiError } from '../../api/errors';
@@ -22,7 +24,6 @@ import { Input } from '../shared/Input';
 import { Select } from '../shared/Select';
 import { Skeleton } from '../shared/Skeleton';
 import {
-  MISSING,
   SettingsGroup,
   SettingsNotice,
   SettingsSectionShell,
@@ -116,8 +117,8 @@ function ProviderCard({
 }) {
   const keyProvider = isKeyProvider(provider.id) ? provider.id : null;
   const chatId = foldChatProviderId(provider.id);
-  const canLoadModels = isChatProviderId(chatId);
-  const remote = canLoadModels && chatId !== 'local';
+  const canLoadModels = isChatProviderId(chatId) && chatId !== 'local';
+  const remote = keyProvider !== null || chatId === 'opencode_cli';
   const readiness = providerReadiness(provider, { probeTimedOut });
   const status = statusOf(readiness);
 
@@ -183,6 +184,7 @@ function ProviderCard({
     try {
       const result = await listModels(chatId, remote && consent);
       setCatalog(result);
+      setCatalogError(result.error ?? null);
     } catch (error) {
       setCatalogError(formatApiError(error));
     } finally {
@@ -192,7 +194,7 @@ function ProviderCard({
 
   const catalogOptions = [
     { value: 'default', label: 'Provider default' },
-    ...(catalog?.models ?? []).map((model) => ({
+    ...(catalog?.models ?? []).filter((model) => model.id !== 'default').map((model) => ({
       value: model.id,
       label: model.name,
       meta: model.free ? 'free' : undefined,
@@ -204,13 +206,18 @@ function ProviderCard({
 
   return (
     <article className="settings-provider" data-provider={provider.id}>
-      <header className="settings-provider__head">
+      <details className="settings-provider__disclosure" onToggle={(event) => {
+        if (!event.currentTarget.open) { clearDraft(); setConsent(false); }
+      }}>
+      <summary className="settings-provider__head" aria-label={`${providerDisplayName(provider.id)} settings`}>
         <div className="settings-provider__identity">
-          <h4 className="settings-provider__name">{provider.name}</h4>
-          <span className="settings-provider__id">{provider.id}</span>
+          <span className="settings-provider__name">{providerDisplayName(provider.id)}</span>
+          <span className="settings-provider__id">{keyProvider ? 'API key' : provider.id === 'local' ? 'Built-in' : 'Subscription'}</span>
         </div>
         <Badge tone={status.tone}>{status.label}</Badge>
-      </header>
+        <ChevronDown size={16} className="settings-provider__chevron" aria-hidden="true" />
+      </summary>
+      <div className="settings-provider__body">
 
       <div className="settings-provider__source">
         {credential
@@ -226,10 +233,11 @@ function ProviderCard({
         ) : null}
       </div>
 
-      {provider.notes ? <p className="settings-provider__notes">{provider.notes}</p> : null}
-      {readiness.reason ? (
-        <p className="settings-provider__reason">{readiness.reason}</p>
-      ) : null}
+      {(provider.notes || readiness.reason) ? <details className="settings-disclosure settings-provider__technical">
+        <summary>Connection details</summary>
+        <p className="settings-provider__notes">{provider.notes}</p>
+        {readiness.reason ? <p className="settings-provider__reason">{readiness.reason}</p> : null}
+      </details> : null}
       {readiness.guidance ? (
         <p className="settings-provider__guidance" role="status">
           {readiness.guidance}
@@ -404,6 +412,7 @@ function ProviderCard({
         </div>
       ) : null}
 
+      </div></details>
       <Confirm
         open={confirmClear}
         onOpenChange={setConfirmClear}
@@ -418,117 +427,37 @@ function ProviderCard({
   );
 }
 
-export function ModelsSection({
-  settings,
-  settingsLoading,
-  settingsError,
-  onRefreshSettings,
-  onSaveKey,
-  onClearKey,
-  defaultModels,
-  onDefaultModelChange,
-  providersLoading = false,
-  providersProbeTimedOut = false,
-  onRefreshProviders,
-  providers: liveProviders,
-}: ModelsSectionProps) {
-  const providers = liveProviders
-    ? foldProviderRecords(liveProviders)
-    : settings
-      ? foldProviderRecords(settings.providers)
-      : [];
+export function ModelsSection({ settings, settingsLoading, settingsError, onRefreshSettings,
+  onSaveKey, onClearKey, defaultModels, onDefaultModelChange, providersLoading = false,
+  providersProbeTimedOut = false, onRefreshProviders, providers: liveProviders }: ModelsSectionProps) {
+  const providers = foldProviderRecords(liveProviders ?? settings?.providers ?? []);
   const credentials = settings?.credentials ?? [];
-  const busy = settingsLoading || providersLoading;
-  const refreshProviderStatus = onRefreshProviders ?? onRefreshSettings;
-
+  const refresh = onRefreshProviders ?? onRefreshSettings;
+  const subscriptions = providers.filter((p) => p.id !== 'local' && !isKeyProvider(p.id));
+  const apiProviders = providers.filter((p) => isKeyProvider(p.id));
+  const localProviders = providers.filter((p) => p.id === 'local');
+  const card = (provider: ProviderRecord) => <ProviderCard key={provider.id} provider={provider}
+    credential={credentialFor(credentials, provider.id)} probeTimedOut={providersProbeTimedOut}
+    onRefreshProviders={refresh} providersRefreshing={settingsLoading || providersLoading}
+    defaultModel={defaultModels?.[provider.id] ?? null} onDefaultModelChange={onDefaultModelChange}
+    onSaveKey={onSaveKey} onClearKey={onClearKey} />;
   return (
-    <SettingsSectionShell
-      title="Models & API keys"
-      description="Provider status and credentials. Key entry is one-way: the backend never returns a key, so this window can only show whether a credential exists and where it comes from."
-    >
-      <SettingsNotice>
-        Keys are sent once to the local backend and stored on this machine. They are never returned
-        to this window, never logged and never placed in browser storage.
-      </SettingsNotice>
-
-      {settingsLoading && providers.length === 0 ? (
-        <Skeleton rows={4} label="Loading provider records" />
-      ) : null}
-
-      {settingsError ? (
-        <SettingsNotice tone="error" role="alert">
-          <div className="settings-inline-error">
-            <span>{settingsError}</span>
-            <Button size="sm" onClick={onRefreshSettings}>
-              Retry
-            </Button>
-          </div>
-        </SettingsNotice>
-      ) : null}
-
-      {!settingsLoading && !settingsError && providers.length === 0 ? (
-        <SettingsNotice tone="warning">
-          The backend reported no provider records.
-        </SettingsNotice>
-      ) : null}
-
-      <SettingsGroup
-        title="Providers"
-        description={
-          providers.length > 0
-            ? `${providers.length} routes reported by the backend. A checking row is a live probe result, never a claim of availability.`
-            : undefined
-        }
-        actions={
-          <Button
-            size="sm"
-            variant="ghost"
-            loading={busy}
-            onClick={refreshProviderStatus}
-          >
-            Check again
-          </Button>
-        }
-      >
-        {providers.map((provider) => (
-          <ProviderCard
-            key={provider.id}
-            provider={provider}
-            credential={credentialFor(credentials, provider.id)}
-            probeTimedOut={providersProbeTimedOut}
-            onRefreshProviders={refreshProviderStatus}
-            providersRefreshing={busy}
-            defaultModel={defaultModels?.[provider.id] ?? null}
-            onDefaultModelChange={onDefaultModelChange}
-            onSaveKey={onSaveKey}
-            onClearKey={onClearKey}
-          />
-        ))}
-      </SettingsGroup>
-
-      <SettingsGroup title="What this window can and cannot show">
-        <ul className="settings-bullets">
-          <li>Configured or not, and the credential source, are backend facts.</li>
-          <li>
-            The key itself is never readable after it is saved. Clearing and replacing are the only
-            actions.
-          </li>
-          <li>
-            A remote model catalog is requested only after you tick the provider&apos;s consent box
-            and choose Load models.
-          </li>
-          <li>
-            A legacy <code>codex</code> row is folded into <code>codex_cli</code>; the same route is
-            never listed twice.
-          </li>
-        </ul>
-        {providers.some((provider) => provider.available === null) ? (
-          <p className="settings-section__hint">
-            Availability shows {MISSING} for a provider the backend did not probe; it is never
-            assumed to be available.
-          </p>
-        ) : null}
-      </SettingsGroup>
+    <SettingsSectionShell title="AI providers" description="Use a signed-in subscription or connect an API provider. Open a provider to configure its models and credentials.">
+      {settingsLoading && providers.length === 0 ? <Skeleton rows={4} label="Loading providers" /> : null}
+      {settingsError ? <SettingsNotice tone="error" role="alert"><div className="settings-inline-error">
+        <span>{settingsError}</span><Button size="sm" onClick={onRefreshSettings}>Retry</Button>
+      </div></SettingsNotice> : null}
+      {!settingsLoading && !settingsError && providers.length === 0 ? <SettingsNotice>No providers reported. <Button size="sm" onClick={refresh}>Check again</Button></SettingsNotice> : null}
+      {subscriptions.length ? <SettingsGroup title="Subscriptions" description="Uses the CLI sign-in already on this machine. No API key needed."
+        actions={<Button size="sm" variant="ghost" loading={settingsLoading || providersLoading} onClick={refresh}>Check again</Button>}>
+        {subscriptions.map(card)}
+      </SettingsGroup> : null}
+      {apiProviders.length ? <SettingsGroup title="API providers" description="Keys are saved locally and cannot be read back.">
+        {apiProviders.map(card)}
+      </SettingsGroup> : null}
+      {localProviders.length ? <SettingsGroup title="Built-in" description="A template helper for offline work.">
+        {localProviders.map(card)}
+      </SettingsGroup> : null}
     </SettingsSectionShell>
   );
 }

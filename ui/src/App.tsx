@@ -37,8 +37,10 @@ import {
 } from './lib/artifact-integrity';
 import { formatBytes } from './lib/format';
 import { copyText } from './lib/clipboard';
+import { conversationArchive } from './lib/conversationExport';
 import { prefersReducedMotion } from './lib/motion';
 import { shortId } from './lib/ids';
+import { providerDisplayName } from './lib/providerNames';
 import { providerReadiness } from './lib/providerReadiness';
 import {
   PANEL_DEFAULT_WIDTH,
@@ -127,6 +129,8 @@ export default function App() {
   const started = useRef(false);
   const welcomeChecked = useRef(false);
   const startupApplied = useRef(false);
+  /** Whether there were no conversations when the store loaded (first run). */
+  const emptyAtLoad = useRef<boolean | null>(null);
   const [route, setRoute] = useState<ShellRoute>('chat');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
@@ -309,7 +313,9 @@ export default function App() {
   useEffect(() => {
     if (boot !== 'ready' || !conversationsLoaded || welcomeChecked.current) return;
     welcomeChecked.current = true;
-    if (items.length === 0) {
+    // The start-up effect may already have opened a fresh chat, so first run
+    // is judged by what the store held when it loaded.
+    if (emptyAtLoad.current ?? items.length === 0) {
       setWelcomeStep(0);
       setWelcomeOpen(true);
     }
@@ -318,7 +324,10 @@ export default function App() {
   useEffect(() => {
     if (!conversationsLoaded || startupApplied.current) return;
     startupApplied.current = true;
-    if (items.length === 0 || startup === 'restore') return;
+    emptyAtLoad.current = items.length === 0;
+    // Open on a ready composer: restore the last chat when asked to and it
+    // still exists; otherwise reuse an empty chat or start a new one.
+    if (startup === 'restore' && items.some((item) => item.id === activeId)) return;
     const current = items.find((item) => item.id === activeId);
     if (current && current.messages.length === 0 && current.draft.length === 0) return;
     createConversation();
@@ -821,7 +830,10 @@ export default function App() {
       );
     if (row?.providerId) setProvider(row.providerId);
     grantConsent();
-    toastSuccess(`Consent granted for ${row?.providerId ?? providerId ?? 'the provider'}`);
+    const grantedTo = row?.providerId ?? providerId;
+    toastSuccess(
+      `Consent granted for ${grantedTo ? providerDisplayName(grantedTo) : 'the provider'}`,
+    );
   };
 
   const reviseDesign = (designId: string): void => {
@@ -971,7 +983,17 @@ export default function App() {
       ),
     });
   }
-  if (boot === 'ready' && health?.offline && !dismissedBanners['offline']) {
+  // Setup reminders: at most one at a time, and only while a provider is
+  // really missing. Choosing one (in the composer or Settings) clears it.
+  const showSetupBanner =
+    boot === 'ready' && welcomeSkipped && providerId === null && !dismissedBanners['setup'];
+  if (
+    boot === 'ready' &&
+    health?.offline &&
+    providerId === null &&
+    !showSetupBanner &&
+    !dismissedBanners['offline']
+  ) {
     banners.push({
       key: 'offline',
       node: (
@@ -1099,20 +1121,18 @@ export default function App() {
       ),
     });
   }
-  if (boot === 'ready' && welcomeSkipped && !dismissedBanners['setup']) {
+  if (showSetupBanner) {
     banners.push({
       key: 'setup',
       node: (
         <Banner
-          tone="warning"
-          message="Setup is not finished. Choose a provider, consent and a CAD tool when you are ready."
+          tone="info"
+          message="Choose an AI provider to finish setting up Kala."
           actionLabel="Finish setup"
           onAction={() => {
             setWelcomeStep(0);
             setWelcomeOpen(true);
           }}
-          secondaryActionLabel="Open settings"
-          onSecondaryAction={() => openSettings('models')}
           dismissible
           onDismiss={() => setDismissedBanners((current) => ({ ...current, setup: true }))}
         />
@@ -1340,11 +1360,7 @@ export default function App() {
         authLost={authLost}
         baseUrl={connection?.baseUrl ?? (bridgeAvailable ? null : pageOrigin())}
         bridgeAvailable={bridgeAvailable}
-        onConnect={async (baseUrl, token) => {
-          const connected = await useSession.getState().connectWithToken(baseUrl, token);
-          if (connected) toastSuccess('Connected');
-          return connected;
-        }}
+        onConnect={(baseUrl, token) => useSession.getState().connectWithToken(baseUrl, token)}
         onRetry={() => void useSession.getState().retry()}
         onOpenSetup={() => setSettingsSection('connection')}
         appVersion={APP_VERSION}
@@ -1430,9 +1446,7 @@ export default function App() {
                   stopping={conversationStopping}
                   elapsedMs={conversationSending ? turnElapsedMs : null}
                   failures={failures}
-                  cadProviderId={cadProviderId}
                   onUsePrompt={usePrompt}
-                  onChooseCad={() => setCadPickerOpenToken((token) => token + 1)}
                   onRetryMessage={retryMessage}
                   onRevise={reviseDesign}
                   onOpenSection={(designId) => openDesignPanel(designId, 'section')}
@@ -1648,6 +1662,15 @@ export default function App() {
           toastSuccess('Preferences reset');
         }}
         onClearHistory={() => setConfirm({ kind: 'clear-history' })}
+        onExportHistory={() => {
+          const day = new Date().toISOString().slice(0, 10);
+          downloadText(
+            conversationArchive(items),
+            `kala-conversations-${day}.json`,
+            'application/json',
+          );
+          toastSuccess(`Exported ${items.length} ${items.length === 1 ? 'conversation' : 'conversations'}`);
+        }}
         conversationCount={items.length}
         localHistory={localHistory}
         onLocalHistoryChange={changeLocalHistory}

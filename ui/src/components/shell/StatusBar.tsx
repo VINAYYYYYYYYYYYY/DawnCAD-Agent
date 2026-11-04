@@ -13,70 +13,37 @@ export interface StatusBarProps {
   appVersion: string;
   onOpenConnection(): void;
 }
-
 const CONNECTION_WORDS: Record<ConnectionStatus, string> = {
-  connected: 'Connected',
-  connecting: 'Connecting',
-  disconnected: 'Disconnected',
-  reconnecting: 'Reconnecting',
+  connected: 'Connected', connecting: 'Connecting', disconnected: 'Disconnected', reconnecting: 'Reconnecting',
 };
 
-function workerWord(health: HealthResponse | null): string | null {
-  const worker = health?.geometry_worker;
-  if (!worker) return null;
-  return `worker ${worker.state}`;
-}
-
-/** Only real facts (SPEC §4.4). Only the connection segment is interactive. */
-export function StatusBar({
-  status,
-  health,
-  runningBuildCount,
-  designCount,
-  appVersion,
-  onOpenConnection,
-}: StatusBarProps) {
-  const version = health ? `backend v${health.version}` : 'backend v—';
-  const worker = workerWord(health);
-  const step = health?.step_available === true;
+export function StatusBar({ status, health, runningBuildCount, designCount, appVersion, onOpenConnection }: StatusBarProps) {
+  const cadReady = health?.design_available ?? health?.geometry_worker?.design_available;
+  const details = [
+    `Kala Studio ${appVersion}`, `Backend ${health?.version ?? '—'}`,
+    health?.geometry_worker ? `CAD engine ${health.geometry_worker.state} ${health.geometry_worker.version ?? ''}`.trim() : '',
+    health ? `STEP export ${health.step_available ? 'available' : 'unavailable'}` : '',
+  ].filter(Boolean).join(' · ');
   return (
     <footer className="statusbar" aria-label="Status">
-      <span className="statusbar__segment">
-        <button
-          type="button"
-          className="statusbar__connection"
-          onClick={onOpenConnection}
-          aria-label={`${CONNECTION_WORDS[status]}. Open connection settings`}
-        >
-          <span className="statusbar__dot" data-state={status} aria-hidden="true" />
-          <span className="statusbar__word">{CONNECTION_WORDS[status]}</span>
-        </button>
-      </span>
-      <span className="statusbar__segment">{version}</span>
-      {worker ? (
-        <span className="statusbar__segment">
-          {health?.geometry_worker?.version ? `${worker} ${health.geometry_worker.version}` : worker}
-        </span>
-      ) : null}
-      {step ? <span className="statusbar__segment">STEP ✓</span> : null}
+      <span className="statusbar__segment"><button type="button" className="statusbar__connection" onClick={onOpenConnection}
+        aria-label={`${CONNECTION_WORDS[status]}. Open connection settings`}>
+        <span className="statusbar__dot" data-state={status} aria-hidden="true" />
+        <span className="statusbar__word">{CONNECTION_WORDS[status]}</span>
+      </button></span>
+      {cadReady !== undefined ? <Tooltip label={details}><span className="statusbar__segment" tabIndex={0}
+        aria-label={`Backend details. ${cadReady ? 'CAD ready' : 'CAD unavailable'}`}>
+        {cadReady ? 'CAD ready' : 'CAD unavailable'}
+      </span></Tooltip> : null}
       <span className="statusbar__spacer" />
       <span className="statusbar__segment statusbar__builds">
-        {runningBuildCount > 0
-          ? `${formatCount(runningBuildCount)} ${runningBuildCount === 1 ? 'build' : 'builds'} running`
-          : null}
+        {runningBuildCount > 0 ? `${formatCount(runningBuildCount)} ${runningBuildCount === 1 ? 'build' : 'builds'} running` : null}
         {runningBuildCount > 0 && designCount > 0 ? ' · ' : null}
-        {designCount > 0
-          ? `${formatCount(designCount)} ${designCount === 1 ? 'design' : 'designs'} this session`
-          : null}
+        {designCount > 0 ? `${formatCount(designCount)} ${designCount === 1 ? 'design' : 'designs'} loaded` : null}
       </span>
-      <span className="statusbar__spacer" />
-      <Tooltip label="No telemetry. Nothing leaves this machine unless you allow it.">
-        <span className="statusbar__lock">
-          <Lock size={12} strokeWidth={1.5} aria-hidden="true" />
-          <span>no telemetry</span>
-        </span>
+      <Tooltip label="No telemetry. Messages leave this device only with your permission.">
+        <span className="statusbar__lock" tabIndex={0} aria-label="No telemetry"><Lock size={12} strokeWidth={1.5} aria-hidden="true" /></span>
       </Tooltip>
-      <span className="statusbar__segment">{appVersion}</span>
     </footer>
   );
 }

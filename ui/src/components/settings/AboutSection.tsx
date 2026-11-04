@@ -1,5 +1,4 @@
 import type { CadProviderRecord, HealthResponse, ProviderRecord } from '../../api/types';
-import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
 import { CopyButton } from '../shared/CopyButton';
 import {
@@ -66,11 +65,7 @@ export function AboutSection({
         ? `${worker.state} · version ${worker.version ?? MISSING}`
         : MISSING,
     },
-    {
-      label: 'Build date',
-      value: buildDate ?? MISSING,
-      title: buildDate ? undefined : 'This build does not report a build date.',
-    },
+    ...(buildDate ? [{ label: 'Build date', value: buildDate }] : []),
     { label: 'Licence', value: 'MIT OR Apache-2.0', mono: false },
   ];
 
@@ -96,16 +91,14 @@ export function AboutSection({
   return (
     <SettingsSectionShell
       title="About"
-      description="Versions and provenance. Diagnostics here never include the bearer token, API keys, prompts or message text."
+      description="Local-first mechanical design with the AI and CAD tools you choose."
     >
       <SettingsGroup title="Versions">
         <FactList facts={facts} ariaLabel="Version facts" />
-        <p className="settings-section__hint">
-          {RECENT_CONTEXT_SUMMARY} The backend keeps no durable conversation memory of its own.
-        </p>
       </SettingsGroup>
 
-      <SettingsGroup title="Open-source notices">
+      <details className="settings-disclosure"><summary>Open-source notices</summary>
+      <SettingsGroup>
         <div className="settings-notices">
           <ul className="settings-notices__list">
             {NOTICES.map((notice) => (
@@ -122,20 +115,19 @@ export function AboutSection({
         </p>
       </SettingsGroup>
 
+      </details>
       <SettingsGroup
         title="Diagnostics"
         actions={<CopyButton value={diagnostics} label="diagnostics" toastMessage="Copied diagnostics" />}
       >
+        <p className="settings-section__hint">Copy a connection summary for troubleshooting. Credentials and conversation text are excluded.</p>
+        <details className="settings-disclosure"><summary>View diagnostics</summary>
         <pre className="settings-diagnostics" aria-label="Diagnostics block">
           {diagnostics}
-        </pre>
-        <p className="settings-section__hint">
-          The block lists versions, provider ids and statuses, CAD ids and statuses, and the last
-          error code only. It contains no secret, prompt or message text.
-        </p>
+        </pre></details>
       </SettingsGroup>
 
-      <p className="settings-about__footnote">Kala runs locally. It does not phone home.</p>
+
     </SettingsSectionShell>
   );
 }

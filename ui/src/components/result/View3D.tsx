@@ -17,6 +17,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { DesignResult } from '../../api/types';
 import { formatCount, formatDimension, formatMeasuredBy } from '../../lib/format';
 import type { SectionPlane } from '../../lib/ids';
+import { cadDisplayName } from '../../lib/providerNames';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
@@ -369,14 +370,10 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
       </div>
 
       <div className="view3d__provenance">
-        <div>View: OpenCascade import (view-only) of the {provider} STEP</div>
-        <div>
-          {formatMeasuredBy(design.measured_by, design.provider_version)} · Fit view · no scale
-          claim
-        </div>
+        <div>View: OpenCascade import (view-only) of the {cadDisplayName(provider)} STEP</div>
         <div className="mono-small">
-          {view.solids} {view.solids === 1 ? 'solid' : 'solids'} · engine {view.engine} ·{' '}
-          {formatCount(view.triangle_count)} triangles
+          {formatMeasuredBy(design.measured_by, design.provider_version)} · {view.solids}{' '}
+          {view.solids === 1 ? 'solid' : 'solids'} · {formatCount(view.triangle_count)} triangles
         </div>
       </div>
 

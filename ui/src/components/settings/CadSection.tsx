@@ -29,6 +29,13 @@ export interface CadSectionProps {
   cadProbedAt?: string | null | undefined;
 }
 
+/** One short line under a build target: its version, or what it is for. */
+function cadTargetMeta(provider: CadProviderRecord | null | undefined): string {
+  if (!provider) return 'Chat without generating geometry.';
+  if (provider.version) return `Version ${provider.version}`;
+  return provider.available ? 'Ready to build designs' : 'Not available on this device';
+}
+
 function integrationTone(status: string): BadgeTone {
   if (status === 'available_via_neutral_file') return 'success';
   if (status === 'native_api_unavailable') return 'warning';
@@ -126,11 +133,11 @@ export function CadSection({
   return (
     <SettingsSectionShell
       title="CAD tools"
-      description="Build targets come from the live backend probe. Integrations receive neutral files; neither is a claim that a CAD application is connected."
+      description="Choose the tool that builds and measures your parts."
     >
       <SettingsGroup
         title="Build targets"
-        description="The live probe is the authority. No target is selected by default."
+        description="Applies to your next design request."
         actions={
           <div className="settings-probe">
             <Button
@@ -207,17 +214,10 @@ export function CadSection({
                         </Badge>
                       ) : null}
                     </span>
-                    {provider ? (
-                      <span className="settings-cad-target__meta">
-                        {provider.id} · mode {provider.mode} · version{' '}
-                        {provider.version ?? MISSING} · measured by {provider.measured_by}
-                      </span>
-                    ) : (
-                      <span className="settings-cad-target__meta">
-                        Clears the target for the next turn; it does not rebuild existing designs.
-                      </span>
-                    )}
-                    {provider?.reason ? (
+                    <span className="settings-cad-target__meta">
+                      {cadTargetMeta(provider)}
+                    </span>
+                    {provider && !provider.available && provider.reason ? (
                       <span className="settings-cad-target__reason">{provider.reason}</span>
                     ) : null}
                   </span>
@@ -228,67 +228,67 @@ export function CadSection({
 
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Integrations"
-        description="Neutral-file destinations. A hand-off writes a file and records the integration; it never launches the tool."
-      >
-        {integrations.length === 0 ? (
-          <p className="settings-section__hint">The backend reported no integrations.</p>
-        ) : (
-          <div className="settings-table-scroll">
-            <table className="data-table settings-integrations" aria-label="Integrations">
-              <colgroup>
-                <col className="settings-integrations__col-name" />
-                <col className="settings-integrations__col-category" />
-                <col className="settings-integrations__col-status" />
-                <col className="settings-integrations__col-notes" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Category / platforms</th>
-                  <th scope="col">Status / capabilities</th>
-                  <th scope="col">Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {integrations.map((integration) => (
-                  <tr key={integration.id}>
-                    <td>
-                      <div className="settings-integration__name">{integration.name}</div>
-                      <div className="settings-integration__id">{integration.id}</div>
-                    </td>
-                    <td>
-                      <div>{integration.category}</div>
-                      <div className="settings-integration__meta">
-                        {integration.platforms.join(', ') || MISSING}
-                      </div>
-                    </td>
-                    <td>
-                      <Badge tone={integrationTone(integration.status)}>
-                        {integrationLabel(integration.status)}
-                      </Badge>
-                      <div
-                        className="settings-integration__meta"
-                        title={integration.status}
-                      >
-                        {integration.status.replaceAll('_', ' ')}
-                      </div>
-                      <div className="settings-integration__meta">
-                        {integration.capabilities.join(', ') || MISSING}
-                      </div>
-                    </td>
-                    <td className="settings-integration__notes">{integration.notes || MISSING}</td>
+      <details className="settings-disclosure">
+        <summary>File hand-off destinations</summary>
+        <SettingsGroup
+          title="Integrations"
+          description="Neutral-file destinations. A hand-off writes a file and records the integration; it never launches the tool."
+        >
+          {integrations.length === 0 ? (
+            <p className="settings-section__hint">The backend reported no integrations.</p>
+          ) : (
+            <div className="settings-table-scroll">
+              <table className="data-table settings-integrations" aria-label="Integrations">
+                <colgroup>
+                  <col className="settings-integrations__col-name" />
+                  <col className="settings-integrations__col-category" />
+                  <col className="settings-integrations__col-status" />
+                  <col className="settings-integrations__col-notes" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Category / platforms</th>
+                    <th scope="col">Status / capabilities</th>
+                    <th scope="col">Notes</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="settings-section__hint">
-          CAD targets build; integrations receive neutral files. A hand-off never launches the tool.
-        </p>
-      </SettingsGroup>
+                </thead>
+                <tbody>
+                  {integrations.map((integration) => (
+                    <tr key={integration.id}>
+                      <td>
+                        <div className="settings-integration__name">{integration.name}</div>
+                        <div className="settings-integration__id">{integration.id}</div>
+                      </td>
+                      <td>
+                        <div>{integration.category}</div>
+                        <div className="settings-integration__meta">
+                          {integration.platforms.join(', ') || MISSING}
+                        </div>
+                      </td>
+                      <td>
+                        <Badge tone={integrationTone(integration.status)}>
+                          {integrationLabel(integration.status)}
+                        </Badge>
+                        <div
+                          className="settings-integration__meta"
+                          title={integration.status}
+                        >
+                          {integration.status.replaceAll('_', ' ')}
+                        </div>
+                        <div className="settings-integration__meta">
+                          {integration.capabilities.join(', ') || MISSING}
+                        </div>
+                      </td>
+                      <td className="settings-integration__notes">{integration.notes || MISSING}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SettingsGroup>
+      </details>
     </SettingsSectionShell>
   );
 }

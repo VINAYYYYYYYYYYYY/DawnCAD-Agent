@@ -124,7 +124,7 @@ function pendingReadiness(
       tone: 'info',
       reason: reasonOf(provider) || null,
       guidance:
-        'The backend probe has not finished. Choose Check again in Settings → Models & keys, or send anyway; the backend reports the real failure if the route is not ready.',
+        'The backend probe has not finished. Choose Check again in Settings → AI providers, or send anyway; the backend reports the real failure if the route is not ready.',
       pending: true,
       blocked: false,
     };
@@ -212,7 +212,7 @@ function unavailableReadiness(provider: ProviderRecord, reason: string): Provide
     tone: 'danger',
     reason: reason || null,
     guidance:
-      'Check the provider in Settings → Models & keys, then choose Check again.',
+      'Check the provider in Settings → AI providers, then choose Check again.',
     pending: false,
     blocked: true,
   };
@@ -250,8 +250,8 @@ export function providerReadiness(
       reason: reason || null,
       guidance:
         provider.id === 'openai' || provider.id === 'openrouter'
-          ? 'Save an API key in Settings → Models & keys.'
-          : 'Configure the provider in Settings → Models & keys.',
+          ? 'Save an API key in Settings → AI providers.'
+          : 'Configure the provider in Settings → AI providers.',
       pending: false,
       blocked: true,
     };
@@ -285,10 +285,10 @@ export function providerReadiness(
 export function providerFailureGuidance(code: string): string | null {
   switch (code.toLowerCase()) {
     case 'provider_unavailable':
-      return 'Open Models & keys to check the CLI binary, sign-in and probe result, then retry.';
+      return 'Open Settings → AI providers to check the CLI binary, sign-in and probe result, then retry.';
     case 'provider_not_configured':
     case 'missing_api_key':
-      return 'Open Models & keys to configure this provider, then retry.';
+      return 'Open Settings → AI providers to configure this provider, then retry.';
     case 'provider_timeout':
       return 'The provider did not answer in time. Check the CLI or network, then retry.';
     case 'provider_subprocess_error':

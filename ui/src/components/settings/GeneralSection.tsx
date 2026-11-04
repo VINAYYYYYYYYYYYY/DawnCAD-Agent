@@ -1,14 +1,12 @@
 import { useState } from 'react';
 
+import { usePreferences } from '../../state/preferences';
 import type { Density, ThemePreference } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
 import { Button } from '../shared/Button';
 import { Confirm } from '../shared/Confirm';
-import {
-  ChoiceGroup,
-  SettingsGroup,
-  SettingsSectionShell,
-} from './settings-ui';
+import { Toggle } from '../shared/Toggle';
+import { ChoiceGroup, SettingsGroup, SettingsSectionShell } from './settings-ui';
 
 export interface GeneralSectionProps {
   theme: ThemePreference;
@@ -35,13 +33,15 @@ export function GeneralSection({
   onStartupChange,
 }: GeneralSectionProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const startupValue = startup ?? 'new';
-  const startupWired = startup !== undefined && onStartupChange !== undefined;
+  const sendShortcut = usePreferences((state) => state.sendShortcut);
+  const chatTextSize = usePreferences((state) => state.chatTextSize);
+  const showTimestamps = usePreferences((state) => state.showTimestamps);
+  const { setSendShortcut, setChatTextSize, setShowTimestamps } = usePreferences.getState();
 
   return (
     <SettingsSectionShell
       title="General"
-      description="How the window looks and moves. Every choice here is a local preference; none of it is sent to a provider."
+      description="Appearance, messaging and start-up preferences."
     >
       <SettingsGroup title="Appearance">
         <ChoiceGroup
@@ -51,11 +51,7 @@ export function GeneralSection({
           options={[
             { value: 'light', label: 'Light' },
             { value: 'dark', label: 'Dark' },
-            {
-              value: 'system',
-              label: 'System',
-              description: 'Follows the operating system and updates live.',
-            },
+            { value: 'system', label: 'System' },
           ]}
         />
         <ChoiceGroup
@@ -64,11 +60,7 @@ export function GeneralSection({
           onChange={onDensityChange}
           options={[
             { value: 'comfortable', label: 'Comfortable' },
-            {
-              value: 'compact',
-              label: 'Compact',
-              description: 'Shorter rows and tighter padding; no text below 11 px.',
-            },
+            { value: 'compact', label: 'Compact' },
           ]}
         />
         <ChoiceGroup
@@ -76,76 +68,68 @@ export function GeneralSection({
           value={motion}
           onChange={onMotionChange}
           options={[
-            { value: 'system', label: 'Follow system' },
-            { value: 'reduced', label: 'Reduced', description: 'Forces reduced motion.' },
-            {
-              value: 'full',
-              label: 'Full',
-              description: 'Cannot override an operating system reduce request.',
-            },
+            { value: 'system', label: 'System' },
+            { value: 'reduced', label: 'Reduced' },
+            { value: 'full', label: 'Full' },
           ]}
-          hint="Reduced removes every translate, scale and pulse. Full never overrides the operating system's reduce request for large movements."
+          hint="Your device’s reduced-motion setting is always respected."
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Start-up">
-        {startupWired ? (
+      <SettingsGroup title="Chat">
+        <ChoiceGroup
+          label="Send message with"
+          value={sendShortcut}
+          onChange={setSendShortcut}
+          options={[
+            { value: 'enter', label: 'Enter' },
+            { value: 'mod-enter', label: 'Ctrl / ⌘ + Enter' },
+          ]}
+          hint={
+            sendShortcut === 'enter' ? 'Shift + Enter adds a new line.' : 'Enter adds a new line.'
+          }
+        />
+        <ChoiceGroup
+          label="Message text size"
+          value={chatTextSize}
+          onChange={setChatTextSize}
+          options={[
+            { value: 'small', label: 'Small' },
+            { value: 'default', label: 'Default' },
+            { value: 'large', label: 'Large' },
+          ]}
+        />
+        <div className="settings-toggle-field">
+          <span className="settings-choice__legend" aria-hidden="true">
+            Timestamps
+          </span>
+          <Toggle
+            label="Show message times"
+            checked={showTimestamps}
+            onCheckedChange={setShowTimestamps}
+          />
+        </div>
+      </SettingsGroup>
+
+      {startup !== undefined && onStartupChange ? (
+        <SettingsGroup title="Start-up">
           <ChoiceGroup
-            label="Start-up"
-            value={startupValue}
+            label="When Kala opens"
+            value={startup}
             onChange={onStartupChange}
             options={[
               { value: 'new', label: 'New chat' },
-              {
-                value: 'restore',
-                label: 'Restore last conversation',
-                description: 'Opens the last conversation when it still exists; otherwise a new chat.',
-              },
+              { value: 'restore', label: 'Restore last chat' },
             ]}
           />
-        ) : (
-          <>
-            <ChoiceGroup
-              label="Start-up"
-              value={startupValue}
-              onChange={() => undefined}
-              disabled
-              options={[
-                { value: 'new', label: 'New chat' },
-                { value: 'restore', label: 'Restore last conversation' },
-              ]}
-              hint="The app shell has not supplied the start-up preference to this window."
-            />
-          </>
-        )}
-      </SettingsGroup>
+        </SettingsGroup>
+      ) : null}
 
-      <SettingsGroup title="Language and updates">
+      <SettingsGroup title="Reset preferences">
         <div className="settings-static-row">
-          <div>
-            <div className="settings-static-row__label">Language</div>
-            <p className="settings-static-row__note">This build ships one language.</p>
-          </div>
-          <span className="settings-static-row__value" aria-disabled="true">
-            English
-          </span>
-        </div>
-        <div className="settings-static-row">
-          <div>
-            <div className="settings-static-row__label">Check for updates</div>
-            <p className="settings-static-row__note">This build has no update endpoint.</p>
-          </div>
-          <Button size="sm" disabled>
-            Check for updates
-          </Button>
-        </div>
-      </SettingsGroup>
-
-      <SettingsGroup title="Reset">
-        <p className="settings-section__hint">
-          Resets theme, density, motion and start-up. It does not clear history, keys or designs.
-        </p>
-        <div>
+          <p className="settings-section__hint">
+            Restore appearance, chat and layout defaults. Conversations and connections are kept.
+          </p>
           <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
             Reset preferences
           </Button>
@@ -156,8 +140,8 @@ export function GeneralSection({
         open={confirmReset}
         onOpenChange={setConfirmReset}
         title="Reset preferences?"
-        paragraph="Theme, density, motion and start-up return to their defaults."
-        consequence="Conversations, local history, API keys and backend designs are kept."
+        paragraph="Appearance, chat, start-up, layout and model preferences return to their defaults."
+        consequence="Conversations, API keys and designs are kept."
         confirmLabel="Reset"
         tone="primary"
         onConfirm={() => {

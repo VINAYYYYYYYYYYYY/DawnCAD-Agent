@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import type { ModelRow, ProviderRecord } from '../../api/types';
 import { providerReadiness } from '../../lib/providerReadiness';
+import { providerDisplayName } from '../../lib/providerNames';
 import { ConsentControl } from './ConsentControl';
 import { ModelPicker } from './ModelPicker';
 import { PickerPopover } from './PickerPopover';
@@ -31,9 +32,9 @@ export interface ProviderPickerProps {
 
 function providerModelLabel(providerId: string | null, modelId: string | null): string {
   if (providerId === null) return 'Choose provider';
-  if (providerId === 'local') return 'local · offline';
-  const model = modelId === null ? 'default' : modelId === 'default' ? 'default (CLI chooses)' : modelId;
-  return `${providerId} · ${model}`;
+  if (providerId === 'local') return 'Local helper';
+  const model = modelId === null || modelId === 'default' ? 'Default' : modelId;
+  return `${providerDisplayName(providerId)} · ${model}`;
 }
 
 /**
@@ -120,11 +121,17 @@ export function ProviderPicker({
                   readiness.blocked &&
                   readiness.kind !== 'unconfigured' &&
                   readiness.kind !== 'unprobed';
+                // One short line for a provider that is not ready: the recovery
+                // step when there is one, else the backend's reason. The full
+                // reason stays on hover and in Settings → AI providers.
+                const hint =
+                  readiness.kind === 'ready' ? null : (readiness.guidance ?? readiness.reason);
                 return (
                   <label
                     key={provider.id}
                     className="chat-option"
                     data-unavailable={blocked ? 'true' : 'false'}
+                    title={provider.id}
                   >
                     <input
                       className="visually-hidden"
@@ -141,19 +148,17 @@ export function ProviderPicker({
                       aria-hidden="true"
                     />
                     <span className="chat-option__body">
-                      <span className="chat-option__name">
-                        {provider.name}
-                        <span className="mono chat-option__id">{provider.id}</span>
-                      </span>
+                      <span className="chat-option__name">{provider.name}</span>
                       <span className="chat-option__meta">
                         <span className="chat-option__status">{readiness.label}</span>
-                        {provider.notes ? ` · ${provider.notes}` : ''}
                       </span>
-                      {readiness.reason ? (
-                        <span className="chat-option__reason">{readiness.reason}</span>
-                      ) : null}
-                      {readiness.guidance ? (
-                        <span className="chat-option__guidance">{readiness.guidance}</span>
+                      {hint ? (
+                        <span
+                          className="chat-option__guidance"
+                          title={readiness.reason ?? undefined}
+                        >
+                          {hint}
+                        </span>
                       ) : null}
                     </span>
                   </label>

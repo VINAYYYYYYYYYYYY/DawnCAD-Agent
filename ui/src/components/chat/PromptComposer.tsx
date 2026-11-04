@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import { formatCount, formatTimer } from '../../lib/format';
+import { providerDisplayName } from '../../lib/providerNames';
+import { usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
 import type { ComposerProps } from './Composer';
@@ -99,6 +101,7 @@ export function PromptComposer({
   const displayElapsed = useTurnElapsedMs(sending, elapsedMs);
 
   const trimmed = draft.trim();
+  const sendShortcut = usePreferences((state) => state.sendShortcut);
   const overLimit = draft.length > MAX_PROMPT_LENGTH;
   const provider = providerId === null ? null : providers.find((item) => item.id === providerId) ?? null;
   const readiness =
@@ -119,13 +122,15 @@ export function PromptComposer({
   } else if (providerId === null) {
     localReason = 'Choose a provider before sending.';
   } else if (readiness?.blocked) {
-    localReason = `${provider?.name ?? providerId}: ${
-      readiness.reason ?? readiness.badgeLabel
-    }${readiness.guidance ? ` ${readiness.guidance}` : ''}`;
+    // The badge plus the recovery step; the backend's full reason stays in
+    // Settings → AI providers so the composer never shows a paragraph.
+    localReason = `${providerDisplayName(providerId)}: ${readiness.badgeLabel}.${
+      readiness.guidance ? ` ${readiness.guidance}` : ''
+    }`;
   } else if (consentRequired && !consentGranted) {
-    localReason = `Grant consent for ${providerId} before sending.`;
+    localReason = `Allow sharing with ${providerDisplayName(providerId)} before sending.`;
   } else if (needsModel && modelId === null) {
-    localReason = `Choose a model for ${providerId} before sending.`;
+    localReason = `Choose a model for ${providerDisplayName(providerId)} before sending.`;
   } else if (revise && !isDesignId(revise.designId)) {
     localReason = 'The active design id is invalid. Open the design again.';
   } else if (revise && providerId === 'local') {
@@ -181,15 +186,13 @@ export function PromptComposer({
 
   const consentStatus = (() => {
     if (providerId === null) {
-      return 'Choose a provider. No prompt leaves this machine until you send.';
+      return null;
     }
     if (providerId === 'local') {
-      return offline
-        ? 'No remote provider is configured. The local helper is template-only and uses the current message only.'
-        : 'Local helper selected. It uses the current message only and answers from templates; no prompt leaves this machine.';
+      return 'Local helper · current message only. Nothing is sent remotely.';
     }
     if (consentRequired && consentGranted) {
-      return `Egress allowed for ${providerId}. This message and recent completed turns leave this machine.`;
+      return `Sharing this message and recent context with ${providerDisplayName(providerId)}.`;
     }
     if (!consentRequired) return 'This provider reports no egress requirement.';
     return null;
@@ -201,8 +204,9 @@ export function PromptComposer({
       <div
         className="chat-composer"
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           const mod = event.metaKey || event.ctrlKey;
-          if (mod && event.key === 'Enter') {
+          if (mod && !event.shiftKey && event.key === 'Enter') {
             event.preventDefault();
             if (canSend) onSend();
           }
@@ -294,7 +298,7 @@ export function PromptComposer({
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === 'Enter' && !event.shiftKey && !(event.metaKey || event.ctrlKey)) {
+            if (sendShortcut === 'enter' && event.key === 'Enter' && !event.shiftKey && !(event.metaKey || event.ctrlKey)) {
               event.preventDefault();
               if (canSend) onSend();
             }
@@ -378,7 +382,7 @@ export function PromptComposer({
               {overLimit ? ' · too long' : ''}
             </span>
             <span className="chat-composer__keyhint">
-              <KeyHint keys="mod+enter" />
+              <KeyHint keys={sendShortcut === 'enter' ? 'enter' : 'mod+enter'} />
             </span>
             {sending ? (
               <button
@@ -422,7 +426,7 @@ export function PromptComposer({
             />
           ) : consentStatus ? (
             <span className="chat-consent-status">
-              {consentStatus.startsWith('Egress allowed') ? (
+              {consentRequired && consentGranted ? (
                 <CheckCircle2 size={14} strokeWidth={1.5} aria-hidden="true" />
               ) : null}
               <span>{consentStatus}</span>
@@ -440,7 +444,12 @@ export function PromptComposer({
         </div>
 
         {blockedReason && !sending ? (
-          <p className="chat-blocked" role="status">
+          <p
+            className={
+              trimmed.length === 0 && !overLimit ? 'chat-blocked chat-blocked--quiet' : 'chat-blocked'
+            }
+            role="status"
+          >
             {blockedReason}
           </p>
         ) : null}
@@ -484,11 +493,9 @@ export function PromptComposer({
           </div>
         ) : null}
 
-        <div className="chat-composer__footer">
-          <p className="chat-help" id={helpId}>
-            {RECENT_CONTEXT_SUMMARY}
-          </p>
-        </div>
+        <p className="visually-hidden" id={helpId}>
+          {RECENT_CONTEXT_SUMMARY}
+        </p>
       </div>
     </div>
   );

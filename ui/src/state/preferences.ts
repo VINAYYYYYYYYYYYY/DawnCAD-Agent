@@ -11,6 +11,8 @@ import type { MotionPreference } from '../lib/motion';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type Density = 'comfortable' | 'compact';
 export type StartupPreference = 'new' | 'restore';
+export type SendShortcut = 'enter' | 'mod-enter';
+export type ChatTextSize = 'small' | 'default' | 'large';
 
 export const PREFERENCES_STORAGE_KEY = 'kala-studio.preferences.v1';
 export const PANEL_DEFAULT_WIDTH = 420;
@@ -28,6 +30,9 @@ export interface PreferencesState {
   startup: StartupPreference;
   /** Last model chosen per provider. Model ids are public; no secret. */
   defaultModels: Readonly<Record<string, string>>;
+  sendShortcut: SendShortcut;
+  chatTextSize: ChatTextSize;
+  showTimestamps: boolean;
   setTheme(theme: ThemePreference): void;
   setDensity(density: Density): void;
   setMotion(motion: MotionPreference): void;
@@ -37,6 +42,9 @@ export interface PreferencesState {
   setLocalHistory(enabled: boolean): void;
   setStartup(startup: StartupPreference): void;
   rememberModel(providerId: string, modelId: string | null): void;
+  setSendShortcut(shortcut: SendShortcut): void;
+  setChatTextSize(size: ChatTextSize): void;
+  setShowTimestamps(show: boolean): void;
   reset(): void;
 }
 
@@ -49,6 +57,9 @@ interface PersistedPreferences {
   localHistory: boolean;
   startup: StartupPreference;
   defaultModels: Record<string, string>;
+  sendShortcut: SendShortcut;
+  chatTextSize: ChatTextSize;
+  showTimestamps: boolean;
 }
 
 const DEFAULTS: PersistedPreferences = {
@@ -60,6 +71,9 @@ const DEFAULTS: PersistedPreferences = {
   localHistory: true,
   startup: 'new',
   defaultModels: {},
+  sendShortcut: 'enter',
+  chatTextSize: 'default',
+  showTimestamps: false,
 };
 
 function clampWidth(width: number): number {
@@ -118,6 +132,11 @@ function readPersisted(): PersistedPreferences {
           : DEFAULTS.localHistory,
       startup: isStartup(record['startup']) ? record['startup'] : DEFAULTS.startup,
       defaultModels: readDefaultModels(record['defaultModels']),
+      sendShortcut: record['sendShortcut'] === 'mod-enter' ? 'mod-enter' : DEFAULTS.sendShortcut,
+      chatTextSize: record['chatTextSize'] === 'small' || record['chatTextSize'] === 'large'
+        ? record['chatTextSize'] : DEFAULTS.chatTextSize,
+      showTimestamps: typeof record['showTimestamps'] === 'boolean'
+        ? record['showTimestamps'] : DEFAULTS.showTimestamps,
     };
   } catch {
     return { ...DEFAULTS };
@@ -136,7 +155,7 @@ function writePersisted(preferences: PersistedPreferences): void {
 /** Resolve and write the theme, density and motion attributes. */
 export function applyAppearance(): void {
   if (typeof document === 'undefined') return;
-  const { theme, density, motion } = usePreferences.getState();
+  const { theme, density, motion, chatTextSize } = usePreferences.getState();
   const systemDark =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -146,6 +165,7 @@ export function applyAppearance(): void {
   root.setAttribute('data-theme', resolved);
   root.setAttribute('data-theme-preference', theme);
   root.setAttribute('data-density', density);
+  root.setAttribute('data-chat-size', chatTextSize);
   applyMotion(motion);
 }
 
@@ -189,6 +209,9 @@ function persistCurrent(): void {
     localHistory: state.localHistory,
     startup: state.startup,
     defaultModels: { ...state.defaultModels },
+    sendShortcut: state.sendShortcut,
+    chatTextSize: state.chatTextSize,
+    showTimestamps: state.showTimestamps,
   });
 }
 
@@ -237,8 +260,21 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
     set({ defaultModels });
     persistCurrent();
   },
+  setSendShortcut: (sendShortcut) => {
+    set({ sendShortcut });
+    persistCurrent();
+  },
+  setChatTextSize: (chatTextSize) => {
+    set({ chatTextSize });
+    persistCurrent();
+    applyAppearance();
+  },
+  setShowTimestamps: (showTimestamps) => {
+    set({ showTimestamps });
+    persistCurrent();
+  },
   reset: () => {
-    set({ ...DEFAULTS });
+    set({ ...DEFAULTS, localHistory: get().localHistory });
     persistCurrent();
     applyAppearance();
   },

@@ -1,5 +1,6 @@
 import { Search } from 'lucide-react';
 import { useId, useState } from 'react';
+import { usePreferences } from '../../state/preferences';
 
 import { Input } from '../shared/Input';
 import { KeyHint } from '../shared/KeyHint';
@@ -41,8 +42,8 @@ const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: 'Composer',
     rows: [
-      { action: 'Send the prompt from anywhere in the composer', keys: 'mod+enter' },
-      { action: 'Send / insert a newline', keys: 'enter+shift+enter' },
+      { action: 'Send message', keys: 'enter' },
+      { action: 'New line', keys: 'shift+enter' },
       { action: 'Stop the in-flight turn', keys: 'mod+.' },
     ],
   },
@@ -105,19 +106,25 @@ function matches(row: ShortcutRow, needle: string): boolean {
 }
 
 export function ShortcutsSection({ platform }: ShortcutsSectionProps) {
+  const sendShortcut = usePreferences((state) => state.sendShortcut);
   const [query, setQuery] = useState('');
   const searchId = useId();
   const needle = query.trim().toLowerCase();
   const platformProps = platform ? { platform } : {};
   const groups = SHORTCUT_GROUPS.map((group) => ({
     ...group,
-    rows: group.rows.filter((row) => matches(row, needle)),
+    rows: group.rows.map((row) => {
+      if (group.title !== 'Composer') return row;
+      if (row.action === 'Send message') return { ...row, keys: sendShortcut === 'enter' ? 'enter' : 'mod+enter' };
+      if (row.action === 'New line') return { ...row, keys: sendShortcut === 'enter' ? 'shift+enter' : 'enter' };
+      return row;
+    }).filter((row) => matches(row, needle)),
   })).filter((group) => group.rows.length > 0);
 
   return (
     <SettingsSectionShell
       title="Keyboard shortcuts"
-      description="Shortcuts are ignored while typing in a text field, except those marked always in the specification. Modifier keys follow the platform."
+      description="Find a command or keyboard shortcut. Send behavior follows your General preferences."
     >
       <div className="settings-shortcut-search">
         <label className="visually-hidden" htmlFor={searchId}>

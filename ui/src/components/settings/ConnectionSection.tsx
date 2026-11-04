@@ -1,12 +1,9 @@
 import type { Connection } from '../../api/connection';
 import type { HealthResponse } from '../../api/types';
+import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
-import {
-  FactList,
-  MISSING,
-  SettingsGroup,
-  SettingsSectionShell,
-} from './settings-ui';
+import { CopyButton } from '../shared/CopyButton';
+import { FactList, MISSING, SettingsGroup, SettingsSectionShell } from './settings-ui';
 import type { Fact } from './settings-ui';
 
 export interface ConnectionSectionProps {
@@ -18,6 +15,11 @@ export interface ConnectionSectionProps {
   onRunSetup(): void;
 }
 
+function connectionState(health: HealthResponse | null, connection: Connection | null): string {
+  if (health?.status === 'ok') return 'Connected';
+  return connection ? 'Not responding' : 'Unreachable';
+}
+
 export function ConnectionSection({
   health,
   connection,
@@ -27,50 +29,42 @@ export function ConnectionSection({
   onRunSetup,
 }: ConnectionSectionProps) {
   const worker = health?.geometry_worker;
+  const connected = health?.status === 'ok';
   const facts: Fact[] = [
-    {
-      label: 'Status',
-      value: health ? (health.status === 'ok' ? 'Healthy' : health.status) : connection ? 'No health response' : 'Unreachable',
-    },
-    { label: 'Origin', value: connection?.baseUrl ?? MISSING, title: connection?.baseUrl },
-    { label: 'Mode', value: bridgeAvailable ? 'Desktop app' : 'Browser', mono: false },
     { label: 'Backend version', value: health?.version ?? MISSING },
-    { label: 'Health', value: health?.status ?? MISSING },
+    { label: 'Mode', value: bridgeAvailable ? 'Desktop app' : 'Browser', mono: false },
+    {
+      label: 'Geometry engine',
+      value: worker ? `${worker.state} · ${worker.version ?? MISSING}` : MISSING,
+    },
     {
       label: 'STEP export',
-      value: health ? (health.step_available ? 'available' : 'unavailable') : MISSING,
+      value: health ? (health.step_available ? 'Available' : 'Unavailable') : MISSING,
       mono: false,
     },
-    {
-      label: 'Geometry worker',
-      value: worker
-        ? `${worker.state} · version ${worker.version ?? MISSING} · designs ${
-            worker.design_available ? 'available' : 'unavailable'
-          }`
-        : MISSING,
-    },
-    { label: 'Token', value: 'In memory only (not displayed)', mono: false },
-    {
-      label: 'Token source',
-      value: bridgeAvailable
-        ? 'Desktop bridge'
-        : connection
-          ? 'Entered in this window'
-          : MISSING,
-      mono: false,
-    },
+    { label: 'Session token', value: 'In memory only (not displayed)', mono: false },
   ];
 
   return (
     <SettingsSectionShell
       title="Connection"
-      description="The backend runs on this machine and accepts only loopback origins. The bearer token is held in this window's memory and is never displayed."
+      description="The local service on this machine that runs chats and CAD builds."
     >
-      <SettingsGroup title="Backend">
-        <FactList facts={facts} ariaLabel="Backend connection facts" />
-      </SettingsGroup>
-
-      <SettingsGroup title="Session">
+      <div className="settings-connection-card">
+        <div className="settings-static-row">
+          <strong>Local backend</strong>
+          <Badge tone={connected ? 'success' : 'warning'}>{connectionState(health, connection)}</Badge>
+        </div>
+        {connection ? (
+          <div className="settings-connection-address">
+            <code>{connection.baseUrl}</code>
+            <CopyButton value={connection.baseUrl} label="server address" />
+          </div>
+        ) : (
+          <p className="settings-section__hint">
+            Reconnect to resume your work. Your conversations are kept on this device.
+          </p>
+        )}
         <div className="settings-actions">
           <Button variant="primary" onClick={onReconnect}>
             Reconnect
@@ -78,33 +72,25 @@ export function ConnectionSection({
           <Button disabled={connection === null} onClick={onDisconnect}>
             Disconnect
           </Button>
+        </div>
+      </div>
+
+      <details className="settings-disclosure">
+        <summary>Connection details</summary>
+        <FactList ariaLabel="Backend connection facts" facts={facts} />
+        <p className="settings-section__hint">
+          Disconnecting clears this session’s connection. It does not stop the backend or remove
+          designs and files.
+        </p>
+      </details>
+
+      <SettingsGroup title="Setup">
+        <div className="settings-static-row">
+          <p className="settings-section__hint">Choose your AI provider and CAD tool again.</p>
           <Button variant="ghost" onClick={onRunSetup}>
             Run setup again
           </Button>
         </div>
-        <p className="settings-section__hint">
-          Reconnect asks the desktop bridge for a fresh connection, or reuses this window&apos;s
-          token in browser mode. If the backend restarted, its old token is refused and you are asked
-          for the new one.
-        </p>
-        <p className="settings-section__hint">
-          Disconnect clears the token from memory and returns to the setup card. It does not stop the
-          backend process, and it does not delete designs, artifacts or the journal.
-        </p>
-      </SettingsGroup>
-
-      <SettingsGroup title="What to expect">
-        <ul className="settings-bullets">
-          <li>
-            The token changes on every backend launch unless the backend was started with{' '}
-            <code>KALA_STUDIO_TOKEN</code>.
-          </li>
-          <li>The backend refuses cross-origin pages by design.</li>
-          <li>
-            A different data directory after a restart means earlier designs and journal events are
-            not available; they are not shown as if they loaded.
-          </li>
-        </ul>
       </SettingsGroup>
     </SettingsSectionShell>
   );

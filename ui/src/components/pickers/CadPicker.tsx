@@ -120,6 +120,7 @@ export function CadPicker({
                 key={provider.id}
                 className="chat-option"
                 data-unavailable={provider.available ? 'false' : 'true'}
+                title={provider.id}
               >
                 <input
                   className="visually-hidden"
@@ -139,22 +140,19 @@ export function CadPicker({
                   aria-hidden="true"
                 />
                 <span className="chat-option__body">
-                  <span className="chat-option__name">
-                    {provider.name}
-                    <span className="mono chat-option__id">{provider.id}</span>
-                  </span>
+                  <span className="chat-option__name">{provider.name}</span>
                   <span className="chat-option__meta">
                     <span className="chat-option__status">
                       {provider.available ? 'available' : 'unavailable'}
                     </span>
-                    {` · ${provider.mode}`}
-                    {` · ${provider.version ?? '—'}`}
+                    {provider.version ? ` · ${provider.version}` : ''}
                   </span>
-                  <span className="chat-option__reason">
-                    {provider.reason
-                      ? provider.reason
-                      : `measured by ${provider.measured_by}`}
-                  </span>
+                  {/* An unavailable tool says why, quietly: it is not an error. */}
+                  {!provider.available && provider.reason ? (
+                    <span className="chat-option__guidance" title={provider.reason}>
+                      {provider.reason}
+                    </span>
+                  ) : null}
                 </span>
               </label>
             ))}

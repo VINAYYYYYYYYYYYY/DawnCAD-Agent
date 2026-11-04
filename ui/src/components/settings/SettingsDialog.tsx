@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Search } from 'lucide-react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
@@ -16,7 +17,7 @@ import { DataSection } from './DataSection';
 import { GeneralSection } from './GeneralSection';
 import { ModelsSection } from './ModelsSection';
 import { ShortcutsSection } from './ShortcutsSection';
-import { SETTINGS_SECTIONS, settingsSectionLabel } from './settings-sections';
+import { SETTINGS_SECTIONS, matchingSettingsSections, settingsSectionLabel } from './settings-sections';
 import type { SettingsSection, SettingsSectionEntry } from './settings-sections';
 import '../../styles/settings.css';
 
@@ -47,6 +48,7 @@ export interface SettingsDialogProps {
   onRunSetup(): void;
   onResetPreferences(): void;
   onClearHistory(): void;
+  onExportHistory?: (() => void) | undefined;
   conversationCount: number;
   localHistory: boolean;
   onLocalHistoryChange(enabled: boolean): void;
@@ -119,6 +121,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     onRunSetup,
     onResetPreferences,
     onClearHistory,
+    onExportHistory,
     conversationCount,
     localHistory,
     onLocalHistoryChange,
@@ -152,6 +155,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
   const providers = settings ? foldProviderRecords(settings.providers) : [];
+  const [search, setSearch] = useState('');
+  const visibleSections = matchingSettingsSections(search);
+
+  useEffect(() => { if (!open) setSearch(''); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -168,15 +175,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
     event: ReactKeyboardEvent<HTMLButtonElement>,
     current: SettingsSection,
   ): void => {
-    const index = SETTINGS_SECTIONS.findIndex((entry) => entry.id === current);
+    const index = visibleSections.findIndex((entry) => entry.id === current);
     let nextIndex: number | null = null;
-    if (event.key === 'ArrowDown') nextIndex = (index + 1) % SETTINGS_SECTIONS.length;
+    if (event.key === 'ArrowDown') nextIndex = (index + 1) % visibleSections.length;
     else if (event.key === 'ArrowUp') {
-      nextIndex = (index - 1 + SETTINGS_SECTIONS.length) % SETTINGS_SECTIONS.length;
+      nextIndex = (index - 1 + visibleSections.length) % visibleSections.length;
     } else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = SETTINGS_SECTIONS.length - 1;
+    else if (event.key === 'End') nextIndex = visibleSections.length - 1;
     if (nextIndex === null) return;
-    const next = SETTINGS_SECTIONS[nextIndex];
+    const next = visibleSections[nextIndex];
     if (!next) return;
     event.preventDefault();
     select(next.id);
@@ -191,15 +198,33 @@ export function SettingsDialog(props: SettingsDialogProps) {
       footer={
         <div className="settings-footer">
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            Close
+            Done
           </Button>
-          <span className="settings-footer__version">Kala Studio v{appVersion}</span>
+          <span className="settings-footer__version">Preferences save on this device</span>
         </div>
       }
     >
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {SETTINGS_SECTIONS.map((entry) => {
+          <div className="settings-search">
+            <Search size={14} aria-hidden="true" />
+            <input type="search" aria-label="Search settings" placeholder="Search settings…" value={search}
+              onChange={(event) => {
+                const query = event.target.value;
+                setSearch(query);
+                const matches = matchingSettingsSections(query);
+                if (matches.length && !matches.some((entry) => entry.id === section)) {
+                  onSectionChange(matches[0]!.id);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && search) {
+                  event.preventDefault(); event.stopPropagation(); setSearch('');
+                }
+              }} />
+          </div>
+          {visibleSections.length === 0 ? <p className="settings-search-empty" role="status">No matching settings</p> : null}
+          {visibleSections.map((entry) => {
             const Icon = entry.icon;
             const active = section === entry.id;
             return (
@@ -215,7 +240,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 aria-current={active ? 'page' : undefined}
                 aria-controls={panelId}
                 tabIndex={active ? 0 : -1}
-                autoFocus={active}
                 onClick={() => onSectionChange(entry.id)}
                 onKeyDown={(event) => onNavKeyDown(event, entry.id)}
               >
@@ -294,6 +318,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               localHistory={localHistory}
               onLocalHistoryChange={onLocalHistoryChange}
               onClearHistory={onClearHistory}
+              onExportHistory={onExportHistory}
               confirmClearHistory={confirmClearHistory}
               onOpenDataFolder={onOpenDataFolder}
               dataFolderPath={dataFolderPath}

@@ -687,7 +687,8 @@
 }
 
 .settings-cad-target__reason {
-  color: var(--redline-ink);
+  /* An unavailable CAD tool is expected on some machines: quiet, not an error. */
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
 }
@@ -1050,5 +1051,271 @@
   .palette--command {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+/* Refined settings ---------------------------------------------------------
+   Compact controls, progressive disclosure and a quiet hierarchy. These rules
+   refine the base rules above for the settings dialog. */
+
+.settings-dialog.dialog-content {
+  width: 980px;
+}
+
+.settings-layout {
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-4) var(--space-2) var(--space-5);
+  padding: 0 var(--space-4);
+  min-height: 34px;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+}
+
+.settings-search:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-search input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-4) 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.settings-search-empty {
+  padding: var(--space-5);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.settings-nav__row {
+  gap: var(--space-5);
+  padding-inline: var(--space-5);
+}
+
+.settings-content {
+  padding: var(--space-8) var(--space-9);
+}
+
+.settings-section {
+  gap: var(--space-4);
+}
+
+.settings-section__body {
+  gap: var(--space-7);
+}
+
+.settings-section__lead {
+  max-width: 62ch;
+}
+
+.settings-choice-field,
+.settings-toggle-field {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  min-height: 38px;
+}
+
+.settings-choice-field > .settings-section__hint {
+  grid-column: 2;
+}
+
+.settings-choice__legend {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.settings-choice {
+  flex-direction: row;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-sidebar);
+}
+
+.settings-choice__option {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+.settings-choice__option[data-checked='true'] {
+  border-color: var(--border-quiet);
+  background: var(--surface-card);
+  color: var(--accent);
+}
+
+.settings-choice__mark {
+  display: none;
+}
+
+.settings-choice__text {
+  min-width: 0;
+}
+
+.settings-choice__label {
+  font-weight: 500;
+}
+
+.settings-disclosure {
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.settings-disclosure > summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.settings-disclosure[open] > summary {
+  margin-bottom: var(--space-6);
+}
+
+.settings-disclosure > .settings-group {
+  padding-top: 0;
+  border: 0;
+}
+
+.settings-provider {
+  padding: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.settings-provider__head {
+  align-items: center;
+  padding: var(--space-6);
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings-provider__head::-webkit-details-marker {
+  display: none;
+}
+
+.settings-provider__head:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+  border-radius: var(--radius-md);
+}
+
+.settings-provider__identity {
+  flex: 1;
+}
+
+.settings-provider__name {
+  font-weight: 600;
+}
+
+.settings-provider__id {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+}
+
+.settings-provider__chevron {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.settings-provider__disclosure[open] > summary .settings-provider__chevron {
+  transform: rotate(180deg);
+}
+
+.settings-provider__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: 0 var(--space-6) var(--space-6);
+}
+
+.settings-provider__technical {
+  order: 1;
+}
+
+.settings-connection-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-6);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.settings-connection-address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.settings-connection-address code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.settings-dialog .dialog-footer {
+  min-height: 48px;
+}
+
+@media (max-width: 1100px) {
+  .settings-content {
+    padding: var(--space-7);
+  }
+
+  .settings-choice-field,
+  .settings-toggle-field {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-choice-field > .settings-section__hint {
+    grid-column: 1;
+  }
+}
+
+@media (max-width: 700px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-search {
+    flex: 1 0 100%;
+  }
+
+  .settings-nav {
+    flex-wrap: wrap;
+  }
+
+  .settings-provider__head {
+    padding: var(--space-5);
   }
 }

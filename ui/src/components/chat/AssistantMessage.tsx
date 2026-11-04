@@ -8,6 +8,8 @@ import {
   formatUsage,
 } from '../../lib/format';
 import { shortId } from '../../lib/ids';
+import { providerDisplayName } from '../../lib/providerNames';
+import { usePreferences } from '../../state/preferences';
 import type { ChatMessage } from '../../state/conversations';
 import { useCopyFeedback } from './clipboard';
 import { DesignCard } from './DesignCard';
@@ -26,12 +28,12 @@ export interface AssistantMessageProps {
 
 function providerChipLabel(message: ChatMessage): string | null {
   const { provider, model } = message;
-  if (provider === 'local') return 'local · offline';
+  if (provider === 'local') return 'Local helper';
   if (!provider && !model) return null;
   if (!provider) return model;
-  if (!model) return provider;
-  if (model === 'default') return `${provider} · default (CLI chooses)`;
-  return `${provider} · ${model}`;
+  if (!model) return providerDisplayName(provider);
+  if (model === 'default') return `${providerDisplayName(provider)} · Default model`;
+  return `${providerDisplayName(provider)} · ${model}`;
 }
 
 /** The full-width assistant reply, its header facts and its design card. */
@@ -47,6 +49,7 @@ export function AssistantMessage({
   retryDisabled = false,
 }: AssistantMessageProps) {
   const { copied, copy } = useCopyFeedback();
+  const showTimestamps = usePreferences((state) => state.showTimestamps);
   const chip = providerChipLabel(message);
   const duration = formatDuration(message.elapsedMs);
   const usage = formatUsage(message.usage);
@@ -54,10 +57,6 @@ export function AssistantMessage({
     message.elapsedMs === null
       ? 'No round-trip duration was recorded for this turn.'
       : 'Round trip, measured by this window.';
-  const usageTitle =
-    message.usage === null
-      ? 'No token counts were reported for this turn.'
-      : 'Reported by the provider for this turn.';
 
   return (
     <article className="chat-row" aria-label="Kala reply">
@@ -76,12 +75,23 @@ export function AssistantMessage({
             <span className="mono" title={durationTitle}>
               {duration}
             </span>
-            <span aria-hidden="true">·</span>
-            <span className="mono" title={usageTitle}>
-              {usage}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="mono">{formatTimestamp(message.createdAt)}</span>
+            {/* Token counts appear only when the provider reported them. */}
+            {message.usage !== null ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="mono" title="Reported by the provider for this turn.">
+                  {usage}
+                </span>
+              </>
+            ) : null}
+            {showTimestamps ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <time className="mono" dateTime={message.createdAt}>
+                  {formatTimestamp(message.createdAt)}
+                </time>
+              </>
+            ) : null}
           </span>
         </div>
 

@@ -6,7 +6,6 @@ import { Toggle } from '../shared/Toggle';
 import {
   MISSING,
   SettingsGroup,
-  SettingsNotice,
   SettingsSectionShell,
 } from './settings-ui';
 
@@ -15,6 +14,7 @@ export interface DataSectionProps {
   localHistory: boolean;
   onLocalHistoryChange(enabled: boolean): void;
   onClearHistory(): void;
+  onExportHistory?: (() => void) | undefined;
   /**
    * Whether this dialog asks for its own confirmation before clear. Default
    * false because the app shell already wraps `onClearHistory` in a confirm.
@@ -30,6 +30,7 @@ export function DataSection({
   localHistory,
   onLocalHistoryChange,
   onClearHistory,
+  onExportHistory,
   confirmClearHistory = false,
   onOpenDataFolder,
   dataFolderPath,
@@ -44,7 +45,7 @@ export function DataSection({
   return (
     <SettingsSectionShell
       title="Data & privacy"
-      description="Everything here stays on this machine. Nothing leaves it unless you tick consent for a remote provider and send a message with its recent chat context."
+      description="Control what is saved on this device and keep a copy of your conversations."
     >
       <SettingsGroup title="Local history">
         <Toggle
@@ -53,15 +54,20 @@ export function DataSection({
           label="Keep conversation history on this device"
           description={
             localHistory
-              ? 'Conversations, messages and drafts are written to IndexedDB on this device.'
-              : 'Off: conversations and messages live in memory for this session only; nothing is written to IndexedDB.'
+              ? 'Save chats and drafts between sessions.'
+              : 'Chats are kept for this session only.'
           }
         />
-        <SettingsNotice tone="info">
+        <p className="settings-section__hint">
           Turning local history off does not delete what is already stored. Use Clear history for
           that; it is a separate action.
-        </SettingsNotice>
+        </p>
       </SettingsGroup>
+
+      {onExportHistory ? <SettingsGroup title="Export conversations">
+        <p className="settings-section__hint">Save a JSON copy of the chats available in this window. Connection credentials are excluded.</p>
+        <div><Button onClick={onExportHistory} disabled={conversationCount === 0}>Export conversations</Button></div>
+      </SettingsGroup> : null}
 
       <SettingsGroup title="Clear local history">
         <div className="settings-data-actions">
@@ -80,7 +86,7 @@ export function DataSection({
               ? 'Nothing is stored in this window.'
               : `${conversationCount} ${
                   conversationCount === 1 ? 'conversation is' : 'conversations are'
-                } stored locally.`}
+                } ${localHistory ? 'saved on this device' : 'in this session'}.`}
           </span>
         </div>
         <p className="settings-section__hint">
@@ -89,6 +95,7 @@ export function DataSection({
         </p>
       </SettingsGroup>
 
+      <details className="settings-disclosure"><summary>Storage details</summary>
       <SettingsGroup title="What is stored where">
         <div className="settings-table-scroll">
           <table className="data-table settings-storage" aria-label="Where Kala Studio stores data">
@@ -133,9 +140,9 @@ export function DataSection({
             </tbody>
           </table>
         </div>
-      </SettingsGroup>
+      </SettingsGroup></details>
 
-      <SettingsGroup title="Data folder">
+      {onOpenDataFolder && dataFolderPath ? <SettingsGroup title="Data folder">
         <div className="settings-data-actions">
           <Button
             size="sm"
@@ -151,7 +158,7 @@ export function DataSection({
             ? 'Only the desktop shell can open the folder. The path is shown as read-only text when the shell or backend reports it.'
             : 'The folder opens through the desktop shell. It contains backend settings, the journal and artifacts.'}
         </p>
-      </SettingsGroup>
+      </SettingsGroup> : null}
 
       <Confirm
         open={confirmClear}

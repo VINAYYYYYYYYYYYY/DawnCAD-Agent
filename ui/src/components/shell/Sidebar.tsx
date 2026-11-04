@@ -22,6 +22,7 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 
 import type { ConversationRecord } from '../../state/conversations';
 import { groupConversations, searchConversations } from '../../state/conversations';
+import { providerDisplayName } from '../../lib/providerNames';
 import { relativeTime } from '../../lib/time';
 import type { SettingsSection } from '../settings/SettingsDialog';
 import { Button } from '../shared/Button';
@@ -111,7 +112,11 @@ function ConversationRow({
   onOpenMenu(point: { x: number; y: number }): void;
 }) {
   const title = item.title.trim() || 'New chat';
-  const meta = [item.provider, item.model, relativeTime(item.updatedAt, now)]
+  // The provider and time only; the model is in the conversation header.
+  const meta = [
+    item.provider ? providerDisplayName(item.provider) : null,
+    relativeTime(item.updatedAt, now),
+  ]
     .filter((value): value is string => Boolean(value))
     .join(' · ');
   const openAtButton = (event: MouseEvent<HTMLButtonElement>): void => {
@@ -364,12 +369,7 @@ export function Sidebar(props: SidebarProps) {
             </div>
           ) : (
             <div className="sidebar__notice sidebar__notice--empty">
-              No conversations yet.
-              <div className="sidebar__notice-action">
-                <Button size="sm" onClick={onNewChat}>
-                  New chat
-                </Button>
-              </div>
+              No conversations yet. Your chats appear here.
             </div>
           )
         ) : (

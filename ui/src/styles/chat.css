@@ -897,28 +897,6 @@
   line-height: var(--leading-xs);
 }
 
-.chat-cad-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  justify-content: center;
-  margin-top: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border-warning);
-  border-radius: var(--radius-sm);
-  background: var(--warning-tint);
-  color: var(--text-primary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-}
-
-.chat-cad-hint__choose {
-  color: var(--accent-text);
-  font-weight: 600;
-  text-decoration: underline;
-}
-
 /* ---------------------------------------------------------------- composer */
 
 .chat-composer-holder {
@@ -1103,6 +1081,11 @@
   color: var(--warning);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
+}
+
+/* Before anything is typed, a missing setting is a hint, not a warning. */
+.chat-blocked--quiet {
+  color: var(--text-secondary);
 }
 
 .chat-provider-pending {
@@ -1427,12 +1410,6 @@
   font-weight: 600;
 }
 
-.chat-option__id {
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  font-weight: 400;
-}
-
 .chat-option__meta {
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -1443,14 +1420,13 @@
   font-weight: 500;
 }
 
-.chat-option__reason {
-  color: var(--warning);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
-  overflow-wrap: anywhere;
-}
-
+/* One quiet hint per option, at most two lines; the full text is on hover. */
 .chat-option__guidance {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   line-height: var(--leading-2xs);
@@ -2098,3 +2074,12 @@
     opacity: 1;
   }
 }
+
+/* Message reading preferences affect prose only, never technical readouts. */
+[data-chat-size='small'] { --chat-prose-size: var(--text-sm); }
+[data-chat-size='default'] { --chat-prose-size: var(--text-base); }
+[data-chat-size='large'] { --chat-prose-size: var(--text-lg); }
+.chat-user__text, .chat-assistant__text { font-size: var(--chat-prose-size, var(--text-base)); line-height: 1.65; }
+.chat-composer, .chat-user, .chat-design { box-shadow: none; }
+.chat-composer__consent:empty { display: none; }
+.chat-consent-status { font-size: var(--text-2xs); }

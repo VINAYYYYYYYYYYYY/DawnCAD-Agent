@@ -33,15 +33,14 @@ export const STARTER_PROMPTS: readonly StarterPrompt[] = [
 
 export interface EmptyThreadProps {
   onUsePrompt?: ((prompt: string) => void) | undefined;
-  cadProviderId?: string | null;
-  onChooseCad?: (() => void) | undefined;
 }
 
 /**
- * The empty conversation: what Kala can do, four prompt starters that only
- * fill the composer, and the no-CAD hint (SPEC §5.3).
+ * The empty conversation: what Kala can do and four prompt starters that only
+ * fill the composer (SPEC §5.3). A missing CAD tool is shown once, on the
+ * composer's CAD chip, not repeated here.
  */
-export function EmptyThread({ onUsePrompt, cadProviderId = null, onChooseCad }: EmptyThreadProps) {
+export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
   return (
     <div className="chat-empty">
       <span className="chat-empty__mark" aria-hidden="true">
@@ -65,16 +64,6 @@ export function EmptyThread({ onUsePrompt, cadProviderId = null, onChooseCad }: 
           </button>
         ))}
       </div>
-      {cadProviderId === null ? (
-        <p className="chat-cad-hint">
-          No CAD tool selected — design requests will ask you to choose one.
-          {onChooseCad ? (
-            <button type="button" className="chat-cad-hint__choose" onClick={onChooseCad}>
-              Choose
-            </button>
-          ) : null}
-        </p>
-      ) : null}
     </div>
   );
 }

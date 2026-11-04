@@ -402,7 +402,7 @@ export function Drawing2D({ design, section = null, onOpenExport }: Drawing2DPro
       </div>
 
       <div className="hlr__provenance">
-        <div>View: OpenCascade HLR of the imported STEP · Fit · no scale claim</div>
+        <div>View: OpenCascade hidden-line drawing of the imported STEP · Fit</div>
         <div>
           {formatMeasuredBy(design.measured_by, design.provider_version)} ·{' '}
           {formatCount(data.point_count)} points · chord {formatDimension(data.chord_tolerance_mm)}
