@@ -29,7 +29,9 @@ const {
   HEALTH_PATH,
   LAUNCH_NONCE_HEADER,
   BackendProcess,
+  augmentDesktopPath,
   buildBackendInvocation,
+  desktopPathDirectories,
   developmentBackendOverride,
   mintLaunchNonce,
   mintToken,
@@ -219,6 +221,70 @@ test('resolveBackendCommand reports actionable instructions when artifacts are m
   });
   assert.equal(resolved.exists, false);
   assert.match(resolved.instructions, /cargo build|npm run build/);
+});
+
+test('desktop PATH augmentation preserves precedence and adds user installs without a shell', () => {
+  const environ = {
+    PATH: '/custom/bin:/usr/bin',
+    HOME: '/home/synthetic-desktop',
+    XDG_DATA_HOME: '/home/synthetic-desktop/.local/share',
+    CODEX_HOME: '/home/synthetic-desktop/.codex',
+    CLAUDE_CONFIG_DIR: '/home/synthetic-desktop/.claude',
+  };
+  const augmented = augmentDesktopPath(environ, {
+    platform: 'linux',
+    home: environ.HOME,
+  });
+  const entries = augmented.PATH.split(path.delimiter);
+  // Existing entries stay first and are not duplicated.
+  assert.deepEqual(entries.slice(0, 2), ['/custom/bin', '/usr/bin']);
+  assert.equal(entries.filter((entry) => entry === '/usr/bin').length, 1);
+  for (const expected of [
+    '/home/synthetic-desktop/.local/bin',
+    '/home/synthetic-desktop/.npm-global/bin',
+    '/usr/local/bin',
+    '/home/linuxbrew/.linuxbrew/bin',
+  ]) {
+    assert.ok(entries.includes(expected), `${expected} missing from ${augmented.PATH}`);
+  }
+  // The authentication homes are preserved untouched.
+  assert.equal(augmented.HOME, '/home/synthetic-desktop');
+  assert.equal(augmented.XDG_DATA_HOME, '/home/synthetic-desktop/.local/share');
+  assert.equal(augmented.CODEX_HOME, '/home/synthetic-desktop/.codex');
+  assert.equal(augmented.CLAUDE_CONFIG_DIR, '/home/synthetic-desktop/.claude');
+  // The caller's environment is not mutated.
+  assert.equal(environ.PATH, '/custom/bin:/usr/bin');
+  // The list is data only: no shell startup command is added.
+  assert.equal(augmented.SHELL, undefined);
+  assert.equal(augmented.BASH_ENV, undefined);
+  assert.equal(augmented.ENV, undefined);
+  assert.ok(desktopPathDirectories({ home: environ.HOME, platform: 'linux' }).length > 0);
+});
+
+test('the packaged backend environment keeps the desktop PATH and auth homes', (t) => {
+  const root = temporaryDirectory(t);
+  const resources = path.join(root, 'resources');
+  const backendDir = path.join(resources, 'backend');
+  makeExecutable(path.join(backendDir, 'kala-studio'));
+  writeFile(path.join(backendDir, 'ui', 'dist', 'index.html'), '<!doctype html><html></html>');
+  const resolved = resolveBackendCommand({
+    isPackaged: true,
+    resourcesPath: resources,
+    repoRoot: path.join(root, 'repo'),
+    platform: 'linux',
+    environ: {
+      PATH: '/usr/bin:/bin',
+      HOME: '/home/synthetic-desktop',
+      CODEX_HOME: '/home/synthetic-desktop/.codex',
+      CLAUDE_CONFIG_DIR: '/home/synthetic-desktop/.claude',
+    },
+  });
+  const entries = resolved.env.PATH.split(path.delimiter);
+  assert.deepEqual(entries.slice(0, 2), ['/usr/bin', '/bin']);
+  assert.ok(entries.includes('/home/synthetic-desktop/.local/bin'));
+  assert.equal(resolved.env.HOME, '/home/synthetic-desktop');
+  assert.equal(resolved.env.CODEX_HOME, '/home/synthetic-desktop/.codex');
+  assert.equal(resolved.env.CLAUDE_CONFIG_DIR, '/home/synthetic-desktop/.claude');
 });
 
 test('pickFreePort returns a usable loopback port number', async () => {

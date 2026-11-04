@@ -357,3 +357,124 @@ def test_the_subscription_rows_hide_the_cli_path() -> None:
     assert codex.configured is False
     assert "/opt/secret/codex-binary" not in codex.notes
     assert "codex" in codex.notes
+
+
+# --- shared conversation context ---
+
+
+def test_remote_turn_prepends_exact_history_and_keeps_the_latest_prompt() -> None:
+    import json
+
+    from kala_agent.studio.providers.dispatch import _remote_turn
+    from kala_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
+
+    history = (
+        ChatHistoryMessage(role=ChatHistoryRole.USER, content="the first request"),
+        ChatHistoryMessage(role=ChatHistoryRole.ASSISTANT, content="the first answer"),
+    )
+    history_json = json.dumps(
+        [
+            {"role": "user", "content": "the first request"},
+            {"role": "assistant", "content": "the first answer"},
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    calls: list[str] = []
+
+    def call(prompt: str, timeout: float | None) -> ChatOutcome:
+        del timeout
+        calls.append(prompt)
+        return ChatOutcome(text="ok", provider="openai", model="m", offline=False)
+
+    _remote_turn(
+        "openai",
+        model="m",
+        prompt="the second request",
+        allow_remote=True,
+        environ={},
+        history=history,
+        call=call,
+    )
+    assert len(calls) == 1
+    assert history_json in calls[0]
+    assert calls[0].count("the first answer") == 1
+    assert calls[0].count("the second request") == 1
+    assert calls[0].endswith("User request:\nthe second request")
+
+    # An empty history is the legacy prompt, byte for byte.
+    calls.clear()
+    _remote_turn(
+        "openai",
+        model="m",
+        prompt="the legacy request",
+        allow_remote=True,
+        environ={},
+        call=call,
+    )
+    assert calls == ["the legacy request"]
+
+
+def test_design_and_repair_calls_carry_the_same_history() -> None:
+    import json
+
+    from kala_agent.studio.providers.dispatch import _remote_turn, build_repair_turn
+    from kala_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
+
+    history = (
+        ChatHistoryMessage(role=ChatHistoryRole.USER, content="an earlier request"),
+        ChatHistoryMessage(role=ChatHistoryRole.ASSISTANT, content="an earlier answer"),
+    )
+    history_json = json.dumps(
+        [
+            {"role": "user", "content": "an earlier request"},
+            {"role": "assistant", "content": "an earlier answer"},
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    calls: list[str] = []
+
+    def call(prompt: str, timeout: float | None) -> ChatOutcome:
+        del timeout
+        calls.append(prompt)
+        return ChatOutcome(
+            text='{"template": 3}',
+            provider="openai",
+            model="m",
+            offline=False,
+            reply='{"template": 3}',
+        )
+
+    _remote_turn(
+        "openai",
+        model="m",
+        prompt="plate 80 x 40 x 8",
+        allow_remote=True,
+        environ={},
+        cad_provider="opencascade",
+        history=history,
+        call=call,
+    )
+    assert len(calls) == 2, "the invalid first reply spends the one validation repair"
+    for prompt in calls:
+        assert history_json in prompt
+        assert prompt.endswith("User request:\nplate 80 x 40 x 8")
+        assert prompt.count("an earlier answer") == 1
+    assert "could not be validated" in calls[1]
+
+    calls.clear()
+    build_repair_turn(
+        "openai",
+        model="m",
+        prompt="plate 80 x 40 x 8",
+        feedback="the check 'cuts_effective' failed",
+        allow_remote=True,
+        environ={},
+        history=history,
+        call=call,
+    )
+    assert len(calls) == 1
+    assert history_json in calls[0]
+    assert "the build was rejected" in calls[0]
+    assert calls[0].endswith("User request:\nplate 80 x 40 x 8")

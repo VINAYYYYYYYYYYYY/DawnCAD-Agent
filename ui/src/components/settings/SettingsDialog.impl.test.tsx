@@ -214,6 +214,15 @@ describe('SettingsDialog appearance and keyboard', () => {
     expect(screen.getByText(/cannot override an operating system reduce request/i)).toBeInTheDocument();
   });
 
+  it('shows simply Light and Dark while keeping System and the saved ids', async () => {
+    renderSettings();
+    expect(screen.getByRole('radio', { name: 'Light' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /System/ })).toBeInTheDocument();
+    expect(screen.queryByText('Vellum')).toBeNull();
+    expect(screen.queryByText('Slate')).toBeNull();
+  });
+
   it('moves through the section nav with the arrow keys', async () => {
     render(<SettingsHarness />);
     const general = screen.getByRole('button', { name: 'General' });
@@ -318,8 +327,28 @@ describe('SettingsDialog keys and provider status', () => {
     await waitFor(() => expect(onClearKey).toHaveBeenCalledWith('openai'));
   });
 
-  it('folds codex into codex_cli and renders the subscription row once', () => {
-    renderSettings({ section: 'models' });
+  it('shows the live checking verdict instead of a stale settings row', () => {
+    renderSettings({
+      section: 'models',
+      providers: [
+        {
+          id: 'codex_cli',
+          name: 'Codex CLI',
+          configured: false,
+          notes: 'Uses the CLI sign-in.',
+          available: null,
+          reason: 'checking...',
+          source: 'subscription (CLI)',
+        },
+      ],
+    });
+    const card = providerCard('codex_cli');
+    expect(within(card).getByText('Checking…')).toBeInTheDocument();
+    expect(within(card).getByText(/never marked available before the probe answers/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it('folds codex into codex_cli and renders the subscription row once', () => {    renderSettings({ section: 'models' });
     expect(providerCard('codex_cli')).toBeInTheDocument();
     expect(document.querySelector('[data-provider="codex"]')).toBeNull();
     expect(screen.getByText(/Uses the subscription session already signed in/)).toBeInTheDocument();
@@ -506,7 +535,7 @@ describe('SettingsDialog shortcuts and about', () => {
       buildDate: null,
       lastErrorCode: 'geometry_worker_unavailable',
     });
-    expect(screen.getByText(/Each turn is independent/)).toBeInTheDocument();
+    expect(screen.getByText(/recent completed turns in this chat/)).toBeInTheDocument();
     expect(screen.getByText('MIT OR Apache-2.0')).toBeInTheDocument();
     expect(screen.getByText('Three.js')).toBeInTheDocument();
     expect(

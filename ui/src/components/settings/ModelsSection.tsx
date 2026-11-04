@@ -12,6 +12,8 @@ import type {
 import { formatCount } from '../../lib/format';
 import type { CredentialSource } from '../../api/types';
 import { foldChatProviderId, isChatProviderId } from '../../lib/ids';
+import { providerReadiness } from '../../lib/providerReadiness';
+import type { ProviderReadiness } from '../../lib/providerReadiness';
 import { Badge } from '../shared/Badge';
 import type { BadgeTone } from '../shared/Badge';
 import { Button } from '../shared/Button';
@@ -36,6 +38,14 @@ export interface ModelsSectionProps {
   /** Optional per-provider last-used model ids, persisted by the app shell. */
   defaultModels?: Readonly<Record<string, string | null>> | undefined;
   onDefaultModelChange?: ((providerId: string, modelId: string | null) => void) | undefined;
+  /** The live provider query is fetching a new probe verdict. */
+  providersLoading?: boolean | undefined;
+  /** The bounded probe window elapsed while a row still checks. */
+  providersProbeTimedOut?: boolean | undefined;
+  /** Re-probe every subscription CLI now (and refresh the settings rows). */
+  onRefreshProviders?: (() => void) | undefined;
+  /** The live provider registry; its probe verdicts win over stale settings. */
+  providers?: readonly ProviderRecord[] | undefined;
 }
 
 function isKeyProvider(value: string): value is CredentialProvider {
@@ -73,15 +83,8 @@ interface ProviderStatus {
   tone: BadgeTone;
 }
 
-function statusOf(provider: ProviderRecord, credential: CredentialStatus | null): ProviderStatus {
-  if (credential?.source === 'subscription') {
-    return provider.configured
-      ? { label: 'Subscription CLI', tone: 'info' }
-      : { label: 'Subscription CLI unavailable', tone: 'warning' };
-  }
-  if (provider.available === false) return { label: 'Unavailable', tone: 'warning' };
-  if (provider.configured) return { label: 'Configured', tone: 'success' };
-  return { label: 'Not configured', tone: 'neutral' };
+function statusOf(readiness: ProviderReadiness): ProviderStatus {
+  return { label: readiness.badgeLabel, tone: readiness.tone };
 }
 
 /** Do not let a backend detail line echo a key back into this window. */
@@ -93,6 +96,9 @@ function redact(text: string, secret: string): string {
 function ProviderCard({
   provider,
   credential,
+  probeTimedOut,
+  onRefreshProviders,
+  providersRefreshing,
   defaultModel,
   onDefaultModelChange,
   onSaveKey,
@@ -100,6 +106,9 @@ function ProviderCard({
 }: {
   provider: ProviderRecord;
   credential: CredentialStatus | null;
+  probeTimedOut: boolean;
+  onRefreshProviders?: (() => void) | undefined;
+  providersRefreshing: boolean;
   defaultModel?: string | null;
   onDefaultModelChange?: ((providerId: string, modelId: string | null) => void) | undefined;
   onSaveKey(provider: CredentialProvider, apiKey: string): Promise<void>;
@@ -109,7 +118,8 @@ function ProviderCard({
   const chatId = foldChatProviderId(provider.id);
   const canLoadModels = isChatProviderId(chatId);
   const remote = canLoadModels && chatId !== 'local';
-  const status = statusOf(provider, credential);
+  const readiness = providerReadiness(provider, { probeTimedOut });
+  const status = statusOf(readiness);
 
   const [draft, setDraft] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -217,8 +227,23 @@ function ProviderCard({
       </div>
 
       {provider.notes ? <p className="settings-provider__notes">{provider.notes}</p> : null}
-      {provider.reason ? (
-        <p className="settings-provider__reason">{provider.reason}</p>
+      {readiness.reason ? (
+        <p className="settings-provider__reason">{readiness.reason}</p>
+      ) : null}
+      {readiness.guidance ? (
+        <p className="settings-provider__guidance" role="status">
+          {readiness.guidance}
+          {readiness.pending && onRefreshProviders ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={providersRefreshing}
+              onClick={onRefreshProviders}
+            >
+              Check again
+            </Button>
+          ) : null}
+        </p>
       ) : null}
 
       {keyProvider ? (
@@ -402,9 +427,19 @@ export function ModelsSection({
   onClearKey,
   defaultModels,
   onDefaultModelChange,
+  providersLoading = false,
+  providersProbeTimedOut = false,
+  onRefreshProviders,
+  providers: liveProviders,
 }: ModelsSectionProps) {
-  const providers = settings ? foldProviderRecords(settings.providers) : [];
+  const providers = liveProviders
+    ? foldProviderRecords(liveProviders)
+    : settings
+      ? foldProviderRecords(settings.providers)
+      : [];
   const credentials = settings?.credentials ?? [];
+  const busy = settingsLoading || providersLoading;
+  const refreshProviderStatus = onRefreshProviders ?? onRefreshSettings;
 
   return (
     <SettingsSectionShell
@@ -441,8 +476,18 @@ export function ModelsSection({
         title="Providers"
         description={
           providers.length > 0
-            ? `${providers.length} routes reported by the backend.`
+            ? `${providers.length} routes reported by the backend. A checking row is a live probe result, never a claim of availability.`
             : undefined
+        }
+        actions={
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={busy}
+            onClick={refreshProviderStatus}
+          >
+            Check again
+          </Button>
         }
       >
         {providers.map((provider) => (
@@ -450,6 +495,9 @@ export function ModelsSection({
             key={provider.id}
             provider={provider}
             credential={credentialFor(credentials, provider.id)}
+            probeTimedOut={providersProbeTimedOut}
+            onRefreshProviders={refreshProviderStatus}
+            providersRefreshing={busy}
             defaultModel={defaultModels?.[provider.id] ?? null}
             onDefaultModelChange={onDefaultModelChange}
             onSaveKey={onSaveKey}

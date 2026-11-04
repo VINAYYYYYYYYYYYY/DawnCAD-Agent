@@ -60,6 +60,7 @@ pub const SPEC: CliSpec = CliSpec {
     path_override_env: "KALA_STUDIO_OPENCODE_CLI_PATH",
     version_args: &["--version"],
     auth_args: &["auth", "list", "--format", "json"],
+    auth_check: super::cli_runtime::AuthCheck::ExitStatus,
     env_passthrough: &[],
 };
 

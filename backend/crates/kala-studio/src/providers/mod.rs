@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod claude_cli;
+mod cli_discovery;
 pub mod cli_runtime;
 pub mod codex_cli;
 pub mod local;
@@ -233,8 +234,9 @@ fn subscription_record(
 ///
 /// The probe is cheap and cached: it asks each CLI for its version and for
 /// its own authentication status, and it never reads a credential file. Only
-/// the exit status of the status command is used, so no account name, address
-/// or token can reach a response.
+/// a positive sign-in answer from the status command is used; its raw output
+/// (which may carry an account name or address) is never echoed, logged or
+/// returned.
 ///
 /// This form waits for every CLI. The HTTP routes use
 /// [`probe_subscription_clis_cached`] instead, which never waits for a CLI.

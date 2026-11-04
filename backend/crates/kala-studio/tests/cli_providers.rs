@@ -23,7 +23,7 @@ const TOKEN: &str = "cli-provider-test-token-0123456789abcdef";
 
 /// A fake CLI that records how it was called.
 struct FakeCli {
-    _dir: tempfile::TempDir,
+    _dir: Option<tempfile::TempDir>,
     program: PathBuf,
     argv_file: PathBuf,
     env_file: PathBuf,
@@ -35,11 +35,19 @@ impl FakeCli {
     /// Write a fake CLI that runs `body` after recording the call.
     fn new(name: &str, body: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join(name);
-        let argv_file = dir.path().join("argv.txt");
-        let env_file = dir.path().join("env.txt");
-        let stdin_file = dir.path().join("stdin.txt");
-        let cwd_file = dir.path().join("cwd.txt");
+        let mut fake = Self::new_in(dir.path(), name, body);
+        fake._dir = Some(dir);
+        fake
+    }
+
+    /// Write a fake CLI into a caller-owned directory (a fake `HOME`).
+    fn new_in(directory: &Path, name: &str, body: &str) -> Self {
+        std::fs::create_dir_all(directory).unwrap();
+        let program = directory.join(name);
+        let argv_file = directory.join("argv.txt");
+        let env_file = directory.join("env.txt");
+        let stdin_file = directory.join("stdin.txt");
+        let cwd_file = directory.join("cwd.txt");
         let script = format!(
             "#!/usr/bin/env bash\n\
              set -u\n\
@@ -60,7 +68,7 @@ impl FakeCli {
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         Self {
-            _dir: dir,
+            _dir: None,
             program,
             argv_file,
             env_file,
@@ -135,6 +143,27 @@ fn with_fake(spec_env: &str, fake: &FakeCli, environ: &mut BTreeMap<String, Stri
         spec_env.to_owned(),
         fake.program.to_string_lossy().into_owned(),
     );
+}
+
+/// A PATH with no real subscription CLI, but enough for a `#!/usr/bin/env
+/// bash` fake to start. A desktop session's PATH can be this thin.
+#[cfg(unix)]
+fn minimal_desktop_path(root: &Path) -> String {
+    let directory = root.join("desktop-path");
+    std::fs::create_dir_all(&directory).unwrap();
+    for command in ["bash", "env", "sort", "cat", "touch"] {
+        let candidate = ["/bin", "/usr/bin"]
+            .iter()
+            .map(|prefix| format!("{prefix}/{command}"))
+            .find(|candidate| Path::new(candidate).exists());
+        if let Some(candidate) = candidate {
+            let link = directory.join(command);
+            if !link.exists() {
+                std::os::unix::fs::symlink(candidate, &link).unwrap();
+            }
+        }
+    }
+    directory.to_string_lossy().into_owned()
 }
 
 const CLAUDE_RESULT: &str = concat!(
@@ -385,12 +414,18 @@ async fn the_child_environment_carries_no_kala_secret() {
 
 #[tokio::test]
 async fn a_missing_cli_is_reported_as_unavailable() {
+    let empty = tempfile::tempdir().unwrap();
     let mut environ = environment();
+    environ.insert(
+        "PATH".to_owned(),
+        empty.path().to_string_lossy().into_owned(),
+    );
     environ.insert(
         claude_cli::SPEC.path_override_env.to_owned(),
         "/nonexistent/kala/claude".to_owned(),
     );
-    // The PATH holds only the system directories, so no real CLI is found.
+    // The PATH holds no CLI and the synthetic home does not exist, so no
+    // real CLI on the test host can satisfy the lookup.
     let failure = claude_cli::chat(None, "hello", &environ).await.unwrap_err();
     match failure {
         ProviderFailure::Unavailable(message) => {
@@ -490,7 +525,12 @@ async fn a_cli_that_overruns_is_killed_and_reported_as_a_timeout() {
 
 #[tokio::test]
 async fn the_probe_reports_a_missing_cli_without_running_it() {
+    let empty = tempfile::tempdir().unwrap();
     let mut environ = environment();
+    environ.insert(
+        "PATH".to_owned(),
+        empty.path().to_string_lossy().into_owned(),
+    );
     environ.insert(
         claude_cli::SPEC.path_override_env.to_owned(),
         "/nonexistent/kala/claude".to_owned(),
@@ -542,6 +582,147 @@ async fn the_probe_reports_a_cli_that_is_not_signed_in() {
     assert!(!probe.usable());
     assert!(probe.reason.contains("not signed in"), "{}", probe.reason);
     assert!(probe.reason.contains("0.163.0"), "{}", probe.reason);
+}
+
+#[tokio::test]
+async fn a_minimal_desktop_path_finds_a_signed_in_user_cli() {
+    let home = tempfile::tempdir().unwrap();
+    let fake = FakeCli::new_in(
+        &home.path().join(".local/bin"),
+        "claude",
+        &format!(
+            "if [ \"${{1:-}}\" = \"--version\" ]; then echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+             if [ \"${{1:-}}\" = \"auth\" ] && [ \"${{2:-}}\" = \"status\" ]; then\n\
+               echo '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}}'\n\
+               exit 0\n\
+             fi\n\
+             cat <<'JSON'\n{CLAUDE_RESULT}\nJSON"
+        ),
+    );
+    let mut environ = environment();
+    environ.insert("PATH".to_owned(), minimal_desktop_path(home.path()));
+    environ.insert(
+        "HOME".to_owned(),
+        home.path().to_string_lossy().into_owned(),
+    );
+    cli_runtime::clear_probe_cache();
+    let probe = cli_runtime::probe(&claude_cli::SPEC, &environ).await;
+    assert!(probe.installed, "{}", probe.reason);
+    assert!(probe.authenticated, "{}", probe.reason);
+    assert!(probe.usable(), "{}", probe.reason);
+    assert!(probe.reason.contains("2.1.317"), "{}", probe.reason);
+
+    let outcome = claude_cli::chat(None, "hello", &environ).await.unwrap();
+    assert_eq!(outcome.text, "the fake claude answered");
+    assert!(fake.called(), "the user install was not executed");
+    cli_runtime::clear_probe_cache();
+}
+
+#[tokio::test]
+async fn a_mise_wrapper_is_bypassed_for_the_native_cli() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("wrapper-ran");
+    let wrapper = home.path().join(".local/bin/codex");
+    std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ntouch '{}'\nsleep 30\nexec mise x \"codex\" -- \"codex\" \"$@\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fake = FakeCli::new_in(
+        &home
+            .path()
+            .join(".local/share/mise/installs/codex/latest/bin"),
+        "codex",
+        &format!(
+            "if [ \"${{1:-}}\" = \"--version\" ]; then echo 'codex-cli 0.166.0'; exit 0; fi\n\
+             if [ \"${{1:-}}\" = \"login\" ] && [ \"${{2:-}}\" = \"status\" ]; then\n\
+               echo 'Logged in using ChatGPT'\n\
+               exit 0\n\
+             fi\n\
+             cat <<'JSON'\n{CODEX_EVENTS}\nJSON"
+        ),
+    );
+    let path = format!(
+        "{}:{}",
+        home.path().join(".local/bin").display(),
+        minimal_desktop_path(home.path())
+    );
+    let mut environ = environment();
+    environ.insert("PATH".to_owned(), path);
+    environ.insert(
+        "HOME".to_owned(),
+        home.path().to_string_lossy().into_owned(),
+    );
+    environ.remove("CODEX_HOME");
+    cli_runtime::clear_probe_cache();
+    let probe = cli_runtime::probe(&codex_cli::SPEC, &environ).await;
+    assert!(probe.usable(), "{probe:?}");
+    assert!(probe.reason.contains("0.166.0"), "{}", probe.reason);
+
+    let outcome = codex_cli::chat(None, "hello", &environ).await.unwrap();
+    assert_eq!(outcome.text, "the fake codex answered");
+    assert!(fake.called(), "the native install was not executed");
+    assert!(
+        !marker.exists(),
+        "discovery executed the mise wrapper instead of the native CLI"
+    );
+    cli_runtime::clear_probe_cache();
+}
+
+#[tokio::test]
+async fn a_json_sign_out_at_exit_zero_is_not_usable() {
+    let fake = FakeCli::new(
+        "claude",
+        "if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+         echo '{\"loggedIn\":false}'\n\
+         exit 0",
+    );
+    let mut environ = environment();
+    with_fake(claude_cli::SPEC.path_override_env, &fake, &mut environ);
+    cli_runtime::clear_probe_cache();
+    let probe = cli_runtime::probe(&claude_cli::SPEC, &environ).await;
+    assert!(probe.installed, "{probe:?}");
+    assert!(!probe.authenticated, "{probe:?}");
+    assert!(!probe.usable(), "{probe:?}");
+    assert!(probe.reason.contains("not signed in"), "{}", probe.reason);
+    cli_runtime::clear_probe_cache();
+}
+
+#[tokio::test]
+async fn a_first_probe_reports_checking_and_then_becomes_ready() {
+    let fake = FakeCli::new(
+        "claude",
+        "if [ \"${1:-}\" = \"--version\" ]; then sleep 1; echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+         echo '{\"loggedIn\":true}'\n\
+         exit 0",
+    );
+    let mut environ = environment();
+    with_fake(claude_cli::SPEC.path_override_env, &fake, &mut environ);
+    cli_runtime::clear_probe_cache();
+
+    let first = cli_runtime::probe_subscription_clis_cached(&[claude_cli::SPEC], &environ).await;
+    assert!(first[0].checking, "{:?}", first[0]);
+    assert!(!first[0].usable());
+
+    // The background probe settles; a later poll sees the real verdict.
+    tokio::time::sleep(std::time::Duration::from_millis(1_200)).await;
+    let second = cli_runtime::probe_subscription_clis_cached(&[claude_cli::SPEC], &environ).await;
+    assert!(!second[0].checking, "{:?}", second[0]);
+    assert!(second[0].usable(), "{:?}", second[0]);
+    assert!(
+        second[0].reason.contains("signed in"),
+        "{}",
+        second[0].reason
+    );
+    cli_runtime::clear_probe_cache();
 }
 
 // --- The route ------------------------------------------------------------
@@ -720,11 +901,17 @@ async fn the_route_refuses_the_codex_alias_without_remote_consent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_provider_list_names_the_subscription_routes() {
     let work = tempfile::tempdir().unwrap();
+    let empty_path = tempfile::tempdir().unwrap();
+    let mut environ = environment();
+    environ.insert(
+        "PATH".to_owned(),
+        empty_path.path().to_string_lossy().into_owned(),
+    );
     let server = common::TestServer::start(
         work.path().join("data"),
         TOKEN,
         64 * 1024,
-        environment().into_iter().collect(),
+        environ.into_iter().collect(),
     )
     .await;
     let response = common::request(
@@ -996,7 +1183,9 @@ async fn a_signed_in_cli_makes_the_studio_online() {
     let work = tempfile::tempdir().unwrap();
     let fake = FakeCli::new(
         "claude",
-        "if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.303 (Claude Code)'; exit 0; fi\nexit 0",
+        "if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.303 (Claude Code)'; exit 0; fi\n\
+         echo '{\"loggedIn\":true}'\n\
+         exit 0",
     );
     let mut environ = environment();
     environ.remove("OPENAI_API_KEY");
@@ -1052,6 +1241,11 @@ async fn a_signed_in_cli_makes_the_studio_online() {
     let mut offline_environ = environment();
     offline_environ.remove("OPENAI_API_KEY");
     offline_environ.remove("OPENROUTER_API_KEY");
+    let empty_path = tempfile::tempdir().unwrap();
+    offline_environ.insert(
+        "PATH".to_owned(),
+        empty_path.path().to_string_lossy().into_owned(),
+    );
     let offline = common::TestServer::start(
         work.path().join("offline-data"),
         TOKEN,

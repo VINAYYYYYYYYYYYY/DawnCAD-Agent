@@ -30,6 +30,11 @@ describe('ConsentControl', () => {
         onConsentChange={onConsentChange}
       />,
     );
+    expect(
+      screen.getByLabelText(
+        /Allow openrouter to receive this message and recent conversation context from this chat/,
+      ),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox'));
     expect(onConsentChange).toHaveBeenCalledWith(true);
 
@@ -89,7 +94,7 @@ describe('ProviderPicker', () => {
     offline: false,
   };
 
-  it('shows the reported provider and model, and disables only unavailable rows', async () => {
+  it('shows the reported provider and model, disables terminal failures and keeps unconfigured rows selectable', async () => {
     const user = userEvent.setup();
     render(<ProviderPicker {...base} />);
 
@@ -101,6 +106,31 @@ describe('ProviderPicker', () => {
     expect(within(dialog).getByText('not configured')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).toBeDisabled();
     expect(within(dialog).getByText('The CLI is not signed in.')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Sign in with the Codex CLI/)).toBeInTheDocument();
+  });
+
+  it('keeps a checking subscription row selectable and names the live probe', async () => {
+    const user = userEvent.setup();
+    render(
+      <ProviderPicker
+        {...base}
+        providers={[
+          makeProvider({
+            id: 'codex_cli',
+            name: 'Codex CLI',
+            configured: false,
+            available: null,
+            reason: 'checking...',
+          }),
+        ]}
+        providerId="codex_cli"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Model: codex_cli/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
+    expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).not.toBeDisabled();
+    expect(within(dialog).getByText('checking…')).toBeInTheDocument();
+    expect(within(dialog).getByText(/You can send while it checks/)).toBeInTheDocument();
   });
 
   it('shows local · offline and never asks for consent for the local helper', async () => {

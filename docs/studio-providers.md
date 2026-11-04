@@ -48,8 +48,9 @@ required `prompt`, `allow_remote: bool = False`, and the optional
 `cad_provider` (the CAD target — see [cad-providers.md](cad-providers.md)).
 The studio does not attach geometry, preview context, nominal geometry
 estimates, model entitlement messages, or any client-side context to a chat
-request. The `allow_remote` field is opt-in and gates every external
-request.
+request beyond the optional bounded `history` described in
+[conversation-context.md](conversation-context.md). The `allow_remote` field
+is opt-in and gates every external request.
 
 The response is `{text, provider, model, offline}` plus an optional
 `design` — the `DesignResult` — when the turn produced a real, measured
@@ -112,7 +113,7 @@ the model chooses to run can still read a file it can see.
 | a sanitized environment | the child starts from an **empty** environment and receives only `PATH`, `HOME`, the `XDG_*` names, `TMPDIR`/`TMP`/`TEMP`, `LANG`/`LC_ALL`/`LC_CTYPE` and `TERM` — plus `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME` (Codex), the two names a CLI needs to find its own login |
 | no Kala secret reaches the CLI | no `OPENAI_API_KEY`, no `OPENROUTER_API_KEY`, no studio token, no data directory |
 | bounded output | standard output ≤ 1 000 000 bytes, standard error ≤ 65 536 bytes; a larger output kills the child and fails the turn |
-| no operator credential is read by Kala | the availability probe reads only the **exit status** of the CLI's own status command; the CLI's own text never leaves the probe |
+| no operator credential is read by Kala | the availability probe parses only a bounded signed-in verdict from the CLI's status command; account details and credentials never leave the probe |
 
 **Honest limit (environment-var logins).** Because the child receives only
 the allowlist, a CLI that the operator authenticated through an
@@ -146,7 +147,7 @@ report which model they picked (checked live on 2026-10-21).
   default reads **`Codex CLI default model (chosen by Codex)`** (or
   `Claude Code default model (chosen by Claude Code)`, or `OpenCode CLI
   default model (chosen by OpenCode)`). A pinned model still reads
-  `codex_cli · gpt-5-codex`.
+  `codex_cli · <selected model id>`.
 * Under the model field the picker says: *"Leave empty to use <Provider>'s
   own default model — the CLI does not report which model it picked. Pick a
   row here to pin one; the reply then names it."*
@@ -190,24 +191,37 @@ The executable may also be pinned explicitly with
 `KALA_STUDIO_OPENCODE_CLI_PATH`; an override gets the platform's
 extension appended.
 
+### Desktop executable discovery
+
+The backend searches explicit overrides first, then PATH in its existing order,
+then common user installation locations. Desktop launches append standard user
+CLI directories without loading shell startup files. Known mise shims and small
+`mise x` wrappers resolve to the installed native binary behind the manager's
+`latest`/`global` pointer, so a private working directory does not trigger a slow
+manager-resolution step. Version directories are never ranked to guess a version.
+The CLI still reads its own login from the preserved authentication home; Kala
+does not copy credentials into the app.
+
 ### The fast availability probe
 
 `GET /api/studio/providers` never waits for a CLI:
 
 * each probe runs the CLI's own `--version` and, when it has one, its own
   authentication-status command (`claude auth status`, `codex login
-  status`, `opencode auth list --format json`), and reads **only the exit
-  status**;
-* a probe is capped at **2 s** per CLI and its verdict is cached for
-  **120 s**;
+  status`, `opencode auth list --format json`). Claude requires JSON
+  `loggedIn: true`; explicit Codex signed-out output is refused even at exit 0.
+  Only the bounded verdict is exposed, never account details;
+* each version/auth command is capped at **2 s**, with a **5 s** total
+  background-probe ceiling; its verdict is cached for **120 s**;
 * the routes (`/providers`, `/settings`, `/health`) answer from the cache
   at once and refresh it in the background. A first probe that has not
   finished inside the **600 ms** route budget is reported as
   `available: null` with the honest reason **`checking...`** — never as
   "unavailable" and never as a guessed login;
-* a CLI that is installed but does not answer its probe within 2 s is
-  reported as *installed but its availability check did not finish within
-  2 seconds*.
+* version failures, version timeouts, auth timeouts, signed-out status and
+  unclear auth responses have distinct reasons. A timeout never claims that
+  the operator is signed out. The UI refreshes pending rows and offers an
+  explicit provider-status refresh.
 
 ## The local helper (`provider: "local"`)
 
@@ -283,8 +297,8 @@ verbatim and reports any error from the aggregator.
 | design turn | **180 s** | the first design call **and** the one repair call of that turn |
 | subscription CLI turn | **180 s** | `claude_code`, `codex_cli`, `opencode_cli` (own budget, `KALA_STUDIO_CLI_TIMEOUT_SECONDS`, 1…3600 s) |
 | model catalog fetch | 15 s | one `GET …/models` request |
-| CLI model listing | 10 s | `opencode models` |
-| provider availability probe | 2 s per CLI | the cached background probe |
+| CLI model listing | 10 s | `opencode models` or local `codex debug models --bundled` |
+| provider availability probe | 2 s per command, 5 s total | the cached background probe |
 
 The budgets are chosen by the server, never by the request body. The
 **worst case of a design turn is two model calls** — the first call plus
@@ -334,7 +348,7 @@ Where the list comes from:
 | `openai` | `openai` — `GET {base}/v1/models` | yes |
 | `openrouter` | `openrouter` — `GET https://openrouter.ai/api/v1/models` | yes |
 | `claude_code` | `static` — the documented aliases `default`, `sonnet`, `opus`, `haiku` | no (no call) |
-| `codex_cli` (alias `codex`) | `static` — the documented ids `default`, `gpt-5-codex`, `gpt-5`, `o3`, `o4-mini` | no (no call) |
+| `codex_cli` (alias `codex`) | `cli` — visible models from `codex debug models --bundled`, with `default` first; unsupported or failed metadata falls back to only `default` plus an explanatory error | no (local metadata only) |
 | `opencode_cli` | `cli` — `opencode models`; on an absence or an error an empty list plus `error` | yes |
 
 Any other id (including `cad` and `freecad`) is a `404`.
@@ -413,10 +427,9 @@ are met.
 
 - Sends a credential back to the client. The client is told only
   the boolean `configured: true | false` and `source: "stored" | "environment" | "none"`.
-- Reads a CLI's credential store. The probe reads only the exit status of
-  the CLI's own status command, and the CLI's own text never reaches a
-  response — so the studio can say *that* a CLI is signed in, never *as
-  whom*.
+- Reads a CLI's credential store. The CLI reads its own login; Kala only
+  interprets the bounded signed-in verdict. Account details never reach a
+  response, so the studio reports *that* a CLI is signed in, never *as whom*.
 - Auto-selects a **language-model** provider. The client's default is
   `local`. A remote provider must be picked explicitly.
 - Auto-selects a **CAD** provider. The CAD target starts empty and

@@ -117,6 +117,7 @@ from kala_agent.studio.schemas import (
     BBox,
     CadProviderRecord,
     CadProvidersResponse,
+    ChatHistoryMessage,
     ChatRequest,
     ChatResponse,
     DesignArtifacts,
@@ -535,6 +536,7 @@ def chat_route(payload: ChatRequest, request: Request) -> ChatResponse | Respons
             allow_remote=payload.allow_remote,
             environ=env,
             cad_provider=(payload.cad_provider.value if payload.cad_provider is not None else None),
+            history=payload.history,
         )
     except ProviderUnavailableError as error:
         _journal_failed_design_turn(request, payload, "provider_unavailable")
@@ -582,6 +584,7 @@ def chat_route(payload: ChatRequest, request: Request) -> ChatResponse | Respons
                 prompt=payload.prompt,
                 allow_remote=payload.allow_remote,
                 environ=env,
+                history=payload.history,
                 text=text,
             )
     try:
@@ -625,6 +628,7 @@ def _build_and_maybe_repair(
     prompt: str,
     allow_remote: bool,
     environ: Mapping[str, str],
+    history: Sequence[ChatHistoryMessage] = (),
     text: str,
 ) -> tuple[str, DesignResult | None, str | None]:
     """Build the design and, when the build says the part is wrong, repair it.
@@ -691,6 +695,7 @@ def _build_and_maybe_repair(
         feedback=feedback.text(),
         allow_remote=allow_remote,
         environ=environ,
+        history=history,
         call=provider_call(
             provider,
             model=model,

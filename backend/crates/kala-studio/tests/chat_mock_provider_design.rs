@@ -195,6 +195,33 @@ async fn chat_with_prompt(
     .await
 }
 
+async fn chat_with_history(
+    server: &TestServer,
+    cad_provider: &str,
+    prompt: &str,
+    history: serde_json::Value,
+) -> common::TestResponse {
+    common::request(
+        server.addr,
+        "POST",
+        "/api/studio/chat",
+        chat_spec(serde_json::json!({
+            "provider": "openrouter",
+            "model": "minimax/minimax-m3.1-flash:free",
+            "prompt": prompt,
+            "allow_remote": true,
+            "cad_provider": cad_provider,
+            "history": history,
+        })),
+    )
+    .await
+}
+
+fn wire_content(request: &kala_studio::providers::remote::RemoteRequest) -> String {
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    body["messages"][0]["content"].as_str().unwrap().to_owned()
+}
+
 fn stepped_post_script() -> &'static str {
     r#"{"script":{"summary":"stepped 30/20 mm round post, 40 and 25 mm long","components":[{"name":"post","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":15,"height":40},{"op":"revolve","angle":360},{"op":"sketch","plane":"XY","profile":"rectangle","width":10,"height":25,"y":40},{"op":"revolve","angle":360}]}]}}"#
 }
@@ -332,6 +359,65 @@ async fn an_invalid_reply_is_repaired_with_the_failing_field_schema() {
         repair.contains(r#"{\"template\":{\"template\":\"l_bracket\",\"width\":-3"#),
         "the repair prompt carries the model's own previous JSON: {repair}"
     );
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn design_and_validation_repair_calls_carry_the_same_history() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(
+        r#"{"template":{"template":"l_bracket","width":-3,"depth":45,"height":40,"wall":8}}"#,
+    );
+    transport.push(plate_script());
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let history = serde_json::json!([
+        {"role": "user", "content": "an earlier plate request"},
+        {"role": "assistant", "content": "an earlier accepted plate answer"}
+    ]);
+    let history_json = serde_json::to_string(&history).unwrap();
+    let response = chat_with_history(&server, "opencascade", PLATE_PROMPT, history).await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    assert_plate_measurement(&document["design"], "opencascade");
+
+    let requests = transport.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the first call and one validation repair"
+    );
+    for (index, request) in requests.iter().enumerate() {
+        let prompt = wire_content(request);
+        assert_eq!(
+            prompt.matches("an earlier accepted plate answer").count(),
+            1,
+            "call {index} duplicates or loses the history: {prompt}"
+        );
+        assert!(
+            prompt.contains(&history_json),
+            "call {index} does not carry the exact history JSON: {prompt}"
+        );
+        assert!(
+            prompt.ends_with(&format!("User request:\n{PLATE_PROMPT}")),
+            "call {index} does not keep the latest prompt active: {prompt}"
+        );
+        assert_eq!(
+            prompt.matches(PLATE_PROMPT).count(),
+            1,
+            "call {index} duplicating the current prompt: {prompt}"
+        );
+    }
+    let repair = wire_content(&requests[1]);
+    assert!(repair.contains("could not be validated"), "{repair}");
+    assert!(repair.contains("The JSON block you sent:"), "{repair}");
+    assert!(
+        repair.contains("When no template matches, author a ConstructionScript"),
+        "{repair}"
+    );
+
     server.stop().await;
 }
 
@@ -605,7 +691,12 @@ async fn an_unverified_build_is_repaired_with_the_build_feedback() {
     transport.push(plate_script());
     let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
 
-    let response = chat(&server, "opencascade").await;
+    let history = serde_json::json!([
+        {"role": "user", "content": "the earlier plate dimensions were 80 x 40 x 8"},
+        {"role": "assistant", "content": "the earlier plate was accepted"}
+    ]);
+    let history_json = serde_json::to_string(&history).unwrap();
+    let response = chat_with_history(&server, "opencascade", PLATE_PROMPT, history).await;
     assert_eq!(response.status, 200);
     let document = response.json();
     // The second attempt is the turn's design, and it verifies.
@@ -622,7 +713,19 @@ async fn an_unverified_build_is_repaired_with_the_build_feedback() {
 
     let requests = transport.requests();
     assert_eq!(requests.len(), 2, "the first call and the one build repair");
-    let repair = String::from_utf8(requests[1].body.clone()).unwrap();
+    for (index, request) in requests.iter().enumerate() {
+        let prompt = wire_content(request);
+        assert!(
+            prompt.contains(&history_json),
+            "call {index} carries the exact history JSON: {prompt}"
+        );
+        assert!(
+            prompt.ends_with(&format!("User request:\n{PLATE_PROMPT}")),
+            "call {index} keeps the latest prompt active: {prompt}"
+        );
+        assert_eq!(prompt.matches("the earlier plate was accepted").count(), 1);
+    }
+    let repair = wire_content(&requests[1]);
     assert!(repair.contains("the build was rejected"), "{repair}");
     assert!(repair.contains("cuts_effective"), "{repair}");
     assert!(

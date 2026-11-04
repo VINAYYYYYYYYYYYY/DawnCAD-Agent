@@ -44,7 +44,7 @@ export function DataSection({
   return (
     <SettingsSectionShell
       title="Data & privacy"
-      description="Everything here stays on this machine. Nothing leaves it unless you tick consent for a remote provider and send a prompt."
+      description="Everything here stays on this machine. Nothing leaves it unless you tick consent for a remote provider and send a message with its recent chat context."
     >
       <SettingsGroup title="Local history">
         <Toggle

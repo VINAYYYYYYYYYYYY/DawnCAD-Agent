@@ -515,6 +515,74 @@ def test_chat_rejects_oversize_prompt(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+def test_chat_accepts_history_and_the_local_helper_ignores_it(client: TestClient) -> None:
+    plain = client.post(
+        "/api/studio/chat",
+        json={"provider": "local", "prompt": "a 12 mm shaft"},
+    )
+    assert plain.status_code == 200
+    with_history = client.post(
+        "/api/studio/chat",
+        json={
+            "provider": "local",
+            "prompt": "a 12 mm shaft",
+            "history": [
+                {"role": "user", "content": "an earlier question"},
+                {"role": "assistant", "content": "an earlier answer"},
+            ],
+        },
+    )
+    assert with_history.status_code == 200
+    assert with_history.json()["text"] == plain.json()["text"]
+
+
+def test_chat_refuses_invalid_history_before_dispatch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fail(**kwargs: object) -> None:
+        calls.append(kwargs)
+        raise AssertionError("an invalid history must never reach the provider")
+
+    monkeypatch.setattr("kala_agent.studio.server.chat", fail)
+    too_long = "x" * 4_097
+    for history in (
+        "not-an-array",
+        [{"role": "system", "content": "x"}],
+        [{"role": "user", "content": ""}],
+        [{"role": "user", "content": 7}],
+        [{"role": "user", "content": too_long}],
+        [{"role": "user", "content": "x", "extra": True}],
+        [{"role": "user"}],
+        [{"role": "user", "content": "x"}] * 25,
+    ):
+        response = client.post(
+            "/api/studio/chat",
+            json={
+                "provider": "openai",
+                "model": "m",
+                "prompt": "hello",
+                "allow_remote": True,
+                "history": history,
+            },
+        )
+        assert response.status_code == 422, history
+    assert calls == []
+
+
+def test_chat_refuses_an_oversized_history_total(client: TestClient) -> None:
+    response = client.post(
+        "/api/studio/chat",
+        json={
+            "provider": "local",
+            "prompt": "hello",
+            "history": [{"role": "user", "content": "x" * 4_096} for _ in range(9)],
+        },
+    )
+    assert response.status_code == 422
+
+
 # --- settings (API key configuration) ---
 
 

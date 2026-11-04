@@ -28,6 +28,9 @@ from kala_agent.studio.geometry.limits import (
 MAX_BBOX_COUNT: Final[int] = 6
 MAX_INTEGRATION_NAME_LENGTH: Final[int] = 128
 MAX_PROMPT_LENGTH: Final[int] = 4_096
+MAX_HISTORY_MESSAGES: Final[int] = 24
+MAX_HISTORY_MESSAGE_LENGTH: Final[int] = 4_096
+MAX_HISTORY_TOTAL_LENGTH: Final[int] = 32_768
 MAX_MODEL_ID_LENGTH: Final[int] = 256
 MAX_KIND_LENGTH: Final[int] = 32
 MAX_FORMAT_LENGTH: Final[int] = 16
@@ -267,6 +270,28 @@ class HandoffRequest(_RequestModel):
         return _validate_parameters_block(value)
 
 
+class ChatHistoryRole(StrEnum):
+    """The speaker of one completed prior chat message."""
+
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ChatHistoryMessage(_StrictModel):
+    """One completed prior message of the same conversation.
+
+    The content is kept verbatim; the current ``prompt`` is not part of this
+    array. The bounds here are per message; :class:`ChatRequest` enforces the
+    total-character budget.
+    """
+
+    role: ChatHistoryRole
+    content: Annotated[
+        str,
+        Field(min_length=1, max_length=MAX_HISTORY_MESSAGE_LENGTH),
+    ]
+
+
 class ChatRequest(_RequestModel):
     """Ask a chat provider to elaborate a short prompt.
 
@@ -274,6 +299,11 @@ class ChatRequest(_RequestModel):
     the route returns. ``model`` is required for API providers; the local
     provider ignores it. ``allow_remote`` is opt-in and gates every external
     HTTPS request this surface makes.
+
+    ``history`` is the optional bounded list of completed messages from this
+    same conversation. It excludes the current ``prompt``. Only a remote or
+    subscription model dispatch receives it; the local helper uses the latest
+    prompt alone.
     """
 
     provider: ProviderId
@@ -291,6 +321,19 @@ class ChatRequest(_RequestModel):
     ]
     allow_remote: bool = False
     cad_provider: CadProviderId | None = None
+    history: Annotated[
+        list[ChatHistoryMessage],
+        Field(default_factory=list, max_length=MAX_HISTORY_MESSAGES),
+    ]
+
+    @model_validator(mode="after")
+    def check_history_total(self) -> ChatRequest:
+        total = sum(len(message.content) for message in self.history)
+        if total > MAX_HISTORY_TOTAL_LENGTH:
+            raise ValueError(
+                f"history cannot exceed {MAX_HISTORY_TOTAL_LENGTH} characters in total"
+            )
+        return self
 
 
 class UpdateProviderKeyRequest(BaseModel):
@@ -728,6 +771,9 @@ __all__ = (
     "MAX_CAPABILITY_LENGTH",
     "MAX_DRAWING_VIEWS",
     "MAX_FORMAT_LENGTH",
+    "MAX_HISTORY_MESSAGES",
+    "MAX_HISTORY_MESSAGE_LENGTH",
+    "MAX_HISTORY_TOTAL_LENGTH",
     "MAX_INTEGRATION_NAME_LENGTH",
     "MAX_JOURNAL_LIMIT",
     "MAX_KIND_LENGTH",
@@ -747,6 +793,8 @@ __all__ = (
     "CadProviderId",
     "CadProviderRecord",
     "CadProvidersResponse",
+    "ChatHistoryMessage",
+    "ChatHistoryRole",
     "ChatRequest",
     "ChatResponse",
     "ChatUsage",

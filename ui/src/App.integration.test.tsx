@@ -13,6 +13,10 @@ import { useRouting } from './state/routing';
 import { useSession } from './state/session';
 
 const chatApi = vi.hoisted(() => ({ sendChat: vi.fn() }));
+const queryApi = vi.hoisted(() => ({
+  refetch: vi.fn(async () => undefined),
+  refreshProviders: vi.fn(async () => undefined),
+}));
 
 vi.mock('./api/chat', () => ({ sendChat: chatApi.sendChat }));
 
@@ -55,7 +59,10 @@ vi.mock('./state/queries', () => {
     isFetching: false,
     error: null,
     dataUpdatedAt: 0,
-    refetch: vi.fn(async () => undefined),
+    probePending: false,
+    probeTimedOut: false,
+    refetch: queryApi.refetch,
+    refreshProviders: queryApi.refreshProviders,
   });
   return {
     useProvidersQuery: () => query(providers),
@@ -402,6 +409,21 @@ describe('destructive confirmation ownership', () => {
     expect(useConversations.getState().items).toHaveLength(1);
     await user.click(within(dialogs[0]!).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(useConversations.getState().items).toHaveLength(0));
+  });
+});
+
+describe('provider readiness refresh', () => {
+  it('reloads both the provider probes and the settings rows from Models & keys', async () => {
+    seedConversation();
+    queryApi.refetch.mockClear();
+    queryApi.refreshProviders.mockClear();
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Models & keys' }));
+    await user.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(queryApi.refreshProviders).toHaveBeenCalledTimes(1);
+    expect(queryApi.refetch).toHaveBeenCalledTimes(1);
   });
 });
 

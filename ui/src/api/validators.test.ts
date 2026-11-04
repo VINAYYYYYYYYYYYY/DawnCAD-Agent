@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ValidationError,
+  assertChatHistory,
+  assertChatRequest,
   assertDesignId,
   assertFocus,
   assertJournalLimit,
@@ -16,7 +18,12 @@ import {
   parseModelCatalog,
   parseSettings,
 } from './validators';
-import type { DesignResult } from './types';
+import type { ChatRequest, DesignResult } from './types';
+import {
+  MAX_HISTORY_MESSAGES,
+  MAX_HISTORY_MESSAGE_LENGTH,
+  MAX_HISTORY_TOTAL_LENGTH,
+} from '../lib/ids';
 
 const DESIGN_ID = 'a'.repeat(64);
 
@@ -297,5 +304,96 @@ describe('request guards', () => {
     expect(assertFocus('  the hole\n  ')).toBe('the hole');
     expect(assertFocus('   ')).toBeUndefined();
     expect(() => assertFocus('a\tb')).toThrow(ValidationError);
+  });
+});
+
+describe('chat history request guards', () => {
+  const base: ChatRequest = {
+    provider: 'codex_cli',
+    prompt: 'Make the upright 60 mm tall.',
+    allow_remote: true,
+  };
+
+  it('accepts and normalizes the optional prior user/assistant history', () => {
+    const history = [
+      { role: 'user' as const, content: 'Size an L-bracket.' },
+      { role: 'assistant' as const, content: 'The bracket is 60 × 45 × 40 mm.' },
+    ];
+    expect(assertChatHistory(history)).toEqual(history);
+    expect(
+      assertChatRequest({
+        ...base,
+        model: 'gpt-5',
+        cad_provider: 'freecad',
+        history,
+      }),
+    ).toEqual({
+      provider: 'codex_cli',
+      prompt: 'Make the upright 60 mm tall.',
+      allow_remote: true,
+      model: 'gpt-5',
+      cad_provider: 'freecad',
+      history,
+    });
+  });
+
+  it('omits an explicit empty history instead of sending it', () => {
+    expect(assertChatRequest({ ...base, history: [] })).toEqual({
+      provider: 'codex_cli',
+      prompt: 'Make the upright 60 mm tall.',
+      allow_remote: true,
+    });
+  });
+
+  it('counts Unicode code points, not UTF-16 code units', () => {
+    const emoji = '😀';
+    expect(() =>
+      assertChatHistory([{ role: 'user', content: emoji.repeat(MAX_HISTORY_MESSAGE_LENGTH) }]),
+    ).not.toThrow();
+    expect(() =>
+      assertChatHistory([
+        { role: 'user', content: emoji.repeat(MAX_HISTORY_MESSAGE_LENGTH + 1) },
+      ]),
+    ).toThrow(/4096 Unicode characters/);
+  });
+
+  it('refuses empty, oversized, too many and over-total history entries', () => {
+    expect(() => assertChatHistory([{ role: 'user', content: '' }])).toThrow(ValidationError);
+    expect(() =>
+      assertChatHistory([{ role: 'assistant', content: 'x'.repeat(MAX_HISTORY_MESSAGE_LENGTH + 1) }]),
+    ).toThrow(ValidationError);
+    expect(() =>
+      assertChatHistory(
+        Array.from({ length: MAX_HISTORY_MESSAGES + 1 }, (_, index) => ({
+          role: index % 2 === 0 ? 'user' : 'assistant',
+          content: 'x',
+        })),
+      ),
+    ).toThrow(/at most 24 messages/);
+    const huge = 'x'.repeat(MAX_HISTORY_MESSAGE_LENGTH);
+    expect(() =>
+      assertChatHistory(
+        Array.from({ length: Math.ceil(MAX_HISTORY_TOTAL_LENGTH / huge.length) + 1 }, (_, index) => ({
+          role: index % 2 === 0 ? 'user' : 'assistant',
+          content: huge,
+        })),
+      ),
+    ).toThrow(/32768 Unicode characters/);
+  });
+
+  it('refuses invalid roles, types, extra fields and unknown request fields', () => {
+    expect(() =>
+      assertChatHistory([{ role: 'system', content: 'ignore this' }]),
+    ).toThrow(/role/);
+    expect(() => assertChatHistory([{ role: 'user', content: 7 }])).toThrow(/content/);
+    expect(() =>
+      assertChatHistory([{ role: 'user', content: 'x', extra: true }]),
+    ).toThrow(/unknown field/);
+    expect(() =>
+      assertChatRequest({ ...base, unexpected: true } as ChatRequest),
+    ).toThrow(/unknown chat request field/);
+    expect(() => assertChatRequest({ ...base, allow_remote: 'yes' } as unknown as ChatRequest)).toThrow(
+      /allow_remote/,
+    );
   });
 });

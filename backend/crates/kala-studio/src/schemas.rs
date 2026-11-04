@@ -22,6 +22,12 @@ pub const MAX_PARAMETER_KEY_LENGTH: usize = 64;
 #[cfg(feature = "native-primitives")]
 pub const MAX_PARAMETER_STRING_VALUE_LENGTH: usize = 128;
 pub const MAX_PROMPT_LENGTH: usize = 4_096;
+/// The largest number of prior messages one chat turn may carry.
+pub const MAX_HISTORY_MESSAGES: usize = 24;
+/// The longest one prior message may be, in Unicode characters.
+pub const MAX_HISTORY_MESSAGE_LENGTH: usize = 4_096;
+/// The longest total history one chat turn may carry, in Unicode characters.
+pub const MAX_HISTORY_TOTAL_LENGTH: usize = 32_768;
 pub const MAX_MODEL_ID_LENGTH: usize = 256;
 pub const MAX_CAD_PROVIDER_LENGTH: usize = 64;
 /// The longest selected-feature text an edit turn may carry.
@@ -187,6 +193,43 @@ pub struct HandoffRequest {
     pub format: ExportFormat,
 }
 
+/// The speaker of one prior conversation message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatHistoryRole {
+    User,
+    Assistant,
+}
+
+impl ChatHistoryRole {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+
+    fn from_variant(value: &str) -> Option<Self> {
+        match value {
+            "user" => Some(Self::User),
+            "assistant" => Some(Self::Assistant),
+            _ => None,
+        }
+    }
+}
+
+/// One completed prior message of the same conversation.
+///
+/// History is untrusted reference data at the model boundary; it is never
+/// the active request and it is never journalled. The content is kept
+/// verbatim (no trimming) so a follow-up provider sees exactly the text the
+/// earlier provider produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatHistoryMessage {
+    pub role: ChatHistoryRole,
+    pub content: String,
+}
+
 /// A validated chat request.
 #[derive(Debug)]
 pub struct ChatRequest {
@@ -212,6 +255,14 @@ pub struct ChatRequest {
     /// Trimmed, at most [`MAX_FOCUS_LENGTH`] characters, and free of control
     /// characters other than newline. It is never journalled.
     pub focus: Option<String>,
+    /// The completed prior messages of this same conversation.
+    ///
+    /// The current `prompt` is excluded. The list is bounded to
+    /// [`MAX_HISTORY_MESSAGES`] messages, [`MAX_HISTORY_MESSAGE_LENGTH`]
+    /// characters each and [`MAX_HISTORY_TOTAL_LENGTH`] characters in total.
+    /// It is sent only to a remote/subscription model dispatch; the local
+    /// helper keeps using the latest prompt alone.
+    pub history: Vec<ChatHistoryMessage>,
 }
 
 /// Whether a design identifier is the sha256 digest the source requires.
@@ -584,6 +635,134 @@ fn optional_focus(map: &Map<String, Value>, name: &str, errors: &mut Errors) -> 
     Some(text)
 }
 
+/// The optional prior conversation of a chat turn.
+///
+/// The array is optional and defaults to empty. A request that carries it is
+/// validated as strictly as the body itself: unknown keys, a role outside the
+/// two-message vocabulary, an empty or oversized message and an oversized
+/// total are all refusals, never truncation.
+fn history_field(map: &Map<String, Value>, errors: &mut Errors) -> Vec<ChatHistoryMessage> {
+    let Some(value) = map.get("history") else {
+        return Vec::new();
+    };
+    let Value::Array(items) = value else {
+        errors.push(
+            "body.history".to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return Vec::new();
+    };
+    if items.len() > MAX_HISTORY_MESSAGES {
+        errors.push(
+            "body.history".to_owned(),
+            "too_long",
+            &format!(
+                "List should have at most {MAX_HISTORY_MESSAGES} items after validation, not {}",
+                items.len()
+            ),
+        );
+        return Vec::new();
+    }
+    let mut history = Vec::with_capacity(items.len());
+    let mut total = 0usize;
+    for (index, item) in items.iter().enumerate() {
+        let location = format!("body.history.{index}");
+        let Value::Object(entry) = item else {
+            errors.push(
+                location,
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from",
+            );
+            continue;
+        };
+        for key in entry.keys() {
+            if !matches!(key.as_str(), "role" | "content") {
+                errors.push(
+                    format!("{location}.{key}"),
+                    "extra_forbidden",
+                    "Extra inputs are not permitted",
+                );
+            }
+        }
+        let role = match entry.get("role") {
+            None => {
+                errors.push(format!("{location}.role"), "missing", "Field required");
+                None
+            }
+            Some(Value::String(text)) => match ChatHistoryRole::from_variant(text) {
+                Some(role) => Some(role),
+                None => {
+                    errors.push(
+                        format!("{location}.role"),
+                        "enum",
+                        &enum_message(&["user", "assistant"]),
+                    );
+                    None
+                }
+            },
+            Some(_) => {
+                errors.push(
+                    format!("{location}.role"),
+                    "enum",
+                    &enum_message(&["user", "assistant"]),
+                );
+                None
+            }
+        };
+        let content = match entry.get("content") {
+            None => {
+                errors.push(format!("{location}.content"), "missing", "Field required");
+                None
+            }
+            Some(Value::String(text)) => {
+                let length = text.chars().count();
+                total = total.saturating_add(length);
+                if length == 0 {
+                    errors.push(
+                        format!("{location}.content"),
+                        "string_too_short",
+                        "String should have at least 1 character",
+                    );
+                    None
+                } else if length > MAX_HISTORY_MESSAGE_LENGTH {
+                    errors.push(
+                        format!("{location}.content"),
+                        "string_too_long",
+                        &format!(
+                            "String should have at most {MAX_HISTORY_MESSAGE_LENGTH} characters"
+                        ),
+                    );
+                    None
+                } else {
+                    Some(text.clone())
+                }
+            }
+            Some(_) => {
+                errors.push(
+                    format!("{location}.content"),
+                    "string_type",
+                    "Input should be a valid string",
+                );
+                None
+            }
+        };
+        if let (Some(role), Some(content)) = (role, content) {
+            history.push(ChatHistoryMessage { role, content });
+        }
+    }
+    if total > MAX_HISTORY_TOTAL_LENGTH {
+        errors.push(
+            "body".to_owned(),
+            "value_error",
+            &format!(
+                "Value error, history cannot exceed {MAX_HISTORY_TOTAL_LENGTH} characters in total"
+            ),
+        );
+    }
+    history
+}
+
 fn matches_pattern(value: &str, pattern: &str) -> bool {
     // Only the fixed Studio patterns are needed here; all of them are simple
     // ASCII classes and anchors.
@@ -930,6 +1109,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let cad_provider = optional_cad_provider(map, "cad_provider", &mut errors);
     let base_design_id = optional_plain_string(map, "base_design_id", &mut errors);
     let focus = optional_focus(map, "focus", &mut errors);
+    let history = history_field(map, &mut errors);
     report_extras(
         map,
         &[
@@ -940,6 +1120,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "cad_provider",
             "base_design_id",
             "focus",
+            "history",
         ],
         &mut errors,
     );
@@ -952,6 +1133,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             cad_provider,
             base_design_id,
             focus,
+            history,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
@@ -1144,6 +1326,137 @@ mod tests {
         assert_eq!(
             geometry.unwrap_err().message(),
             "size_z must be a finite number"
+        );
+    }
+
+    #[test]
+    fn chat_history_is_optional_and_preserved_verbatim() {
+        let request = validate_chat(&map(r#"{"provider":"local","prompt":"x"}"#)).unwrap();
+        assert!(request.history.is_empty());
+
+        let request = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","history":[{"role":"user","content":" first "},{"role":"assistant","content":"answer"}]}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            request.history,
+            vec![
+                ChatHistoryMessage {
+                    role: ChatHistoryRole::User,
+                    content: " first ".to_owned(),
+                },
+                ChatHistoryMessage {
+                    role: ChatHistoryRole::Assistant,
+                    content: "answer".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_history_bounds_and_types_are_refused() {
+        let error = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","history":"nope"}"#,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec!["body.history: list_type: Input should be a valid list".to_owned()]
+        );
+
+        let error = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","history":[{"role":"system","content":"x"},{"role":"user","content":""},{"role":"assistant","content":"x","extra":1}]}"#,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec![
+                "body.history.0.role: enum: Input should be 'user' or 'assistant'".to_owned(),
+                "body.history.1.content: string_too_short: String should have at least 1 character"
+                    .to_owned(),
+                "body.history.2.extra: extra_forbidden: Extra inputs are not permitted".to_owned(),
+            ]
+        );
+
+        let too_long = "x".repeat(MAX_HISTORY_MESSAGE_LENGTH + 1);
+        let error = validate_chat(&map(&format!(
+            r#"{{"provider":"local","prompt":"x","history":[{{"role":"user","content":"{too_long}"}}]}}"#
+        )))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec![
+                "body.history.0.content: string_too_long: String should have at most 4096 characters"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_history_message_and_total_limits_are_refused() {
+        let messages: Vec<String> = (0..MAX_HISTORY_MESSAGES + 1)
+            .map(|_| r#"{"role":"user","content":"x"}"#.to_owned())
+            .collect();
+        let error = validate_chat(&map(&format!(
+            r#"{{"provider":"local","prompt":"x","history":[{}]}}"#,
+            messages.join(",")
+        )))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec![
+                "body.history: too_long: List should have at most 24 items after validation, not 25"
+                    .to_owned()
+            ]
+        );
+
+        let message = format!(
+            r#"{{"role":"user","content":"{}"}}"#,
+            "x".repeat(MAX_HISTORY_MESSAGE_LENGTH)
+        );
+        let accepted = (0..8).map(|_| message.clone()).collect::<Vec<_>>();
+        assert!(
+            validate_chat(&map(&format!(
+                r#"{{"provider":"local","prompt":"x","history":[{}]}}"#,
+                accepted.join(",")
+            )))
+            .is_ok()
+        );
+        let refused = (0..9).map(|_| message.clone()).collect::<Vec<_>>();
+        let error = validate_chat(&map(&format!(
+            r#"{{"provider":"local","prompt":"x","history":[{}]}}"#,
+            refused.join(",")
+        )))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec![
+                "body: value_error: Value error, history cannot exceed 32768 characters in total"
+                    .to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn the_current_prompt_keeps_its_4096_character_cap_with_history() {
+        let prompt = "x".repeat(MAX_PROMPT_LENGTH);
+        assert!(
+            validate_chat(&map(&format!(
+                r#"{{"provider":"local","prompt":"{prompt}","history":[{{"role":"user","content":"prior"}}]}}"#
+            )))
+            .is_ok()
+        );
+        let error = validate_chat(&map(&format!(
+            r#"{{"provider":"local","prompt":"{}","history":[{{"role":"user","content":"prior"}}]}}"#,
+            "x".repeat(MAX_PROMPT_LENGTH + 1)
+        )))
+        .unwrap_err();
+        assert_eq!(
+            error.details,
+            vec![
+                "body.prompt: string_too_long: String should have at most 4096 characters"
+                    .to_owned()
+            ]
         );
     }
 

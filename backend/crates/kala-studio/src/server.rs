@@ -1779,11 +1779,12 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                     .await
                 }
             };
-            match chat_design::remote_design_turn(
+            match chat_design::remote_design_turn_with_history(
                 backend.as_ref(),
                 &request.prompt,
                 request.cad_provider.as_deref(),
                 base.as_ref(),
+                &request.history,
                 call,
             )
             .await
@@ -1829,10 +1830,18 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 }
             }
         } else {
+            // Only a remote/subscription dispatch receives prior context.
+            // The local deterministic helper keeps the latest prompt alone,
+            // and an empty history keeps the plain prompt bytes unchanged.
+            let dispatch_prompt = if request.provider == crate::schemas::ProviderId::Local {
+                request.prompt.clone()
+            } else {
+                crate::context::compose_chat_prompt(&request.prompt, &request.history)
+            };
             let outcome = match dispatch(
                 request.provider,
                 request.model.as_deref(),
-                &request.prompt,
+                &dispatch_prompt,
                 request.allow_remote,
                 &environ,
                 &stored,

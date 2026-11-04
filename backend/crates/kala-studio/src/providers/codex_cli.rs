@@ -63,6 +63,7 @@ pub const SPEC: CliSpec = CliSpec {
     path_override_env: "KALA_STUDIO_CODEX_CLI_PATH",
     version_args: &["--version"],
     auth_args: &["login", "status"],
+    auth_check: super::cli_runtime::AuthCheck::TextLoggedIn,
     env_passthrough: &["CODEX_HOME"],
 };
 

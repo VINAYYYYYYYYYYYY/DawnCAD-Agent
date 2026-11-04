@@ -37,6 +37,8 @@ export interface ChatMessage {
   cancelled: boolean;
   /** The backend's `offline` flag for this turn, when it reported one. */
   offline?: boolean | null;
+  /** The user row this assistant response answers, including older-turn retries. */
+  replyToMessageId?: string;
 }
 
 export interface ConversationDesignRef {
@@ -73,6 +75,7 @@ export interface NewMessageInput {
   elapsedMs?: number | null;
   cancelled?: boolean;
   offline?: boolean | null;
+  replyToMessageId?: string;
 }
 
 export const EMPTY_TITLE = 'New chat';
@@ -91,6 +94,7 @@ function newMessage(input: NewMessageInput): ChatMessage {
     elapsedMs: input.elapsedMs ?? null,
     cancelled: input.cancelled ?? false,
     offline: input.offline ?? null,
+    ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
   };
 }
 

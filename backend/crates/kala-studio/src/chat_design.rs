@@ -54,6 +54,7 @@ use sha2::{Digest, Sha256};
 
 use crate::geometry_backend::{BackendError, GeometryBackend};
 use crate::providers::{ChatOutcome, ChatUsage, ProviderFailure};
+use crate::schemas::ChatHistoryMessage;
 
 /// The instruction the remote provider prompt carries.
 pub const DESIGN_INTENT_INSTRUCTION: &str = r#"You are Kala Studio's design planner. When the user asks you to design, size, or draft a part, answer with a short prose explanation and exactly one fenced ```json block containing a DesignIntent object that validates against the JSON Schema below. All dimensions are millimetres.
@@ -348,6 +349,22 @@ pub fn design_prompt_with_base(
     }
 }
 
+/// The design prompt of one turn with the bounded prior conversation.
+///
+/// The history is prepended as untrusted reference data; the existing
+/// instruction, schema, base design and `User request:` section are byte for
+/// byte the ones [`design_prompt_with_base`] builds. An empty history returns
+/// exactly that prompt and nothing else.
+#[must_use]
+pub fn design_prompt_with_history(
+    prompt: &str,
+    schema_text: &str,
+    base: Option<&BaseDesign>,
+    history: &[ChatHistoryMessage],
+) -> String {
+    crate::context::prepend_history(&design_prompt_with_base(prompt, schema_text, base), history)
+}
+
 /// The largest previous JSON block the validation-repair prompt carries.
 ///
 /// Sized from the measured maximum design: a 500-step canonical script is
@@ -411,6 +428,27 @@ pub fn repair_prompt_with_base(
 fn base_section(base: Option<&BaseDesign>) -> String {
     base.map(|base| format!("\n\n{}", base.section()))
         .unwrap_or_default()
+}
+
+/// The validation-repair prompt of one turn with the bounded history.
+///
+/// A repair call is stateless, so it receives the same prior conversation the
+/// first call of the turn received, in front of the same instruction, schema,
+/// base design, previous JSON and error. The history is reference data; the
+/// current request inside the existing prompt stays the active request.
+#[must_use]
+pub fn repair_prompt_with_history(
+    prompt: &str,
+    error: &str,
+    schema_text: &str,
+    previous: &str,
+    base: Option<&BaseDesign>,
+    history: &[ChatHistoryMessage],
+) -> String {
+    crate::context::prepend_history(
+        &repair_prompt_with_base(prompt, error, schema_text, previous, base),
+        history,
+    )
 }
 
 /// One validation error, bounded to [`MAX_REPAIR_ERROR_CHARS`].
@@ -704,6 +742,24 @@ pub fn build_repair_prompt_with_base(
     let base_section = base_section(base);
     format!(
         "{DESIGN_INTENT_INSTRUCTION}\n\nYour previous reply was built, but the build was rejected: {feedback}\n\nReturn exactly one fenced ```json block containing a corrected DesignIntent for the same request. Fix the script so that every cut removes material and the part matches the request, and keep every dimension the user stated: do not invent a value the user did not state and do not change a value the user did state. If a required value is missing, reply in prose with the missing values instead.\n\nSchema for script:\n{schema}{base_section}\n\nUser request:\n{prompt}"
+    )
+}
+
+/// The build-repair prompt of one turn with the bounded history.
+///
+/// Like the validation repair, the build repair is a fresh call: it receives
+/// the same prior conversation, then the unchanged build-repair prompt.
+#[must_use]
+pub fn build_repair_prompt_with_history(
+    prompt: &str,
+    feedback: &str,
+    schema_text: &str,
+    base: Option<&BaseDesign>,
+    history: &[ChatHistoryMessage],
+) -> String {
+    crate::context::prepend_history(
+        &build_repair_prompt_with_base(prompt, feedback, schema_text, base),
+        history,
     )
 }
 
@@ -1633,18 +1689,11 @@ pub async fn local_design_turn(
     turn
 }
 
-/// Run the remote design flow: schema, prompt, validate, one repair, design.
+/// Run the remote design flow without prior conversation context.
 ///
-/// The turn spends at most ONE repair call in total. The validation repair
-/// comes first: a reply that is not a valid DesignIntent is repaired with the
-/// exact validation error. When that repair was not needed, the build may
-/// spend it instead: a design that built unverified, or a builder that
-/// refused the script, is repaired with the concrete build feedback. The worst
-/// case is therefore two model calls.
-///
-/// Every call of the turn carries the base design when the turn is an edit
-/// turn, and every call's reported token counts are summed into
-/// [`DesignTurn::usage`].
+/// This is the legacy entry point: it is exactly
+/// [`remote_design_turn_with_history`] with an empty history, so every prompt
+/// it builds is byte-identical to the pre-history contract.
 ///
 /// # Errors
 ///
@@ -1654,6 +1703,37 @@ pub async fn remote_design_turn<F, Fut>(
     prompt: &str,
     cad_provider: Option<&str>,
     base: Option<&BaseDesign>,
+    call: F,
+) -> Result<DesignTurn, DesignTurnError>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    remote_design_turn_with_history(backend, prompt, cad_provider, base, &[], call).await
+}
+
+/// Run the remote design flow with the bounded prior conversation.
+///
+/// The turn spends at most ONE repair call in total. The validation repair
+/// comes first: a reply that is not a valid DesignIntent is repaired with the
+/// exact validation error. When that repair was not needed, the build may
+/// spend it instead: a design that built unverified, or a builder that
+/// refused the script, is repaired with the concrete build feedback. The worst
+/// case is therefore two model calls.
+///
+/// Every call of the turn carries the base design when the turn is an edit
+/// turn, the bounded history when the request sent one, and every call's
+/// reported token counts are summed into [`DesignTurn::usage`].
+///
+/// # Errors
+///
+/// Returns the provider or backend failure that stopped the turn.
+pub async fn remote_design_turn_with_history<F, Fut>(
+    backend: &dyn GeometryBackend,
+    prompt: &str,
+    cad_provider: Option<&str>,
+    base: Option<&BaseDesign>,
+    history: &[ChatHistoryMessage],
     mut call: F,
 ) -> Result<DesignTurn, DesignTurnError>
 where
@@ -1665,9 +1745,14 @@ where
         .await
         .map_err(DesignTurnError::Backend)?;
     let schema_text = String::from_utf8(schema.body).unwrap_or_default();
-    let first = call(design_prompt_with_base(prompt, &schema_text, base))
-        .await
-        .map_err(DesignTurnError::Provider)?;
+    let first = call(design_prompt_with_history(
+        prompt,
+        &schema_text,
+        base,
+        history,
+    ))
+    .await
+    .map_err(DesignTurnError::Provider)?;
     let mut usage = first.usage;
     if !has_design_candidate(&first.reply) {
         // A question about the values the model still needs is a legitimate
@@ -1693,12 +1778,13 @@ where
             repair_spent = true;
             // The repair call is stateless: it carries the model's own previous
             // JSON, so it corrects its own answer instead of re-authoring one.
-            let repair = call(repair_prompt_with_base(
+            let repair = call(repair_prompt_with_history(
                 prompt,
                 &first_error,
                 &schema_text,
                 &first.reply,
                 base,
+                history,
             ))
             .await
             .map_err(DesignTurnError::Provider)?;
@@ -1755,6 +1841,7 @@ where
                     feedback: &feedback,
                     first: &build,
                     base,
+                    history,
                 };
                 repair_build(backend, &context, &mut turn, &mut call).await?;
             }
@@ -1777,6 +1864,8 @@ struct BuildRepair<'a> {
     first: &'a BuildOutcome,
     /// The base design of an edit turn.
     base: Option<&'a BaseDesign>,
+    /// The bounded prior conversation of the turn.
+    history: &'a [ChatHistoryMessage],
 }
 
 /// Spend the turn's one repair call on the build, not on the validation.
@@ -1806,11 +1895,12 @@ where
         "The first attempt was rejected: {}.",
         context.feedback.reason()
     );
-    let repair = match call(build_repair_prompt_with_base(
+    let repair = match call(build_repair_prompt_with_history(
         context.prompt,
         &context.feedback.text(),
         context.schema_text,
         context.base,
+        context.history,
     ))
     .await
     {
@@ -2446,6 +2536,94 @@ mod tests {
         );
         // The base script rides verbatim.
         assert!(prompt.contains(base.script.as_str()), "{prompt}");
+    }
+
+    #[test]
+    fn the_design_and_repair_prompts_carry_bounded_history_before_the_instruction() {
+        use crate::schemas::{ChatHistoryMessage, ChatHistoryRole};
+
+        let schema = r#"{"type":"object","properties":{"script":{}}}"#;
+        let history = vec![
+            ChatHistoryMessage {
+                role: ChatHistoryRole::User,
+                content: "the first request".to_owned(),
+            },
+            ChatHistoryMessage {
+                role: ChatHistoryRole::Assistant,
+                content: "the first answer".to_owned(),
+            },
+        ];
+        let design = design_prompt_with_history("make it 10 mm", schema, None, &history);
+        assert!(
+            design.starts_with(crate::context::HISTORY_PREAMBLE),
+            "{design}"
+        );
+        let history_at = design.find("the first answer").unwrap();
+        let instruction_at = design.find(DESIGN_INTENT_INSTRUCTION).unwrap();
+        let request_at = design.find("User request:").unwrap();
+        assert!(history_at < instruction_at, "{design}");
+        assert!(instruction_at < request_at, "{design}");
+        assert!(design.ends_with("User request:\nmake it 10 mm"), "{design}");
+        assert_eq!(
+            design_prompt_with_history("make it 10 mm", schema, None, &[]),
+            design_prompt_with_base("make it 10 mm", schema, None)
+        );
+
+        let repair = repair_prompt_with_history(
+            "make it 10 mm",
+            "script: Field required",
+            schema,
+            "{}",
+            None,
+            &history,
+        );
+        assert!(
+            repair.starts_with(crate::context::HISTORY_PREAMBLE),
+            "{repair}"
+        );
+        assert!(repair.contains("the first answer"), "{repair}");
+        assert!(repair.ends_with("User request:\nmake it 10 mm"), "{repair}");
+        assert_eq!(
+            repair_prompt_with_history(
+                "make it 10 mm",
+                "script: Field required",
+                schema,
+                "{}",
+                None,
+                &[],
+            ),
+            repair_prompt_with_base(
+                "make it 10 mm",
+                "script: Field required",
+                schema,
+                "{}",
+                None,
+            )
+        );
+
+        let build = build_repair_prompt_with_history(
+            "make it 10 mm",
+            "the build failed",
+            schema,
+            None,
+            &history,
+        );
+        assert!(
+            build.starts_with(crate::context::HISTORY_PREAMBLE),
+            "{build}"
+        );
+        assert!(build.contains("the first answer"), "{build}");
+        assert!(build.ends_with("User request:\nmake it 10 mm"), "{build}");
+        assert_eq!(
+            build_repair_prompt_with_history(
+                "make it 10 mm",
+                "the build failed",
+                schema,
+                None,
+                &[],
+            ),
+            build_repair_prompt_with_base("make it 10 mm", "the build failed", schema, None)
+        );
     }
 
     #[test]

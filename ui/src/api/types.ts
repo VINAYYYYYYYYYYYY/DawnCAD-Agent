@@ -3,7 +3,13 @@
  * `schemas.rs`). `null` always means "the backend did not report it".
  */
 
-import type { ArtifactKind, DrawingViewName, ExportFormat, SectionPlane } from '../lib/ids';
+import type {
+  ArtifactKind,
+  ChatHistoryRole,
+  DrawingViewName,
+  ExportFormat,
+  SectionPlane,
+} from '../lib/ids';
 
 export type WorkerState = 'starting' | 'ready' | 'restarting' | 'stopped' | 'failed';
 
@@ -172,6 +178,15 @@ export interface DesignResult {
   fused: boolean;
 }
 
+/**
+ * One prior completed message sent with a chat turn. `content` is plain text;
+ * the current `prompt` is never repeated here.
+ */
+export interface ChatHistoryMessage {
+  role: ChatHistoryRole;
+  content: string;
+}
+
 export interface ChatRequest {
   provider: string;
   model?: string;
@@ -180,6 +195,8 @@ export interface ChatRequest {
   cad_provider?: string;
   base_design_id?: string;
   focus?: string;
+  /** Optional bounded suffix of completed exchanges from this conversation. */
+  history?: ChatHistoryMessage[];
 }
 
 export interface ChatResponse {

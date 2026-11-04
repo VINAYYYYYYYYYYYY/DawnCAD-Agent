@@ -28,8 +28,16 @@
 //!   [`OPENAI_DEFAULT_BASE_URL`] or the validated `OPENAI_BASE_URL`
 //!   environment value (an OpenAI-compatible endpoint).
 //! * `local`: one static row for the deterministic helper.
-//! * `claude_code` / `codex_cli`: a documented static list of the CLI's model
-//!   aliases, `source: "static"`.
+//! * `claude_code`: the documented Claude Code model aliases, `source:
+//!   "static"`. Claude Code publishes no non-interactive model-list command;
+//!   the aliases are the CLI's own stable selection names, not vendor
+//!   snapshots.
+//! * `codex_cli`: the CLI's own default alias plus the models the installed
+//!   CLI reports from its bundled metadata (`codex debug models --bundled`,
+//!   a local metadata command that performs no model call and no refresh),
+//!   `source: "cli"`. If the installed CLI has no such metadata command, the
+//!   catalog reports only the honest `default` alias and an explanatory
+//!   error instead of inventing current model ids.
 //! * `opencode_cli`: `opencode models` when the CLI is installed (bounded
 //!   argv, no shell, sanitized environment), otherwise the static fallback
 //!   with an honest `error`.
@@ -56,6 +64,9 @@ use tokio::io::AsyncReadExt;
 
 use crate::json::Json;
 use crate::providers::ProviderFailure;
+use crate::providers::cli_runtime::{self, CliInvocation};
+use crate::providers::codex_cli;
+use crate::providers::opencode_cli;
 use crate::providers::remote::{
     GetRequest, HttpTransport, RemoteResponse, TransportError, credential,
 };
@@ -101,17 +112,19 @@ const CLAUDE_CODE_MODELS: &[(&str, &str)] = &[
     ("haiku", "Claude Haiku (alias)"),
 ];
 
-/// The documented Codex CLI model aliases.
+/// The honest model row every Codex CLI accepts: no `--model` argument is
+/// passed for this alias, so the CLI uses its own signed-in default.
+const CODEX_CLI_DEFAULT_MODEL: (&str, &str) = (
+    "default",
+    "Codex CLI default model (uses the CLI's own selection)",
+);
+
+/// The fixed model-listing argv that reads the CLI's bundled metadata.
 ///
-/// Codex passes any model id through; these are the documented ids at the
-/// time of writing and the CLI's own default.
-const CODEX_CLI_MODELS: &[(&str, &str)] = &[
-    ("default", "Codex CLI default"),
-    ("gpt-5-codex", "GPT-5 Codex"),
-    ("gpt-5", "GPT-5"),
-    ("o3", "o3"),
-    ("o4-mini", "o4-mini"),
-];
+/// `--bundled` skips the refresh path, so the command opens no network
+/// connection and performs no model turn. The output is the CLI's own
+/// catalog, including its display names, context windows and visibility.
+const CODEX_METADATA_ARGS: &[&str] = &["debug", "models", "--bundled"];
 
 /// The only environment names a subscription CLI receives.
 ///
@@ -411,12 +424,7 @@ pub async fn list_models(
             CLAUDE_CODE_MODELS,
             false,
         )),
-        "codex_cli" => Ok(static_listing(
-            provider,
-            catalog.now_epoch(),
-            CODEX_CLI_MODELS,
-            false,
-        )),
+        "codex_cli" => Ok(codex_listing(catalog, environ).await),
         "opencode_cli" => {
             if !allow_remote {
                 return Err(CatalogFailure::ConsentRequired);
@@ -568,6 +576,175 @@ fn static_listing(
             .collect(),
         error: None,
     }
+}
+
+async fn codex_listing(
+    catalog: &ModelCatalog,
+    environ: &BTreeMap<String, String>,
+) -> CatalogListing {
+    let program = cli_runtime::resolve_program(&codex_cli::SPEC, environ);
+    let fingerprint = program
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "missing".to_owned());
+    let key_hash = CacheKey {
+        provider: "codex_cli",
+        fingerprint: format!("codex-models:{fingerprint}"),
+    };
+    if let Some(hit) = catalog.lookup(&key_hash) {
+        return hit;
+    }
+    let fetched_at = catalog.now_epoch();
+    let Some(program) = program else {
+        return CatalogListing {
+            provider: "codex_cli".to_owned(),
+            source: CatalogSource::Static,
+            fetched_at: format_timestamp(fetched_at),
+            models: vec![codex_default_entry()],
+            error: Some(
+                "the Codex CLI is not installed, so only its default model alias is listed"
+                    .to_owned(),
+            ),
+        };
+    };
+    let work = match tempfile::tempdir() {
+        Ok(work) => work,
+        Err(_) => {
+            return CatalogListing {
+                provider: "codex_cli".to_owned(),
+                source: CatalogSource::Static,
+                fetched_at: format_timestamp(fetched_at),
+                models: vec![codex_default_entry()],
+                error: Some(
+                    "a private working directory for the Codex model metadata could not be created"
+                        .to_owned(),
+                ),
+            };
+        }
+    };
+    let argv: Vec<String> = CODEX_METADATA_ARGS
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect();
+    let run = cli_runtime::run(CliInvocation {
+        spec: &codex_cli::SPEC,
+        program: &program,
+        argv: &argv,
+        stdin: b"",
+        timeout: Duration::from_secs(CLI_MODEL_LIST_TIMEOUT_SECONDS),
+        environ,
+        workdir: work.path(),
+        extra_env: &[],
+    })
+    .await;
+    let parsed = match run {
+        Ok(run) if run.succeeded() => parse_codex_models(&run.stdout),
+        Ok(run) => Err(format!(
+            "the installed Codex CLI did not report model metadata (status {})",
+            run.status.unwrap_or(-1)
+        )),
+        Err(ProviderFailure::Timeout(_)) => Err(format!(
+            "the installed Codex CLI did not report model metadata within {CLI_MODEL_LIST_TIMEOUT_SECONDS} seconds"
+        )),
+        Err(_) => Err("the installed Codex CLI model metadata could not be read".to_owned()),
+    };
+    match parsed {
+        Ok(models) if !models.is_empty() => {
+            let mut rows = Vec::with_capacity(models.len() + 1);
+            rows.push(codex_default_entry());
+            rows.extend(models.into_iter().filter(|model| model.id != "default"));
+            let listing = CatalogListing {
+                provider: "codex_cli".to_owned(),
+                source: CatalogSource::Cli,
+                fetched_at: format_timestamp(fetched_at),
+                models: rows,
+                error: None,
+            };
+            catalog.store(key_hash, fetched_at, &listing);
+            listing
+        }
+        Ok(_) => CatalogListing {
+            provider: "codex_cli".to_owned(),
+            source: CatalogSource::Static,
+            fetched_at: format_timestamp(fetched_at),
+            models: vec![codex_default_entry()],
+            error: Some(
+                "the installed Codex CLI reported no usable model metadata, so only its default model alias is listed"
+                    .to_owned(),
+            ),
+        },
+        Err(reason) => CatalogListing {
+            provider: "codex_cli".to_owned(),
+            source: CatalogSource::Static,
+            fetched_at: format_timestamp(fetched_at),
+            models: vec![codex_default_entry()],
+            error: Some(reason),
+        },
+    }
+}
+
+fn codex_default_entry() -> ModelEntry {
+    ModelEntry::static_entry(CODEX_CLI_DEFAULT_MODEL.0, CODEX_CLI_DEFAULT_MODEL.1, false)
+}
+
+/// Read the JSON catalog printed by `codex debug models --bundled`.
+///
+/// Only models the CLI marks as visible in its picker are listed. The
+/// descriptions, prompts and other large fields in the catalog are never
+/// copied into a response; only the slug, display name and context window
+/// are kept.
+fn parse_codex_models(bytes: &[u8]) -> Result<Vec<ModelEntry>, String> {
+    let payload: Value = serde_json::from_slice(bytes)
+        .map_err(|_| "the installed Codex CLI model metadata was not valid JSON".to_owned())?;
+    let rows = payload
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            "the installed Codex CLI model metadata did not declare a model list".to_owned()
+        })?;
+    let mut models = Vec::new();
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let Some(slug) = object.get("slug").and_then(Value::as_str) else {
+            continue;
+        };
+        if !valid_model_id(slug) {
+            continue;
+        }
+        if object.get("visibility").and_then(Value::as_str) == Some("hide") {
+            continue;
+        }
+        let name = object
+            .get("display_name")
+            .and_then(Value::as_str)
+            .map(bounded_name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| slug.to_owned());
+        let context_length = object
+            .get("context_window")
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0);
+        if models
+            .iter()
+            .any(|existing: &ModelEntry| existing.id == slug)
+        {
+            continue;
+        }
+        models.push(ModelEntry {
+            id: slug.to_owned(),
+            name,
+            context_length,
+            pricing: None,
+            free: false,
+            supports_tools: None,
+        });
+        if models.len() >= MAX_MODELS {
+            break;
+        }
+    }
+    Ok(models)
 }
 
 async fn openrouter_listing(
@@ -1023,21 +1200,10 @@ fn error_listing(
     }
 }
 
-/// Discover `opencode` on the configured PATH.
+/// Discover `opencode` through the same user-friendly search as the chat
+/// providers: the explicit override, `PATH`, then common user installs.
 fn discover_opencode(environ: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let path = environ.get("PATH")?;
-    for directory in std::env::split_paths(path) {
-        if directory.as_os_str().is_empty() {
-            continue;
-        }
-        for name in ["opencode", "opencode.exe"] {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    cli_runtime::resolve_program(&opencode_cli::SPEC, environ)
 }
 
 /// Run `opencode models --standalone` with a sanitized environment and
@@ -1681,7 +1847,12 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(codex.provider, "codex_cli");
-        assert!(codex.models.iter().any(|model| model.id == "gpt-5-codex"));
+        assert_eq!(codex.source, CatalogSource::Static);
+        assert!(codex.models.iter().any(|model| model.id == "default"));
+        assert!(
+            codex.models.iter().all(|model| model.id == "default"),
+            "without an installed Codex CLI there are no invented model ids"
+        );
     }
 
     fn environ_empty() -> BTreeMap<String, String> {
@@ -1762,6 +1933,34 @@ mod tests {
         assert_eq!(format_timestamp(1_772_000_000), "2026-02-25T06:13:20Z");
     }
 
+    #[test]
+    fn codex_metadata_keeps_only_visible_models() {
+        let metadata = br#"{"models":[
+            {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","context_window":272000,"visibility":"list"},
+            {"slug":"hidden-model","display_name":"Hidden","visibility":"hide"},
+            {"slug":"bad id","display_name":"Bad"},
+            {"slug":"gpt-6.1-sol","display_name":"Duplicate","visibility":"list"},
+            {"slug":"gpt-5.6","display_name":"GPT-5.6","visibility":"list","context_window":200000}
+        ]}"#;
+        let models = parse_codex_models(metadata).unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["gpt-6.1-sol", "gpt-5.6"]
+        );
+        assert_eq!(models[0].name, "GPT-6.1-Sol");
+        assert_eq!(models[0].context_length, Some(272_000));
+        assert_eq!(models[1].context_length, Some(200_000));
+    }
+
+    #[test]
+    fn codex_metadata_that_is_not_a_catalog_is_an_error() {
+        assert!(parse_codex_models(b"not json").is_err());
+        assert!(parse_codex_models(br#"{"object":"list"}"#).is_err());
+    }
+
     #[cfg(unix)]
     fn write_fake_opencode(directory: &std::path::Path, script: &str) {
         use std::os::unix::fs::PermissionsExt;
@@ -1822,6 +2021,12 @@ mod tests {
         environ.insert(
             "PATH".to_owned(),
             empty.path().to_string_lossy().into_owned(),
+        );
+        // A synthetic, nonexistent home keeps the system-install fallback
+        // from finding a real opencode on the test host.
+        environ.insert(
+            "HOME".to_owned(),
+            empty.path().join("no-home").to_string_lossy().into_owned(),
         );
         let mock = MockTransport::default();
         let listing = list_models(

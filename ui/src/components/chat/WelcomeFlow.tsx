@@ -20,6 +20,7 @@ import type {
   SettingsResponse,
 } from '../../api/types';
 import { EM_DASH, formatCount } from '../../lib/format';
+import { providerReadiness } from '../../lib/providerReadiness';
 import type { OnboardingProps } from './Onboarding';
 import { ConsentControl } from '../pickers/ConsentControl';
 import { ModelPicker } from '../pickers/ModelPicker';
@@ -50,6 +51,9 @@ export interface WelcomeFlowProps extends OnboardingProps {
   modelsLoading?: boolean;
   modelsError?: string | null;
   onReloadModels?(): void;
+  providersProbeTimedOut?: boolean;
+  providersRefreshing?: boolean;
+  onRefreshProviders?(): void;
   onSaveKey?(provider: CredentialProvider, apiKey: string): Promise<void>;
   onClearKey?(provider: CredentialProvider): Promise<void>;
   consentProviderId?: string | null;
@@ -77,19 +81,6 @@ function isCredentialProvider(value: string): value is CredentialProvider {
   return value === 'openai' || value === 'openrouter';
 }
 
-function badgeToneForProvider(provider: ProviderRecord): 'success' | 'warning' | 'danger' | 'neutral' {
-  if (provider.available === false) return 'danger';
-  if (!provider.configured) return 'warning';
-  return 'success';
-}
-
-function providerStateLabel(provider: ProviderRecord): string {
-  if (provider.available === false) return 'Unavailable';
-  if (!provider.configured) return 'Not configured';
-  if (provider.available === null) return 'Configured · not probed';
-  return 'Configured';
-}
-
 function credentialSentence(settings: SettingsResponse | null, providerId: string): string {
   const source = settings?.credentials.find((record) => record.provider === providerId)?.source;
   switch (source) {
@@ -110,13 +101,22 @@ function providerCheck(
   provider: ProviderRecord | null,
   models: readonly ModelRow[] | undefined,
   modelsError: string | null,
+  probeTimedOut: boolean,
 ): { status: CheckStatus; detail: string } {
   if (!provider) return { status: 'failed', detail: 'No provider is selected.' };
-  if (!provider.configured) return { status: 'failed', detail: `${provider.name} is not configured.` };
-  if (provider.available === false) {
+  const readiness = providerReadiness(provider, { probeTimedOut });
+  if (readiness.pending) {
+    return {
+      status: 'skipped',
+      detail: `${provider.name} is still being checked. You can continue; Send is not blocked while the probe runs.`,
+    };
+  }
+  if (readiness.blocked) {
     return {
       status: 'failed',
-      detail: provider.reason ?? `${provider.name} is unavailable.`,
+      detail: `${readiness.reason ?? readiness.badgeLabel}${
+        readiness.guidance ? ` ${readiness.guidance}` : ''
+      }`,
     };
   }
   if (modelsError) return { status: 'failed', detail: modelsError };
@@ -154,6 +154,9 @@ export function WelcomeFlow({
   modelsLoading = false,
   modelsError = null,
   onReloadModels,
+  providersProbeTimedOut = false,
+  providersRefreshing = false,
+  onRefreshProviders,
   onSaveKey,
   onClearKey,
   consentProviderId = null,
@@ -234,7 +237,16 @@ export function WelcomeFlow({
       }
     : { status: 'failed', detail: 'No health response has been received.' };
 
-  const providerTest = providerCheck(selectedProvider, models, modelsError);
+  const providerTest = providerCheck(
+    selectedProvider,
+    models,
+    modelsError,
+    providersProbeTimedOut,
+  );
+  const selectedProviderReadiness =
+    selectedProvider === null
+      ? null
+      : providerReadiness(selectedProvider, { probeTimedOut: providersProbeTimedOut });
 
   const selectedCad =
     cadProviderId === null
@@ -263,10 +275,10 @@ export function WelcomeFlow({
   }
   if (step === 1) {
     if (!selectedProvider) continueReason = 'Choose a provider before continuing.';
-    else if (!selectedProvider.configured) {
-      continueReason = `${selectedProvider.name} is not configured. Save its key or sign in to its CLI.`;
-    } else if (selectedProvider.available === false) {
-      continueReason = selectedProvider.reason ?? `${selectedProvider.name} is unavailable.`;
+    else if (selectedProviderReadiness?.blocked) {
+      continueReason = `${selectedProvider.name}: ${
+        selectedProviderReadiness.reason ?? selectedProviderReadiness.badgeLabel
+      }${selectedProviderReadiness.guidance ? ` ${selectedProviderReadiness.guidance}` : ''}`;
     } else if (!consentReady) {
       continueReason = `Grant consent for ${selectedProvider.name} before continuing.`;
     } else if (!modelReady) {
@@ -279,7 +291,7 @@ export function WelcomeFlow({
   if (step === 3 && backendCheck.status !== 'passed') {
     continueReason = 'The backend check must pass before finishing.';
   }
-  if (step === 3 && providerTest.status !== 'passed') {
+  if (step === 3 && providerTest.status === 'failed') {
     continueReason = 'The provider check must pass before finishing.';
   }
 
@@ -539,9 +551,35 @@ export function WelcomeFlow({
                   {providers.length === 0 ? (
                     <p className="welcome-note">No provider list has been reported by the backend.</p>
                   ) : (
-                    <div className="welcome-rows" role="radiogroup" aria-label="Chat provider">
+                    <>
+                      <div className="welcome-inline">
+                        <span className="welcome-note">
+                          A checking row is a live probe; it is never marked available before the
+                          CLI answers.
+                        </span>
+                        {onRefreshProviders ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={providersRefreshing}
+                            leadingIcon={<RefreshCw size={14} strokeWidth={1.5} />}
+                            onClick={onRefreshProviders}
+                          >
+                            Check again
+                          </Button>
+                        ) : null}
+                      </div>
+                      <div className="welcome-rows" role="radiogroup" aria-label="Chat provider">
                       {providers.map((provider) => {
-                        const blocked = provider.available === false;
+                        const readiness = providerReadiness(provider, {
+                          probeTimedOut: providersProbeTimedOut,
+                        });
+                        // Not-configured rows remain selectable so their key
+                        // and sign-in controls stay reachable in the wizard.
+                        const blocked =
+                          readiness.blocked &&
+                          readiness.kind !== 'unconfigured' &&
+                          readiness.kind !== 'unprobed';
                         return (
                           <label
                             key={provider.id}
@@ -569,22 +607,19 @@ export function WelcomeFlow({
                               <span className="welcome-row__note">
                                 {credentialSentence(settings, provider.id)}
                               </span>
-                              {provider.available === null ? (
-                                <span className="welcome-row__note">
-                                  Availability has not been probed.
-                                </span>
+                              {readiness.reason ? (
+                                <span className="welcome-row__reason">{readiness.reason}</span>
                               ) : null}
-                              {provider.reason ? (
-                                <span className="welcome-row__reason">{provider.reason}</span>
+                              {readiness.guidance ? (
+                                <span className="welcome-row__reason">{readiness.guidance}</span>
                               ) : null}
                             </span>
-                            <Badge tone={badgeToneForProvider(provider)}>
-                              {providerStateLabel(provider)}
-                            </Badge>
+                            <Badge tone={readiness.tone}>{readiness.badgeLabel}</Badge>
                           </label>
                         );
                       })}
-                    </div>
+                      </div>
+                    </>
                   )}
 
                   {selectedProviderId !== null && consentRequired && onConsentChange ? (

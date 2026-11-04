@@ -11,15 +11,20 @@ import {
   DRAWING_VIEWS,
   EXPORT_FORMATS,
   MAX_FOCUS_LENGTH,
+  MAX_HISTORY_MESSAGES,
+  MAX_HISTORY_MESSAGE_LENGTH,
+  MAX_HISTORY_TOTAL_LENGTH,
   MAX_MODEL_ID_LENGTH,
   MAX_PROMPT_LENGTH,
   isArtifactKind,
   isCadProviderId,
+  isChatHistoryRole,
   isChatProviderId,
   isDesignId,
   isDrawingViewName,
   isExportFormat,
   isSectionPlane,
+  unicodeLength,
 } from '../lib/ids';
 import type {
   ArtifactKind,
@@ -32,6 +37,8 @@ import type {
 import type {
   Bounds,
   CadProviderRecord,
+  ChatHistoryMessage,
+  ChatRequest,
   ChatResponse,
   ChatUsage,
   CheckValue,
@@ -840,6 +847,88 @@ export function assertPrompt(value: string): string {
     invalid(`the prompt must be between 1 and ${MAX_PROMPT_LENGTH} characters`);
   }
   return value;
+}
+
+/**
+ * The frozen additive history shape: at most 24 prior messages, each 1–4096
+ * Unicode characters, and at most 32,768 in total. Entries are plain text and
+ * never carry ids, roles beyond user/assistant, or extra fields.
+ */
+export function assertChatHistory(value: unknown): ChatHistoryMessage[] {
+  if (!Array.isArray(value)) invalid('history must be an array');
+  if (value.length > MAX_HISTORY_MESSAGES) {
+    invalid(`history may contain at most ${MAX_HISTORY_MESSAGES} messages`);
+  }
+  let total = 0;
+  return value.map((entry, index) => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      invalid(`history[${index}] must be an object`);
+    }
+    const record = entry as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (key !== 'role' && key !== 'content') {
+        invalid(`history[${index}] has an unknown field '${key}'`);
+      }
+    }
+    const role = record['role'];
+    if (!isChatHistoryRole(role)) {
+      invalid(`history[${index}].role must be 'user' or 'assistant'`);
+    }
+    const content = record['content'];
+    if (typeof content !== 'string') {
+      invalid(`history[${index}].content must be a string`);
+    }
+    const length = unicodeLength(content);
+    if (length < 1 || length > MAX_HISTORY_MESSAGE_LENGTH) {
+      invalid(
+        `history[${index}].content must be between 1 and ${MAX_HISTORY_MESSAGE_LENGTH} Unicode characters`,
+      );
+    }
+    total += length;
+    if (total > MAX_HISTORY_TOTAL_LENGTH) {
+      invalid(`history may contain at most ${MAX_HISTORY_TOTAL_LENGTH} Unicode characters in total`);
+    }
+    return { role, content };
+  });
+}
+
+/** Validate and normalize one `POST /chat` request before it is sent. */
+export function assertChatRequest(request: ChatRequest): ChatRequest {
+  const allowed = new Set([
+    'provider',
+    'model',
+    'prompt',
+    'allow_remote',
+    'cad_provider',
+    'base_design_id',
+    'focus',
+    'history',
+  ]);
+  for (const key of Object.keys(request)) {
+    if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
+  }
+  if (typeof request.allow_remote !== 'boolean') {
+    invalid('allow_remote must be a boolean');
+  }
+  const payload: ChatRequest = {
+    provider: assertChatProvider(request.provider),
+    prompt: assertPrompt(request.prompt),
+    allow_remote: request.allow_remote,
+  };
+  if (request.model !== undefined) payload.model = assertModelId(request.model);
+  if (request.cad_provider !== undefined) {
+    payload.cad_provider = assertCadProvider(request.cad_provider);
+  }
+  if (request.base_design_id !== undefined) {
+    payload.base_design_id = assertDesignId(request.base_design_id, 'base design id');
+  }
+  const focus = assertFocus(request.focus);
+  if (focus !== undefined) payload.focus = focus;
+  if (request.history !== undefined) {
+    const history = assertChatHistory(request.history);
+    if (history.length > 0) payload.history = history;
+  }
+  return payload;
 }
 
 export function assertModelId(value: string): string {

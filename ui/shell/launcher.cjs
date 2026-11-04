@@ -104,6 +104,72 @@ function mintLaunchNonce() {
 }
 
 /**
+ * The user and system installation directories a desktop session often
+ * omits. The list is deliberately data only: no shell is started, no profile
+ * or startup file is sourced, and the application environment is otherwise
+ * left untouched.
+ */
+function desktopPathDirectories({ home = null, platform = process.platform, environ = {} } = {}) {
+  const directories = [];
+  const seen = new Set();
+  const add = (candidate) => {
+    if (!candidate) return;
+    const key = path.resolve(candidate);
+    if (seen.has(key)) return;
+    seen.add(key);
+    directories.push(key);
+  };
+  if (home) {
+    add(path.join(home, '.local', 'bin'));
+    add(path.join(home, 'bin'));
+    add(path.join(home, '.opencode', 'bin'));
+    add(path.join(home, '.npm-global', 'bin'));
+    add(path.join(home, '.bun', 'bin'));
+    add(path.join(home, '.volta', 'bin'));
+    add(path.join(home, '.nix-profile', 'bin'));
+    if (platform !== 'win32') add(path.join(home, '.local', 'share', 'pnpm'));
+  }
+  if (platform === 'win32') {
+    if (environ.APPDATA) add(path.join(environ.APPDATA, 'npm'));
+    if (environ.LOCALAPPDATA) add(path.join(environ.LOCALAPPDATA, 'pnpm'));
+    if (environ.ProgramFiles) add(path.join(environ.ProgramFiles, 'nodejs'));
+  } else {
+    if (platform === 'darwin') add('/opt/homebrew/bin');
+    else add('/home/linuxbrew/.linuxbrew/bin');
+    add('/nix/var/nix/profiles/default/bin');
+    add('/usr/local/bin');
+    add('/usr/bin');
+    add('/bin');
+    add('/snap/bin');
+  }
+  return directories;
+}
+
+/**
+ * Append the common installation directories to an environment's PATH.
+ *
+ * Existing entries keep their order, so a deliberate PATH choice still wins.
+ * The input environment is never mutated. A missing PATH starts from the
+ * common directories only.
+ */
+function augmentDesktopPath(environ = process.env, { home = null, platform = process.platform } = {}) {
+  const original = typeof environ.PATH === 'string' ? environ.PATH : '';
+  const entries = original.split(path.delimiter).filter(Boolean);
+  const seen = new Set(entries.map((entry) => (platform === 'win32' ? entry.toLowerCase() : entry)));
+  for (const directory of desktopPathDirectories({
+    home: home || environ.HOME || environ.USERPROFILE || null,
+    platform,
+    environ,
+  })) {
+    const key = platform === 'win32' ? directory.toLowerCase() : directory;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push(directory);
+  }
+  return { ...environ, PATH: entries.join(path.delimiter) };
+}
+
+/**
  * Build the backend argv and environment.
  *
  * Secrets travel in the environment only: `argv` is visible to every process
@@ -178,7 +244,10 @@ function packagedBackendEnvironment({
   if (isDirectory(adapterSrc)) {
     env.KALA_FREECAD_SYS_PATH = adapterSrc;
   }
-  return env;
+  return augmentDesktopPath(env, {
+    home: env.HOME || env.USERPROFILE || null,
+    platform,
+  });
 }
 
 function packagedInstructions(candidate) {
@@ -269,7 +338,7 @@ function resolveBackendCommand({
     command,
     args: [],
     cwd: repoRoot,
-    env: { ...environ },
+    env: augmentDesktopPath({ ...environ }, { home: environ.HOME || environ.USERPROFILE || null, platform }),
     staticDist,
     exists: isExecutableFile(command, platform) && usableStaticDist(staticDist),
     mode,
@@ -464,8 +533,10 @@ module.exports = {
   TOKEN_ENV,
   TRUSTED_HOST,
   BackendProcess,
+  augmentDesktopPath,
   backendBinaryName,
   buildBackendInvocation,
+  desktopPathDirectories,
   developmentBackendOverride,
   isExecutableFile,
   mintLaunchNonce,

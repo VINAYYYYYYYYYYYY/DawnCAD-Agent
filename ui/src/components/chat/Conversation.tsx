@@ -256,7 +256,7 @@ export function Conversation({
             <EmptyState
               icon={MessageSquare}
               title="Nothing said yet"
-              description="Ask Kala to size a part, explain a drawing, or revise a design. Each turn is independent."
+              description="Ask Kala to size a part, explain a drawing, or revise a design. Recent completed turns stay with this chat."
             />
           ) : (
             <div className="thread-frame">

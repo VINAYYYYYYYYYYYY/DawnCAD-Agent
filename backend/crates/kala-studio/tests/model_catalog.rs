@@ -370,12 +370,15 @@ async fn local_and_static_cli_lists_need_no_consent() {
 
     let response = get_models(server.addr, "codex_cli", "").await;
     assert_eq!(response.status, 200);
+    let body = response.json();
+    assert_eq!(body["source"], "static");
+    assert!(body["error"].as_str().unwrap().contains("not installed"));
     assert!(
-        response.json()["models"]
+        body["models"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|model| model["id"] == "gpt-5-codex")
+            .all(|model| model["id"] == "default")
     );
 
     // `codex` is the historical alias and answers under the canonical id.
@@ -384,6 +387,110 @@ async fn local_and_static_cli_lists_need_no_consent() {
     assert_eq!(response.json()["provider"], "codex_cli");
 
     assert!(mock.requests().is_empty());
+    server.stop().await;
+}
+
+#[cfg(unix)]
+fn write_fake_codex(directory: &std::path::Path, script: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = directory.join("codex");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_models_come_from_the_installed_cli_metadata() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = work.path().join("bin");
+    let home = work.path().join("home");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let marker = work.path().join("unexpected-call");
+    write_fake_codex(
+        &bin,
+        &format!(
+            "#!/bin/sh\n\
+             if [ -n \"${{KALA_STUDIO_TOKEN:-}}\" ]; then exit 8; fi\n\
+             if [ \"${{1:-}}\" = \"debug\" ] && [ \"${{2:-}}\" = \"models\" ] && [ \"${{3:-}}\" = \"--bundled\" ]; then\n\
+               cat <<'JSON'\n\
+             {{\"models\":[\
+             {{\"slug\":\"gpt-6.1-sol\",\"display_name\":\"GPT-6.1-Sol\",\"context_window\":272000,\"visibility\":\"list\"}},\
+             {{\"slug\":\"hidden-model\",\"display_name\":\"Hidden\",\"visibility\":\"hide\"}},\
+             {{\"slug\":\"gpt-5.6\",\"display_name\":\"GPT-5.6\",\"context_window\":200000,\"visibility\":\"list\"}}]}}\n\
+             JSON\n\
+               exit 0\n\
+             fi\n\
+             touch '{}'\n\
+             exit 9\n",
+            marker.display()
+        ),
+    );
+    let mut environ = HashMap::new();
+    environ.insert(
+        "PATH".to_owned(),
+        format!("{}:/usr/bin:/bin", bin.display()),
+    );
+    environ.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+    environ.insert(
+        "KALA_STUDIO_TOKEN".to_owned(),
+        "must-not-reach-the-model-metadata".to_owned(),
+    );
+    let (server, _work) = catalog_server(Arc::new(MockCatalogTransport::default()), environ).await;
+
+    // Listing local CLI metadata is not remote egress, so it needs no
+    // consent flag.
+    let response = get_models(server.addr, "codex_cli", "").await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    assert_eq!(body["source"], "cli");
+    assert!(body.get("error").is_none(), "{body}");
+    let ids: Vec<&str> = body["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["default", "gpt-6.1-sol", "gpt-5.6"]);
+    assert_eq!(body["models"][1]["name"], "GPT-6.1-Sol");
+    assert_eq!(body["models"][1]["context_length"], 272_000);
+    assert!(!marker.exists(), "the CLI was asked for something else");
+    assert!(
+        !response
+            .body_text()
+            .contains("must-not-reach-the-model-metadata")
+    );
+    server.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_without_model_metadata_reports_only_the_honest_default() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = work.path().join("bin");
+    let home = work.path().join("home");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    write_fake_codex(&bin, "#!/bin/sh\nexit 1\n");
+    let mut environ = HashMap::new();
+    environ.insert("PATH".to_owned(), bin.to_string_lossy().into_owned());
+    environ.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+    let (server, _work) = catalog_server(Arc::new(MockCatalogTransport::default()), environ).await;
+
+    let response = get_models(server.addr, "codex_cli", "").await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    assert_eq!(body["source"], "static");
+    assert_eq!(body["models"].as_array().unwrap().len(), 1);
+    assert_eq!(body["models"][0]["id"], "default");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("did not report model metadata"),
+        "{body}"
+    );
     server.stop().await;
 }
 

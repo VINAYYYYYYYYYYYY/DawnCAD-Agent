@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import type { CadProviderRecord, ModelRow, ProviderRecord } from '../../api/types';
 import { formatTimer } from '../../lib/format';
+import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { MAX_PROMPT_LENGTH } from '../../lib/ids';
 import { Button } from '../shared/Button';
 import { KeyHint } from '../shared/KeyHint';
@@ -187,14 +188,12 @@ export function Composer({
                   ? 'Choose a chat provider. No prompt leaves this machine until you send.'
                   : providerId === 'local'
                     ? offline
-                      ? 'No remote provider is configured. The local helper is template-only.'
-                      : 'Local helper selected. No prompt leaves this machine.'
+                      ? 'No remote provider is configured. The local helper is template-only and uses the current message only.'
+                      : 'Local helper selected. It uses the current message only; no prompt leaves this machine.'
                     : 'This provider reports no egress requirement.'}
               </span>
             )}
-            <span className="mono-small">
-              Each turn is independent; the agent sees only this message.
-            </span>
+            <span className="mono-small">{RECENT_CONTEXT_SUMMARY}</span>
           </div>
           <div className="composer-footer__right">
             <span className="mono-small" aria-live="off">

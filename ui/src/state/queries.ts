@@ -5,6 +5,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 
 import { listCadProviders, listModels, listProviders } from '../api/providers';
 import { listIntegrations } from '../api/integrations';
@@ -15,6 +16,11 @@ import type {
   ProviderRecord,
   SettingsResponse,
 } from '../api/types';
+import {
+  PROVIDER_PROBE_POLL_MS,
+  PROVIDER_PROBE_WINDOW_MS,
+  hasCheckingProvider,
+} from '../lib/providerReadiness';
 
 export const queryKeys = {
   providers: ['providers'] as const,
@@ -25,14 +31,97 @@ export const queryKeys = {
     ['providers', providerId, 'models', allowRemote] as const,
 };
 
-export function useProvidersQuery(enabled = true): UseQueryResult<ProviderRecord[]> {
-  return useQuery({
+export type ProvidersQueryResult = UseQueryResult<ProviderRecord[]> & {
+  /** A probing row is present and the bounded refresh window is still open. */
+  probePending: boolean;
+  /** The bounded window elapsed while the backend still reports a probe. */
+  probeTimedOut: boolean;
+  /** Restart the bounded probe window and refetch the registry once. */
+  refreshProviders(): Promise<void>;
+};
+
+/**
+ * Testable timing for the bounded first-probe window. Production callers use
+ * the defaults.
+ */
+export interface ProvidersQueryOptions {
+  pollMs?: number;
+  windowMs?: number;
+}
+
+/**
+ * `GET /providers`. While any subscription row is still being probed, refresh
+ * at a short interval until the backend returns a final verdict. The wait is
+ * bounded: after `PROVIDER_PROBE_WINDOW_MS` the UI stops polling and says so
+ * instead of blocking Send forever on an initial "checking" row.
+ */
+export function useProvidersQuery(
+  enabled = true,
+  options: ProvidersQueryOptions = {},
+): ProvidersQueryResult {
+  const pollMs = options.pollMs ?? PROVIDER_PROBE_POLL_MS;
+  const windowMs = options.windowMs ?? PROVIDER_PROBE_WINDOW_MS;
+  const [probeStartedAt, setProbeStartedAt] = useState<number | null>(null);
+  const [probeTimedOut, setProbeTimedOut] = useState(false);
+  const [pollNonce, setPollNonce] = useState(0);
+
+  const query = useQuery({
     queryKey: queryKeys.providers,
     queryFn: ({ signal }) => listProviders(signal),
     enabled,
     staleTime: 30_000,
     retry: false,
   });
+
+  const pending = enabled && hasCheckingProvider(query.data ?? []);
+
+  useEffect(() => {
+    if (!pending) {
+      setProbeStartedAt(null);
+      setProbeTimedOut(false);
+    } else {
+      setProbeStartedAt((current) => current ?? Date.now());
+    }
+  }, [pending]);
+
+  useEffect(() => {
+    if (!pending || probeStartedAt === null || probeTimedOut) return;
+    let cancelled = false;
+    const deadline = probeStartedAt + windowMs;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      setProbeTimedOut(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      if (Date.now() >= deadline) {
+        setProbeTimedOut(true);
+        return;
+      }
+      void query.refetch().finally(() => {
+        if (!cancelled) setPollNonce((current) => current + 1);
+      });
+    }, Math.min(pollMs, remaining));
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pending, probeStartedAt, probeTimedOut, pollNonce, pollMs, windowMs, query.refetch]);
+
+  const refreshProviders = useCallback(async (): Promise<void> => {
+    setProbeStartedAt(Date.now());
+    setProbeTimedOut(false);
+    setPollNonce((current) => current + 1);
+    await query.refetch();
+  }, [query.refetch]);
+
+  return {
+    ...query,
+    probePending: pending && !probeTimedOut,
+    probeTimedOut: pending && probeTimedOut,
+    refreshProviders,
+  };
 }
 
 /**

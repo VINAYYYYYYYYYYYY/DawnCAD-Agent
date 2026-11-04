@@ -2,13 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sendChat } from '../api/chat';
 import { ApiError } from '../api/errors';
-import type { ChatResponse, DesignResult } from '../api/types';
+import type { ChatHistoryMessage, ChatResponse, DesignResult } from '../api/types';
 import { newConversationRecord, useConversations } from './conversations';
+import type { ChatMessage } from './conversations';
 import { useDesigns } from './designs';
-import { useChatTurns } from './chatTurns';
+import {
+  buildConversationHistory,
+  completedExchanges,
+  trimCompletedExchanges,
+  useChatTurns,
+} from './chatTurns';
 import { usePreferences } from './preferences';
 import { useRouting } from './routing';
 import { useSession } from './session';
+import {
+  MAX_HISTORY_MESSAGES,
+  MAX_HISTORY_MESSAGE_LENGTH,
+  MAX_HISTORY_TOTAL_LENGTH,
+} from '../lib/ids';
 
 vi.mock('../api/chat', () => ({ sendChat: vi.fn() }));
 vi.mock('./journal', () => ({ wakeJournal: vi.fn() }));
@@ -131,6 +142,41 @@ function seedTurn(): void {
 
 function latest() {
   return useConversations.getState().items[0];
+}
+
+let messageSequence = 0;
+
+function message(
+  role: ChatMessage['role'],
+  text: string,
+  overrides: Partial<ChatMessage> = {},
+): ChatMessage {
+  messageSequence += 1;
+  return {
+    id: `message-${messageSequence}`,
+    role,
+    text,
+    createdAt: '2026-11-03T12:00:00Z',
+    provider: 'codex_cli',
+    model: 'gpt-5',
+    usage: null,
+    designId: null,
+    elapsedMs: 10,
+    cancelled: false,
+    ...overrides,
+  };
+}
+
+function setConversationMessages(messages: ChatMessage[]): string {
+  const record = { ...newConversationRecord(), title: 'Shared chat', messages };
+  useConversations.setState({
+    items: [record],
+    activeId: record.id,
+    loaded: true,
+    loading: false,
+    storageError: null,
+  });
+  return record.id;
 }
 
 beforeEach(() => {
@@ -299,6 +345,13 @@ describe('chat turn orchestration', () => {
     });
     expect(useChatTurns.getState().failures[id] ?? []).toHaveLength(0);
     expect(useChatTurns.getState().activeConversationId).toBeNull();
+
+    sendChatMock.mockReset();
+    sendChatMock.mockResolvedValue(response({ text: 'After the stop.' }));
+    await expect(
+      useChatTurns.getState().sendTurn(id, 'Continue after the stop'),
+    ).resolves.toBe(true);
+    expect(sendChatMock.mock.calls[0]?.[0]?.history).toBeUndefined();
   });
 
   it('turns a failure into a typed row, never a reply, and retries only on request', async () => {
@@ -330,7 +383,12 @@ describe('chat turn orchestration', () => {
       useChatTurns.getState().retryFailure(id, rows[0]!.id),
     ).resolves.toBe(true);
     expect(sendChatMock).toHaveBeenCalledTimes(2);
+    expect(sendChatMock.mock.calls[1]?.[0]).toMatchObject({
+      prompt: 'Size an L-bracket for 200 N',
+    });
+    expect(sendChatMock.mock.calls[1]?.[0]?.history).toBeUndefined();
     expect(useChatTurns.getState().failures[id] ?? []).toHaveLength(0);
+    expect(latest()?.messages).toHaveLength(2);
     expect(latest()?.messages.at(-1)).toMatchObject({
       role: 'assistant',
       text: 'Recovered.',
@@ -352,5 +410,335 @@ describe('chat turn orchestration', () => {
       useChatTurns.getState().retryFailure(id, row!.id),
     ).resolves.toBe(false);
     expect(sendChatMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('conversation history assembly', () => {
+  beforeEach(() => {
+    usePreferences.setState({ localHistory: false });
+  });
+
+  it('sends no history on a conversation without a completed exchange', async () => {
+    const id = setConversationMessages([
+      message('user', 'A failed turn', { id: 'failed-user' }),
+      message('assistant', '', { id: 'cancelled', cancelled: true }),
+    ]);
+    useRouting.getState().setProvider('local');
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'local', model: null, offline: true, text: 'A template reply.' }),
+    );
+
+    await useChatTurns.getState().sendTurn(id, 'Fresh question');
+
+    expect(sendChatMock.mock.calls[0]?.[0]).toEqual({
+      provider: 'local',
+      prompt: 'Fresh question',
+      allow_remote: false,
+    });
+  });
+
+  it('continues context across Codex → Claude → Codex and includes both prior outputs', async () => {
+    const id = setConversationMessages([]);
+    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setModel('gpt-5');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Codex says 60 mm.' }),
+    );
+    await expect(useChatTurns.getState().sendTurn(id, 'Size the plate.')).resolves.toBe(true);
+
+    useRouting.getState().setProvider('claude_code');
+    expect(useRouting.getState().consentProviderId).toBeNull();
+    useRouting.getState().setModel('sonnet');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'claude_code', model: 'sonnet', text: 'Claude agrees: 60 mm.' }),
+    );
+    await expect(useChatTurns.getState().sendTurn(id, 'Keep that height.')).resolves.toBe(true);
+
+    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setModel('gpt-5');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Confirmed.' }),
+    );
+    await expect(useChatTurns.getState().sendTurn(id, 'Confirm both answers.')).resolves.toBe(true);
+
+    expect(sendChatMock.mock.calls[1]?.[0]).toMatchObject({
+      provider: 'claude_code',
+      prompt: 'Keep that height.',
+      history: [
+        { role: 'user', content: 'Size the plate.' },
+        { role: 'assistant', content: 'Codex says 60 mm.' },
+      ],
+    });
+    expect(sendChatMock.mock.calls[2]?.[0]).toMatchObject({
+      provider: 'codex_cli',
+      prompt: 'Confirm both answers.',
+      history: [
+        { role: 'user', content: 'Size the plate.' },
+        { role: 'assistant', content: 'Codex says 60 mm.' },
+        { role: 'user', content: 'Keep that height.' },
+        { role: 'assistant', content: 'Claude agrees: 60 mm.' },
+      ],
+    });
+  });
+
+  it('never includes another conversation, the current prompt, or unpaired turns', async () => {
+    const active = newConversationRecord();
+    const other = newConversationRecord();
+    active.messages = [
+      message('user', 'Kept question'),
+      message('assistant', 'Kept answer'),
+      message('user', 'Failed question'),
+    ];
+    other.messages = [
+      message('user', 'Other conversation secret'),
+      message('assistant', 'Other conversation answer'),
+    ];
+    useConversations.setState({
+      items: [active, other],
+      activeId: active.id,
+      loaded: true,
+      loading: false,
+      storageError: null,
+    });
+    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Next answer' }),
+    );
+
+    await useChatTurns.getState().sendTurn(active.id, 'New question');
+
+    const sent = sendChatMock.mock.calls[0]?.[0];
+    expect(sent?.prompt).toBe('New question');
+    expect(sent?.history).toEqual([
+      { role: 'user', content: 'Kept question' },
+      { role: 'assistant', content: 'Kept answer' },
+    ]);
+    expect(JSON.stringify(sent)).not.toContain('Other conversation');
+  });
+
+  it('excludes cancelled and failed turns and keeps whole exchanges only', () => {
+    const messages = [
+      message('user', 'First question'),
+      message('assistant', 'First answer'),
+      message('user', 'Stopped question'),
+      message('assistant', '', { cancelled: true }),
+      message('user', 'Failed question'),
+      message('user', 'Second question'),
+      message('assistant', 'Second answer'),
+    ];
+    expect(completedExchanges(messages)).toEqual([
+      { user: 'First question', assistant: 'First answer' },
+      { user: 'Second question', assistant: 'Second answer' },
+    ]);
+    expect(buildConversationHistory(messages)).toEqual([
+      { role: 'user', content: 'First question' },
+      { role: 'assistant', content: 'First answer' },
+      { role: 'user', content: 'Second question' },
+      { role: 'assistant', content: 'Second answer' },
+    ]);
+
+    const retried = [
+      message('user', 'Stopped then retried'),
+      message('assistant', '', { cancelled: true }),
+      message('assistant', 'The successful retry'),
+    ];
+    expect(completedExchanges(retried)).toEqual([
+      { user: 'Stopped then retried', assistant: 'The successful retry' },
+    ]);
+
+    const replaced = [
+      message('user', 'Retried answer'),
+      message('assistant', 'First answer'),
+      message('assistant', 'Replacement answer'),
+    ];
+    expect(completedExchanges(replaced)).toEqual([
+      { user: 'Retried answer', assistant: 'Replacement answer' },
+    ]);
+  });
+
+  it('trims to a bounded suffix of whole exchanges under both limits', () => {
+    const pair = { user: 'u'.repeat(100), assistant: 'a'.repeat(100) };
+    const many = trimCompletedExchanges(Array.from({ length: 20 }, () => pair));
+    expect(many).toHaveLength(MAX_HISTORY_MESSAGES);
+    expect(many[0]).toEqual({ role: 'user', content: pair.user });
+    expect(many.at(-1)).toEqual({ role: 'assistant', content: pair.assistant });
+
+    const largePair = { user: 'u'.repeat(3_000), assistant: 'a'.repeat(3_000) };
+    const byTotal = trimCompletedExchanges(Array.from({ length: 12 }, () => largePair));
+    const total = byTotal.reduce((sum, item) => sum + Array.from(item.content).length, 0);
+    expect(total).toBeLessThanOrEqual(MAX_HISTORY_TOTAL_LENGTH);
+    expect(byTotal.length).toBe(10);
+    expect(byTotal[0]?.role).toBe('user');
+    expect(byTotal.at(-1)?.role).toBe('assistant');
+
+    const oversized = trimCompletedExchanges([
+      pair,
+      { user: 'u'.repeat(MAX_HISTORY_MESSAGE_LENGTH + 1), assistant: pair.assistant },
+    ]);
+    expect(oversized).toEqual([]);
+  });
+
+  it('keeps history available in memory-only mode when local history is off', async () => {
+    expect(usePreferences.getState().localHistory).toBe(false);
+    const id = setConversationMessages([
+      message('user', 'Memory question'),
+      message('assistant', 'Memory answer'),
+    ]);
+    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Memory follow-up' }),
+    );
+
+    await useChatTurns.getState().sendTurn(id, 'Follow up');
+
+    expect(sendChatMock.mock.calls[0]?.[0]?.history).toEqual([
+      { role: 'user', content: 'Memory question' },
+      { role: 'assistant', content: 'Memory answer' },
+    ]);
+  });
+
+  it('stores the failed request history and reuses it without duplicating the user row', async () => {
+    const id = setConversationMessages([
+      message('user', 'Prior question'),
+      message('assistant', 'Prior answer'),
+    ]);
+    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockRejectedValueOnce(
+      new ApiError({ kind: 'network', code: 'network', message: 'offline' }),
+    );
+    await useChatTurns.getState().sendTurn(id, 'This attempt failed');
+
+    const row = useChatTurns.getState().failures[id]?.[0];
+    const expectedHistory: ChatHistoryMessage[] = [
+      { role: 'user', content: 'Prior question' },
+      { role: 'assistant', content: 'Prior answer' },
+    ];
+    expect(row?.history).toEqual(expectedHistory);
+    expect(row?.prompt).toBe('This attempt failed');
+
+    // A later conversation change must not silently rewrite the retry context.
+    useConversations.getState().addMessage(id, {
+      role: 'user',
+      text: 'Unrelated later message',
+      provider: 'codex_cli',
+      model: 'gpt-5',
+    });
+    sendChatMock.mockResolvedValueOnce(
+      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Recovered.' }),
+    );
+    await expect(
+      useChatTurns.getState().retryFailure(id, row!.id),
+    ).resolves.toBe(true);
+
+    expect(sendChatMock.mock.calls[1]?.[0]?.history).toEqual(expectedHistory);
+    const record = latest();
+    expect(record?.messages.filter((entry) => entry.text === 'This attempt failed')).toHaveLength(1);
+    expect(record?.messages.at(-1)?.text).toBe('Recovered.');
+    expect(buildConversationHistory(record!.messages)).toEqual([
+      ...expectedHistory,
+      { role: 'user', content: 'This attempt failed' },
+      { role: 'assistant', content: 'Recovered.' },
+    ]);
+  });
+
+  it('resends an existing reply without appending a duplicate user turn', async () => {
+    const id = setConversationMessages([
+      message('user', 'Original question', { id: 'user-original' }),
+      message('assistant', 'Original answer', { id: 'assistant-original' }),
+    ]);
+    useRouting.getState().setProvider('claude_code');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValue(
+      response({ provider: 'claude_code', model: 'sonnet', text: 'A second answer.' }),
+    );
+
+    await expect(
+      useChatTurns.getState().retryMessage(id, 'assistant-original'),
+    ).resolves.toBe(true);
+
+    expect(sendChatMock.mock.calls[0]?.[0]).toMatchObject({
+      prompt: 'Original question',
+    });
+    expect(sendChatMock.mock.calls[0]?.[0]?.history).toBeUndefined();
+    const record = latest();
+    expect(record?.messages.filter((entry) => entry.role === 'user')).toHaveLength(1);
+    expect(record?.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      text: 'A second answer.',
+    });
+  });
+
+  it('keeps saved reply links across a stored-record round trip and reads legacy rows', () => {
+    const legacy = [
+      message('user', 'Saved first question', { id: 'saved-user-1' }),
+      message('assistant', 'Saved first answer', { id: 'saved-answer-1' }),
+      message('user', 'Saved second question', { id: 'saved-user-2' }),
+      message('assistant', 'Saved second answer', { id: 'saved-answer-2' }),
+    ];
+    // A record written before the optional link existed has no replyToMessageId;
+    // the sequential pairing must keep working unchanged.
+    const savedLegacy = JSON.parse(JSON.stringify(legacy)) as ChatMessage[];
+    expect(buildConversationHistory(savedLegacy)).toEqual([
+      { role: 'user', content: 'Saved first question' },
+      { role: 'assistant', content: 'Saved first answer' },
+      { role: 'user', content: 'Saved second question' },
+      { role: 'assistant', content: 'Saved second answer' },
+    ]);
+
+    // New retries are linked; the link survives the same structured-clone
+    // shape IndexedDB stores and still replaces only its original exchange.
+    const retriedLegacy = [
+      ...savedLegacy,
+      message('assistant', 'Revised saved first answer', {
+        id: 'saved-answer-3',
+        replyToMessageId: 'saved-user-1',
+      }),
+    ];
+    const restored = JSON.parse(JSON.stringify(retriedLegacy)) as ChatMessage[];
+    expect(restored.at(-1)?.replyToMessageId).toBe('saved-user-1');
+    expect(buildConversationHistory(restored)).toEqual([
+      { role: 'user', content: 'Saved first question' },
+      { role: 'assistant', content: 'Revised saved first answer' },
+      { role: 'user', content: 'Saved second question' },
+      { role: 'assistant', content: 'Saved second answer' },
+    ]);
+  });
+
+  it('keeps older-turn retries associated with their original user across later replies', async () => {
+    const id = setConversationMessages([
+      message('user', 'First question', { id: 'first-user' }),
+      message('assistant', 'First answer', { id: 'first-answer' }),
+      message('user', 'Second question', { id: 'second-user' }),
+      message('assistant', 'Second answer', { id: 'second-answer' }),
+    ]);
+    useRouting.getState().setProvider('claude_code');
+    useRouting.getState().grantConsent();
+    sendChatMock.mockResolvedValueOnce(response({
+      provider: 'claude_code', model: 'sonnet', text: 'Revised first answer',
+    }));
+
+    await expect(useChatTurns.getState().retryMessage(id, 'first-answer')).resolves.toBe(true);
+
+    const retried = latest()!.messages.at(-1)!;
+    expect(retried.replyToMessageId).toBe('first-user');
+    expect(buildConversationHistory(latest()!.messages)).toEqual([
+      { role: 'user', content: 'First question' },
+      { role: 'assistant', content: 'Revised first answer' },
+      { role: 'user', content: 'Second question' },
+      { role: 'assistant', content: 'Second answer' },
+    ]);
+    sendChatMock.mockResolvedValueOnce(response({
+      provider: 'claude_code', model: 'sonnet', text: 'Another first answer',
+    }));
+    await expect(useChatTurns.getState().retryMessage(id, retried.id)).resolves.toBe(true);
+    expect(sendChatMock.mock.calls[1]?.[0].prompt).toBe('First question');
+    expect(sendChatMock.mock.calls[1]?.[0].history).toBeUndefined();
+    expect(latest()!.messages.filter((entry) => entry.role === 'user')).toHaveLength(2);
   });
 });

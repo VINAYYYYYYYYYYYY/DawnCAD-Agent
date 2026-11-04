@@ -393,6 +393,13 @@
   overflow-wrap: anywhere;
 }
 
+.chat-error__guidance {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
 .chat-error__actions {
   display: flex;
   gap: var(--space-2);
@@ -1098,6 +1105,17 @@
   line-height: var(--leading-xs);
 }
 
+.chat-provider-pending {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
 .chat-help {
   color: var(--text-secondary);
   font-size: var(--text-2xs);
@@ -1366,7 +1384,8 @@
   background: var(--construction);
 }
 
-.chat-option__dot[data-status='configured'] {
+.chat-option__dot[data-status='configured'],
+.chat-option__dot[data-status='ready'] {
   background: var(--success);
 }
 
@@ -1374,8 +1393,21 @@
   background: var(--warning-line);
 }
 
-.chat-option__dot[data-status='unavailable'] {
+.chat-option__dot[data-status='unavailable'],
+.chat-option__dot[data-status='missing-binary'] {
   background: var(--construction);
+}
+
+.chat-option__dot[data-status='pending'],
+.chat-option__dot[data-status='pending-timeout'],
+.chat-option__dot[data-status='unprobed'] {
+  background: var(--accent);
+}
+
+.chat-option__dot[data-status='signed-out'],
+.chat-option__dot[data-status='auth-unclear'],
+.chat-option__dot[data-status='timeout'] {
+  background: var(--warning);
 }
 
 .chat-option__body {
@@ -1413,6 +1445,13 @@
 
 .chat-option__reason {
   color: var(--warning);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  overflow-wrap: anywhere;
+}
+
+.chat-option__guidance {
+  color: var(--text-secondary);
   font-size: var(--text-2xs);
   line-height: var(--leading-2xs);
   overflow-wrap: anywhere;

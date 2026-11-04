@@ -39,6 +39,7 @@ import { formatBytes } from './lib/format';
 import { copyText } from './lib/clipboard';
 import { prefersReducedMotion } from './lib/motion';
 import { shortId } from './lib/ids';
+import { providerReadiness } from './lib/providerReadiness';
 import {
   PANEL_DEFAULT_WIDTH,
   applyAppearance,
@@ -263,6 +264,16 @@ export default function App() {
   const cadError = cadQuery.error ? formatApiError(cadQuery.error) : null;
   const settingsError = settingsQuery.error ? formatApiError(settingsQuery.error) : null;
   const modelsError = modelsQuery.error ? formatApiError(modelsQuery.error) : null;
+  const selectedProvider =
+    providerId === null
+      ? null
+      : (providers.find((provider) => provider.id === providerId) ?? null);
+  const selectedProviderReadiness =
+    selectedProvider === null
+      ? null
+      : providerReadiness(selectedProvider, {
+          probeTimedOut: providersQuery.probeTimedOut,
+        });
 
   useEffect(() => {
     if (started.current) return;
@@ -382,6 +393,16 @@ export default function App() {
   const openSettings = (section: SettingsSection = 'general'): void => {
     setSettingsSection(section);
     setSettingsOpen(true);
+  };
+
+  /** A refresh reloads both the settings rows and the live provider probes. */
+  const refreshSettingsAndProviders = (): void => {
+    void providersQuery.refreshProviders();
+    void settingsQuery.refetch();
+  };
+
+  const refreshProviders = (): void => {
+    void providersQuery.refreshProviders();
   };
 
   const navigate = (next: ShellRoute): void => {
@@ -766,18 +787,7 @@ export default function App() {
 
   const retryMessage = (messageId: string): void => {
     if (!conversation) return;
-    const index = conversation.messages.findIndex((message) => message.id === messageId);
-    if (index < 0) return;
-    let prompt: string | null = null;
-    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-      const candidate = conversation.messages[cursor];
-      if (candidate?.role === 'user') {
-        prompt = candidate.text;
-        break;
-      }
-    }
-    if (!prompt) return;
-    void useChatTurns.getState().sendTurn(conversation.id, prompt).then((ok) => {
+    void useChatTurns.getState().retryMessage(conversation.id, messageId).then((ok) => {
       if (!ok) {
         toastInfo(
           'Retry needs a provider',
@@ -1014,19 +1024,38 @@ export default function App() {
   if (
     boot === 'ready' &&
     configuredProvider !== null &&
-    configuredProvider.configured === false &&
+    selectedProviderReadiness?.blocked === true &&
     configuredProvider.id !== 'local'
   ) {
+    const reason = selectedProviderReadiness.reason ?? selectedProviderReadiness.badgeLabel;
     banners.push({
-      key: 'provider-not-configured',
+      key: 'provider-not-ready',
       node: (
         <Banner
           tone="warning"
-          message={`${configuredProvider.name} is not configured${
-            configuredProvider.reason ? `: ${configuredProvider.reason}` : '.'
+          message={`${configuredProvider.name}: ${reason}${
+            selectedProviderReadiness.guidance ? ` ${selectedProviderReadiness.guidance}` : ''
           }`}
-          actionLabel="Open API keys"
-          onAction={() => openSettings('models')}
+          actionLabel="Check again"
+          onAction={refreshSettingsAndProviders}
+          secondaryActionLabel="Open provider settings"
+          onSecondaryAction={() => openSettings('models')}
+        />
+      ),
+    });
+  } else if (
+    boot === 'ready' &&
+    configuredProvider !== null &&
+    selectedProviderReadiness?.kind === 'pending-timeout'
+  ) {
+    banners.push({
+      key: 'provider-check-slow',
+      node: (
+        <Banner
+          tone="info"
+          message={`${configuredProvider.name} is still being checked. You can send; the backend reports the real failure if the CLI is not ready.`}
+          actionLabel="Check again"
+          onAction={refreshSettingsAndProviders}
         />
       ),
     });
@@ -1044,7 +1073,7 @@ export default function App() {
       node: (
         <Banner
           tone="warning"
-          message={`${configuredProvider?.name ?? providerId} needs your consent before a prompt leaves this machine.`}
+          message={`${configuredProvider?.name ?? providerId} needs your consent before this message and recent conversation context leave this machine.`}
           actionLabel="Review consent"
           onAction={() => focusElement('.chat-consent__input')}
         />
@@ -1194,6 +1223,9 @@ export default function App() {
     onOpenProviderSettings: () => openSettings('models'),
     stopping: conversationStopping,
     cadPickerOpenToken,
+    providersProbeTimedOut: providersQuery.probeTimedOut,
+    providersRefreshing: providersQuery.isFetching,
+    onRefreshProviders: refreshProviders,
   };
 
   const paletteActions: PaletteAction[] = [
@@ -1593,7 +1625,10 @@ export default function App() {
         settings={settingsQuery.data ?? null}
         settingsLoading={settingsQuery.isLoading}
         settingsError={settingsError}
-        onRefreshSettings={() => void settingsQuery.refetch()}
+        onRefreshSettings={refreshSettingsAndProviders}
+        providersLoading={providersQuery.isFetching}
+        providersProbeTimedOut={providersQuery.probeTimedOut}
+        providers={providers}
         onSaveKey={saveKey}
         onClearKey={clearKey}
         cadProviders={cadProviders}
@@ -1740,6 +1775,9 @@ export default function App() {
           modelsLoading={modelsQuery.isLoading}
           modelsError={modelsError}
           onReloadModels={reloadModels}
+          providersProbeTimedOut={providersQuery.probeTimedOut}
+          providersRefreshing={providersQuery.isFetching}
+          onRefreshProviders={refreshProviders}
           onSaveKey={saveKey}
           onClearKey={clearKey}
           consentProviderId={consentProviderId}

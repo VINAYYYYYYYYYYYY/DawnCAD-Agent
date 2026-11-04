@@ -18,12 +18,16 @@ function fileInput(): HTMLInputElement {
 }
 
 describe('PromptComposer', () => {
-  it('renders the composer, the no-CAD attention state and the independence help', () => {
+  it('renders the composer, the no-CAD attention state and the shared-context help', () => {
     render(<PromptComposer {...COMPOSER_PROPS} />);
 
     expect(screen.getByPlaceholderText('Ask Kala to design or explain…')).toBeInTheDocument();
     expect(screen.getByText('CAD: none')).toBeInTheDocument();
-    expect(screen.getByText('Each turn is independent; the agent sees only this message.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'When a remote provider is selected, recent completed turns in this chat are shared with it alongside the current message; other conversations are not included.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(screen.getByText('0 / 4,096')).toHaveClass('visually-hidden');
   });
@@ -119,7 +123,7 @@ describe('PromptComposer', () => {
     expect(onModelChange).toHaveBeenCalledWith('haiku');
 
     const consent = within(dialog).getByRole('checkbox', {
-      name: /Allow claude_code to receive this prompt/,
+      name: /Allow claude_code to receive this message and recent conversation context/,
     });
     await user.click(consent);
     expect(onConsentChange).toHaveBeenCalledWith(true);
@@ -151,7 +155,11 @@ describe('PromptComposer', () => {
         onConsentChange={onConsentChange}
       />,
     );
-    expect(screen.getByText('Egress allowed for claude_code.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Egress allowed for claude_code. This message and recent completed turns leave this machine.',
+      ),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revoke' }));
     expect(onConsentChange).toHaveBeenCalledWith(false);
   });
@@ -252,6 +260,28 @@ describe('PromptComposer', () => {
     expect(screen.getByRole('dialog', { name: 'CAD tool' })).toBeInTheDocument();
   });
 
+  it('does not disable Send while a subscription probe is checking', () => {
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        draft="Explain a fillet."
+        providers={[
+          makeProvider({
+            id: 'codex_cli',
+            name: 'Codex CLI',
+            configured: false,
+            available: null,
+            reason: 'checking...',
+          }),
+        ]}
+        providerId="codex_cli"
+        modelId={null}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Send message' })).not.toBeDisabled();
+    expect(screen.getByText(/The backend is probing this CLI automatically/)).toBeInTheDocument();
+  });
+
   it('explains a blocked configuration instead of silently disabling Send', () => {
     render(
       <PromptComposer
@@ -261,6 +291,6 @@ describe('PromptComposer', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    expect(screen.getByText(/Claude Code is not configured/)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in with the Claude Code CLI/)).toBeInTheDocument();
   });
 });

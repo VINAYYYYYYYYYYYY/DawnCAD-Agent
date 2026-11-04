@@ -49,8 +49,8 @@ export function GeneralSection({
           value={theme}
           onChange={onThemeChange}
           options={[
-            { value: 'light', label: 'Light', description: 'Vellum' },
-            { value: 'dark', label: 'Dark', description: 'Slate' },
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' },
             {
               value: 'system',
               label: 'System',

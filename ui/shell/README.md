@@ -68,6 +68,29 @@ what this preload exposes.
 - The backend log is scrubbed on the way in; startup/crash dialogs receive only
   the scrubbed tail.
 
+## Subscription CLI discovery
+
+A GUI launch does not inherit a login shell's `PATH`. The desktop shell
+therefore appends the common user installation directories (`~/.local/bin`,
+`~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, Homebrew, `/usr/local/bin`,
+`/usr/bin`) to the backend's `PATH`, keeping any entries the session already
+had in their original order. It does not source `.profile`, `.bashrc`, a
+shell startup file or any other user code.
+
+The backend repeats that search for each subscription CLI and, when `PATH` is
+still thin, also looks in the standard user install directories and the
+current version selected by mise (`installs/<tool>/latest` or `global`). A
+mise shim or a small `mise x` wrapper is not run when the native executable
+behind it can be identified: the shim's own resolution can stall in a private
+working directory, while the native binary starts immediately. The selected
+mise version comes from `latest`/`global`, never from picking the highest
+version directory. An explicit `KALA_STUDIO_<NAME>_CLI_PATH` override is used
+exactly as given.
+
+The child environment stays sanitized. `HOME`, the `XDG_*` directories,
+`CODEX_HOME` and `CLAUDE_CONFIG_DIR` are preserved so the CLI can find its
+own login, but no Kala token, stored API key or data directory is forwarded.
+
 ## Logs
 
 The rotating log lives in Electron's `app.getPath('logs')`

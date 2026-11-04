@@ -15,10 +15,17 @@ import { create } from 'zustand';
 import { isApiError } from '../api/errors';
 import type { ApiErrorKind } from '../api/errors';
 import { sendChat } from '../api/chat';
-import type { ChatRequest } from '../api/types';
+import type { ChatHistoryMessage, ChatRequest } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
-import { isDesignId } from '../lib/ids';
+import {
+  MAX_HISTORY_MESSAGES,
+  MAX_HISTORY_MESSAGE_LENGTH,
+  MAX_HISTORY_TOTAL_LENGTH,
+  isDesignId,
+  unicodeLength,
+} from '../lib/ids';
 import { useConversations } from './conversations';
+import type { ChatMessage } from './conversations';
 import { useDesigns } from './designs';
 import { wakeJournal } from './journal';
 import { allowRemoteFor, useRouting } from './routing';
@@ -39,6 +46,8 @@ export interface TurnFailureRecord extends TurnFailure {
   /** The exact prompt; Retry resends it, not the current draft. */
   prompt: string;
   request: TurnRequestContext;
+  /** The exact bounded history the failed attempt sent; retries reuse it. */
+  history: ChatHistoryMessage[];
 }
 
 export interface ChatTurnsState {
@@ -52,6 +61,8 @@ export interface ChatTurnsState {
   stopTurn(conversationId?: string): boolean;
   /** Explicit retry of one failed attempt, with its original request. */
   retryFailure(conversationId: string, failureId: string): Promise<boolean>;
+  /** Resend one existing user turn or assistant reply without duplicating it. */
+  retryMessage(conversationId: string, messageId: string): Promise<boolean>;
   clearFailures(conversationId: string): void;
   reset(): void;
 }
@@ -136,7 +147,122 @@ function buildContext(): TurnRequestContext | null {
   };
 }
 
-function requestFrom(context: TurnRequestContext, prompt: string): ChatRequest {
+export interface CompletedExchange {
+  user: string;
+  assistant: string;
+}
+
+/**
+ * Extract completed user/assistant exchanges from one conversation's messages.
+ *
+ * A user row without a usable assistant reply (a failure, a cancel or an
+ * interrupted turn) is dropped with its reply. System notices are never
+ * context. Only the supplied conversation is read, so another chat can never
+ * leak into a request.
+ */
+export function completedExchanges(
+  messages: readonly ChatMessage[],
+): CompletedExchange[] {
+  const exchanges: CompletedExchange[] = [];
+  const users = new Map<string, ChatMessage>();
+  const exchangeByUser = new Map<string, number>();
+  let pending: ChatMessage | null = null;
+  for (const message of messages) {
+    if (message.role === 'system') continue;
+    if (message.role === 'user') {
+      pending = message;
+      users.set(message.id, message);
+      continue;
+    }
+    const user: ChatMessage | null = message.replyToMessageId
+      ? users.get(message.replyToMessageId) ?? null
+      : pending;
+    if (message.cancelled) {
+      // A stopped turn produced no usable reply, but an explicit resend may
+      // complete the same user row later. Keep it pending until another user
+      // message replaces it.
+      if (!message.replyToMessageId || pending?.id === message.replyToMessageId) pending = user;
+      continue;
+    }
+    if (!message.replyToMessageId || pending?.id === message.replyToMessageId) pending = null;
+    const userText = user?.text.trim() ?? '';
+    const assistantText = message.text;
+    if (!user || userText.length === 0 || assistantText.trim().length === 0) {
+      // Older saved replies have no explicit association. Retain their
+      // last-turn retry behavior; a new linked reply must never update a
+      // different user turn when its original row is unavailable.
+      const previous = message.replyToMessageId ? undefined : exchanges.at(-1);
+      if (previous && assistantText.trim().length > 0) {
+        previous.assistant = assistantText;
+      }
+      continue;
+    }
+    const previousIndex = exchangeByUser.get(user.id);
+    if (previousIndex !== undefined) {
+      exchanges[previousIndex] = { user: userText, assistant: assistantText };
+    } else {
+      exchangeByUser.set(user.id, exchanges.length);
+      exchanges.push({ user: userText, assistant: assistantText });
+    }
+  }
+  return exchanges;
+}
+
+/**
+ * Keep a contiguous suffix of whole exchanges inside the frozen contract:
+ * at most 24 messages, each 1–4096 Unicode characters, and 32,768 total.
+ * Online trimming never reaches across an unpaired or oversized exchange.
+ */
+export function trimCompletedExchanges(
+  exchanges: readonly CompletedExchange[],
+): ChatHistoryMessage[] {
+  const selected: ChatHistoryMessage[] = [];
+  let total = 0;
+  for (let index = exchanges.length - 1; index >= 0; index -= 1) {
+    const exchange = exchanges[index];
+    if (!exchange) continue;
+    const userLength = unicodeLength(exchange.user);
+    const assistantLength = unicodeLength(exchange.assistant);
+    if (
+      userLength < 1 ||
+      userLength > MAX_HISTORY_MESSAGE_LENGTH ||
+      assistantLength < 1 ||
+      assistantLength > MAX_HISTORY_MESSAGE_LENGTH
+    ) {
+      break;
+    }
+    if (selected.length + 2 > MAX_HISTORY_MESSAGES) break;
+    if (total + userLength + assistantLength > MAX_HISTORY_TOTAL_LENGTH) break;
+    selected.unshift(
+      { role: 'user', content: exchange.user },
+      { role: 'assistant', content: exchange.assistant },
+    );
+    total += userLength + assistantLength;
+  }
+  return selected;
+}
+
+/**
+ * The history for a new turn. When `beforeMessageId` is given, only messages
+ * before that row are considered (used by an explicit resend/retry).
+ */
+export function buildConversationHistory(
+  messages: readonly ChatMessage[],
+  beforeMessageId?: string,
+): ChatHistoryMessage[] {
+  const end =
+    beforeMessageId === undefined
+      ? messages.length
+      : messages.findIndex((message) => message.id === beforeMessageId);
+  const relevant = end < 0 ? messages : messages.slice(0, end);
+  return trimCompletedExchanges(completedExchanges(relevant));
+}
+
+function requestFrom(
+  context: TurnRequestContext,
+  prompt: string,
+  history: readonly ChatHistoryMessage[],
+): ChatRequest {
   const request: ChatRequest = {
     provider: context.providerId,
     prompt,
@@ -148,6 +274,9 @@ function requestFrom(context: TurnRequestContext, prompt: string): ChatRequest {
     request.base_design_id = context.baseDesignId;
     const focus = context.focus?.trim();
     if (focus) request.focus = focus;
+  }
+  if (history.length > 0) {
+    request.history = history.map((message) => ({ ...message }));
   }
   return request;
 }
@@ -176,11 +305,22 @@ function turnBlocked(
   return false;
 }
 
+interface RunTurnOptions {
+  /** Clear the conversation draft after the user row is added. */
+  clearDraft: boolean;
+  /** A retry reuses its original user row instead of appending a duplicate. */
+  appendUser: boolean;
+  /** The stable history snapshot for this attempt. */
+  history: readonly ChatHistoryMessage[];
+  /** The existing user row a retry keeps explaining on failure. */
+  userMessageId?: string | null;
+}
+
 async function runTurn(
   conversationId: string,
   prompt: string,
   context: TurnRequestContext,
-  clearDraft: boolean,
+  options: RunTurnOptions,
 ): Promise<boolean> {
   if (turnBlocked(conversationId, prompt, context)) return false;
   const state = useChatTurns.getState();
@@ -205,21 +345,26 @@ async function runTurn(
     return false;
   }
 
-  const userMessage = useConversations.getState().addMessage(conversationId, {
-    role: 'user',
-    text,
-    provider: context.providerId,
-    model: context.modelId,
-  });
-  if (!userMessage) return false;
-  useConversations.getState().setProviderModel(
-    conversationId,
-    context.providerId,
-    context.modelId,
-  );
-  useConversations.getState().setCadProvider(conversationId, context.cadProviderId);
-  if (clearDraft) useConversations.getState().setDraft(conversationId, '');
+  let userMessage: ChatMessage | null = null;
+  if (options.appendUser) {
+    userMessage = useConversations.getState().addMessage(conversationId, {
+      role: 'user',
+      text,
+      provider: context.providerId,
+      model: context.modelId,
+    });
+    if (!userMessage) return false;
+    useConversations.getState().setProviderModel(
+      conversationId,
+      context.providerId,
+      context.modelId,
+    );
+    useConversations.getState().setCadProvider(conversationId, context.cadProviderId);
+    if (options.clearDraft) useConversations.getState().setDraft(conversationId, '');
+  }
 
+  const replyToMessageId = userMessage?.id ?? options.userMessageId ?? null;
+  const history = options.history.map((message) => ({ ...message }));
   const startedAt = Date.now();
   const controller = new AbortController();
   activeController = controller;
@@ -232,7 +377,7 @@ async function runTurn(
   wakeJournal();
 
   try {
-    const response = await sendChat(requestFrom(context, text), {
+    const response = await sendChat(requestFrom(context, text, history), {
       signal: controller.signal,
       designTurnBudgetSeconds: useSession.getState().health?.design_turn_budget_seconds,
     });
@@ -252,6 +397,7 @@ async function runTurn(
       elapsedMs,
       cancelled: false,
       offline: response.offline,
+      ...(replyToMessageId ? { replyToMessageId } : {}),
     });
     const routing = useRouting.getState();
     if (context.baseDesignId !== null && routing.baseDesignId === context.baseDesignId) {
@@ -269,6 +415,7 @@ async function runTurn(
         designId: null,
         elapsedMs,
         cancelled: true,
+        ...(replyToMessageId ? { replyToMessageId } : {}),
       });
       return false;
     }
@@ -278,10 +425,11 @@ async function runTurn(
       message: failureMessage(error),
       details: failureDetails(error),
       retryable: failureIsRetryable(error),
-      messageId: userMessage.id,
+      messageId: userMessage?.id ?? options.userMessageId ?? null,
       providerId: context.providerId,
       prompt: text,
       request: context,
+      history,
     });
     return false;
   } finally {
@@ -310,7 +458,11 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
     const context = buildContext();
     if (!context) return false;
     const prompt = promptOverride ?? conversation.draft;
-    return runTurn(conversationId, prompt, context, promptOverride === undefined);
+    return runTurn(conversationId, prompt, context, {
+      clearDraft: promptOverride === undefined,
+      appendUser: true,
+      history: buildConversationHistory(conversation.messages),
+    });
   },
 
   stopTurn: (conversationId) => {
@@ -335,7 +487,50 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
     // only visible explanation.
     if (turnBlocked(conversationId, record.prompt, record.request)) return false;
     removeFailure(conversationId, failureId);
-    return runTurn(conversationId, record.prompt, record.request, false);
+    // The failed user row stays in the transcript, so a retry must not add a
+    // second copy. The stored history snapshot keeps the context stable.
+    return runTurn(conversationId, record.prompt, record.request, {
+      clearDraft: false,
+      appendUser: false,
+      history: record.history ?? [],
+      userMessageId: record.messageId ?? null,
+    });
+  },
+
+  retryMessage: async (conversationId, messageId) => {
+    if (get().activeConversationId !== null) return false;
+    const conversation = useConversations
+      .getState()
+      .items.find((item) => item.id === conversationId);
+    if (!conversation) return false;
+    const index = conversation.messages.findIndex((message) => message.id === messageId);
+    if (index < 0) return false;
+    let userIndex = index;
+    if (conversation.messages[index]?.role === 'assistant') {
+      const replyTo = conversation.messages[index]?.replyToMessageId;
+      userIndex = replyTo
+        ? conversation.messages.findIndex((message) => message.id === replyTo && message.role === 'user')
+        : -1;
+      if (!replyTo) {
+        for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+          if (conversation.messages[cursor]?.role === 'user') {
+            userIndex = cursor;
+            break;
+          }
+        }
+      }
+    }
+    const userMessage = userIndex >= 0 ? conversation.messages[userIndex] : null;
+    if (!userMessage || userMessage.role !== 'user') return false;
+    const context = buildContext();
+    if (!context) return false;
+    if (turnBlocked(conversationId, userMessage.text, context)) return false;
+    return runTurn(conversationId, userMessage.text, context, {
+      clearDraft: false,
+      appendUser: false,
+      history: buildConversationHistory(conversation.messages, userMessage.id),
+      userMessageId: userMessage.id,
+    });
   },
 
   clearFailures: (conversationId) => {

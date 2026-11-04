@@ -268,7 +268,9 @@ primitive. Their exact scope:
   own CLI as a subprocess. A route is `configured` only when the probe
   found the binary **and** the CLI reported that it is signed in; the
   studio reports *that* the CLI is signed in, never *as whom*, because the
-  probe reads only the exit status of the CLI's own status command.
+  probe interprets only a bounded signed-in verdict from the CLI's own
+  status command (JSON `loggedIn` for Claude, an explicit negative text
+  check for Codex). The raw status output never leaves the probe.
 - The live **model name of a subscription CLI is unknown**. The CLIs do
   not report which model they picked when the request names none, so the
   studio says exactly that — `Codex CLI default model (chosen by Codex)` —
@@ -277,9 +279,9 @@ primitive. Their exact scope:
 - The availability probe is **cached and non-blocking**: a route answers
   from the cache, and a first probe that has not finished inside the 600 ms
   route budget is reported as `checking...`, never as "unavailable". The
-  verdict lands in the background; the Studio loads the provider list once
-  at boot, so a first render can show `checking...` until the workspace is
-  reloaded.
+  verdict lands in the background; the UI refreshes pending rows for a
+  bounded window and offers an explicit **Check again**, so a first render
+  does not stay on `checking...` until a workspace reload.
 - Subscription access and API access are distinct plans billed
   separately by the provider. The studio never converts a subscription
   turn into a paid API call and never reuses an inherited

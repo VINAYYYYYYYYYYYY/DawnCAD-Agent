@@ -1,7 +1,8 @@
-import { ChevronDown, Cpu } from 'lucide-react';
+import { ChevronDown, Cpu, RefreshCw } from 'lucide-react';
 import { useId } from 'react';
 
 import type { ModelRow, ProviderRecord } from '../../api/types';
+import { providerReadiness } from '../../lib/providerReadiness';
 import { ConsentControl } from './ConsentControl';
 import { ModelPicker } from './ModelPicker';
 import { PickerPopover } from './PickerPopover';
@@ -22,23 +23,11 @@ export interface ProviderPickerProps {
   offline: boolean;
   disabled?: boolean;
   onOpenProviderSettings?: ((providerId: string) => void) | undefined;
+  /** The bounded provider probe window elapsed while a row still checks. */
+  providersProbeTimedOut?: boolean;
+  providersRefreshing?: boolean;
+  onRefreshProviders?: (() => void) | undefined;
 }
-
-type ProviderState = 'configured' | 'unconfigured' | 'unavailable' | 'not-probed';
-
-function providerState(provider: ProviderRecord): ProviderState {
-  if (provider.available === false) return 'unavailable';
-  if (!provider.configured) return 'unconfigured';
-  if (provider.available === null) return 'not-probed';
-  return 'configured';
-}
-
-const STATE_LABELS: Record<ProviderState, string> = {
-  configured: 'configured',
-  unconfigured: 'not configured',
-  unavailable: 'unavailable',
-  'not-probed': 'not probed',
-};
 
 function providerModelLabel(providerId: string | null, modelId: string | null): string {
   if (providerId === null) return 'Choose provider';
@@ -50,6 +39,8 @@ function providerModelLabel(providerId: string | null, modelId: string | null): 
 /**
  * The provider and model chip. The dialog holds the live registry rows, the
  * consent control and the model catalogue, exactly as the backend reports them.
+ * A subscription row that is still being probed stays selectable; only a
+ * terminal backend verdict disables it.
  */
 export function ProviderPicker({
   providers,
@@ -67,6 +58,9 @@ export function ProviderPicker({
   offline,
   disabled = false,
   onOpenProviderSettings,
+  providersProbeTimedOut = false,
+  providersRefreshing = false,
+  onRefreshProviders,
 }: ProviderPickerProps) {
   const groupName = useId();
   const label = providerModelLabel(providerId, modelId);
@@ -90,6 +84,23 @@ export function ProviderPicker({
         <div className="chat-provider-panel">
           <div className="chat-popover__heading">
             <span className="chat-popover__title">Provider</span>
+            {onRefreshProviders ? (
+              <button
+                type="button"
+                className="chat-model__reload"
+                aria-label="Check providers again"
+                disabled={disabled || providersRefreshing}
+                onClick={onRefreshProviders}
+              >
+                <RefreshCw
+                  size={14}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                  data-spinning={providersRefreshing ? 'true' : 'false'}
+                />
+                Check again
+              </button>
+            ) : null}
             {providerId === 'local' && offline ? (
               <span className="chat-popover__note">The local helper is template-only.</span>
             ) : null}
@@ -99,8 +110,16 @@ export function ProviderPicker({
           ) : (
             <div className="chat-option-list" role="radiogroup" aria-label="Chat provider">
               {providers.map((provider) => {
-                const state = providerState(provider);
-                const blocked = provider.available === false;
+                const readiness = providerReadiness(provider, {
+                  probeTimedOut: providersProbeTimedOut,
+                });
+                // A not-configured provider stays selectable so the user can
+                // reach its key/sign-in controls; only a terminal probe failure
+                // (missing binary, sign-out, timeout) disables the row.
+                const blocked =
+                  readiness.blocked &&
+                  readiness.kind !== 'unconfigured' &&
+                  readiness.kind !== 'unprobed';
                 return (
                   <label
                     key={provider.id}
@@ -116,18 +135,25 @@ export function ProviderPicker({
                       disabled={blocked || disabled}
                       onChange={() => onProviderChange(provider.id)}
                     />
-                    <span className="chat-option__dot" data-status={state} aria-hidden="true" />
+                    <span
+                      className="chat-option__dot"
+                      data-status={readiness.kind}
+                      aria-hidden="true"
+                    />
                     <span className="chat-option__body">
                       <span className="chat-option__name">
                         {provider.name}
                         <span className="mono chat-option__id">{provider.id}</span>
                       </span>
                       <span className="chat-option__meta">
-                        <span className="chat-option__status">{STATE_LABELS[state]}</span>
+                        <span className="chat-option__status">{readiness.label}</span>
                         {provider.notes ? ` · ${provider.notes}` : ''}
                       </span>
-                      {provider.reason ? (
-                        <span className="chat-option__reason">{provider.reason}</span>
+                      {readiness.reason ? (
+                        <span className="chat-option__reason">{readiness.reason}</span>
+                      ) : null}
+                      {readiness.guidance ? (
+                        <span className="chat-option__guidance">{readiness.guidance}</span>
                       ) : null}
                     </span>
                   </label>

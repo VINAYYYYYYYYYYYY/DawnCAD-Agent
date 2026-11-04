@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import { formatCount, formatTimer } from '../../lib/format';
+import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
+import { providerReadiness } from '../../lib/providerReadiness';
 import type { ComposerProps } from './Composer';
 import { useTurnElapsedMs } from './conversationSupport';
 import { CadPicker } from '../pickers/CadPicker';
@@ -35,6 +37,10 @@ export interface PromptComposerProps extends ComposerProps {
   stopping?: boolean;
   /** Increment to open the CAD picker (the empty-state Choose action). */
   cadPickerOpenToken?: number | undefined;
+  /** The bounded provider probe window elapsed while a row still checks. */
+  providersProbeTimedOut?: boolean;
+  providersRefreshing?: boolean;
+  onRefreshProviders?: (() => void) | undefined;
 }
 
 /**
@@ -78,6 +84,9 @@ export function PromptComposer({
   onOpenProviderSettings,
   stopping = false,
   cadPickerOpenToken,
+  providersProbeTimedOut = false,
+  providersRefreshing = false,
+  onRefreshProviders,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -92,6 +101,10 @@ export function PromptComposer({
   const trimmed = draft.trim();
   const overLimit = draft.length > MAX_PROMPT_LENGTH;
   const provider = providerId === null ? null : providers.find((item) => item.id === providerId) ?? null;
+  const readiness =
+    provider === null
+      ? null
+      : providerReadiness(provider, { probeTimedOut: providersProbeTimedOut });
   const needsModel = providerId === 'openai' || providerId === 'openrouter';
   const focusProblem =
     focusError ??
@@ -105,14 +118,10 @@ export function PromptComposer({
     localReason = `The prompt is ${extra} ${extra === 1 ? 'character' : 'characters'} over the ${formatCount(MAX_PROMPT_LENGTH)} limit.`;
   } else if (providerId === null) {
     localReason = 'Choose a provider before sending.';
-  } else if (provider && !provider.configured) {
-    localReason = `${provider.name} is not configured. Save its API key or sign in to its CLI.`;
-  } else if (provider?.available === false) {
-    localReason = provider.reason
-      ? `${provider.name} is unavailable: ${provider.reason}`
-      : `${provider.name} is unavailable.`;
-  } else if (provider && provider.available === null && providerId !== 'local') {
-    localReason = `Availability has not been probed for ${provider.name}.`;
+  } else if (readiness?.blocked) {
+    localReason = `${provider?.name ?? providerId}: ${
+      readiness.reason ?? readiness.badgeLabel
+    }${readiness.guidance ? ` ${readiness.guidance}` : ''}`;
   } else if (consentRequired && !consentGranted) {
     localReason = `Grant consent for ${providerId} before sending.`;
   } else if (needsModel && modelId === null) {
@@ -176,11 +185,11 @@ export function PromptComposer({
     }
     if (providerId === 'local') {
       return offline
-        ? 'No remote provider is configured. The local helper is template-only.'
-        : 'Local helper selected. No prompt leaves this machine.';
+        ? 'No remote provider is configured. The local helper is template-only and uses the current message only.'
+        : 'Local helper selected. It uses the current message only and answers from templates; no prompt leaves this machine.';
     }
     if (consentRequired && consentGranted) {
-      return `Egress allowed for ${providerId}.`;
+      return `Egress allowed for ${providerId}. This message and recent completed turns leave this machine.`;
     }
     if (!consentRequired) return 'This provider reports no egress requirement.';
     return null;
@@ -310,6 +319,9 @@ export function PromptComposer({
               offline={offline}
               disabled={sending}
               onOpenProviderSettings={onOpenProviderSettings}
+              providersProbeTimedOut={providersProbeTimedOut}
+              providersRefreshing={providersRefreshing}
+              onRefreshProviders={onRefreshProviders}
             />
             <CadPicker
               cadProviders={cadProviders}
@@ -433,6 +445,22 @@ export function PromptComposer({
           </p>
         ) : null}
 
+        {!sending && (readiness?.kind === 'pending' || readiness?.kind === 'pending-timeout') ? (
+          <p className="chat-provider-pending" role="status">
+            {readiness.guidance}
+            {onRefreshProviders ? (
+              <button
+                type="button"
+                className="chat-consent-status__revoke"
+                disabled={providersRefreshing}
+                onClick={onRefreshProviders}
+              >
+                Check again
+              </button>
+            ) : null}
+          </p>
+        ) : null}
+
         {sending ? (
           <div className="chat-composer__working">
             <span className="chat-dots" aria-hidden="true">
@@ -458,7 +486,7 @@ export function PromptComposer({
 
         <div className="chat-composer__footer">
           <p className="chat-help" id={helpId}>
-            Each turn is independent; the agent sees only this message.
+            {RECENT_CONTEXT_SUMMARY}
           </p>
         </div>
       </div>

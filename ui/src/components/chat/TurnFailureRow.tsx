@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { EM_DASH } from '../../lib/format';
+import { providerFailureGuidance } from '../../lib/providerReadiness';
 
 export interface TurnFailure {
   id: string;
@@ -48,12 +49,16 @@ function actionForFailure(failure: TurnFailure, props: TurnFailureRowProps): Rea
   }
   if (
     !consentFailure &&
-    (code === 'missing_api_key' || code === 'provider_not_configured') &&
+    (code === 'missing_api_key' ||
+      code === 'provider_not_configured' ||
+      code === 'provider_unavailable' ||
+      code === 'provider_timeout' ||
+      code === 'provider_subprocess_error') &&
     props.onOpenApiKeys
   ) {
     actions.push(
       <button key="keys" type="button" className="btn btn--secondary btn--sm" onClick={props.onOpenApiKeys}>
-        Open API keys
+        Open provider settings
       </button>,
     );
   }
@@ -80,6 +85,7 @@ function actionForFailure(failure: TurnFailure, props: TurnFailureRowProps): Rea
 export function TurnFailureRow(props: TurnFailureRowProps) {
   const { failure } = props;
   const details = failure.details?.filter((detail) => detail.trim().length > 0) ?? [];
+  const guidance = providerFailureGuidance(failure.code);
   return (
     <div className="chat-error" role="alert">
       <div className="chat-error__head">
@@ -90,6 +96,7 @@ export function TurnFailureRow(props: TurnFailureRowProps) {
         <span className="chat-error__message">{failure.message || EM_DASH}</span>
       </div>
       {details.length > 0 ? <p className="chat-error__details">{details.join(' · ')}</p> : null}
+      {guidance ? <p className="chat-error__guidance">{guidance}</p> : null}
       {actionForFailure(failure, props)}
     </div>
   );

@@ -1,4 +1,6 @@
 import type { CadProviderRecord, HealthResponse, ProviderRecord } from '../../api/types';
+import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
+import { providerReadiness } from '../../lib/providerReadiness';
 import { CopyButton } from '../shared/CopyButton';
 import {
   FactList,
@@ -43,9 +45,7 @@ const NOTICES: readonly Notice[] = [
 ];
 
 function providerStatus(provider: ProviderRecord): string {
-  if (provider.available === false) return 'unavailable';
-  if (provider.configured) return 'configured';
-  return 'not configured';
+  return providerReadiness(provider).label;
 }
 
 export function AboutSection({
@@ -101,8 +101,7 @@ export function AboutSection({
       <SettingsGroup title="Versions">
         <FactList facts={facts} ariaLabel="Version facts" />
         <p className="settings-section__hint">
-          Each turn is independent; the agent sees only this message. The backend keeps no
-          conversation memory today.
+          {RECENT_CONTEXT_SUMMARY} The backend keeps no durable conversation memory of its own.
         </p>
       </SettingsGroup>
 

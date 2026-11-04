@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
-import type { CadProviderRecord, HealthResponse, IntegrationRecord, SettingsResponse } from '../../api/types';
+import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
 import type { Connection } from '../../api/connection';
 import type { CredentialProvider } from '../../api/settings';
 import { foldProviderRecords } from '../../api/providers';
@@ -86,6 +86,12 @@ export interface SettingsDialogProps {
   lastErrorCode?: string | null | undefined;
   /** Stable platform override for the shortcut table. */
   platform?: 'mac' | 'other' | undefined;
+  /** Optional live provider-probe refresh state for the Models section. */
+  providersLoading?: boolean | undefined;
+  providersProbeTimedOut?: boolean | undefined;
+  onRefreshProviders?: (() => void) | undefined;
+  /** The live provider registry, so probe verdicts update while open. */
+  providers?: readonly ProviderRecord[] | undefined;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -136,6 +142,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
     buildDate,
     lastErrorCode,
     platform,
+    providersLoading,
+    providersProbeTimedOut,
+    onRefreshProviders,
+    providers: liveProviders,
   } = props;
 
   const navRefs = useRef(new Map<SettingsSection, HTMLButtonElement>());
@@ -247,6 +257,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
               onClearKey={onClearKey}
               defaultModels={defaultModels}
               onDefaultModelChange={onDefaultModelChange}
+              providersLoading={providersLoading}
+              providersProbeTimedOut={providersProbeTimedOut}
+              onRefreshProviders={onRefreshProviders}
+              providers={liveProviders}
             />
           ) : null}
 
@@ -292,7 +306,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
             <AboutSection
               appVersion={appVersion}
               health={health}
-              providers={providers}
+              providers={liveProviders ?? providers}
               cadProviders={cadProviders}
               buildDate={buildDate}
               lastErrorCode={lastErrorCode}

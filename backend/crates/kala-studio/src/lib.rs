@@ -27,6 +27,7 @@ pub mod artifacts;
 pub mod boundary;
 pub mod chat_design;
 pub mod cli;
+pub mod context;
 pub mod errors;
 pub mod geometry;
 pub mod geometry_backend;

@@ -41,8 +41,8 @@ export function ConsentControl({
         onChange={(event) => onConsentChange(event.currentTarget.checked)}
       />
       <label className="chat-consent__text" htmlFor={inputId}>
-        Allow <span className="mono">{providerId}</span> to receive this prompt. It leaves this
-        machine.
+        Allow <span className="mono">{providerId}</span> to receive this message and recent
+        conversation context from this chat. They leave this machine.
       </label>
     </div>
   );

@@ -29,9 +29,9 @@
 //!
 //! The availability probe is deliberately cheap and never reads a credential
 //! file: it asks the CLI for its version and, when the CLI has one, for its
-//! own authentication status. Only the exit status of that status command is
-//! used; its output is never echoed, so an account name or an address can
-//! never leak into a response.
+//! own authentication status. Only a positive status answer is treated as a
+//! sign-in; the CLI's raw output (which may carry an account name or address)
+//! is never echoed or logged.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,9 +59,17 @@ pub const MAX_CLI_STDERR_BYTES: usize = 65_536;
 /// The wall-clock budget of one availability probe.
 ///
 /// The probe is a background refresh, not a request-bound operation: a CLI
-/// that hangs on `--version` must never hold a route open. The cap is short
-/// on purpose, because the verdict only fills a provider row.
-pub const CLI_PROBE_TIMEOUT_SECONDS: u64 = 2;
+/// that hangs on `--version` must never hold a route open. The total budget
+/// leaves room for both the version and the sign-in check, each of which has
+/// its own [`CLI_PROBE_COMMAND_TIMEOUT_SECONDS`] cap. The cap is short on
+/// purpose, because the verdict only fills a provider row.
+pub const CLI_PROBE_TIMEOUT_SECONDS: u64 = 5;
+/// The wall-clock budget of one command inside an availability probe.
+///
+/// This is deliberately shorter than the whole probe: a CLI that stalls on
+/// `--version` and one that stalls on `auth status` must produce different,
+/// honest reasons.
+pub const CLI_PROBE_COMMAND_TIMEOUT_SECONDS: u64 = 2;
 /// How long a probe verdict is reused before it is taken again.
 pub const CLI_PROBE_TTL_SECONDS: u64 = 120;
 /// How long `GET /providers`, `GET /settings` and `GET /health` wait for a
@@ -105,6 +113,18 @@ pub const ENV_ALLOWLIST: &[&str] = &[
     "TERM",
 ];
 
+/// How a CLI reports that it is signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthCheck {
+    /// The status command's exit status is the whole answer.
+    ExitStatus,
+    /// The status command prints JSON with a boolean `loggedIn` field.
+    JsonLoggedIn,
+    /// The status command prints text; only an explicit negative answer
+    /// overrides a successful exit status.
+    TextLoggedIn,
+}
+
 /// The identity and the fixed probe commands of one subscription CLI.
 #[derive(Clone, Copy, Debug)]
 pub struct CliSpec {
@@ -120,6 +140,8 @@ pub struct CliSpec {
     pub version_args: &'static [&'static str],
     /// The cheap authentication-status probe.
     pub auth_args: &'static [&'static str],
+    /// How the authentication-status output proves a sign-in.
+    pub auth_check: AuthCheck,
     /// The extra environment names this CLI needs to find its own login.
     pub env_passthrough: &'static [&'static str],
 }
@@ -319,7 +341,7 @@ pub fn parse_pathext(value: Option<&str>) -> Vec<String> {
 }
 
 /// The file names one program may carry in a directory.
-fn candidate_names(binary: &str, search: &PathSearch) -> Vec<String> {
+pub(crate) fn candidate_names(binary: &str, search: &PathSearch) -> Vec<String> {
     let lower = binary.to_ascii_lowercase();
     let has_known_extension = search
         .extensions
@@ -380,18 +402,17 @@ where
     None
 }
 
-/// Find the CLI: the configured path first, then `PATH`.
+/// Find the CLI: the configured path first, then `PATH`, then the common
+/// user installation directories.
 ///
 /// The configured path wins because an operator who names an executable means
-/// it, even when another copy sits earlier on `PATH`.
+/// it, even when another copy sits earlier on `PATH`. The remaining order is
+/// documented in [`super::cli_discovery`]: `PATH` precedence is preserved,
+/// and a known version-manager shim is replaced by the native binary of the
+/// manager's selected version when one can be found.
 #[must_use]
 pub fn resolve_program(spec: &CliSpec, environ: &BTreeMap<String, String>) -> Option<PathBuf> {
-    resolve_program_with(
-        spec,
-        environ,
-        &PathSearch::for_current_platform(environ),
-        is_executable,
-    )
+    super::cli_discovery::resolve_program(spec, environ)
 }
 
 /// Whether a program is a Windows batch shim that `cmd.exe` must interpret.
@@ -520,7 +541,7 @@ pub fn program_or_reason(
 ) -> Result<PathBuf, ProviderFailure> {
     resolve_program(spec, environ).ok_or_else(|| {
         ProviderFailure::Unavailable(format!(
-            "the {} was not found on PATH or at {}",
+            "the {} was not found on PATH, in the common user installation directories, or at {}",
             spec.name, spec.path_override_env
         ))
     })
@@ -1107,6 +1128,14 @@ async fn probe_with_deadline(
     }
 }
 
+/// The sign-in answer read from one status command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuthVerdict {
+    SignedIn,
+    SignedOut,
+    Unclear,
+}
+
 async fn probe_uncached(
     spec: &CliSpec,
     environ: &BTreeMap<String, String>,
@@ -1119,7 +1148,7 @@ async fn probe_uncached(
             authenticated: false,
             checking: false,
             reason: format!(
-                "the {} was not found on PATH or at {}",
+                "the {} was not found on PATH, in the common user installation directories, or at {}",
                 spec.name, spec.path_override_env
             ),
         };
@@ -1129,11 +1158,11 @@ async fn probe_uncached(
         Err(_) => {
             return CliProbe {
                 id: spec.id,
-                installed: false,
+                installed: true,
                 authenticated: false,
                 checking: false,
                 reason: format!(
-                    "a private working directory for the {} could not be created",
+                    "the {} is installed but a private working directory for its availability check could not be created",
                     spec.name
                 ),
             };
@@ -1149,7 +1178,7 @@ async fn probe_uncached(
         program: &program,
         argv: &version_args,
         stdin: b"",
-        timeout: Duration::from_secs(CLI_PROBE_TIMEOUT_SECONDS),
+        timeout: Duration::from_secs(CLI_PROBE_COMMAND_TIMEOUT_SECONDS),
         environ,
         workdir: workdir.path(),
         extra_env: &[],
@@ -1160,11 +1189,11 @@ async fn probe_uncached(
         Ok(run) => {
             return CliProbe {
                 id: spec.id,
-                installed: false,
+                installed: true,
                 authenticated: false,
                 checking: false,
                 reason: format!(
-                    "the {} did not report a usable version: it exited with status {}",
+                    "the {} is installed but did not report a usable version: it exited with status {}",
                     spec.name,
                     run.status.unwrap_or(-1)
                 ),
@@ -1179,18 +1208,18 @@ async fn probe_uncached(
                 checking: false,
                 reason: format!(
                     "the {} is installed but did not answer its version check within {} seconds",
-                    spec.name, CLI_PROBE_TIMEOUT_SECONDS
+                    spec.name, CLI_PROBE_COMMAND_TIMEOUT_SECONDS
                 ),
             };
         }
         Err(_) => {
             return CliProbe {
                 id: spec.id,
-                installed: false,
+                installed: true,
                 authenticated: false,
                 checking: false,
                 reason: format!(
-                    "the {} did not report a usable version: it could not be started",
+                    "the {} is installed but could not be started for its version check",
                     spec.name
                 ),
             };
@@ -1212,17 +1241,35 @@ async fn probe_uncached(
         program: &program,
         argv: &auth_args,
         stdin: b"",
-        timeout: Duration::from_secs(CLI_PROBE_TIMEOUT_SECONDS),
+        timeout: Duration::from_secs(CLI_PROBE_COMMAND_TIMEOUT_SECONDS),
         environ,
         workdir: workdir.path(),
         extra_env: &[],
     })
     .await;
-    let authenticated = matches!(&auth, Ok(run) if run.succeeded());
-    let reason = if authenticated {
-        format!("{label} is installed and signed in")
-    } else {
-        format!("{label} is installed but reports that it is not signed in")
+    let (authenticated, reason) = match auth {
+        Ok(run) => match auth_verdict(spec.auth_check, &run) {
+            AuthVerdict::SignedIn => (true, format!("{label} is installed and signed in")),
+            AuthVerdict::SignedOut => (
+                false,
+                format!("{label} is installed but reports that it is not signed in"),
+            ),
+            AuthVerdict::Unclear => (
+                false,
+                format!("{label} is installed but did not report a clear sign-in state"),
+            ),
+        },
+        Err(ProviderFailure::Timeout(_)) => (
+            false,
+            format!(
+                "{label} is installed but its sign-in status check timed out after {} seconds",
+                CLI_PROBE_COMMAND_TIMEOUT_SECONDS
+            ),
+        ),
+        Err(_) => (
+            false,
+            format!("{label} is installed but its sign-in status could not be checked"),
+        ),
     };
     CliProbe {
         id: spec.id,
@@ -1230,6 +1277,61 @@ async fn probe_uncached(
         authenticated,
         checking: false,
         reason,
+    }
+}
+
+/// Read a status command's own answer.
+///
+/// A successful exit is not enough for a JSON status: a CLI can exit zero and
+/// still print `{"loggedIn":false}`. Only an explicit positive answer proves
+/// a sign-in, so a missing, malformed or unfamiliar field stays unclear and
+/// is never reported as signed in.
+fn auth_verdict(check: AuthCheck, run: &CliRun) -> AuthVerdict {
+    match check {
+        AuthCheck::ExitStatus => {
+            if run.succeeded() {
+                AuthVerdict::SignedIn
+            } else {
+                AuthVerdict::SignedOut
+            }
+        }
+        AuthCheck::JsonLoggedIn => {
+            if !run.succeeded() {
+                return AuthVerdict::SignedOut;
+            }
+            let Ok(serde_json::Value::Object(object)) =
+                serde_json::from_slice::<serde_json::Value>(&run.stdout)
+            else {
+                return AuthVerdict::Unclear;
+            };
+            match object.get("loggedIn") {
+                Some(serde_json::Value::Bool(true)) => AuthVerdict::SignedIn,
+                Some(serde_json::Value::Bool(false)) => AuthVerdict::SignedOut,
+                _ => AuthVerdict::Unclear,
+            }
+        }
+        AuthCheck::TextLoggedIn => {
+            if !run.succeeded() {
+                return AuthVerdict::SignedOut;
+            }
+            let mut text = String::from_utf8_lossy(&run.stdout).to_ascii_lowercase();
+            text.push(' ');
+            text.push_str(&String::from_utf8_lossy(&run.stderr).to_ascii_lowercase());
+            let explicit_negative = [
+                "not logged in",
+                "logged out",
+                "not authenticated",
+                "no credentials",
+                "no login",
+            ]
+            .iter()
+            .any(|marker| text.contains(marker));
+            if explicit_negative {
+                AuthVerdict::SignedOut
+            } else {
+                AuthVerdict::SignedIn
+            }
+        }
     }
 }
 
@@ -1252,6 +1354,7 @@ mod tests {
             path_override_env: "KALA_PROBE_TEST_PATH",
             version_args: &["--version"],
             auth_args: &["login", "status"],
+            auth_check: AuthCheck::ExitStatus,
             env_passthrough: &[],
         }
     }
@@ -1498,6 +1601,7 @@ mod tests {
                 path_override_env: "KALA_WINDOWS_PROBE_PATH",
                 version_args: &["/?"],
                 auth_args: &[],
+                auth_check: AuthCheck::ExitStatus,
                 env_passthrough: &[],
             }
         }
@@ -1538,6 +1642,145 @@ mod tests {
             let stdin = std::fs::read_to_string(work.path().join("stdin.txt")).unwrap_or_default();
             assert!(stdin.contains("the prompt"), "{stdin}");
         }
+    }
+
+    /// A fake CLI that answers `--version` but reports sign-out in JSON while
+    /// still exiting zero. The probe must read the answer, not the exit code.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_json_sign_out_with_exit_zero_is_not_signed_in() {
+        use crate::providers::claude_cli;
+        let work = tempfile::tempdir().unwrap();
+        let program = work.path().join("claude");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\n\
+             if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+             echo '{\"loggedIn\":false,\"authMethod\":null}'\n\
+             exit 0\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let environ = environ(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            (
+                claude_cli::SPEC.path_override_env,
+                &program.display().to_string(),
+            ),
+        ]);
+        clear_probe_cache();
+        let probe = probe(&claude_cli::SPEC, &environ).await;
+        assert!(probe.installed, "{probe:?}");
+        assert!(!probe.authenticated, "{probe:?}");
+        assert!(!probe.usable(), "{probe:?}");
+        assert!(probe.reason.contains("not signed in"), "{}", probe.reason);
+        clear_probe_cache();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unreadable_json_status_is_not_treated_as_signed_in() {
+        use crate::providers::claude_cli;
+        let work = tempfile::tempdir().unwrap();
+        let program = work.path().join("claude");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\n\
+             if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+             echo '{}'\n\
+             exit 0\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let environ = environ(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            (
+                claude_cli::SPEC.path_override_env,
+                &program.display().to_string(),
+            ),
+        ]);
+        clear_probe_cache();
+        let probe = probe(&claude_cli::SPEC, &environ).await;
+        assert!(probe.installed, "{probe:?}");
+        assert!(!probe.authenticated, "{probe:?}");
+        assert!(
+            probe.reason.contains("clear sign-in state"),
+            "{}",
+            probe.reason
+        );
+        clear_probe_cache();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sign_in_status_timeout_is_distinct_from_signing_out() {
+        use crate::providers::claude_cli;
+        let work = tempfile::tempdir().unwrap();
+        let program = work.path().join("claude");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\n\
+             if [ \"${1:-}\" = \"--version\" ]; then echo '2.1.317 (Claude Code)'; exit 0; fi\n\
+             sleep 30\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let environ = environ(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            (
+                claude_cli::SPEC.path_override_env,
+                &program.display().to_string(),
+            ),
+        ]);
+        clear_probe_cache();
+        let started = std::time::Instant::now();
+        let probe = probe(&claude_cli::SPEC, &environ).await;
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        assert!(probe.installed, "{probe:?}");
+        assert!(!probe.authenticated, "{probe:?}");
+        assert!(probe.reason.contains("timed out"), "{}", probe.reason);
+        assert!(!probe.reason.contains("not signed in"), "{}", probe.reason);
+        clear_probe_cache();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_broken_version_command_is_still_installed() {
+        let work = tempfile::tempdir().unwrap();
+        let program = work.path().join("probe-test");
+        std::fs::write(&program, "#!/bin/sh\nexit 3\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let environ = environ(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/tmp"),
+            ("KALA_PROBE_TEST_PATH", &program.display().to_string()),
+        ]);
+        clear_probe_cache();
+        let probe = probe(&spec(), &environ).await;
+        assert!(probe.installed, "{probe:?}");
+        assert!(!probe.authenticated, "{probe:?}");
+        assert!(
+            probe.reason.contains("did not report a usable version"),
+            "{}",
+            probe.reason
+        );
+        clear_probe_cache();
     }
 
     #[tokio::test]

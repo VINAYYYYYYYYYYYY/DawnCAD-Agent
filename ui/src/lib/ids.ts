@@ -5,6 +5,21 @@ export const MAX_PROMPT_LENGTH = 4_096;
 export const MAX_TITLE_LENGTH = 120;
 export const MAX_FOCUS_LENGTH = 1_024;
 export const MAX_MODEL_ID_LENGTH = 256;
+/** The frozen additive history contract of `POST /chat` (WAVE 2026-11-03). */
+export const MAX_HISTORY_MESSAGES = 24;
+export const MAX_HISTORY_MESSAGE_LENGTH = 4_096;
+export const MAX_HISTORY_TOTAL_LENGTH = 32_768;
+export const CHAT_HISTORY_ROLES = ['user', 'assistant'] as const;
+export type ChatHistoryRole = (typeof CHAT_HISTORY_ROLES)[number];
+
+/** Count Unicode code points, the unit the backend uses for history bounds. */
+export function unicodeLength(value: string): number {
+  return Array.from(value).length;
+}
+
+export function isChatHistoryRole(value: unknown): value is ChatHistoryRole {
+  return value === 'user' || value === 'assistant';
+}
 
 /** Chat providers. `codex` is the historical alias of `codex_cli`. */
 export const CHAT_PROVIDER_IDS = [
