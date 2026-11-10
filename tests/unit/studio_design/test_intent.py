@@ -386,8 +386,8 @@ def test_every_instruction_example_validates_and_the_prompt_stays_compact() -> N
         assert isinstance(DesignIntent.model_validate(json.loads(example)).script, object)
     assert len(DESIGN_INTENT_INSTRUCTION) < 6000
     assert "When no template matches, author a ConstructionScript" in DESIGN_INTENT_INSTRUCTION
-    assert "If a value needed to build the part is missing" in DESIGN_INTENT_INSTRUCTION
-    assert "Never invent a dimension" in DESIGN_INTENT_INSTRUCTION
+    assert "If a value needed to build the part is still open" in DESIGN_INTENT_INSTRUCTION
+    assert "Never use a dimension" in DESIGN_INTENT_INSTRUCTION
     assert "solid.revolve" not in DESIGN_INTENT_INSTRUCTION
     assert "a rectangle's x/y is its lower-left corner" in DESIGN_INTENT_INSTRUCTION
     assert "a circle's x/y is its centre" in DESIGN_INTENT_INSTRUCTION

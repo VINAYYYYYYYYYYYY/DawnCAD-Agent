@@ -394,7 +394,7 @@ fn schema_is_a_valid_bounded_schema() {
     assert!(text.contains("ConstructionScript"));
     assert_eq!(schema_text(), text);
     assert!(dawn_cad_design_intent::DESIGN_INTENT_INSTRUCTION.contains("JSON Schema"));
-    assert!(dawn_cad_design_intent::DESIGN_INTENT_INSTRUCTION.contains("Never invent a dimension"));
+    assert!(dawn_cad_design_intent::DESIGN_INTENT_INSTRUCTION.contains("Never use a dimension"));
 }
 
 // ---------------------------------------------------------------------------
@@ -733,8 +733,8 @@ fn the_instruction_examples_validate_and_stay_compact() {
     }
     assert_eq!(examples, 3, "the instruction carries three worked examples");
     assert!(instruction.contains("When no template matches, author a ConstructionScript"));
-    assert!(instruction.contains("If a value needed to build the part is missing"));
-    assert!(instruction.contains("Never invent a dimension"));
+    assert!(instruction.contains("If a value needed to build the part is still open"));
+    assert!(instruction.contains("Never use a dimension"));
     assert!(instruction.contains("a rectangle's x/y is its lower-left corner"));
     assert!(instruction.contains("a circle's x/y is its centre"));
     assert!(instruction.contains(

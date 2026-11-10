@@ -476,9 +476,10 @@ async fn a_repair_that_asks_for_values_is_not_an_error() {
     let document = response.json();
     assert!(document["design"].is_null(), "{document}");
     let text = document["text"].as_str().unwrap_or_default();
+    // A question back to the user is the conversation continuing: plain
+    // prose, with no build-failure wording.
     assert!(text.contains("What is the wall thickness?"), "{text}");
-    assert!(text.contains("No part was built"), "{text}");
-    assert!(text.contains("asks for values"), "{text}");
+    assert!(!text.contains("No part was built"), "{text}");
     assert!(!text.contains("not a valid design"), "{text}");
     assert_eq!(transport.requests().len(), 2);
     server.stop().await;
@@ -667,7 +668,7 @@ async fn a_missing_dimension_question_is_not_repaired() {
     assert!(document["design"].is_null(), "{document}");
     let text = document["text"].as_str().unwrap_or_default();
     assert!(text.contains("What is the plate thickness"), "{text}");
-    assert!(text.contains("No part was built"), "{text}");
+    assert!(!text.contains("No part was built"), "{text}");
     assert!(!text.contains("after one repair attempt"), "{text}");
     assert_eq!(
         transport.requests().len(),
@@ -741,7 +742,7 @@ async fn an_unverified_build_is_repaired_with_the_build_feedback() {
         "{repair}"
     );
     assert!(
-        repair.contains("Never invent a dimension the user did not state"),
+        repair.contains("Never use a dimension the user did not state or accept"),
         "{repair}"
     );
     assert!(repair.contains("Worked examples"), "{repair}");

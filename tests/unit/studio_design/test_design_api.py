@@ -1471,7 +1471,7 @@ def test_an_unverified_build_is_repaired_with_the_build_feedback(
     # Every model call is stateless: the repair call must still see the
     # supported subset, the plane rule and the worked examples.
     assert "When no template matches, author a ConstructionScript" in prompts[1], prompts[1]
-    assert "Never invent a dimension the user did not state" in prompts[1], prompts[1]
+    assert "Never use a dimension the user did not state or accept" in prompts[1], prompts[1]
     assert "Worked examples" in prompts[1], prompts[1]
 
 
