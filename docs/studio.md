@@ -351,10 +351,8 @@ that drop into a real stop:
   the token is honoured at the next phase boundary, so the worst case is
   one **60 s** compile that finishes before the turn stops. The FreeCAD
   build is the long case (up to 1 800 s), and that one dies promptly.
-* The **subscription CLI** turns die with their **whole process group** —
-  `SIGKILL` to the group on Unix, `taskkill /T /F` on Windows — because
-  the guard that owns the group is dropped with the request future. See
-  [studio-providers.md](studio-providers.md#the-180-s-budget-and-killing-the-whole-process-tree).
+* A **remote model call** is a bounded HTTP request; cancelling the turn
+  drops the request future, which closes the connection.
 * The **journal** records **exactly one** `design.cancelled` event, with
   the design id and a bounded reason and nothing else — no prompt, no
   credential, no provider output. The reason is the honest one
@@ -676,17 +674,8 @@ Windows.
 - **No arbitrary LLM code execution.** Prompts are returned as text. The
   studio never evaluates prompt text as Python, CSG, or any other
   instruction language.
-- **The subscription CLIs are chat providers, not app orchestrators.** The
-  studio runs Claude Code, Codex and OpenCode only to answer a chat turn,
-  with every tool denied, a read-only sandbox where the CLI offers one, a
-  sanitized environment and a private working directory. It does **not**
-  drive other applications, editors or agent runtimes, and it never asks
-  a CLI to touch the user's project. See
-  [studio-providers.md](studio-providers.md#the-three-subscription-clis).
-- **A subscription CLI's default model is not named.** The CLIs do not
-  report which model they picked, so the studio says
-  `Codex CLI default model (chosen by Codex)` instead of inventing a name.
-  Pin a model in the picker to see it named in the reply.
+- **Providers are API-key HTTP routes only.** The CLI providers were
+  removed on 2026-11-10; see [studio-providers.md](studio-providers.md).
 
 ## Primary sources
 

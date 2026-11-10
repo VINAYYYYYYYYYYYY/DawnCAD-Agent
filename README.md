@@ -166,18 +166,16 @@ Python reference are honest about what they do and what they do not do:
   are **nominal analytical estimates** of the ideal primitive, not solver
   output. They are not stresses, displacements, factors of safety, or
   certification, and no FEA/CFD result is ever fabricated.
-- The chat surface publishes **seven** provider ids: `local`, `openai`,
-  `openrouter`, `claude_code`, `codex_cli`, `opencode_cli` and the historical
-  alias `codex`. The two API-key routes call the provider's fixed endpoint;
-  the three subscription routes run the operator's own Claude Code / Codex /
-  OpenCode CLI as a sandboxed subprocess with every tool denied, a sanitized
-  environment and a private working directory. Every route that leaves the
-  machine needs the operator's `allow_remote` consent. There is no
-  arbitrary-provider escape hatch.
-- A subscription CLI does **not** report which model it picked when the
-  request names none, so the Studio says so honestly
-  (`Codex CLI default model (chosen by Codex)`) instead of inventing a model
-  name.
+- Dawn CAD talks to language models **only over HTTP with API keys**. The
+  registry has 23 providers: OpenCode Go and Zen, Anthropic, OpenAI, Google
+  Gemini, Amazon Bedrock, Vercel AI Gateway, OpenRouter, DeepSeek, xAI,
+  Mistral, Groq, Azure OpenAI, Together, Fireworks, Cerebras, Moonshot, Z.ai,
+  Qwen, MiniMax, plus Ollama and LM Studio on this machine (no key) and the
+  offline deterministic helper. Every endpoint is fixed; local providers are
+  loopback-only. Every route that leaves the machine needs the operator's
+  `allow_remote` consent. The CLI routes (Claude Code, Codex, OpenCode CLI,
+  `dsh`) were removed on 2026-11-10. See
+  [docs/studio-providers.md](docs/studio-providers.md).
 - Native vendor connectors (SOLIDWORKS, Solid Edge, AutoCAD, Fusion) are not
   implemented. The service reports each tool's status honestly and produces
   neutral-file handoffs (STL / STEP) where supported. There is no
