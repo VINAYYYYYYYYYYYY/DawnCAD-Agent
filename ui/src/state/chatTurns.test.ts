@@ -208,6 +208,7 @@ describe('chat turn orchestration', () => {
       model: 'gpt-5',
       prompt: 'Size an L-bracket for 200 N',
       allow_remote: true,
+      conversation_id: expect.any(String),
       cad_provider: 'freecad',
     });
     expect(sendChatMock.mock.calls[0]?.[1]).toMatchObject({
@@ -265,6 +266,7 @@ describe('chat turn orchestration', () => {
       provider: 'local',
       prompt: 'Size an L-bracket for 200 N',
       allow_remote: false,
+      conversation_id: expect.any(String),
       cad_provider: 'freecad',
     });
     const assistant = latest()?.messages[1];
@@ -434,6 +436,7 @@ describe('conversation history assembly', () => {
       provider: 'local',
       prompt: 'Fresh question',
       allow_remote: false,
+      conversation_id: expect.any(String),
     });
   });
 

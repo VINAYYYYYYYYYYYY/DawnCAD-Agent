@@ -217,7 +217,8 @@ async fn remote_failures_map_to_sanitized_statuses() {
         "remote calls require explicit allow_remote=true"
     );
 
-    // HTTP error -> 502 protocol.
+    // A rejected key -> 502 provider_auth_failed, never 401 (the client
+    // reads 401 as an invalid Studio token).
     transport.push(Ok(RemoteResponse {
         status: 401,
         reason: Some("Unauthorized".to_owned()),
@@ -230,10 +231,29 @@ async fn remote_failures_map_to_sanitized_statuses() {
     )
     .await;
     assert_eq!(response.status, 502);
+    assert_eq!(response.json()["code"], "provider_auth_failed");
+    assert_eq!(
+        response.json()["details"][0],
+        "the provider rejected the API key (HTTP 401)"
+    );
+
+    // Any other HTTP error -> 502 protocol.
+    transport.push(Ok(RemoteResponse {
+        status: 500,
+        reason: Some("Internal Server Error".to_owned()),
+        content_length: None,
+        body: b"{}".to_vec(),
+    }));
+    let response = chat(
+        server.addr,
+        serde_json::json!({"provider":"openai","model":"m","prompt":"hello","allow_remote":true}),
+    )
+    .await;
+    assert_eq!(response.status, 502);
     assert_eq!(response.json()["code"], "provider_protocol_error");
     assert_eq!(
         response.json()["details"][0],
-        "the provider returned HTTP 401: Unauthorized"
+        "the provider returned HTTP 500: Internal Server Error"
     );
 
     // Timeout -> 504.

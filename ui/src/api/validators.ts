@@ -930,6 +930,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'model',
     'prompt',
     'allow_remote',
+    'conversation_id',
     'cad_provider',
     'base_design_id',
     'focus',
@@ -947,6 +948,12 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     allow_remote: request.allow_remote,
   };
   if (request.model !== undefined) payload.model = assertModelId(request.model);
+  if (request.conversation_id !== undefined) {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(request.conversation_id)) {
+      invalid('conversation_id must match ^[A-Za-z0-9._:-]{1,128}$');
+    }
+    payload.conversation_id = request.conversation_id;
+  }
   if (request.cad_provider !== undefined) {
     payload.cad_provider = assertCadProvider(request.cad_provider);
   }

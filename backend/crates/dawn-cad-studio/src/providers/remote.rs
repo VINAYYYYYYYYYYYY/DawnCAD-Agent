@@ -1026,6 +1026,22 @@ fn checked_response(response: &RemoteResponse) -> Result<(), ProviderFailure> {
                 message: "usage limit reached".to_owned(),
             });
         }
+        if matches!(response.status, 401 | 403) {
+            return Err(ProviderFailure::Configuration {
+                code: "provider_auth_failed",
+                message: format!(
+                    "the provider rejected the API key (HTTP {})",
+                    response.status
+                ),
+            });
+        }
+        if response.status == 404 {
+            return Err(ProviderFailure::Configuration {
+                code: "provider_model_not_found",
+                message: "the provider does not offer this model at this endpoint (HTTP 404)"
+                    .to_owned(),
+            });
+        }
         return Err(ProviderFailure::Protocol(format!(
             "the provider returned HTTP {}: {}",
             response.status,
@@ -2097,5 +2113,42 @@ mod tests {
     fn the_design_turn_budget_is_built_from_the_real_provider_budgets() {
         assert_eq!(DESIGN_TURN_BUILD_ATTEMPTS, 2);
         assert_eq!(design_turn_budget_seconds(), 3_960);
+    }
+}
+
+#[cfg(test)]
+mod status_mapping_tests {
+    use super::*;
+
+    fn response(status: u16, body: &str) -> RemoteResponse {
+        RemoteResponse {
+            status,
+            reason: None,
+            content_length: None,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    fn code(status: u16, body: &str) -> &'static str {
+        checked_response(&response(status, body))
+            .unwrap_err()
+            .envelope_code()
+    }
+
+    #[test]
+    fn provider_http_failures_get_their_own_codes() {
+        assert_eq!(code(401, "{}"), "provider_auth_failed");
+        assert_eq!(code(403, "{}"), "provider_auth_failed");
+        assert_eq!(code(404, "{}"), "provider_model_not_found");
+        assert_eq!(code(429, "{}"), "provider_rate_limited");
+        assert_eq!(
+            code(
+                400,
+                r#"{"error":{"type":"provider.free-limit","message":"Free usage limit reached."}}"#
+            ),
+            "provider_rate_limited"
+        );
+        assert_eq!(code(500, "{}"), "provider_protocol_error");
+        assert!(checked_response(&response(200, "{}")).is_ok());
     }
 }

@@ -102,6 +102,12 @@ export function providerFailureGuidance(code: string, text = ''): string | null 
       return 'The provider did not answer in time. Check the connection, then retry.';
     case 'provider_network_error':
       return 'The provider could not be reached. Check the connection, then retry.';
+    case 'provider_auth_failed':
+      return 'The provider rejected the API key. Check or replace it in Settings → AI providers, then retry.';
+    case 'provider_model_not_found':
+      return 'This provider does not offer that model. Pick another model in the composer, then retry.';
+    case 'provider_rate_limited':
+      return 'The provider ran but its usage limit is reached. Pick another model or provider in the composer, or wait for the limit to reset, then retry.';
     default:
       return null;
   }

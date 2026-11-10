@@ -214,6 +214,8 @@ export interface ChatRequest {
   model?: string;
   prompt: string;
   allow_remote: boolean;
+  /** The conversation this turn belongs to (the OpenCode session header). */
+  conversation_id?: string;
   cad_provider?: string;
   base_design_id?: string;
   focus?: string;

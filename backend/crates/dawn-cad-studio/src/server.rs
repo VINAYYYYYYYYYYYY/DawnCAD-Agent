@@ -2052,6 +2052,20 @@ fn provider_failure(failure: ProviderFailure) -> OutResponse {
             "the chat provider is not available in this studio build",
             message,
         ),
+        // A provider's own HTTP refusal is never answered with 401/403: the
+        // client reads those as "the Studio token is invalid".
+        ProviderFailure::Configuration {
+            code: "provider_auth_failed",
+            message,
+        } => (502, "the provider rejected the API key", message),
+        ProviderFailure::Configuration {
+            code: "provider_model_not_found",
+            message,
+        } => (502, "the provider does not offer this model", message),
+        ProviderFailure::Configuration {
+            code: "provider_rate_limited",
+            message,
+        } => (502, "the provider's usage limit is reached", message),
         ProviderFailure::Configuration { message, .. } => (
             400,
             "the chat provider is not configured for this request",

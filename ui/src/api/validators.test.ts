@@ -398,6 +398,19 @@ describe('chat history request guards', () => {
     });
   });
 
+  it('passes a well-formed conversation_id and refuses a malformed one', () => {
+    expect(assertChatRequest({ ...base, conversation_id: '84f27094-07bd-492e' })).toEqual({
+      provider: 'anthropic',
+      prompt: 'Make the upright 60 mm tall.',
+      allow_remote: true,
+      conversation_id: '84f27094-07bd-492e',
+    });
+    expect(() => assertChatRequest({ ...base, conversation_id: 'has space' })).toThrow(
+      /conversation_id/,
+    );
+    expect(() => assertChatRequest({ ...base, conversation_id: '' })).toThrow(/conversation_id/);
+  });
+
   it('omits an explicit empty history instead of sending it', () => {
     expect(assertChatRequest({ ...base, history: [] })).toEqual({
       provider: 'anthropic',

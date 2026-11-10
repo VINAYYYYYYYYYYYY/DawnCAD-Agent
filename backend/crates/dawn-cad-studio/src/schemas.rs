@@ -782,6 +782,13 @@ fn matches_pattern(value: &str, pattern: &str) -> bool {
                 || matches!(character, '.' | '_' | '-')
         });
     }
+    if pattern == CONVERSATION_ID_PATTERN {
+        return !value.is_empty()
+            && value.chars().count() <= 128
+            && value
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "._:-".contains(character));
+    }
     if pattern == MODEL_ID_PATTERN {
         return !value.is_empty()
             && value.chars().count() <= 256
@@ -1276,6 +1283,16 @@ mod tests {
     }
 
     #[cfg(feature = "native-primitives")]
+    #[test]
+    fn conversation_ids_match_their_documented_pattern() {
+        for good in ["probe-1", "conv_2026.11.10:a", "A", &"x".repeat(128)] {
+            assert!(matches_pattern(good, CONVERSATION_ID_PATTERN), "{good}");
+        }
+        for bad in ["", "has space", "slash/no", "uni\u{e9}", &"x".repeat(129)] {
+            assert!(!matches_pattern(bad, CONVERSATION_ID_PATTERN), "{bad}");
+        }
+    }
+
     #[test]
     fn parameter_keys_are_stripped_and_validated() {
         let request =

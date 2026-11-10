@@ -259,7 +259,11 @@ export function buildConversationHistory(
   return trimCompletedExchanges(completedExchanges(relevant));
 }
 
+/** The backend's `conversation_id` pattern. */
+const CONVERSATION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
 function requestFrom(
+  conversationId: string,
   context: TurnRequestContext,
   prompt: string,
   history: readonly ChatHistoryMessage[],
@@ -269,6 +273,8 @@ function requestFrom(
     prompt,
     allow_remote: context.allowRemote,
   };
+  // OpenCode routes and prompt-caches by a stable per-conversation session.
+  if (CONVERSATION_ID.test(conversationId)) request.conversation_id = conversationId;
   if (context.modelId !== null) request.model = context.modelId;
   if (context.cadProviderId !== null) request.cad_provider = context.cadProviderId;
   if (context.baseDesignId !== null) {
@@ -378,7 +384,7 @@ async function runTurn(
   wakeJournal();
 
   try {
-    const response = await sendChat(requestFrom(context, text, history), {
+    const response = await sendChat(requestFrom(conversationId, context, text, history), {
       signal: controller.signal,
       designTurnBudgetSeconds: useSession.getState().health?.design_turn_budget_seconds,
     });

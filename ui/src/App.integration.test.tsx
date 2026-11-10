@@ -414,6 +414,7 @@ describe('App integration', () => {
       model: 'gpt-5',
       prompt: 'Make the upright 60 mm tall',
       allow_remote: true,
+      conversation_id: expect.any(String),
       cad_provider: 'freecad',
       base_design_id: DESIGN_ID,
       focus: 'the upright junction',

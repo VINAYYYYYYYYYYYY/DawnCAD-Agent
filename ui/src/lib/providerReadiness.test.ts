@@ -71,5 +71,8 @@ describe('provider readiness', () => {
     expect(providerFailureGuidance('provider_subprocess_error', 'exit 127')).toBeNull();
     expect(providerFailureGuidance('missing_api_key')).toMatch(/API key/);
     expect(providerFailureGuidance('something_else')).toBeNull();
+    expect(providerFailureGuidance('provider_auth_failed')).toMatch(/rejected the API key/);
+    expect(providerFailureGuidance('provider_model_not_found')).toMatch(/another model/);
+    expect(providerFailureGuidance('provider_rate_limited')).toMatch(/usage limit is reached/);
   });
 });
