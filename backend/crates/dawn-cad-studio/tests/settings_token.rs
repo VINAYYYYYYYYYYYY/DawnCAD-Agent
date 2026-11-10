@@ -29,6 +29,26 @@ fn post_settings(addr: std::net::SocketAddr, token: &str, body: &str) -> Request
     spec
 }
 
+/// The credential row of one provider, independent of registry order.
+fn credential<'a>(body: &'a serde_json::Value, provider: &str) -> &'a serde_json::Value {
+    body["credentials"]
+        .as_array()
+        .expect("credentials")
+        .iter()
+        .find(|row| row["provider"] == provider)
+        .unwrap_or_else(|| panic!("no credential row for {provider}"))
+}
+
+/// The provider row of one id, independent of registry order.
+fn provider<'a>(body: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    body["providers"]
+        .as_array()
+        .expect("providers")
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("no provider row for {id}"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn token_file_is_minted_atomically_and_guards_mutations() {
     let work = tempfile::tempdir().unwrap();
@@ -196,10 +216,9 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
     })
     .await;
     let body = response.json();
-    assert_eq!(body["credentials"][0]["provider"], "openai");
-    assert_eq!(body["credentials"][0]["source"], "environment");
-    assert_eq!(body["credentials"][0]["configured"], true);
-    assert_eq!(body["credentials"][1]["source"], "none");
+    assert_eq!(credential(&body, "openai")["source"], "environment");
+    assert_eq!(credential(&body, "openai")["configured"], true);
+    assert_eq!(credential(&body, "openrouter")["source"], "none");
 
     let stored_key = "sk-or-stored-not-a-live-credential-0001";
     let response = common::request(
@@ -216,8 +235,8 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
     assert_eq!(response.status, 200);
     assert!(!response.body_text().contains(stored_key));
     let body = response.json();
-    assert_eq!(body["credentials"][1]["source"], "stored");
-    assert_eq!(body["credentials"][1]["configured"], true);
+    assert_eq!(credential(&body, "openrouter")["source"], "stored");
+    assert_eq!(credential(&body, "openrouter")["configured"], true);
     assert_eq!(body["offline"], false);
 
     let file = data_dir.join(STUDIO_SETTINGS_FILE_NAME);
@@ -230,7 +249,9 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
     );
     assert_eq!(
         text,
-        format!("{{\n  \"api_keys\": {{\n    \"openrouter\": \"{stored_key}\"\n  }}\n}}\n")
+        format!(
+            "{{\n  \"keys\": {{\n    \"openrouter\": \"{stored_key}\"\n  }},\n  \"provider_options\": {{}}\n}}\n"
+        )
     );
 
     // Stored openai overrides the environment entry.
@@ -245,7 +266,7 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
         ),
     )
     .await;
-    assert_eq!(response.json()["credentials"][0]["source"], "stored");
+    assert_eq!(credential(&response.json(), "openai")["source"], "stored");
 
     // Clearing the stored key falls back to the environment key.
     let response = common::request(
@@ -259,7 +280,10 @@ async fn stored_keys_override_environment_and_are_never_echoed() {
         ),
     )
     .await;
-    assert_eq!(response.json()["credentials"][0]["source"], "environment");
+    assert_eq!(
+        credential(&response.json(), "openai")["source"],
+        "environment"
+    );
     assert_eq!(read_stored_keys(Some(&data_dir)).get("openai"), None);
     server.stop().await;
 }
@@ -286,9 +310,8 @@ async fn valid_large_settings_survive_the_former_one_mib_boundary() {
     .await;
     assert_eq!(response.status, 200);
     let body = response.json();
-    assert_eq!(body["credentials"][0]["provider"], "openai");
-    assert_eq!(body["credentials"][0]["configured"], true);
-    assert_eq!(body["credentials"][0]["source"], "stored");
+    assert_eq!(credential(&body, "openai")["configured"], true);
+    assert_eq!(credential(&body, "openai")["source"], "stored");
     assert!(!response.body_text().contains(key));
     assert_eq!(body["offline"], false);
     assert_eq!(
@@ -315,7 +338,7 @@ async fn valid_large_settings_survive_the_former_one_mib_boundary() {
     assert_eq!(response.status, 200);
     assert_eq!(
         fs::read_to_string(data_dir.join(STUDIO_SETTINGS_FILE_NAME)).unwrap(),
-        "{\n  \"api_keys\": {\n    \"openai\": \"sk-large-synthetic-not-a-live-credential-0003\",\n    \"openrouter\": \"sk-or-large-synthetic-0004\"\n  }\n}\n"
+        "{\n  \"keys\": {\n    \"openai\": \"sk-large-synthetic-not-a-live-credential-0003\",\n    \"openrouter\": \"sk-or-large-synthetic-0004\"\n  },\n  \"provider_options\": {}\n}\n"
     );
 
     let response = common::request(
@@ -332,7 +355,7 @@ async fn valid_large_settings_survive_the_former_one_mib_boundary() {
     assert_eq!(response.status, 200);
     assert_eq!(
         fs::read_to_string(data_dir.join(STUDIO_SETTINGS_FILE_NAME)).unwrap(),
-        "{\n  \"api_keys\": {\n    \"openrouter\": \"sk-or-large-synthetic-0004\"\n  }\n}\n"
+        "{\n  \"keys\": {\n    \"openrouter\": \"sk-or-large-synthetic-0004\"\n  },\n  \"provider_options\": {}\n}\n"
     );
     server.stop().await;
 }
@@ -417,9 +440,9 @@ async fn escaped_surrogate_keys_survive_the_routes_like_python() {
     .await;
     assert_eq!(settings.status, 200);
     let body = settings.json();
-    assert_eq!(body["credentials"][0]["configured"], true);
-    assert_eq!(body["credentials"][0]["source"], "stored");
-    assert_eq!(body["providers"][1]["configured"], true);
+    assert_eq!(credential(&body, "openai")["configured"], true);
+    assert_eq!(credential(&body, "openai")["source"], "stored");
+    assert_eq!(provider(&body, "openai")["configured"], true);
     assert_eq!(body["offline"], false);
     assert!(!settings.body_text().contains("sk-"));
 
@@ -430,7 +453,7 @@ async fn escaped_surrogate_keys_survive_the_routes_like_python() {
         spec
     })
     .await;
-    assert_eq!(providers.json()["providers"][1]["configured"], true);
+    assert_eq!(provider(&providers.json(), "openai")["configured"], true);
     let health = common::request(server.addr, "GET", "/api/studio/health", {
         let mut spec = RequestSpec::default();
         spec.headers
@@ -472,7 +495,7 @@ async fn escaped_surrogate_keys_survive_the_routes_like_python() {
     assert_eq!(stored.status, 200);
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"{\n  \"api_keys\": {\n    \"openai\": \"sk-\\ud800\",\n    \"openrouter\": \"sk-or-new\"\n  }\n}\n"
+        b"{\n  \"keys\": {\n    \"openai\": \"sk-\\ud800\",\n    \"openrouter\": \"sk-or-new\"\n  },\n  \"provider_options\": {}\n}\n"
     );
     let read_back = read_stored_keys(Some(&data_dir));
     let openai = read_back.get("openai").expect("surrogate key retained");
@@ -494,7 +517,7 @@ async fn escaped_surrogate_keys_survive_the_routes_like_python() {
     assert_eq!(cleared.status, 200);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "{\n  \"api_keys\": {\n    \"openrouter\": \"sk-or-new\"\n  }\n}\n"
+        "{\n  \"keys\": {\n    \"openrouter\": \"sk-or-new\"\n  },\n  \"provider_options\": {}\n}\n"
     );
     server.stop().await;
 }
@@ -526,12 +549,10 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     .await;
     assert_eq!(settings.status, 200);
     let body = settings.json();
-    assert_eq!(body["credentials"][0]["provider"], "openai");
-    assert_eq!(body["credentials"][0]["configured"], true);
-    assert_eq!(body["credentials"][0]["source"], "stored");
-    assert_eq!(body["credentials"][1]["provider"], "openrouter");
-    assert_eq!(body["credentials"][1]["configured"], true);
-    assert_eq!(body["credentials"][1]["source"], "stored");
+    assert_eq!(credential(&body, "openai")["configured"], true);
+    assert_eq!(credential(&body, "openai")["source"], "stored");
+    assert_eq!(credential(&body, "openrouter")["configured"], true);
+    assert_eq!(credential(&body, "openrouter")["source"], "stored");
     assert_eq!(body["offline"], false);
     assert!(!settings.body_text().contains("synthetic-review-key"));
     assert!(!settings.body_text().contains("sk-"));
@@ -554,7 +575,7 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     .await;
     assert_eq!(providers.status, 200);
     assert_eq!(providers.json()["providers"][0]["configured"], true);
-    assert_eq!(providers.json()["providers"][1]["configured"], true);
+    assert_eq!(provider(&providers.json(), "openai")["configured"], true);
 
     // An unrelated write rewrites the canonical document and drops the
     // ignored duplicate/surrogate fields exactly like
@@ -573,7 +594,7 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     assert_eq!(stored.status, 200);
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"{\n  \"api_keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-unrelated-0007\"\n  }\n}\n"
+        b"{\n  \"keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-unrelated-0007\"\n  },\n  \"provider_options\": {}\n}\n"
     );
 
     // Clearing one provider keeps the other surviving duplicate key.
@@ -591,7 +612,7 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     assert_eq!(cleared.status, 200);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        "{\n  \"api_keys\": {\n    \"openrouter\": \"sk-or-unrelated-0007\"\n  }\n}\n"
+        "{\n  \"keys\": {\n    \"openrouter\": \"sk-or-unrelated-0007\"\n  },\n  \"provider_options\": {}\n}\n"
     );
 
     // The actual surrogate escape is still preserved byte-for-byte when it is
@@ -611,7 +632,7 @@ async fn duplicate_and_surrogate_settings_survive_the_routes_like_python() {
     write_stored_key(&data_dir, "openrouter", Some("sk-or-kept-0008")).unwrap();
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"{\n  \"api_keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-kept-0008\"\n  }\n}\n"
+        b"{\n  \"keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-kept-0008\"\n  },\n  \"provider_options\": {}\n}\n"
     );
     server.stop().await;
 }
@@ -696,8 +717,9 @@ async fn integer_limited_settings_match_the_source_failure_class_on_the_routes()
     })
     .await;
     assert_eq!(settings.status, 200);
-    assert_eq!(settings.json()["credentials"][0]["configured"], true);
-    assert_eq!(settings.json()["credentials"][0]["source"], "stored");
+    let settings_body = settings.json();
+    assert_eq!(credential(&settings_body, "openai")["configured"], true);
+    assert_eq!(credential(&settings_body, "openai")["source"], "stored");
     server.stop().await;
 }
 
@@ -764,4 +786,132 @@ fn default_data_dir_tightens_only_the_studio_child() {
             0o755
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_options_round_trip_and_unknown_options_are_refused() {
+    let work = tempfile::tempdir().unwrap();
+    let data_dir = work.path().join("data");
+    let server = TestServer::start(data_dir.clone(), TOKEN, 16_384, HashMap::new()).await;
+
+    // Store a key and the Bedrock region in one request.
+    let response = common::request(
+        server.addr,
+        "POST",
+        "/api/studio/settings",
+        post_settings(
+            server.addr,
+            TOKEN,
+            r#"{"provider":"bedrock","api_key":"bedrock-synthetic-not-a-live-key","options":{"region":"eu-central-1"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    let bedrock = provider(&body, "bedrock");
+    assert_eq!(bedrock["configured"], true);
+    assert_eq!(bedrock["source"], "stored");
+    assert_eq!(bedrock["options"][0]["name"], "region");
+    assert_eq!(bedrock["options"][0]["value"], "eu-central-1");
+    assert!(
+        !response
+            .body_text()
+            .contains("bedrock-synthetic-not-a-live-key")
+    );
+
+    let text = fs::read_to_string(data_dir.join(STUDIO_SETTINGS_FILE_NAME)).unwrap();
+    assert_eq!(
+        text,
+        "{\n  \"keys\": {\n    \"bedrock\": \"bedrock-synthetic-not-a-live-key\"\n  },\n  \"provider_options\": {\n    \"bedrock\": {\n      \"region\": \"eu-central-1\"\n    }\n  }\n}\n"
+    );
+
+    // Saving only an option (the key is absent from the body) keeps the
+    // stored key. A null option clears it and the default shows again.
+    let response = common::request(
+        server.addr,
+        "POST",
+        "/api/studio/settings",
+        post_settings(
+            server.addr,
+            TOKEN,
+            r#"{"provider":"bedrock","options":{"region":"us-west-2"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert_eq!(provider(&response.json(), "bedrock")["source"], "stored");
+    assert_eq!(
+        provider(&response.json(), "bedrock")["options"][0]["value"],
+        "us-west-2"
+    );
+
+    let response = common::request(
+        server.addr,
+        "POST",
+        "/api/studio/settings",
+        post_settings(
+            server.addr,
+            TOKEN,
+            r#"{"provider":"bedrock","options":{"region":null}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert_eq!(
+        provider(&response.json(), "bedrock")["options"][0]["value"],
+        "us-east-1"
+    );
+
+    // An unknown provider, an unknown option and an invalid option value are
+    // the existing 422 envelope.
+    for body in [
+        r#"{"provider":"does-not-exist","api_key":"x"}"#,
+        r#"{"provider":"bedrock","options":{"nope":"x"}}"#,
+        r#"{"provider":"bedrock","options":{"region":"US-EAST-1"}}"#,
+        r#"{"provider":"azure_openai","options":{"resource":"Bad_Resource"}}"#,
+        r#"{"provider":"ollama","api_key":"not-allowed"}"#,
+    ] {
+        let response = common::request(
+            server.addr,
+            "POST",
+            "/api/studio/settings",
+            post_settings(server.addr, TOKEN, body),
+        )
+        .await;
+        assert_eq!(
+            response.status,
+            422,
+            "body {body}: {}",
+            response.body_text()
+        );
+        assert_eq!(response.json()["code"], "invalid_request", "body {body}");
+    }
+
+    // The required Azure resource option is reported by chat, before egress.
+    let response = common::request(
+        server.addr,
+        "POST",
+        "/api/studio/settings",
+        post_settings(
+            server.addr,
+            TOKEN,
+            r#"{"provider":"azure_openai","api_key":"azure-synthetic-not-a-live-key"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 200);
+    let response = common::request(
+        server.addr,
+        "POST",
+        "/api/studio/chat",
+        post_settings(
+            server.addr,
+            TOKEN,
+            r#"{"provider":"azure_openai","model":"deployment","prompt":"hello","allow_remote":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, 400, "{}", response.body_text());
+    assert_eq!(response.json()["code"], "provider_not_configured");
+    server.stop().await;
 }

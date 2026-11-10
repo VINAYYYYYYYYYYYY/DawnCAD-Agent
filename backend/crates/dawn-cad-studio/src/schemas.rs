@@ -6,6 +6,8 @@
 //! raw JSON string, parameter keys are stripped, and every rejected request
 //! becomes the flat `invalid_request` envelope with bounded detail strings.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 
 use crate::errors::{
@@ -29,6 +31,10 @@ pub const MAX_HISTORY_MESSAGE_LENGTH: usize = 32_768;
 /// The longest total history one chat turn may carry, in Unicode characters.
 pub const MAX_HISTORY_TOTAL_LENGTH: usize = 131_072;
 pub const MAX_MODEL_ID_LENGTH: usize = 256;
+/// The longest conversation id a chat turn may carry.
+pub const MAX_CONVERSATION_ID_LENGTH: usize = 128;
+/// The longest one provider option value may be.
+pub const MAX_PROVIDER_OPTION_LENGTH: usize = 2_048;
 pub const MAX_CAD_PROVIDER_LENGTH: usize = 64;
 /// The longest selected-feature text an edit turn may carry.
 pub const MAX_FOCUS_LENGTH: usize = 1_024;
@@ -36,6 +42,7 @@ pub const MAX_FOCUS_LENGTH: usize = 1_024;
 pub const DESIGN_ID_LENGTH: usize = 64;
 pub const INTEGRATION_ID_PATTERN: &str = r"^[a-z0-9][a-z0-9._-]{0,63}$";
 pub const MODEL_ID_PATTERN: &str = r"^[A-Za-z0-9._:/-]{1,256}$";
+pub const CONVERSATION_ID_PATTERN: &str = r"^[A-Za-z0-9._:-]{1,128}$";
 pub const CAD_PROVIDER_PATTERN: &str = r"^[a-z0-9][a-z0-9._-]{0,63}$";
 const MAX_INTEGER_DIGITS: usize = 4_300;
 
@@ -95,75 +102,49 @@ impl ExportFormat {
     }
 }
 
-/// Chat providers understood by the route.
+/// A provider id validated against the registry.
 ///
-/// `local` is the offline deterministic helper, `openai` and `openrouter`
-/// are the API-key routes, and `claude_code`, `codex_cli` and `opencode_cli`
-/// are the subscription routes that run the operator's own, already
-/// authenticated command-line tool as a sandboxed subprocess. `codex` is the
-/// historical id of the Codex CLI route and stays an alias of `codex_cli`.
+/// The id is a string, not a closed enum: the registry is the only list of
+/// providers, so adding one row there makes the route accept it everywhere.
+/// The CLI ids of earlier releases (`codex`, `codex_cli`, `claude_code`,
+/// `opencode_cli`, `dsh`) are deliberately absent; a request that names one
+/// is refused with [`removed_cli_message`] rather than a generic enum error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderId {
-    Local,
-    OpenAi,
-    OpenRouter,
-    Codex,
-    ClaudeCode,
-    CodexCli,
-    OpenCodeCli,
-}
+pub struct ProviderId(&'static str);
 
 impl ProviderId {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::OpenAi => "openai",
-            Self::OpenRouter => "openrouter",
-            Self::Codex => "codex",
-            Self::ClaudeCode => "claude_code",
-            Self::CodexCli => "codex_cli",
-            Self::OpenCodeCli => "opencode_cli",
-        }
+        self.0
     }
 
-    fn from_variant(value: &str) -> Option<Self> {
-        match value {
-            "local" => Some(Self::Local),
-            "openai" => Some(Self::OpenAi),
-            "openrouter" => Some(Self::OpenRouter),
-            "codex" => Some(Self::Codex),
-            "claude_code" => Some(Self::ClaudeCode),
-            "codex_cli" => Some(Self::CodexCli),
-            "opencode_cli" => Some(Self::OpenCodeCli),
-            _ => None,
-        }
-    }
-}
-
-/// Providers whose API keys can be configured.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CredentialProviderId {
-    OpenAi,
-    OpenRouter,
-}
-
-impl CredentialProviderId {
+    /// The registry row of this id.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::OpenRouter => "openrouter",
-        }
+    pub fn spec(self) -> &'static crate::providers::registry::ProviderSpec {
+        crate::providers::registry::spec(self.0).expect("a validated provider id")
     }
 
     fn from_variant(value: &str) -> Option<Self> {
-        match value {
-            "openai" => Some(Self::OpenAi),
-            "openrouter" => Some(Self::OpenRouter),
-            _ => None,
-        }
+        crate::providers::registry::spec(value).map(|spec| Self(spec.id))
     }
+}
+
+/// The CLI provider ids earlier releases saved.
+pub const REMOVED_CLI_PROVIDER_IDS: &[&str] =
+    &["codex", "codex_cli", "claude_code", "opencode_cli", "dsh"];
+
+/// The refusal detail of a saved CLI provider id.
+#[must_use]
+pub fn removed_cli_message(provider: &str) -> String {
+    format!(
+        "body.provider: value_error: the CLI provider '{provider}' was removed; choose an API-key provider"
+    )
+}
+
+/// Whether `provider` is one of the removed CLI ids.
+#[must_use]
+pub fn is_removed_cli_provider(provider: &str) -> bool {
+    REMOVED_CLI_PROVIDER_IDS.contains(&provider)
 }
 
 /// A validated preview request.
@@ -237,6 +218,11 @@ pub struct ChatRequest {
     pub model: Option<String>,
     pub prompt: String,
     pub allow_remote: bool,
+    /// The conversation this turn belongs to, when the client names one.
+    ///
+    /// It is only used for the OpenCode routing/prompt-cache session header;
+    /// a turn without one uses a per-process random id.
+    pub conversation_id: Option<String>,
     /// The CAD provider the operator selected for this turn.
     ///
     /// ADR-0011 makes the choice explicit: `opencascade` is never selected
@@ -260,7 +246,7 @@ pub struct ChatRequest {
     /// The current `prompt` is excluded. The list is bounded to
     /// [`MAX_HISTORY_MESSAGES`] messages, [`MAX_HISTORY_MESSAGE_LENGTH`]
     /// characters each and [`MAX_HISTORY_TOTAL_LENGTH`] characters in total.
-    /// It is sent only to a remote/subscription model dispatch; the local
+    /// It is sent only to a remote model dispatch; the local
     /// helper keeps using the latest prompt alone.
     pub history: Vec<ChatHistoryMessage>,
 }
@@ -278,11 +264,24 @@ pub fn valid_design_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// What a settings request says about the stored API key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApiKeyField {
+    /// The body did not name `api_key`: leave the stored key untouched.
+    Absent,
+    /// The body sent `api_key: null` (or an empty string): clear the key.
+    Clear,
+    /// The body sent a value to store.
+    Set(String),
+}
+
 /// A validated settings update.
 #[derive(Debug)]
-pub struct UpdateProviderKeyRequest {
-    pub provider: CredentialProviderId,
-    pub api_key: Option<String>,
+pub struct UpdateSettingsRequest {
+    pub provider: ProviderId,
+    pub api_key: ApiKeyField,
+    /// Submitted provider options: a string sets the option, `null` clears it.
+    pub options: Option<BTreeMap<String, Option<String>>>,
 }
 
 /// A parsed body that could not become a request model.
@@ -1082,18 +1081,15 @@ pub fn validate_handoff(map: &Map<String, Value>) -> Result<HandoffRequest, Flat
 /// Returns the bounded 422 envelope details.
 pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError> {
     let mut errors = Errors::new();
+    if let Some(provider) = map.get("provider").and_then(Value::as_str) {
+        if is_removed_cli_provider(provider) {
+            return Err(invalid(vec![removed_cli_message(provider)]));
+        }
+    }
     let provider = required_enum(
         map,
         "provider",
-        &[
-            "local",
-            "openai",
-            "openrouter",
-            "codex",
-            "claude_code",
-            "codex_cli",
-            "opencode_cli",
-        ],
+        crate::providers::PROVIDER_IDS.as_slice(),
         ProviderId::from_variant,
         &mut errors,
     );
@@ -1106,6 +1102,13 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     );
     let prompt = required_string(map, "prompt", 1, MAX_PROMPT_LENGTH, None, &mut errors);
     let allow_remote = bool_field(map, "allow_remote", false, &mut errors);
+    let conversation_id = optional_string(
+        map,
+        "conversation_id",
+        MAX_CONVERSATION_ID_LENGTH,
+        Some(CONVERSATION_ID_PATTERN),
+        &mut errors,
+    );
     let cad_provider = optional_cad_provider(map, "cad_provider", &mut errors);
     let base_design_id = optional_plain_string(map, "base_design_id", &mut errors);
     let focus = optional_focus(map, "focus", &mut errors);
@@ -1117,6 +1120,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "model",
             "prompt",
             "allow_remote",
+            "conversation_id",
             "cad_provider",
             "base_design_id",
             "focus",
@@ -1130,6 +1134,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             model,
             prompt,
             allow_remote,
+            conversation_id,
             cad_provider,
             base_design_id,
             focus,
@@ -1140,22 +1145,39 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     }
 }
 
+/// The provider ids the settings route accepts: every API-key provider and
+/// every local provider, never the built-in helper.
+fn settings_provider_ids() -> Vec<&'static str> {
+    crate::providers::registry::PROVIDERS
+        .iter()
+        .filter(|spec| spec.kind != crate::providers::registry::ProviderKind::Builtin)
+        .map(|spec| spec.id)
+        .collect()
+}
+
 /// Validate a settings update.
 ///
 /// # Errors
 ///
 /// Returns the bounded 422 envelope details.
-pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateProviderKeyRequest, FlatError> {
+pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateSettingsRequest, FlatError> {
     let mut errors = Errors::new();
+    if let Some(provider) = map.get("provider").and_then(Value::as_str) {
+        if is_removed_cli_provider(provider) {
+            return Err(invalid(vec![removed_cli_message(provider)]));
+        }
+    }
+    let providers = settings_provider_ids();
     let provider = required_enum(
         map,
         "provider",
-        &["openai", "openrouter"],
-        CredentialProviderId::from_variant,
+        &providers,
+        ProviderId::from_variant,
         &mut errors,
     );
     let api_key = match map.get("api_key") {
-        None | Some(Value::Null) => None,
+        None => ApiKeyField::Absent,
+        Some(Value::Null) => ApiKeyField::Clear,
         Some(Value::String(raw)) => {
             if raw.chars().count() > 256 {
                 errors.push(
@@ -1163,9 +1185,9 @@ pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateProviderKeyRe
                     "string_too_long",
                     "String should have at most 256 characters",
                 );
-                None
+                ApiKeyField::Absent
             } else {
-                Some(raw.clone())
+                ApiKeyField::Set(raw.clone())
             }
         }
         Some(_) => {
@@ -1174,12 +1196,56 @@ pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateProviderKeyRe
                 "string_type",
                 "Input should be a valid string",
             );
+            ApiKeyField::Absent
+        }
+    };
+    let options = match map.get("options") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(values)) => {
+            let mut parsed = BTreeMap::new();
+            for (name, value) in values {
+                match value {
+                    Value::Null => {
+                        parsed.insert(name.clone(), None);
+                    }
+                    Value::String(raw) => {
+                        if raw.chars().count() > MAX_PROVIDER_OPTION_LENGTH {
+                            errors.push(
+                                format!("body.options.{name}"),
+                                "string_too_long",
+                                &format!(
+                                    "String should have at most {MAX_PROVIDER_OPTION_LENGTH} characters"
+                                ),
+                            );
+                        } else {
+                            parsed.insert(name.clone(), Some(raw.clone()));
+                        }
+                    }
+                    _ => errors.push(
+                        format!("body.options.{name}"),
+                        "string_type",
+                        "Input should be a valid string",
+                    ),
+                }
+            }
+            Some(parsed)
+        }
+        Some(_) => {
+            errors.push(
+                "body.options".to_owned(),
+                "dict_type",
+                "Input should be a valid dictionary",
+            );
             None
         }
     };
-    report_extras(map, &["provider", "api_key"], &mut errors);
+    report_extras(map, &["provider", "api_key", "options"], &mut errors);
     match (provider, errors.finish()) {
-        (Some(provider), None) => Ok(UpdateProviderKeyRequest { provider, api_key }),
+        (Some(provider), None) => Ok(UpdateSettingsRequest {
+            provider,
+            api_key,
+            options,
+        }),
         (_, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
     }

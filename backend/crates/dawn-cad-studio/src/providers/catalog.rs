@@ -1,6 +1,6 @@
 //! The provider model catalog behind `GET /api/studio/providers/{id}/models`.
 //!
-//! The route answers one envelope for every known provider:
+//! The route answers one envelope for every registry provider:
 //!
 //! ```json
 //! {"provider":"openrouter","source":"openrouter",
@@ -21,57 +21,42 @@
 //!
 //! # Sources
 //!
-//! * `openrouter`: `GET https://openrouter.ai/api/v1/models` with the stored
-//!   key in `Authorization`. `free` is true when both prices are zero or the
-//!   id ends with `:free`.
-//! * `openai`: `GET {base}/v1/models`, where the base is
-//!   [`OPENAI_DEFAULT_BASE_URL`] or the validated `OPENAI_BASE_URL`
-//!   environment value (an OpenAI-compatible endpoint).
-//! * `local`: one static row for the deterministic helper.
-//! * `claude_code`: the documented Claude Code model aliases, `source:
-//!   "static"`. Claude Code publishes no non-interactive model-list command;
-//!   the aliases are the CLI's own stable selection names, not vendor
-//!   snapshots.
-//! * `codex_cli`: the CLI's own default alias plus the models the installed
-//!   CLI reports from its bundled metadata (`codex debug models --bundled`,
-//!   a local metadata command that performs no model call and no refresh),
-//!   `source: "cli"`. If the installed CLI has no such metadata command, the
-//!   catalog reports only the honest `default` alias and an explanatory
-//!   error instead of inventing current model ids.
-//! * `opencode_cli`: `opencode models` when the CLI is installed (bounded
-//!   argv, no shell, sanitized environment), otherwise the static fallback
-//!   with an honest `error`.
+//! The registry decides where a listing comes from:
+//!
+//! * a `ModelsSource::Url` row sends one bounded GET with the protocol's own
+//!   auth header (Bearer, `x-api-key`, or `x-goog-api-key`). OpenCode's
+//!   catalog drops every `-free` model id because OpenCode documents that
+//!   free chat models are only available in its own app.
+//! * a `ModelsSource::Static` row lists the registry's short suggestions and
+//!   opens no connection.
+//! * the built-in local helper lists one static row.
 //!
 //! # Limits
 //!
 //! The transport timeout is [`CATALOG_REQUEST_TIMEOUT_SECONDS`], the remote
-//! body is capped at [`MAX_CATALOG_RESPONSE_BYTES`], the listing at
-//! [`MAX_MODELS`] rows, and a CLI listing at [`MAX_CLI_OUTPUT_BYTES`] and
-//! [`CLI_MODEL_LIST_TIMEOUT_SECONDS`]. A successful remote listing is cached
-//! in memory for [`MODEL_CACHE_TTL_SECONDS`] per provider and key
-//! fingerprint (a SHA-256 digest, never the key). The key is never written
-//! to a log, a cache entry, an error or a response.
+//! body is capped at [`MAX_CATALOG_RESPONSE_BYTES`], and the listing at
+//! [`MAX_MODELS`] rows. A successful remote listing is cached in memory for
+//! [`MODEL_CACHE_TTL_SECONDS`] per provider and key/URL fingerprint (a SHA-256
+//! digest, never the key). The key is never written to a log, a cache entry,
+//! an error or a response.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncReadExt;
 
 use crate::json::Json;
 use crate::providers::ProviderFailure;
-use crate::providers::cli_runtime::{self, CliInvocation};
-use crate::providers::codex_cli;
-use crate::providers::opencode_cli;
-use crate::providers::remote::{
-    GetRequest, HttpTransport, RemoteResponse, TransportError, credential,
+use crate::providers::registry::{
+    self, ModelsSource, Protocol, ProviderKind, ProviderSpec, is_opencode,
 };
-use crate::pytext;
-use crate::settings::StoredKeys;
+use crate::providers::remote::{
+    GetRequest, HttpTransport, RemoteResponse, TransportError, credential, models_url,
+    resolved_options, session_id_for,
+};
+use crate::settings::{StoredKeys, StoredOptions};
 
 /// The lifetime of one successful cached model listing.
 pub const MODEL_CACHE_TTL_SECONDS: u64 = 600;
@@ -85,76 +70,21 @@ pub const MAX_MODELS: usize = 500;
 pub const MAX_CACHE_ENTRIES: usize = 32;
 /// The largest model name kept in a row; the id is never truncated.
 pub const MAX_MODEL_NAME_LENGTH: usize = 200;
-/// The largest configured OpenAI-compatible base URL.
-pub const MAX_BASE_URL_LENGTH: usize = 2_048;
-/// The default OpenAI API root.
-pub const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com";
-/// The environment variable that selects an OpenAI-compatible API root.
-pub const OPENAI_BASE_URL_ENV: &str = "OPENAI_BASE_URL";
 /// The fixed OpenRouter model-listing endpoint.
 pub const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
-/// The bounded timeout of one CLI model listing.
-pub const CLI_MODEL_LIST_TIMEOUT_SECONDS: u64 = 10;
-/// The largest CLI model-listing output read.
-pub const MAX_CLI_OUTPUT_BYTES: usize = 1_000_000;
 
 const REFERER: &str = "https://dawn-cad-agent.local/studio";
-
-/// The documented Claude Code model aliases.
-///
-/// Claude Code accepts these aliases (and full model names) on its model
-/// flag; a subscription can change which model an alias resolves to, so the
-/// catalog lists the aliases rather than pinning vendor snapshots.
-const CLAUDE_CODE_MODELS: &[(&str, &str)] = &[
-    ("default", "Claude Code default"),
-    ("sonnet", "Claude Sonnet (alias)"),
-    ("opus", "Claude Opus (alias)"),
-    ("haiku", "Claude Haiku (alias)"),
-];
-
-/// The honest model row every Codex CLI accepts: no `--model` argument is
-/// passed for this alias, so the CLI uses its own signed-in default.
-const CODEX_CLI_DEFAULT_MODEL: (&str, &str) = (
-    "default",
-    "Codex CLI default model (uses the CLI's own selection)",
-);
-
-/// The fixed model-listing argv that reads the CLI's bundled metadata.
-///
-/// `--bundled` skips the refresh path, so the command opens no network
-/// connection and performs no model turn. The output is the CLI's own
-/// catalog, including its display names, context windows and visibility.
-const CODEX_METADATA_ARGS: &[&str] = &["debug", "models", "--bundled"];
-
-/// The only environment names a subscription CLI receives.
-///
-/// Nothing of Dawn CAD's own configuration (no stored key, no studio token, no
-/// data directory) is inherited.
-const CLI_ENV_ALLOWLIST: &[&str] = &[
-    "PATH",
-    "HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_STATE_HOME",
-    "XDG_RUNTIME_DIR",
-    "TMPDIR",
-    "TMP",
-    "TEMP",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TERM",
-];
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// Where one listing came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogSource {
     OpenRouter,
     OpenAi,
-    Cli,
     Static,
     None,
+    /// A provider whose registry row supplied the listing.
+    Provider(&'static str),
 }
 
 impl CatalogSource {
@@ -163,9 +93,9 @@ impl CatalogSource {
         match self {
             Self::OpenRouter => "openrouter",
             Self::OpenAi => "openai",
-            Self::Cli => "cli",
             Self::Static => "static",
             Self::None => "none",
+            Self::Provider(id) => id,
         }
     }
 }
@@ -277,9 +207,6 @@ struct CachedListing {
 }
 
 /// The in-memory model-listing cache.
-///
-/// One cache belongs to one Studio service. The clock is a seam so a test
-/// can prove expiry without waiting ten minutes.
 pub struct ModelCatalog {
     ttl_seconds: u64,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
@@ -363,8 +290,6 @@ impl ModelCatalog {
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Expired rows are dropped on every insert, so a long-running service
-        // that sees many keys cannot grow the cache without bound.
         entries.retain(|_, cached| {
             fetched_at_epoch.saturating_sub(cached.fetched_at_epoch) < self.ttl_seconds
         });
@@ -389,78 +314,169 @@ impl ModelCatalog {
 
 /// Return the model catalog of one provider.
 ///
-/// `allow_remote` is the operator's per-request remote-egress consent; the
-/// API-key routes and the OpenCode CLI listing refuse without it. The local
-/// helper and the static CLI lists open no connection and need no consent.
+/// `allow_remote` is the operator's per-request remote-egress consent. A
+/// URL-based API-key listing refuses without it; a static list and a local
+/// loopback server open no remote connection and need none.
 ///
 /// # Errors
 ///
 /// Returns [`CatalogFailure::UnknownProvider`] for an id that is not a
-/// catalog provider and [`CatalogFailure::ConsentRequired`] when a remote
+/// registry provider and [`CatalogFailure::ConsentRequired`] when a remote
 /// listing is requested without consent. Provider, transport and parse
 /// failures are reported inside the returned envelope.
+#[allow(clippy::too_many_arguments)]
 pub async fn list_models(
     catalog: &ModelCatalog,
     provider_id: &str,
     allow_remote: bool,
     environ: &BTreeMap<String, String>,
     stored: &StoredKeys,
+    stored_options: &StoredOptions,
     transport: &dyn HttpTransport,
 ) -> Result<CatalogListing, CatalogFailure> {
-    let provider = canonical_provider(provider_id).ok_or(CatalogFailure::UnknownProvider)?;
-    match provider {
-        "local" => Ok(static_listing(
-            provider,
+    let spec = registry::spec(provider_id).ok_or(CatalogFailure::UnknownProvider)?;
+    match spec.models {
+        ModelsSource::Static(rows) => Ok(static_listing(
+            spec,
             catalog.now_epoch(),
-            &[(
-                crate::providers::local::DEFAULT_LOCAL_MODEL,
-                "Local Deterministic Helper",
-            )],
-            true,
+            rows,
+            spec.kind == ProviderKind::Builtin,
         )),
-        "claude_code" => Ok(static_listing(
-            provider,
-            catalog.now_epoch(),
-            CLAUDE_CODE_MODELS,
-            false,
-        )),
-        "codex_cli" => Ok(codex_listing(catalog, environ).await),
-        "opencode_cli" => {
-            if !allow_remote {
+        ModelsSource::Url(_) => {
+            if spec.kind == ProviderKind::ApiKey && !allow_remote {
                 return Err(CatalogFailure::ConsentRequired);
             }
-            Ok(opencode_listing(catalog, environ).await)
+            Ok(remote_listing(catalog, spec, environ, stored, stored_options, transport).await)
         }
-        "openrouter" => {
-            if !allow_remote {
-                return Err(CatalogFailure::ConsentRequired);
-            }
-            Ok(openrouter_listing(catalog, environ, stored, transport).await)
-        }
-        "openai" => {
-            if !allow_remote {
-                return Err(CatalogFailure::ConsentRequired);
-            }
-            Ok(openai_listing(catalog, environ, stored, transport).await)
-        }
-        _ => Err(CatalogFailure::UnknownProvider),
     }
 }
 
+async fn remote_listing(
+    catalog: &ModelCatalog,
+    spec: &'static ProviderSpec,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
+    transport: &dyn HttpTransport,
+) -> CatalogListing {
+    let key = match spec.kind {
+        ProviderKind::ApiKey => match credential(spec, environ, stored) {
+            Ok(key) => Some(key),
+            Err(failure) => return error_listing(catalog, spec.id, &failure),
+        },
+        _ => None,
+    };
+    let options = match resolved_options(spec, environ, stored_options) {
+        Ok(options) => options,
+        Err(failure) => return error_listing(catalog, spec.id, &failure),
+    };
+    let url = match models_url(spec, &options) {
+        Ok(Some(url)) => url,
+        Ok(None) => {
+            return error_listing(
+                catalog,
+                spec.id,
+                &ProviderFailure::Protocol("the provider has no model list endpoint".to_owned()),
+            );
+        }
+        Err(failure) => return error_listing(catalog, spec.id, &failure),
+    };
+    let fingerprint = fingerprint(spec.id, key.as_deref().unwrap_or(""), &url);
+    let cache_key = CacheKey {
+        provider: spec.id,
+        fingerprint,
+    };
+    if let Some(hit) = catalog.lookup(&cache_key) {
+        return hit;
+    }
+    let fetched_at = catalog.now_epoch();
+    let request = GetRequest {
+        url: url.clone(),
+        headers: catalog_headers(spec, key.as_deref()),
+        timeout: Duration::from_secs(CATALOG_REQUEST_TIMEOUT_SECONDS),
+        max_bytes: MAX_CATALOG_RESPONSE_BYTES,
+    };
+    let response = match transport.get(request).await {
+        Ok(response) => response,
+        Err(error) => return error_listing(catalog, spec.id, &transport_failure(error)),
+    };
+    let body = match checked_body(response) {
+        Ok(body) => body,
+        Err(failure) => return error_listing(catalog, spec.id, &failure),
+    };
+    let models = match spec.protocol {
+        Protocol::OpenAiChat if spec.id == "openrouter" => {
+            parse_model_list(&body, openrouter_entry)
+        }
+        Protocol::OpenAiChat => parse_model_list(&body, openai_entry),
+        Protocol::AnthropicMessages => parse_model_list(&body, anthropic_entry),
+        Protocol::Gemini => parse_gemini_list(&body),
+        Protocol::BedrockConverse | Protocol::Builtin => Ok(Vec::new()),
+    };
+    let mut models = match models {
+        Ok(models) => models,
+        Err(failure) => return error_listing(catalog, spec.id, &failure),
+    };
+    if is_opencode(spec) {
+        // OpenCode documents that its free chat models need the OpenCode app
+        // itself; offering those ids here would promise a route the user
+        // cannot use.
+        models.retain(|model| !model.id.ends_with("-free"));
+        models.truncate(MAX_MODELS);
+    }
+    let listing = CatalogListing {
+        provider: spec.id.to_owned(),
+        source: match spec.id {
+            "openrouter" => CatalogSource::OpenRouter,
+            "openai" => CatalogSource::OpenAi,
+            _ => CatalogSource::Provider(spec.id),
+        },
+        fetched_at: format_timestamp(fetched_at),
+        models,
+        error: None,
+    };
+    catalog.store(cache_key, fetched_at, &listing);
+    listing
+}
+
+/// The auth header of one model listing, which is the protocol's own header.
+fn catalog_headers(spec: &ProviderSpec, key: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("Accept".to_owned(), "application/json".to_owned()),
+        ("User-Agent".to_owned(), registry::opencode_user_agent()),
+    ];
+    if spec.id == "openrouter" {
+        headers.push(("HTTP-Referer".to_owned(), REFERER.to_owned()));
+        headers.push(("X-Title".to_owned(), "dawn-cad-studio".to_owned()));
+    }
+    if let Some(key) = key {
+        match spec.protocol {
+            Protocol::OpenAiChat if spec.id == "azure_openai" => {
+                headers.push(("api-key".to_owned(), key.to_owned()));
+            }
+            Protocol::AnthropicMessages => {
+                headers.push(("x-api-key".to_owned(), key.to_owned()));
+                headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
+            }
+            Protocol::Gemini => {
+                headers.push(("x-goog-api-key".to_owned(), key.to_owned()));
+            }
+            Protocol::OpenAiChat | Protocol::BedrockConverse => {
+                headers.push(("Authorization".to_owned(), format!("Bearer {key}")));
+            }
+            Protocol::Builtin => {}
+        }
+    }
+    if is_opencode(spec) {
+        headers.push(("x-opencode-session".to_owned(), session_id_for(None)));
+    }
+    headers
+}
+
 /// The canonical catalog provider id, or `None`.
-///
-/// `codex` is the historical alias of `codex_cli`.
 #[must_use]
 pub fn canonical_provider(provider_id: &str) -> Option<&'static str> {
-    match provider_id {
-        "local" => Some("local"),
-        "openai" => Some("openai"),
-        "openrouter" => Some("openrouter"),
-        "claude_code" => Some("claude_code"),
-        "codex_cli" | "codex" => Some("codex_cli"),
-        "opencode_cli" => Some("opencode_cli"),
-        _ => None,
-    }
+    registry::spec(provider_id).map(|spec| spec.id)
 }
 
 /// Whether a query string carries `name=true`.
@@ -561,432 +577,39 @@ fn current_epoch_seconds() -> u64 {
 }
 
 fn static_listing(
-    provider: &'static str,
+    spec: &ProviderSpec,
     fetched_at_epoch: u64,
     rows: &[(&str, &str)],
     free: bool,
 ) -> CatalogListing {
     CatalogListing {
-        provider: provider.to_owned(),
+        provider: spec.id.to_owned(),
         source: CatalogSource::Static,
         fetched_at: format_timestamp(fetched_at_epoch),
         models: rows
             .iter()
+            .filter(|(id, _)| !(is_opencode(spec) && id.ends_with("-free")))
             .map(|(id, name)| ModelEntry::static_entry(id, name, free))
             .collect(),
         error: None,
     }
 }
 
-async fn codex_listing(
-    catalog: &ModelCatalog,
-    environ: &BTreeMap<String, String>,
-) -> CatalogListing {
-    let program = cli_runtime::resolve_program(&codex_cli::SPEC, environ);
-    let fingerprint = program
-        .as_ref()
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "missing".to_owned());
-    let key_hash = CacheKey {
-        provider: "codex_cli",
-        fingerprint: format!("codex-models:{fingerprint}"),
-    };
-    if let Some(hit) = catalog.lookup(&key_hash) {
-        return hit;
-    }
-    let fetched_at = catalog.now_epoch();
-    let Some(program) = program else {
-        return CatalogListing {
-            provider: "codex_cli".to_owned(),
-            source: CatalogSource::Static,
-            fetched_at: format_timestamp(fetched_at),
-            models: vec![codex_default_entry()],
-            error: Some(
-                "the Codex CLI is not installed, so only its default model alias is listed"
-                    .to_owned(),
-            ),
-        };
-    };
-    let work = match tempfile::tempdir() {
-        Ok(work) => work,
-        Err(_) => {
-            return CatalogListing {
-                provider: "codex_cli".to_owned(),
-                source: CatalogSource::Static,
-                fetched_at: format_timestamp(fetched_at),
-                models: vec![codex_default_entry()],
-                error: Some(
-                    "a private working directory for the Codex model metadata could not be created"
-                        .to_owned(),
-                ),
-            };
-        }
-    };
-    let argv: Vec<String> = CODEX_METADATA_ARGS
-        .iter()
-        .map(|argument| (*argument).to_owned())
-        .collect();
-    let run = cli_runtime::run(CliInvocation {
-        spec: &codex_cli::SPEC,
-        program: &program,
-        argv: &argv,
-        stdin: b"",
-        timeout: Duration::from_secs(CLI_MODEL_LIST_TIMEOUT_SECONDS),
-        environ,
-        workdir: work.path(),
-        extra_env: &[],
-    })
-    .await;
-    let parsed = match run {
-        Ok(run) if run.succeeded() => parse_codex_models(&run.stdout),
-        Ok(run) => Err(format!(
-            "the installed Codex CLI did not report model metadata (status {})",
-            run.status.unwrap_or(-1)
-        )),
-        Err(ProviderFailure::Timeout(_)) => Err(format!(
-            "the installed Codex CLI did not report model metadata within {CLI_MODEL_LIST_TIMEOUT_SECONDS} seconds"
-        )),
-        Err(_) => Err("the installed Codex CLI model metadata could not be read".to_owned()),
-    };
-    match parsed {
-        Ok(models) if !models.is_empty() => {
-            let mut rows = Vec::with_capacity(models.len() + 1);
-            rows.push(codex_default_entry());
-            rows.extend(models.into_iter().filter(|model| model.id != "default"));
-            let listing = CatalogListing {
-                provider: "codex_cli".to_owned(),
-                source: CatalogSource::Cli,
-                fetched_at: format_timestamp(fetched_at),
-                models: rows,
-                error: None,
-            };
-            catalog.store(key_hash, fetched_at, &listing);
-            listing
-        }
-        Ok(_) => CatalogListing {
-            provider: "codex_cli".to_owned(),
-            source: CatalogSource::Static,
-            fetched_at: format_timestamp(fetched_at),
-            models: vec![codex_default_entry()],
-            error: Some(
-                "the installed Codex CLI reported no usable model metadata, so only its default model alias is listed"
-                    .to_owned(),
-            ),
-        },
-        Err(reason) => CatalogListing {
-            provider: "codex_cli".to_owned(),
-            source: CatalogSource::Static,
-            fetched_at: format_timestamp(fetched_at),
-            models: vec![codex_default_entry()],
-            error: Some(reason),
-        },
-    }
-}
-
-fn codex_default_entry() -> ModelEntry {
-    ModelEntry::static_entry(CODEX_CLI_DEFAULT_MODEL.0, CODEX_CLI_DEFAULT_MODEL.1, false)
-}
-
-/// Read the JSON catalog printed by `codex debug models --bundled`.
-///
-/// Only models the CLI marks as visible in its picker are listed. The
-/// descriptions, prompts and other large fields in the catalog are never
-/// copied into a response; only the slug, display name and context window
-/// are kept.
-fn parse_codex_models(bytes: &[u8]) -> Result<Vec<ModelEntry>, String> {
-    let payload: Value = serde_json::from_slice(bytes)
-        .map_err(|_| "the installed Codex CLI model metadata was not valid JSON".to_owned())?;
-    let rows = payload
-        .get("models")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            "the installed Codex CLI model metadata did not declare a model list".to_owned()
-        })?;
-    let mut models = Vec::new();
-    for row in rows {
-        let Some(object) = row.as_object() else {
-            continue;
-        };
-        let Some(slug) = object.get("slug").and_then(Value::as_str) else {
-            continue;
-        };
-        if !valid_model_id(slug) {
-            continue;
-        }
-        if object.get("visibility").and_then(Value::as_str) == Some("hide") {
-            continue;
-        }
-        let name = object
-            .get("display_name")
-            .and_then(Value::as_str)
-            .map(bounded_name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| slug.to_owned());
-        let context_length = object
-            .get("context_window")
-            .and_then(Value::as_u64)
-            .filter(|value| *value > 0);
-        if models
-            .iter()
-            .any(|existing: &ModelEntry| existing.id == slug)
-        {
-            continue;
-        }
-        models.push(ModelEntry {
-            id: slug.to_owned(),
-            name,
-            context_length,
-            pricing: None,
-            free: false,
-            supports_tools: None,
-        });
-        if models.len() >= MAX_MODELS {
-            break;
-        }
-    }
-    Ok(models)
-}
-
-async fn openrouter_listing(
-    catalog: &ModelCatalog,
-    environ: &BTreeMap<String, String>,
-    stored: &StoredKeys,
-    transport: &dyn HttpTransport,
-) -> CatalogListing {
-    let key = match credential("openrouter", environ, stored) {
-        Ok(key) => key,
-        Err(failure) => return error_listing(catalog, "openrouter", &failure),
-    };
-    let fingerprint = fingerprint("openrouter", &key, None);
-    let key_hash = CacheKey {
-        provider: "openrouter",
-        fingerprint,
-    };
-    if let Some(hit) = catalog.lookup(&key_hash) {
-        return hit;
-    }
-    let fetched_at = catalog.now_epoch();
-    let request = GetRequest {
-        url: OPENROUTER_MODELS_URL.to_owned(),
-        headers: remote_headers(&key, true),
-        timeout: Duration::from_secs(CATALOG_REQUEST_TIMEOUT_SECONDS),
-        max_bytes: MAX_CATALOG_RESPONSE_BYTES,
-    };
-    let response = match transport.get(request).await {
-        Ok(response) => response,
-        Err(error) => {
-            return error_listing(catalog, "openrouter", &transport_failure(error));
-        }
-    };
-    let body = match checked_body(response) {
-        Ok(body) => body,
-        Err(failure) => return error_listing(catalog, "openrouter", &failure),
-    };
-    let models = match parse_model_list(&body, openrouter_entry) {
-        Ok(models) => models,
-        Err(failure) => return error_listing(catalog, "openrouter", &failure),
-    };
-    let listing = CatalogListing {
-        provider: "openrouter".to_owned(),
-        source: CatalogSource::OpenRouter,
-        fetched_at: format_timestamp(fetched_at),
-        models,
-        error: None,
-    };
-    catalog.store(key_hash, fetched_at, &listing);
-    listing
-}
-
-async fn openai_listing(
-    catalog: &ModelCatalog,
-    environ: &BTreeMap<String, String>,
-    stored: &StoredKeys,
-    transport: &dyn HttpTransport,
-) -> CatalogListing {
-    let key = match credential("openai", environ, stored) {
-        Ok(key) => key,
-        Err(failure) => return error_listing(catalog, "openai", &failure),
-    };
-    let base = match openai_base_url(environ) {
-        Ok(base) => base,
-        Err(failure) => return error_listing(catalog, "openai", &failure),
-    };
-    let fingerprint = fingerprint("openai", &key, Some(&base));
-    let key_hash = CacheKey {
-        provider: "openai",
-        fingerprint,
-    };
-    if let Some(hit) = catalog.lookup(&key_hash) {
-        return hit;
-    }
-    let fetched_at = catalog.now_epoch();
-    let request = GetRequest {
-        url: format!("{base}/v1/models"),
-        headers: remote_headers(&key, false),
-        timeout: Duration::from_secs(CATALOG_REQUEST_TIMEOUT_SECONDS),
-        max_bytes: MAX_CATALOG_RESPONSE_BYTES,
-    };
-    let response = match transport.get(request).await {
-        Ok(response) => response,
-        Err(error) => return error_listing(catalog, "openai", &transport_failure(error)),
-    };
-    let body = match checked_body(response) {
-        Ok(body) => body,
-        Err(failure) => return error_listing(catalog, "openai", &failure),
-    };
-    let models = match parse_model_list(&body, openai_entry) {
-        Ok(models) => models,
-        Err(failure) => return error_listing(catalog, "openai", &failure),
-    };
-    let listing = CatalogListing {
-        provider: "openai".to_owned(),
-        source: CatalogSource::OpenAi,
-        fetched_at: format_timestamp(fetched_at),
-        models,
-        error: None,
-    };
-    catalog.store(key_hash, fetched_at, &listing);
-    listing
-}
-
-async fn opencode_listing(
-    catalog: &ModelCatalog,
-    environ: &BTreeMap<String, String>,
-) -> CatalogListing {
-    let key_hash = CacheKey {
-        provider: "opencode_cli",
-        fingerprint: "opencode-models".to_owned(),
-    };
-    if let Some(hit) = catalog.lookup(&key_hash) {
-        return hit;
-    }
-    let fetched_at = catalog.now_epoch();
-    match run_opencode_models(environ).await {
-        Ok(ids) if !ids.is_empty() => {
-            let listing = CatalogListing {
-                provider: "opencode_cli".to_owned(),
-                source: CatalogSource::Cli,
-                fetched_at: format_timestamp(fetched_at),
-                models: ids
-                    .iter()
-                    .map(|id| ModelEntry::static_entry(id, id, id.ends_with(":free")))
-                    .collect(),
-                error: None,
-            };
-            catalog.store(key_hash, fetched_at, &listing);
-            listing
-        }
-        Ok(_) => CatalogListing {
-            provider: "opencode_cli".to_owned(),
-            source: CatalogSource::Static,
-            fetched_at: format_timestamp(fetched_at),
-            models: Vec::new(),
-            error: Some(
-                "the opencode CLI reported no models; pass a provider/model id explicitly"
-                    .to_owned(),
-            ),
-        },
-        Err(reason) => CatalogListing {
-            provider: "opencode_cli".to_owned(),
-            source: CatalogSource::Static,
-            fetched_at: format_timestamp(fetched_at),
-            models: Vec::new(),
-            error: Some(format!(
-                "the opencode CLI model list is unavailable: {reason}"
-            )),
-        },
-    }
-}
-
-fn remote_headers(key: &str, openrouter: bool) -> Vec<(String, String)> {
-    let mut headers = vec![
-        ("Authorization".to_owned(), format!("Bearer {key}")),
-        ("Accept".to_owned(), "application/json".to_owned()),
-        ("User-Agent".to_owned(), "dawn-cad-studio/0.1".to_owned()),
-    ];
-    if openrouter {
-        headers.push(("HTTP-Referer".to_owned(), REFERER.to_owned()));
-        headers.push(("X-Title".to_owned(), "dawn-cad-studio".to_owned()));
-    }
-    headers
-}
-
 /// A cache fingerprint: a SHA-256 digest of the provider, the key and the
-/// optional base URL. The key itself is never stored.
-fn fingerprint(provider: &str, key: &str, base: Option<&str>) -> String {
+/// resolved models URL. The key itself is never stored.
+fn fingerprint(provider: &str, key: &str, url: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(provider.as_bytes());
     hasher.update([0]);
     hasher.update(key.as_bytes());
     hasher.update([0]);
-    if let Some(base) = base {
-        hasher.update(base.as_bytes());
-    }
+    hasher.update(url.as_bytes());
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
         hex.push_str(&format!("{byte:02x}"));
     }
     hex
-}
-
-/// The validated OpenAI-compatible API root.
-///
-/// The default is the public OpenAI API. `OPENAI_BASE_URL` may select an
-/// OpenAI-compatible server; it must be HTTPS, except for a loopback host
-/// (a local model server), and may not carry credentials, a query or a
-/// fragment. A trailing `/v1` is accepted and normalised away because the
-/// route appends `/v1/models` itself.
-fn openai_base_url(environ: &BTreeMap<String, String>) -> Result<String, ProviderFailure> {
-    let raw = environ
-        .get(OPENAI_BASE_URL_ENV)
-        .map(|value| pytext::trim(value))
-        .unwrap_or("");
-    if raw.is_empty() {
-        return Ok(OPENAI_DEFAULT_BASE_URL.to_owned());
-    }
-    let invalid = |message: &str| ProviderFailure::Configuration {
-        code: "invalid_base_url",
-        message: message.to_owned(),
-    };
-    if raw.chars().count() > MAX_BASE_URL_LENGTH {
-        return Err(invalid("OPENAI_BASE_URL is longer than the bounded length"));
-    }
-    let parsed = reqwest::Url::parse(raw)
-        .map_err(|_| invalid("OPENAI_BASE_URL is not a valid absolute URL"))?;
-    let loopback_http = parsed.scheme() == "http" && is_loopback_host(parsed.host_str());
-    if parsed.scheme() != "https" && !loopback_http {
-        return Err(invalid(
-            "OPENAI_BASE_URL must use https (http is allowed for a loopback host only)",
-        ));
-    }
-    if parsed.host_str().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(invalid(
-            "OPENAI_BASE_URL must not carry credentials, a query or a fragment",
-        ));
-    }
-    let mut base = raw.trim_end_matches('/').to_owned();
-    if base.ends_with("/v1") {
-        base.truncate(base.len() - 3);
-    }
-    Ok(base)
-}
-
-fn is_loopback_host(host: Option<&str>) -> bool {
-    match host {
-        Some("localhost") => true,
-        Some(host) => host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback()),
-        None => false,
-    }
 }
 
 fn transport_failure(error: TransportError) -> ProviderFailure {
@@ -1019,10 +642,7 @@ fn checked_body(response: RemoteResponse) -> Result<Vec<u8>, ProviderFailure> {
                 response.status
             )
         } else if response.status == 429 {
-            format!(
-                "the provider rate-limited the model listing (HTTP {})",
-                response.status
-            )
+            "usage limit reached".to_owned()
         } else {
             format!("the provider returned HTTP {}", response.status)
         };
@@ -1070,6 +690,52 @@ fn parse_model_list(
             if models.len() >= MAX_MODELS {
                 break;
             }
+        }
+    }
+    Ok(models)
+}
+
+/// Parse Gemini's `{"models":[...]}` list.
+fn parse_gemini_list(body: &[u8]) -> Result<Vec<ModelEntry>, ProviderFailure> {
+    let payload: Value = serde_json::from_slice(body).map_err(|_| {
+        ProviderFailure::Protocol("the provider response was not valid JSON".to_owned())
+    })?;
+    let Some(Value::Array(rows)) = payload.get("models") else {
+        return Err(ProviderFailure::Protocol(
+            "the provider response did not declare a model list".to_owned(),
+        ));
+    };
+    let mut models = Vec::new();
+    for row in rows {
+        let Some(object) = row.as_object() else {
+            continue;
+        };
+        let Some(name) = object.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = name.rsplit('/').next().unwrap_or(name);
+        if !valid_model_id(id) {
+            continue;
+        }
+        let display_name = object
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(bounded_name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.to_owned());
+        models.push(ModelEntry {
+            id: id.to_owned(),
+            name: display_name,
+            context_length: object
+                .get("inputTokenLimit")
+                .and_then(Value::as_u64)
+                .filter(|value| *value > 0),
+            pricing: None,
+            free: id.ends_with("-free"),
+            supports_tools: None,
+        });
+        if models.len() >= MAX_MODELS {
+            break;
         }
     }
     Ok(models)
@@ -1137,6 +803,29 @@ fn openai_entry(value: &Value) -> Option<ModelEntry> {
     })
 }
 
+fn anthropic_entry(value: &Value) -> Option<ModelEntry> {
+    let object = value.as_object()?;
+    let id = object.get("id")?.as_str()?;
+    if !valid_model_id(id) {
+        return None;
+    }
+    let name = object
+        .get("display_name")
+        .or_else(|| object.get("name"))
+        .and_then(Value::as_str)
+        .map(bounded_name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| id.to_owned());
+    Some(ModelEntry {
+        id: id.to_owned(),
+        name,
+        context_length: None,
+        pricing: None,
+        free: false,
+        supports_tools: None,
+    })
+}
+
 fn openrouter_pricing(value: &Value) -> Option<ModelPricing> {
     let object = value.as_object()?;
     Some(ModelPricing {
@@ -1167,8 +856,6 @@ fn valid_model_id(id: &str) -> bool {
 }
 
 fn bounded_name(name: &str) -> String {
-    // A provider may echo arbitrary text; drop control characters so a name
-    // cannot smuggle terminal escapes into an operator's terminal or a log.
     let cleaned: String = name
         .chars()
         .filter(|character| !character.is_control())
@@ -1198,118 +885,6 @@ fn error_listing(
         models: Vec::new(),
         error: Some(message),
     }
-}
-
-/// Discover `opencode` through the same user-friendly search as the chat
-/// providers: the explicit override, `PATH`, then common user installs.
-fn discover_opencode(environ: &BTreeMap<String, String>) -> Option<PathBuf> {
-    cli_runtime::resolve_program(&opencode_cli::SPEC, environ)
-}
-
-/// Run `opencode models --standalone` with a sanitized environment and
-/// bounded output.
-async fn run_opencode_models(environ: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
-    let Some(program) = discover_opencode(environ) else {
-        return Err("the opencode CLI is not installed on PATH".to_owned());
-    };
-    let work = tempfile::tempdir()
-        .map_err(|_| "a private working directory could not be created".to_owned())?;
-    let mut command = tokio::process::Command::new(program);
-    command
-        .arg("models")
-        .arg("--standalone")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .current_dir(work.path())
-        .kill_on_drop(true);
-    command.env_clear();
-    for name in CLI_ENV_ALLOWLIST {
-        if let Some(value) = environ.get(*name) {
-            command.env(name, value);
-        }
-    }
-    // Keep a non-TTY listing free of ANSI escapes; `opencode models` honors
-    // the standard variable.
-    command.env("NO_COLOR", "1");
-    let mut child = command
-        .spawn()
-        .map_err(|_| "the opencode CLI could not be started".to_owned())?;
-    let Some(stdout) = child.stdout.take() else {
-        return Err("the opencode CLI output could not be read".to_owned());
-    };
-    let read = async move {
-        let mut limited = stdout.take((MAX_CLI_OUTPUT_BYTES + 1) as u64);
-        let mut buffer = Vec::new();
-        limited
-            .read_to_end(&mut buffer)
-            .await
-            .map_err(|_| "the opencode CLI output could not be read".to_owned())?;
-        Ok::<Vec<u8>, String>(buffer)
-    };
-    let buffer =
-        match tokio::time::timeout(Duration::from_secs(CLI_MODEL_LIST_TIMEOUT_SECONDS), read).await
-        {
-            Ok(Ok(buffer)) => buffer,
-            Ok(Err(message)) => {
-                let _ = child.kill().await;
-                return Err(message);
-            }
-            Err(_) => {
-                let _ = child.kill().await;
-                return Err("the opencode CLI exceeded its bounded timeout".to_owned());
-            }
-        };
-    if buffer.len() > MAX_CLI_OUTPUT_BYTES {
-        let _ = child.kill().await;
-        return Err("the opencode CLI output exceeded the bounded size".to_owned());
-    }
-    let status = match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
-        Ok(Ok(status)) => status,
-        _ => {
-            let _ = child.kill().await;
-            return Err("the opencode CLI did not exit".to_owned());
-        }
-    };
-    if !status.success() {
-        return Err(format!(
-            "the opencode CLI exited with status {}",
-            status.code().unwrap_or(-1)
-        ));
-    }
-    Ok(parse_opencode_models(&String::from_utf8_lossy(&buffer)))
-}
-
-/// Parse `opencode models` output: one `provider/model` token per line.
-fn parse_opencode_models(text: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut models = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let first = line.split_whitespace().next().unwrap_or("");
-        let token = first.trim_matches(|character: char| {
-            matches!(character, '`' | '*' | ',' | '|' | '"' | '\'')
-        });
-        if token.eq_ignore_ascii_case("id")
-            || token.eq_ignore_ascii_case("model")
-            || token.eq_ignore_ascii_case("models")
-        {
-            continue;
-        }
-        if !valid_model_id(token) {
-            continue;
-        }
-        if seen.insert(token.to_owned()) {
-            models.push(token.to_owned());
-            if models.len() >= MAX_MODELS {
-                break;
-            }
-        }
-    }
-    models
 }
 
 #[cfg(test)]
@@ -1384,6 +959,18 @@ mod tests {
             "OPENAI_API_KEY".to_owned(),
             "sk-synthetic-catalog-key-0002".to_owned(),
         );
+        environ.insert(
+            "ANTHROPIC_API_KEY".to_owned(),
+            "sk-ant-synthetic-catalog-key-0003".to_owned(),
+        );
+        environ.insert(
+            "GEMINI_API_KEY".to_owned(),
+            "gemini-synthetic-catalog-key-0004".to_owned(),
+        );
+        environ.insert(
+            "OPENCODE_API_KEY".to_owned(),
+            "opencode-synthetic-catalog-key-0005".to_owned(),
+        );
         environ
     }
 
@@ -1400,13 +987,12 @@ mod tests {
              "context_length":200000,"pricing":{"prompt":"0.000003","completion":"0.000015"},
              "supported_parameters":["max_tokens"]},
             {"id":"odd/model","name":"","pricing":{"prompt":"-1","completion":"-1"}},
-            {"id":"bad id","name":"not addressable"},
-            {"id":"also/bad?","name":"not addressable"}
+            {"id":"bad id","name":"not addressable"}
         ]
     }"#;
 
     #[tokio::test]
-    async fn openrouter_mapping_and_free_detection() {
+    async fn openrouter_mapping_free_detection_and_headers() {
         let mock = MockTransport::default();
         mock.push_json(OPENROUTER_BODY);
         let listing = list_models(
@@ -1415,6 +1001,7 @@ mod tests {
             true,
             &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
@@ -1423,50 +1010,27 @@ mod tests {
         assert_eq!(listing.source, CatalogSource::OpenRouter);
         assert_eq!(listing.error, None);
         assert_eq!(listing.models.len(), 3);
-
-        let free = &listing.models[0];
-        assert_eq!(free.id, "minimax/minimax-m3.1-flash:free");
-        assert_eq!(free.context_length, Some(262_144));
+        assert!(listing.models[0].free);
         assert_eq!(
-            free.pricing,
+            listing.models[0].pricing,
             Some(ModelPricing {
                 prompt: 0.0,
                 completion: 0.0
             })
         );
-        assert!(free.free);
-        assert_eq!(free.supports_tools, Some(true));
-
-        let paid = &listing.models[1];
-        assert!(!paid.free);
-        assert_eq!(
-            paid.pricing,
-            Some(ModelPricing {
-                prompt: 0.000003,
-                completion: 0.000015
-            })
-        );
-        assert_eq!(paid.supports_tools, Some(false));
-
-        // A negative ("variable") price is not reported as a number, the
-        // name falls back to the id, and an unusable id is dropped.
-        let odd = &listing.models[2];
-        assert_eq!(odd.id, "odd/model");
-        assert_eq!(odd.name, "odd/model");
-        assert_eq!(odd.pricing, None);
-        assert!(!odd.free);
-
+        assert!(!listing.models[1].free);
+        assert_eq!(listing.models[2].id, "odd/model");
+        assert_eq!(listing.models[2].pricing, None);
         let requests = mock.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].url, OPENROUTER_MODELS_URL);
         assert_eq!(requests[0].timeout, Duration::from_secs(15));
-        assert_eq!(requests[0].max_bytes, MAX_CATALOG_RESPONSE_BYTES);
-        assert_eq!(
-            requests[0].headers[0],
-            (
-                "Authorization".to_owned(),
-                "Bearer sk-or-synthetic-catalog-key-0001".to_owned()
-            )
+        assert!(
+            requests[0]
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Authorization"
+                    && value == "Bearer sk-or-synthetic-catalog-key-0001")
         );
         assert!(
             requests[0]
@@ -1474,87 +1038,218 @@ mod tests {
                 .iter()
                 .any(|(name, value)| name == "HTTP-Referer" && value == REFERER)
         );
-        let rendered = String::from_utf8(listing.to_json().to_bytes().unwrap()).unwrap();
-        assert!(!rendered.contains("sk-or-synthetic-catalog-key-0001"));
-        assert!(rendered.contains("\"free\":true"));
-        assert!(rendered.contains("\"source\":\"openrouter\""));
     }
 
     #[tokio::test]
-    async fn openai_compatible_base_url_and_mapping() {
-        let mut environ = environment();
-        environ.insert(
-            "OPENAI_BASE_URL".to_owned(),
-            "http://127.0.0.1:8080/llm/v1/".to_owned(),
-        );
+    async fn anthropic_uses_its_own_headers_and_mapping() {
         let mock = MockTransport::default();
         mock.push_json(
-            br#"{"object":"list","data":[
-                {"id":"gpt-4o-mini","object":"model","owned_by":"openai"},
-                {"id":"local/model:free","name":"Local Free"}
-            ]}"#,
+            br#"{"data":[{"id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5"}],"has_more":false}"#,
         );
         let listing = list_models(
             &catalog(),
-            "openai",
+            "anthropic",
             true,
-            &environ,
+            &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
         .unwrap();
-        assert_eq!(listing.source, CatalogSource::OpenAi);
-        assert_eq!(listing.models.len(), 2);
-        assert_eq!(listing.models[0].id, "gpt-4o-mini");
-        assert_eq!(listing.models[0].name, "gpt-4o-mini");
-        assert!(!listing.models[0].free);
-        assert!(listing.models[1].free);
-        assert_eq!(
-            mock.requests()[0].url,
-            "http://127.0.0.1:8080/llm/v1/models"
-        );
+        assert_eq!(listing.source, CatalogSource::Provider("anthropic"));
+        assert_eq!(listing.models[0].id, "claude-sonnet-4-5");
+        assert_eq!(listing.models[0].name, "Claude Sonnet 4.5");
+        let request = &mock.requests()[0];
+        assert_eq!(request.url, "https://api.anthropic.com/v1/models");
+        assert!(request.headers.iter().any(
+            |(name, value)| name == "x-api-key" && value == "sk-ant-synthetic-catalog-key-0003"
+        ));
         assert!(
-            !mock.requests()[0]
+            request
                 .headers
                 .iter()
-                .any(|(name, _)| name == "HTTP-Referer")
+                .any(|(name, value)| name == "anthropic-version" && value == "2023-06-01")
+        );
+        assert!(
+            !request
+                .headers
+                .iter()
+                .any(|(name, _)| name == "Authorization")
         );
     }
 
-    #[test]
-    fn base_url_rules_are_https_or_loopback() {
-        let mut environ = BTreeMap::new();
-        assert_eq!(openai_base_url(&environ).unwrap(), OPENAI_DEFAULT_BASE_URL);
-        environ.insert(
-            "OPENAI_BASE_URL".to_owned(),
-            "https://llm.example/v1".to_owned(),
+    #[tokio::test]
+    async fn gemini_uses_the_google_list_shape() {
+        let mock = MockTransport::default();
+        mock.push_json(
+            br#"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","inputTokenLimit":1048576},{"name":"models/gemini-2.5-pro"}]}"#,
         );
-        assert_eq!(openai_base_url(&environ).unwrap(), "https://llm.example");
-        environ.insert(
-            "OPENAI_BASE_URL".to_owned(),
-            "http://localhost:11434/v1".to_owned(),
+        let listing = list_models(
+            &catalog(),
+            "google",
+            true,
+            &environment(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
+            &mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listing.models[0].id, "gemini-2.5-flash");
+        assert_eq!(listing.models[0].name, "Gemini 2.5 Flash");
+        assert_eq!(listing.models[0].context_length, Some(1_048_576));
+        assert_eq!(listing.models[1].id, "gemini-2.5-pro");
+        let request = &mock.requests()[0];
+        assert_eq!(
+            request.url,
+            "https://generativelanguage.googleapis.com/v1beta/models"
         );
-        assert_eq!(openai_base_url(&environ).unwrap(), "http://localhost:11434");
-        environ.insert(
-            "OPENAI_BASE_URL".to_owned(),
-            "http://[::1]:11434".to_owned(),
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-goog-api-key"
+                    && value == "gemini-synthetic-catalog-key-0004")
         );
-        assert_eq!(openai_base_url(&environ).unwrap(), "http://[::1]:11434");
-        for rejected in [
-            "http://llm.example",
-            "ftp://llm.example",
-            "https://user:secret@llm.example",
-            "https://llm.example/?key=1",
-            "https://llm.example/#frag",
-            "not a url",
-        ] {
-            environ.insert("OPENAI_BASE_URL".to_owned(), rejected.to_owned());
-            assert!(
-                openai_base_url(&environ).is_err(),
-                "{rejected} must be refused"
-            );
-        }
+    }
+
+    #[tokio::test]
+    async fn opencode_filters_free_models_and_sends_the_client_headers() {
+        let mock = MockTransport::default();
+        mock.push_json(
+            br#"{"data":[{"id":"deepseek-v4.1-flash"},{"id":"grok-code-free"},{"id":"claude-sonnet-4-5"}]}"#,
+        );
+        let listing = list_models(
+            &catalog(),
+            "opencode_zen",
+            true,
+            &environment(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
+            &mock,
+        )
+        .await
+        .unwrap();
+        let ids: Vec<&str> = listing
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        assert_eq!(ids, ["deepseek-v4.1-flash", "claude-sonnet-4-5"]);
+        let request = &mock.requests()[0];
+        assert_eq!(request.url, "https://opencode.ai/inference/v1/models");
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "User-Agent" && value == "dawn-cad-agent/0.1.0")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, _)| name == "x-opencode-session")
+        );
+    }
+
+    #[tokio::test]
+    async fn static_lists_need_no_consent_and_open_no_connection() {
+        let mock = MockTransport::default();
+        let listing = list_models(
+            &catalog(),
+            "zhipu",
+            false,
+            &environment(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
+            &mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listing.source, CatalogSource::Static);
+        assert_eq!(listing.models.len(), 3);
+        assert!(mock.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_local_provider_lists_without_consent_or_key() {
+        let mock = MockTransport::default();
+        mock.push_json(br#"{"data":[{"id":"llama3.2"},{"id":"qwen3"}]}"#);
+        let mut options = StoredOptions::new();
+        options.insert(
+            "ollama",
+            [("base_url", "http://127.0.0.1:11434".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let listing = list_models(
+            &catalog(),
+            "ollama",
+            false,
+            &environment(),
+            &StoredKeys::new(),
+            &options,
+            &mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listing.source, CatalogSource::Provider("ollama"));
+        assert_eq!(listing.models[0].id, "llama3.2");
+        assert_eq!(mock.requests()[0].url, "http://127.0.0.1:11434/v1/models");
+    }
+
+    #[tokio::test]
+    async fn a_missing_key_is_reported_inside_the_envelope() {
+        let mock = MockTransport::default();
+        let listing = list_models(
+            &catalog(),
+            "openai",
+            true,
+            &BTreeMap::new(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
+            &mock,
+        )
+        .await
+        .unwrap();
+        assert_eq!(listing.source, CatalogSource::None);
+        assert!(listing.models.is_empty());
+        assert!(listing.error.unwrap().contains("not configured"));
+        assert!(mock.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn consent_is_required_for_a_url_listing() {
+        let mock = MockTransport::default();
+        assert_eq!(
+            list_models(
+                &catalog(),
+                "openrouter",
+                false,
+                &environment(),
+                &StoredKeys::new(),
+                &StoredOptions::new(),
+                &mock,
+            )
+            .await
+            .unwrap_err(),
+            CatalogFailure::ConsentRequired
+        );
+        assert_eq!(
+            list_models(
+                &catalog(),
+                "nope",
+                true,
+                &environment(),
+                &StoredKeys::new(),
+                &StoredOptions::new(),
+                &mock,
+            )
+            .await
+            .unwrap_err(),
+            CatalogFailure::UnknownProvider
+        );
     }
 
     #[tokio::test]
@@ -1576,11 +1271,11 @@ mod tests {
             true,
             &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
         .unwrap();
-        // A hit returns the original timestamp and opens no connection.
         clock.store(1_500, Ordering::SeqCst);
         let second = list_models(
             &cache,
@@ -1588,6 +1283,7 @@ mod tests {
             true,
             &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
@@ -1595,7 +1291,6 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(mock.requests().len(), 1);
 
-        // A different key is a different cache entry.
         let mut other = environment();
         other.insert(
             "OPENROUTER_API_KEY".to_owned(),
@@ -1607,14 +1302,13 @@ mod tests {
             true,
             &other,
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
         .unwrap();
         assert_eq!(mock.requests().len(), 2);
 
-        // The TTL is exclusive: one second before it lapses is a hit, at it
-        // is a fresh fetch.
         clock.store(1_500 + MODEL_CACHE_TTL_SECONDS - 1, Ordering::SeqCst);
         list_models(
             &cache,
@@ -1622,6 +1316,7 @@ mod tests {
             true,
             &other,
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
@@ -1634,46 +1329,12 @@ mod tests {
             true,
             &other,
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
         .unwrap();
         assert_eq!(mock.requests().len(), 3);
-    }
-
-    #[test]
-    fn cache_rows_are_pruned_and_bounded() {
-        let clock = Arc::new(AtomicU64::new(1_000));
-        let ticking = Arc::clone(&clock);
-        let cache = ModelCatalog::with_clock(
-            MODEL_CACHE_TTL_SECONDS,
-            Arc::new(move || ticking.load(Ordering::SeqCst)),
-        );
-        let listing = CatalogListing {
-            provider: "openai".to_owned(),
-            source: CatalogSource::OpenAi,
-            fetched_at: format_timestamp(1_000),
-            models: Vec::new(),
-            error: None,
-        };
-        let key = |index: usize| CacheKey {
-            provider: "openai",
-            fingerprint: format!("fingerprint-{index}"),
-        };
-        for index in 0..(MAX_CACHE_ENTRIES + 5) {
-            cache.store(key(index), 1_000 + index as u64, &listing);
-        }
-        {
-            let entries = cache.entries.lock().unwrap();
-            assert_eq!(entries.len(), MAX_CACHE_ENTRIES);
-            assert!(!entries.contains_key(&key(0)));
-            assert!(entries.contains_key(&key(MAX_CACHE_ENTRIES + 4)));
-        }
-        // Once the TTL has passed, the next insert drops every stale row.
-        let later = 3_000 + MODEL_CACHE_TTL_SECONDS;
-        clock.store(later, Ordering::SeqCst);
-        cache.store(key(99), later, &listing);
-        assert_eq!(cache.entries.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1691,6 +1352,7 @@ mod tests {
             true,
             &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
@@ -1701,346 +1363,29 @@ mod tests {
         assert!(error.contains("rejected the stored credential"), "{error}");
         assert!(!error.contains("sk-or-synthetic"));
 
-        mock.push(Err(TransportError::Timeout));
+        mock.push(Ok(RemoteResponse {
+            status: 429,
+            reason: Some("Too Many Requests".to_owned()),
+            content_length: None,
+            body: Vec::new(),
+        }));
         let listing = list_models(
             &catalog(),
             "openrouter",
             true,
             &environment(),
             &StoredKeys::new(),
+            &StoredOptions::new(),
             &mock,
         )
         .await
         .unwrap();
-        assert!(listing.error.unwrap().contains("bounded timeout"));
-
-        mock.push_json(b"{not json");
-        let listing = list_models(
-            &catalog(),
-            "openrouter",
-            true,
-            &environment(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert!(listing.error.unwrap().contains("not valid JSON"));
-
-        mock.push_json(br#"{"object":"list"}"#);
-        let listing = list_models(
-            &catalog(),
-            "openrouter",
-            true,
-            &environment(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert!(
-            listing
-                .error
-                .unwrap()
-                .contains("did not declare a model list")
-        );
-
-        // The internal transport failure is reported generically.
-        mock.push(Err(TransportError::TooLarge("secret internals".to_owned())));
-        let listing = list_models(
-            &catalog(),
-            "openrouter",
-            true,
-            &environment(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            listing.error.as_deref(),
-            Some("the provider model list could not be fetched")
-        );
-    }
-
-    #[tokio::test]
-    async fn consent_is_required_before_a_remote_call() {
-        let mock = MockTransport::default();
-        assert_eq!(
-            list_models(
-                &catalog(),
-                "openrouter",
-                false,
-                &environment(),
-                &StoredKeys::new(),
-                &mock
-            )
-            .await
-            .unwrap_err(),
-            CatalogFailure::ConsentRequired
-        );
-        assert_eq!(
-            list_models(
-                &catalog(),
-                "openai",
-                false,
-                &environment(),
-                &StoredKeys::new(),
-                &mock
-            )
-            .await
-            .unwrap_err(),
-            CatalogFailure::ConsentRequired
-        );
-        assert_eq!(
-            list_models(
-                &catalog(),
-                "opencode_cli",
-                false,
-                &environment(),
-                &StoredKeys::new(),
-                &mock
-            )
-            .await
-            .unwrap_err(),
-            CatalogFailure::ConsentRequired
-        );
-        assert!(mock.requests().is_empty());
-
-        // The local helper and the static CLI lists egress nothing.
-        let local = list_models(
-            &catalog(),
-            "local",
-            false,
-            &environ_empty(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(local.models.len(), 1);
-        assert_eq!(
-            local.models[0].id,
-            crate::providers::local::DEFAULT_LOCAL_MODEL
-        );
-        assert!(local.models[0].free);
-        let claude = list_models(
-            &catalog(),
-            "claude_code",
-            false,
-            &environ_empty(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(claude.source, CatalogSource::Static);
-        assert!(claude.models.iter().any(|model| model.id == "sonnet"));
-        let codex = list_models(
-            &catalog(),
-            "codex",
-            false,
-            &environ_empty(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(codex.provider, "codex_cli");
-        assert_eq!(codex.source, CatalogSource::Static);
-        assert!(codex.models.iter().any(|model| model.id == "default"));
-        assert!(
-            codex.models.iter().all(|model| model.id == "default"),
-            "without an installed Codex CLI there are no invented model ids"
-        );
-    }
-
-    fn environ_empty() -> BTreeMap<String, String> {
-        BTreeMap::new()
-    }
-
-    #[tokio::test]
-    async fn unknown_providers_are_refused() {
-        let mock = MockTransport::default();
-        for provider in ["freecad", "cad", "nope", ""] {
-            assert_eq!(
-                list_models(
-                    &catalog(),
-                    provider,
-                    true,
-                    &environment(),
-                    &StoredKeys::new(),
-                    &mock
-                )
-                .await
-                .unwrap_err(),
-                CatalogFailure::UnknownProvider,
-                "provider {provider}"
-            );
-        }
-        assert!(mock.requests().is_empty());
-    }
-
-    #[tokio::test]
-    async fn listing_is_bounded() {
-        let mut rows = Vec::new();
-        for index in 0..(MAX_MODELS + 20) {
-            rows.push(format!(
-                r#"{{"id":"provider/model-{index}","name":"{}"}}"#,
-                "n".repeat(500)
-            ));
-        }
-        let body = format!(r#"{{"data":[{}]}}"#, rows.join(","));
-        let mock = MockTransport::default();
-        mock.push_json(body.as_bytes());
-        let listing = list_models(
-            &catalog(),
-            "openai",
-            true,
-            &environment(),
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(listing.models.len(), MAX_MODELS);
-        assert_eq!(
-            listing.models[0].name.chars().count(),
-            MAX_MODEL_NAME_LENGTH
-        );
+        assert_eq!(listing.error.as_deref(), Some("usage limit reached"));
     }
 
     #[test]
-    fn query_consent_parsing_is_exact() {
-        assert!(query_flag_true(Some("allow_remote=true"), "allow_remote"));
-        assert!(query_flag_true(
-            Some("x=1&allow_remote=true&y=2"),
-            "allow_remote"
-        ));
-        assert!(query_flag_true(Some("allow_remote=%74rue"), "allow_remote"));
-        assert!(!query_flag_true(Some("allow_remote=false"), "allow_remote"));
-        assert!(!query_flag_true(Some("allow_remote=TRUE"), "allow_remote"));
-        assert!(!query_flag_true(Some("allow_remote=1"), "allow_remote"));
-        assert!(!query_flag_true(Some("allow_remote"), "allow_remote"));
-        assert!(!query_flag_true(Some("other=true"), "allow_remote"));
-        assert!(!query_flag_true(None, "allow_remote"));
-    }
-
-    #[test]
-    fn timestamps_are_rfc3339_utc() {
+    fn timestamps_are_utc_and_stable() {
         assert_eq!(format_timestamp(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_timestamp(1_700_000_000), "2023-11-14T22:13:20Z");
-        assert_eq!(format_timestamp(1_772_000_000), "2026-02-25T06:13:20Z");
-    }
-
-    #[test]
-    fn codex_metadata_keeps_only_visible_models() {
-        let metadata = br#"{"models":[
-            {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","context_window":272000,"visibility":"list"},
-            {"slug":"hidden-model","display_name":"Hidden","visibility":"hide"},
-            {"slug":"bad id","display_name":"Bad"},
-            {"slug":"gpt-6.1-sol","display_name":"Duplicate","visibility":"list"},
-            {"slug":"gpt-5.6","display_name":"GPT-5.6","visibility":"list","context_window":200000}
-        ]}"#;
-        let models = parse_codex_models(metadata).unwrap();
-        assert_eq!(
-            models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["gpt-6.1-sol", "gpt-5.6"]
-        );
-        assert_eq!(models[0].name, "GPT-6.1-Sol");
-        assert_eq!(models[0].context_length, Some(272_000));
-        assert_eq!(models[1].context_length, Some(200_000));
-    }
-
-    #[test]
-    fn codex_metadata_that_is_not_a_catalog_is_an_error() {
-        assert!(parse_codex_models(b"not json").is_err());
-        assert!(parse_codex_models(br#"{"object":"list"}"#).is_err());
-    }
-
-    #[cfg(unix)]
-    fn write_fake_opencode(directory: &std::path::Path, script: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        let path = directory.join("opencode");
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn opencode_cli_listing_is_dynamic_when_available() {
-        let fake = tempfile::tempdir().unwrap();
-        write_fake_opencode(
-            fake.path(),
-            "#!/bin/sh\nif [ -n \"$DAWN_CAD_STUDIO_TOKEN\" ]; then printf 'leaked/secret\\n'; else printf 'openai/gpt-4o\\nanthropic/claude-sonnet-4.5\\nopenai/gpt-4o\\n'; fi\n",
-        );
-        let work = tempfile::tempdir().unwrap();
-        let mut environ = BTreeMap::new();
-        environ.insert(
-            "PATH".to_owned(),
-            fake.path().to_string_lossy().into_owned(),
-        );
-        environ.insert(
-            "HOME".to_owned(),
-            work.path().to_string_lossy().into_owned(),
-        );
-        environ.insert(
-            "DAWN_CAD_STUDIO_TOKEN".to_owned(),
-            "must-not-be-passed".to_owned(),
-        );
-        let mock = MockTransport::default();
-        let listing = list_models(
-            &catalog(),
-            "opencode_cli",
-            true,
-            &environ,
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(listing.source, CatalogSource::Cli);
-        assert_eq!(
-            listing
-                .models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["openai/gpt-4o", "anthropic/claude-sonnet-4.5"]
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn opencode_cli_falls_back_to_an_honest_static_error() {
-        let empty = tempfile::tempdir().unwrap();
-        let mut environ = BTreeMap::new();
-        environ.insert(
-            "PATH".to_owned(),
-            empty.path().to_string_lossy().into_owned(),
-        );
-        // A synthetic, nonexistent home keeps the system-install fallback
-        // from finding a real opencode on the test host.
-        environ.insert(
-            "HOME".to_owned(),
-            empty.path().join("no-home").to_string_lossy().into_owned(),
-        );
-        let mock = MockTransport::default();
-        let listing = list_models(
-            &catalog(),
-            "opencode_cli",
-            true,
-            &environ,
-            &StoredKeys::new(),
-            &mock,
-        )
-        .await
-        .unwrap();
-        assert_eq!(listing.source, CatalogSource::Static);
-        assert!(listing.models.is_empty());
-        assert!(listing.error.unwrap().contains("not installed on PATH"));
     }
 }

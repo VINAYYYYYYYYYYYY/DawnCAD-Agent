@@ -124,7 +124,7 @@ fn set_env(name: &str, value: &str) {
 
 fn request(url: &str) -> RemoteRequest {
     RemoteRequest {
-        url: Box::leak(url.to_owned().into_boxed_str()),
+        url: url.to_owned(),
         headers: vec![("Accept".to_owned(), "application/json".to_owned())],
         body: b"{}".to_vec(),
         timeout: std::time::Duration::from_secs(10),

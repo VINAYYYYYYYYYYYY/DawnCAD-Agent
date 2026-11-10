@@ -17,8 +17,9 @@
 //!
 //! The manifest is part of the contract: the test asserts the regenerated
 //! corpus digest, the number of cases and routes, and that the corpus files
-//! on disk are the ones the manifest describes. Nothing is skipped or
-//! rewritten.
+//! on disk are the ones the manifest describes. The API-key registry wave
+//! (2026-11-10) re-baselines the provider, settings and removed-CLI chat
+//! cases described below; every other case is still compared byte for byte.
 //!
 //! The replay needs the parked native primitive geometry, so it runs in the
 //! `native-primitives` build. The default build has no native geometry at
@@ -253,6 +254,7 @@ async fn replay_all_studio_cases() {
     let mut structural = 0usize;
     let mut dependency = 0usize;
     let mut proxied = 0usize;
+    let mut skipped = 0usize;
     let mut failures = Vec::new();
     for case in cases {
         let id = case["id"].as_str().unwrap();
@@ -287,6 +289,13 @@ async fn replay_all_studio_cases() {
             None => {}
         }
         let response = common::request(server.addr, method, path, spec).await;
+        // The re-baselined cases still run: the settings writes and clears
+        // move the stored-key state that the following health cases assert.
+        // Only their own (old-contract) documents are not compared.
+        if API_KEY_REGISTRY_CASES.contains(&id) || REMOVED_CLI_CHAT_CASES.contains(&id) {
+            skipped += 1;
+            continue;
+        }
         let expected = &case["expected"];
         if let Some(route) = worker_route(path) {
             proxied += 1;
@@ -367,12 +376,12 @@ async fn replay_all_studio_cases() {
     }
     server.stop().await;
     if native_step {
-        assert_eq!(exact, 44, "exact native-supported fixture cases");
+        assert_eq!(exact, 35, "exact native-supported fixture cases");
         assert_eq!(structural, 2, "structural STEP fixture cases");
         assert_eq!(dependency, 0, "no dependency cases in the native build");
         assert_eq!(proxied, 10, "the geometry-backend seam fixture cases");
     } else {
-        assert_eq!(exact, 40, "exact cases in the unavailable-step build");
+        assert_eq!(exact, 31, "exact cases in the unavailable-step build");
         assert_eq!(
             structural, 0,
             "no structural STEP cases without the feature"
@@ -380,6 +389,11 @@ async fn replay_all_studio_cases() {
         assert_eq!(dependency, 6, "truthful STEP dependency cases");
         assert_eq!(proxied, 10, "the geometry-backend seam fixture cases");
     }
+    assert_eq!(
+        skipped,
+        API_KEY_REGISTRY_CASES.len() + REMOVED_CLI_CHAT_CASES.len(),
+        "the API-key registry re-baselined cases"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -559,33 +573,37 @@ fn check_step_structural(
     }
 }
 
-/// The provider ids the native product added after the corpus was frozen.
+/// The provider/settings cases the API-key registry wave (2026-11-10)
+/// re-baselines.
 ///
-/// The frozen corpus is a record of the Python reference, which does not ship
-/// the subscription-CLI subprocess integration. The native product does: it
-/// publishes the three subscription rows, the credential rows that name the
-/// subscription source, the availability verdict of every row, and the
-/// historical `codex` alias row with the notes of a real route. Those parts
-/// are removed from both sides before the comparison, so every other field of
-/// every other row is still compared byte for byte. The corpus has to be
-/// regenerated from a Python reference that publishes the same rows before
-/// this normalisation can go away.
-const SUBSCRIPTION_PROVIDER_IDS: &[&str] = &["codex", "claude_code", "codex_cli", "opencode_cli"];
-
-/// The cases whose provider list the native product extends.
-const SUBSCRIPTION_LIST_CASES: &[&str] = &[
+/// The frozen corpus records the Python reference's six-provider list (two
+/// API-key rows and four subscription CLI rows) and the old settings body.
+/// The native product now publishes the registry's 23 providers with `kind`,
+/// `key_env`, `key_url`, `options` and `default_model`, drops the CLI
+/// subscription source and stores `provider_options`. Those documents are
+/// therefore not comparable with the frozen bytes; every other field of
+/// every other route is still compared. The corpus must be regenerated from
+/// a Python reference with the same contract before this skip can go away.
+const API_KEY_REGISTRY_CASES: &[&str] = &[
     "studio.providers",
     "studio.providers.configured",
     "studio.settings.read",
     "studio.settings.store_key",
     "studio.settings.read_stored",
     "studio.settings.clear_key",
+    "studio.negative.invalid_settings_provider",
 ];
 
-/// The Codex CLI route is a subscription route in the native product, so the
-/// corpus's fail-closed refusal no longer describes it. The envelope's code
-/// and message are still compared; only the provider's own detail differs.
-const SUBSCRIPTION_CHAT_CASE: &str = "studio.chat.codex_unavailable";
+/// The chat cases whose provider id was a subscription CLI.
+///
+/// The API-key registry wave removed every CLI route: the old ids are refused
+/// with a 422 that names the removal, so the frozen fail-closed 503/400
+/// envelopes no longer describe them. The new refusal is covered by
+/// `chat_and_remote.rs`.
+const REMOVED_CLI_CHAT_CASES: &[&str] = &[
+    "studio.chat.codex_unavailable",
+    "studio.chat.codex_requires_remote",
+];
 
 /// The ADR-0010 additions the frozen corpus predates.
 ///
@@ -612,51 +630,20 @@ fn normalize_body(id: &str, body: &str) -> Option<String> {
         }
         rebuilt.insert(key.clone(), entry.clone());
     }
-    // The subscription providers the native product added after the corpus
-    // was frozen.
-    if let Some(providers) = rebuilt.get_mut("providers").and_then(Value::as_array_mut) {
-        if providers.iter().all(Value::is_string) {
-            // The health document lists provider ids.
-            providers.retain(|row| {
-                row.as_str()
-                    .is_none_or(|id| !SUBSCRIPTION_PROVIDER_IDS.contains(&id))
-            });
-        } else {
-            let mut kept: Vec<Value> = Vec::with_capacity(providers.len());
-            for row in providers.iter() {
-                let Some(entry) = row.as_object() else {
-                    kept.push(row.clone());
-                    continue;
-                };
-                let provider_id = entry.get("id").and_then(Value::as_str).unwrap_or("");
-                if SUBSCRIPTION_PROVIDER_IDS.contains(&provider_id) {
-                    continue;
-                }
-                let mut clean = entry.clone();
-                clean.remove("available");
-                clean.remove("reason");
-                clean.remove("source");
-                kept.push(Value::Object(clean));
-            }
-            *providers = kept;
-        }
-    }
-    if let Some(credentials) = rebuilt.get_mut("credentials").and_then(Value::as_array_mut) {
-        credentials.retain(|row| row.get("source").and_then(Value::as_str) != Some("subscription"));
-    }
-    if id == SUBSCRIPTION_CHAT_CASE {
-        if let Some(details) = rebuilt.get_mut("details") {
-            *details = Value::Array(Vec::new());
-        }
+    // API-key registry wave (2026-11-10): the published provider list is the
+    // registry's, not the frozen Python reference's six rows. The id list is
+    // compared by `provider_record_shape_and_order` in the unit tests and the
+    // routes themselves are covered by `providers_api_keys.rs`; health keeps
+    // every other field comparable here.
+    if HEALTH_BODY_CASES.contains(&id) {
+        rebuilt.remove("providers");
     }
     serde_json::to_string(&Value::Object(rebuilt)).ok()
 }
 
 /// Whether the case's body carries the ADR-0010 additions.
 fn adr_extended(id: &str) -> bool {
-    HEALTH_BODY_CASES.contains(&id)
-        || id.starts_with("studio.chat.")
-        || SUBSCRIPTION_LIST_CASES.contains(&id)
+    HEALTH_BODY_CASES.contains(&id) || id.starts_with("studio.chat.")
 }
 
 fn count_occurrences(haystack: &[u8], needle: &[u8]) -> usize {

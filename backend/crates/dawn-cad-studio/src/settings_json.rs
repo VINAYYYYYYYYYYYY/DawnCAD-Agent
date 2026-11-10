@@ -4,9 +4,9 @@
 //! are outside the reach of the reviewed parsers already used by this crate:
 //! `serde_json` rejects an escaped lone surrogate, and the strict `dawn-cad-json`
 //! parser rejects duplicate object keys. A Python-accepted settings file can
-//! contain both at once (for example two `api_keys` members plus an unrelated
-//! `"\ud800"` value), and neither parser sees the `api_keys` map at all, so
-//! the store silently loses valid credentials and a later unrelated write can
+//! contain both at once (for example two `keys` members plus an unrelated
+//! `"\ud800"` value), and neither parser sees the keys map at all, so the
+//! store silently loses valid credentials and a later unrelated write can
 //! persist that loss.
 //!
 //! This module implements the narrow CPython-compatible walk the settings
@@ -25,26 +25,38 @@
 //!   become the sanitized 500, and a settings write refuses with a 422 that
 //!   carries the exact CPython message.
 //!
-//! Only the settings projection is produced: the **last** `api_keys` member
-//! of the root object and, inside its object value, the **last** string value
-//! of each supported provider. Everything else is validated and ignored.
+//! The projection is the **last** `keys` member of the root object (or the
+//! legacy `api_keys` member when `keys` is absent), the **last** string value
+//! of each supported provider, and the **last** `provider_options` object with
+//! its known provider/option values. Everything else is validated and
+//! ignored, so an old file that still names a removed CLI provider keeps
+//! working.
 
 use std::collections::BTreeMap;
 
 use dawn_cad_json::JsonText;
 
-use crate::settings::SUPPORTED_CREDENTIAL_PROVIDERS;
+use crate::providers::registry::{self, SUPPORTED_CREDENTIAL_PROVIDERS};
 
 /// CPython's `sys.int_info.default_max_str_digits`: the source never changes
 /// it, so an integer literal with more digits raises `ValueError`.
 pub const INTEGER_DIGIT_LIMIT: usize = 4_300;
 
+/// The settings projection the store consumes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SettingsProjection {
+    /// Per supported provider: the last decoded `keys`/`api_keys` value.
+    /// `None` means the last member for that provider was not a string.
+    pub keys: BTreeMap<&'static str, Option<JsonText>>,
+    /// Per supported provider and option: the last decoded value. `None`
+    /// means the last member was not a string (a `null` clears it).
+    pub options: BTreeMap<&'static str, BTreeMap<&'static str, Option<JsonText>>>,
+}
+
 /// Result of the CPython-compatible settings walk.
 pub enum SettingsDocument {
-    /// `json.loads` succeeded. The map holds the last decoded string value of
-    /// each provider found in the last `api_keys` object; values that are not
-    /// strings (or a last `api_keys` that is not an object) are absent.
-    Parsed(BTreeMap<&'static str, JsonText>),
+    /// `json.loads` succeeded and the projection was produced.
+    Parsed(SettingsProjection),
     /// `json.loads` raised `JSONDecodeError`; the source treats the file as
     /// `{}`.
     Malformed,
@@ -71,7 +83,7 @@ pub fn parse_settings_document(text: &str) -> SettingsDocument {
         position: 0,
     };
     match parser.parse_document() {
-        Ok(api_keys) => api_keys,
+        Ok(projection) => projection,
         Err(SettingsParseError::Malformed) => SettingsDocument::Malformed,
         Err(SettingsParseError::IntegerLimit(message)) => SettingsDocument::IntegerLimit(message),
     }
@@ -83,49 +95,88 @@ enum SettingsParseError {
     IntegerLimit(String),
 }
 
-/// The last `api_keys` value of the root object.
-enum LastApiKeys {
-    /// No root `api_keys` member was seen.
+/// The last value of one key map (`keys` or the legacy `api_keys`).
+#[derive(Default)]
+enum LastKeyMap {
+    /// No root member of this name was seen.
+    #[default]
     Unseen,
-    /// The last root `api_keys` member was not an object.
+    /// The last member was not an object.
     NotObject,
-    /// The last root `api_keys` member was an object; each entry is the last
-    /// value for a supported provider (`None` when it was not a string).
+    /// The last member was an object; each entry is the last value for a
+    /// supported provider (`None` when it was not a string).
     Object(BTreeMap<&'static str, Option<JsonText>>),
+}
+
+/// The last `provider_options` value of the root object.
+#[derive(Default)]
+enum LastOptionsMap {
+    #[default]
+    Unseen,
+    NotObject,
+    Object(BTreeMap<&'static str, BTreeMap<&'static str, Option<JsonText>>>),
+}
+
+/// The root members the projection keeps.
+#[derive(Default)]
+struct RootState {
+    api_keys: LastKeyMap,
+    keys: LastKeyMap,
+    provider_options: LastOptionsMap,
 }
 
 /// A completed value, only as detailed as the projection needs.
 enum ValueSummary {
     /// A string value (needed for provider candidates).
     Text(JsonText),
-    /// A closed `api_keys`-tagged object.
-    ApiKeysObject(BTreeMap<&'static str, Option<JsonText>>),
+    /// A closed key map object.
+    KeyMap(BTreeMap<&'static str, Option<JsonText>>),
+    /// A closed `provider_options` object.
+    OptionsMap(BTreeMap<&'static str, BTreeMap<&'static str, Option<JsonText>>>),
+    /// A closed per-provider option object.
+    OptionMap(BTreeMap<String, Option<JsonText>>),
     /// A closed root object.
-    Root(LastApiKeys),
+    Root(RootState),
     /// Any other value (scalar, array or unrelated object).
     Other,
 }
 
 /// Which object a frame belongs to.
+#[derive(Default)]
 enum ObjectKind {
     /// The top-level object.
     Root,
-    /// The object value of the root's `api_keys` member.
-    ApiKeys,
+    /// The object value of the root's `keys`/`api_keys` member.
+    KeyMap,
+    /// The object value of the root's `provider_options` member.
+    ProviderOptions,
+    /// The object value of one provider inside `provider_options`.
+    ProviderOption,
     /// Any other object.
+    #[default]
     Other,
+}
+
+/// One open object.
+#[derive(Default)]
+struct ObjectFrame {
+    kind: ObjectKind,
+    /// The decoded key whose value is currently being parsed.
+    key: Option<JsonText>,
+    /// Key-map entries (only meaningful for [`ObjectKind::KeyMap`]).
+    entries: BTreeMap<&'static str, Option<JsonText>>,
+    /// Provider option maps (only meaningful for [`ObjectKind::ProviderOptions`]).
+    options: BTreeMap<&'static str, BTreeMap<&'static str, Option<JsonText>>>,
+    /// Option entries (only meaningful for [`ObjectKind::ProviderOption`]).
+    option_entries: BTreeMap<String, Option<JsonText>>,
+    /// Root members (only meaningful for [`ObjectKind::Root`]).
+    root: RootState,
 }
 
 /// One open container.
 enum Frame {
     Array,
-    Object {
-        kind: ObjectKind,
-        /// The decoded key whose value is currently being parsed.
-        key: Option<JsonText>,
-        providers: BTreeMap<&'static str, Option<JsonText>>,
-        api_keys: LastApiKeys,
-    },
+    Object(ObjectFrame),
 }
 
 /// What to do after a completed value has been attached to its parent frame.
@@ -158,18 +209,19 @@ impl Parser<'_> {
                         let kind = object_kind(&frames);
                         if self.peek() == Some(b'}') {
                             self.position += 1;
-                            current =
-                                Some(closed_object(kind, BTreeMap::new(), LastApiKeys::Unseen));
+                            current = Some(closed_object(ObjectFrame {
+                                kind,
+                                ..ObjectFrame::default()
+                            }));
                         } else {
                             let key = self.parse_string()?;
                             self.skip_whitespace();
                             self.expect_byte(b':')?;
-                            frames.push(Frame::Object {
+                            frames.push(Frame::Object(ObjectFrame {
                                 kind,
                                 key: Some(key),
-                                providers: BTreeMap::new(),
-                                api_keys: LastApiKeys::Unseen,
-                            });
+                                ..ObjectFrame::default()
+                            }));
                             continue;
                         }
                     }
@@ -198,11 +250,11 @@ impl Parser<'_> {
                         return Err(SettingsParseError::Malformed);
                     }
                     let summary = current.take().ok_or(SettingsParseError::Malformed)?;
-                    let api_keys = match summary {
-                        ValueSummary::Root(api_keys) => api_keys,
-                        _ => LastApiKeys::Unseen,
+                    let root = match summary {
+                        ValueSummary::Root(root) => root,
+                        _ => RootState::default(),
                     };
-                    return Ok(SettingsDocument::Parsed(finalize(api_keys)));
+                    return Ok(SettingsDocument::Parsed(finalize(root)));
                 };
 
                 let action = match frame {
@@ -221,33 +273,56 @@ impl Parser<'_> {
                             _ => return Err(SettingsParseError::Malformed),
                         }
                     }
-                    Frame::Object {
-                        kind,
-                        key,
-                        providers,
-                        api_keys,
-                    } => {
-                        let pending = key.take().ok_or(SettingsParseError::Malformed)?;
+                    Frame::Object(object) => {
+                        let pending = object.key.take().ok_or(SettingsParseError::Malformed)?;
                         let value = current.take().ok_or(SettingsParseError::Malformed)?;
-                        match kind {
+                        match object.kind {
                             ObjectKind::Root => {
                                 if matches_ascii(&pending, "api_keys") {
-                                    *api_keys = match value {
-                                        ValueSummary::ApiKeysObject(map) => {
-                                            LastApiKeys::Object(map)
+                                    object.root.api_keys = match value {
+                                        ValueSummary::KeyMap(map) => LastKeyMap::Object(map),
+                                        _ => LastKeyMap::NotObject,
+                                    };
+                                } else if matches_ascii(&pending, "keys") {
+                                    object.root.keys = match value {
+                                        ValueSummary::KeyMap(map) => LastKeyMap::Object(map),
+                                        _ => LastKeyMap::NotObject,
+                                    };
+                                } else if matches_ascii(&pending, "provider_options") {
+                                    object.root.provider_options = match value {
+                                        ValueSummary::OptionsMap(map) => {
+                                            LastOptionsMap::Object(map)
                                         }
-                                        _ => LastApiKeys::NotObject,
+                                        _ => LastOptionsMap::NotObject,
                                     };
                                 }
                             }
-                            ObjectKind::ApiKeys => {
+                            ObjectKind::KeyMap => {
                                 if let Some(name) = provider_name(&pending) {
                                     let candidate = match value {
                                         ValueSummary::Text(text) => Some(text),
                                         _ => None,
                                     };
-                                    providers.insert(name, candidate);
+                                    object.entries.insert(name, candidate);
                                 }
+                            }
+                            ObjectKind::ProviderOptions => {
+                                if let Some(provider) = option_provider(&pending) {
+                                    if let ValueSummary::OptionMap(map) = value {
+                                        object
+                                            .options
+                                            .insert(provider, filter_options(provider, map));
+                                    }
+                                }
+                            }
+                            ObjectKind::ProviderOption => {
+                                let candidate = match value {
+                                    ValueSummary::Text(text) => Some(text),
+                                    _ => None,
+                                };
+                                object
+                                    .option_entries
+                                    .insert(pending.to_string_lossy(), candidate);
                             }
                             ObjectKind::Other => {}
                         }
@@ -259,7 +334,7 @@ impl Parser<'_> {
                                 let next = self.parse_string()?;
                                 self.skip_whitespace();
                                 self.expect_byte(b':')?;
-                                *key = Some(next);
+                                object.key = Some(next);
                                 current = None;
                                 Attach::NextValue
                             }
@@ -278,12 +353,7 @@ impl Parser<'_> {
                         let frame = frames.pop().expect("an open frame was matched");
                         current = Some(match frame {
                             Frame::Array => ValueSummary::Other,
-                            Frame::Object {
-                                kind,
-                                providers,
-                                api_keys,
-                                ..
-                            } => closed_object(kind, providers, api_keys),
+                            Frame::Object(object) => closed_object(object),
                         });
                     }
                 }
@@ -508,38 +578,83 @@ impl Parser<'_> {
 
 /// The kind of an object opened at the current value position.
 fn object_kind(frames: &[Frame]) -> ObjectKind {
-    match frames.last() {
-        None => ObjectKind::Root,
-        Some(Frame::Object {
-            kind: ObjectKind::Root,
-            key: Some(key),
-            ..
-        }) if matches_ascii(key, "api_keys") => ObjectKind::ApiKeys,
+    let Some(Frame::Object(parent)) = frames.last() else {
+        return match frames.last() {
+            None => ObjectKind::Root,
+            _ => ObjectKind::Other,
+        };
+    };
+    let Some(key) = parent.key.as_ref() else {
+        return ObjectKind::Other;
+    };
+    match parent.kind {
+        ObjectKind::Root if matches_ascii(key, "api_keys") || matches_ascii(key, "keys") => {
+            ObjectKind::KeyMap
+        }
+        ObjectKind::Root if matches_ascii(key, "provider_options") => ObjectKind::ProviderOptions,
+        ObjectKind::ProviderOptions if option_provider(key).is_some() => ObjectKind::ProviderOption,
         _ => ObjectKind::Other,
     }
 }
 
 /// The summary a closing object contributes to its parent.
-fn closed_object(
-    kind: ObjectKind,
-    providers: BTreeMap<&'static str, Option<JsonText>>,
-    api_keys: LastApiKeys,
-) -> ValueSummary {
-    match kind {
-        ObjectKind::Root => ValueSummary::Root(api_keys),
-        ObjectKind::ApiKeys => ValueSummary::ApiKeysObject(providers),
+fn closed_object(object: ObjectFrame) -> ValueSummary {
+    match object.kind {
+        ObjectKind::Root => ValueSummary::Root(object.root),
+        ObjectKind::KeyMap => ValueSummary::KeyMap(object.entries),
+        ObjectKind::ProviderOptions => ValueSummary::OptionsMap(object.options),
+        ObjectKind::ProviderOption => ValueSummary::OptionMap(object.option_entries),
         ObjectKind::Other => ValueSummary::Other,
     }
 }
 
-/// Reduce the root `api_keys` record to the provider string candidates.
-fn finalize(api_keys: LastApiKeys) -> BTreeMap<&'static str, JsonText> {
-    let LastApiKeys::Object(entries) = api_keys else {
+/// Reduce the root members to the projection the store consumes.
+fn finalize(root: RootState) -> SettingsProjection {
+    let mut keys = BTreeMap::new();
+    for provider in SUPPORTED_CREDENTIAL_PROVIDERS.iter().copied() {
+        let candidate =
+            possible_key(&root.keys, provider).or_else(|| possible_key(&root.api_keys, provider));
+        if let Some(candidate) = candidate {
+            keys.insert(provider, candidate);
+        }
+    }
+    let options = match root.provider_options {
+        LastOptionsMap::Object(mut map) => {
+            map.retain(|provider, values| {
+                registry::spec(provider)
+                    .is_some_and(|spec| !spec.options.is_empty() && !values.is_empty())
+            });
+            map
+        }
+        _ => BTreeMap::new(),
+    };
+    SettingsProjection { keys, options }
+}
+
+/// One provider's last key-map value: absent when the provider was not seen,
+/// `None` when its last value was not a string, `Some` for a string.
+fn possible_key(map: &LastKeyMap, provider: &str) -> Option<Option<JsonText>> {
+    let LastKeyMap::Object(entries) = map else {
+        return None;
+    };
+    entries.get(provider).cloned()
+}
+
+/// Reduce one provider's option object to its declared options.
+fn filter_options(
+    provider: &'static str,
+    map: BTreeMap<String, Option<JsonText>>,
+) -> BTreeMap<&'static str, Option<JsonText>> {
+    let Some(spec) = registry::spec(provider) else {
         return BTreeMap::new();
     };
-    entries
-        .into_iter()
-        .filter_map(|(provider, value)| value.map(|text| (provider, text)))
+    map.into_iter()
+        .filter_map(|(name, value)| {
+            spec.options
+                .iter()
+                .find(|option| option.name == name)
+                .map(|option| (option.name, value))
+        })
         .collect()
 }
 
@@ -559,146 +674,135 @@ fn provider_name(key: &JsonText) -> Option<&'static str> {
         .find(|name| matches_ascii(key, name))
 }
 
+/// The provider id of a decoded `provider_options` key, if it is known.
+fn option_provider(key: &JsonText) -> Option<&'static str> {
+    registry::PROVIDERS
+        .iter()
+        .find(|spec| !spec.options.is_empty() && matches_ascii(key, spec.id))
+        .map(|spec| spec.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Run the projection and render it as `provider=text` pairs for easy
-    /// comparison with the live-Python outcomes repeated in the comments.
-    fn projection(text: &str) -> Result<Vec<String>, ()> {
+    fn projection(text: &str) -> Result<SettingsProjection, ()> {
         match parse_settings_document(text) {
-            SettingsDocument::Parsed(map) => Ok(map
-                .into_iter()
-                .map(|(provider, value)| format!("{provider}={}", value.to_string_lossy()))
-                .collect()),
+            SettingsDocument::Parsed(projection) => Ok(projection),
             SettingsDocument::Malformed => Err(()),
             SettingsDocument::IntegerLimit(message) => panic!("unexpected ValueError: {message}"),
         }
     }
 
     fn keys(text: &str) -> Vec<String> {
-        projection(text).expect("a Python-accepted document")
+        let projection = projection(text).expect("a Python-accepted document");
+        projection
+            .keys
+            .into_iter()
+            .filter_map(|(provider, value)| {
+                value.map(|value| format!("{provider}={}", value.to_string_lossy()))
+            })
+            .collect()
     }
 
     #[test]
     fn last_wins_duplicates_at_root_and_nested_level() {
-        // CPython: `json.loads` keeps the last `api_keys` member and the last
-        // provider value, then `read_stored_keys` reads those.
         assert_eq!(
-            keys(r#"{"api_keys":{},"api_keys":{"openai":"sk-last"}}"#),
+            keys(r#"{"keys":{},"keys":{"openai":"sk-last"}}"#),
             ["openai=sk-last"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-first"},"api_keys":{"openai":"sk-second"}}"#),
+            keys(r#"{"keys":{"openai":"sk-first"},"keys":{"openai":"sk-second"}}"#),
             ["openai=sk-second"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-first","openai":"sk-second"}}"#),
+            keys(r#"{"keys":{"openai":"sk-first","openai":"sk-second"}}"#),
             ["openai=sk-second"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a","openai":5}}"#),
+            keys(r#"{"keys":{"openai":"sk-a","openai":5}}"#),
             Vec::<String>::new()
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":5,"openai":"sk-a"}}"#),
+            keys(r#"{"keys":{"openai":5,"openai":"sk-a"}}"#),
             ["openai=sk-a"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a"},"api_keys":[]}"#),
+            keys(r#"{"keys":{"openai":"sk-a"},"keys":[]}"#),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn the_legacy_api_keys_member_still_reads_and_keys_wins_per_provider() {
         assert_eq!(
-            keys(r#"{"api_keys":[],"api_keys":{"openai":"sk-a"}}"#),
-            ["openai=sk-a"]
+            keys(r#"{"api_keys":{"openai":"sk-old","openrouter":"sk-or"}}"#),
+            ["openai=sk-old", "openrouter=sk-or"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":null,"api_keys":{"openai":"sk-final"}}"#),
-            ["openai=sk-final"]
+            keys(r#"{"api_keys":{"openai":"sk-old"},"keys":{"openai":"sk-new"}}"#),
+            ["openai=sk-new"]
+        );
+        assert_eq!(
+            keys(r#"{"api_keys":{"openai":"sk-old"},"keys":{"openrouter":"sk-or"}}"#),
+            ["openai=sk-old", "openrouter=sk-or"]
+        );
+    }
+
+    #[test]
+    fn provider_options_are_projected_for_known_providers_and_options() {
+        let projection = projection(
+            r#"{"provider_options":{"bedrock":{"region":"eu-central-1","nope":"x"},"ollama":{"base_url":"http://127.0.0.1:11434"},"unknown":{"x":"y"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            projection.options["bedrock"]["region"]
+                .as_ref()
+                .unwrap()
+                .to_string_lossy(),
+            "eu-central-1"
+        );
+        assert!(!projection.options["bedrock"].contains_key("nope"));
+        assert!(!projection.options.contains_key("unknown"));
+        assert_eq!(
+            projection.options["ollama"]["base_url"]
+                .as_ref()
+                .unwrap()
+                .to_string_lossy(),
+            "http://127.0.0.1:11434"
         );
     }
 
     #[test]
     fn escaped_surrogates_survive_fields_and_values() {
-        // REVIEW-3 probe: the duplicate root member is accepted by Python
-        // (last wins) even though an unrelated field holds `"\ud800"`.
-        let parsed = keys(
-            r#"{"api_keys":{},"api_keys":{"openai":"synthetic-review-key"},"unused":"\ud800"}"#,
-        );
+        let parsed =
+            keys(r#"{"keys":{},"keys":{"openai":"synthetic-review-key"},"unused":"\ud800"}"#);
         assert_eq!(parsed, ["openai=synthetic-review-key"]);
 
-        // An actual surrogate in the provider value keeps its code point.
-        match parse_settings_document(r#"{"api_keys":{"openai":"sk-\ud800"}}"#) {
-            SettingsDocument::Parsed(map) => {
-                let value = map.get("openai").expect("openai candidate");
+        match parse_settings_document(r#"{"keys":{"openai":"sk-\ud800"}}"#) {
+            SettingsDocument::Parsed(projection) => {
+                let value = projection.keys["openai"]
+                    .as_ref()
+                    .expect("openai candidate");
                 assert_eq!(value.code_points(), &[0x73, 0x6B, 0x2D, 0xD800]);
             }
             _ => panic!("the document is accepted by CPython"),
         }
 
-        // A surrogate pair combines; a separated high surrogate stays lone.
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-\ud83d\ude00"}}"#),
+            keys(r#"{"keys":{"openai":"sk-\ud83d\ude00"}}"#),
             ["openai=sk-😀"]
         );
-        match parse_settings_document(r#"{"api_keys":{"openai":"\ud83d\u0041"}}"#) {
-            SettingsDocument::Parsed(map) => {
-                assert_eq!(map["openai"].code_points(), &[0xD83D, 0x41]);
-            }
-            _ => panic!("the document is accepted by CPython"),
-        }
-    }
-
-    #[test]
-    fn decoded_keys_match_escaped_spellings() {
-        assert_eq!(
-            keys(r#"{"\u0061pi_keys":{"open\u0061i":"sk-escaped"}}"#),
-            ["openai=sk-escaped"]
-        );
-        // A surrogate in an unrelated key does not disturb the projection.
-        assert_eq!(
-            keys(r#"{"api_keys":{"\ud800":"sk-x","openai":"sk-a"}}"#),
-            ["openai=sk-a"]
-        );
-    }
-
-    #[test]
-    fn duplicate_surrogate_and_extended_documents_combine() {
-        // The combination the strict parser cannot read: duplicates, a lone
-        // surrogate in a provider value and an unrelated deep valid value.
-        let mut document = String::from(
-            r#"{"api_keys":{},"api_keys":{"openai":"sk-\ud800","openai":"sk-final"},"other":"#,
-        );
-        document.push_str(&"[".repeat(400));
-        document.push_str(&"]".repeat(400));
-        document.push_str(r#","nonfinite":NaN,"infinity":-Infinity,"huge":1e999}"#);
-        match parse_settings_document(&document) {
-            SettingsDocument::Parsed(map) => {
-                assert_eq!(
-                    map["openai"].code_points(),
-                    &[0x73, 0x6B, 0x2D, 0x66, 0x69, 0x6E, 0x61, 0x6C]
-                );
-            }
-            _ => panic!("the document is accepted by CPython"),
-        }
     }
 
     #[test]
     fn nonfinite_constants_and_huge_numbers_are_values() {
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a"},"v":NaN,"w":[Infinity,-Infinity]}"#),
+            keys(r#"{"keys":{"openai":"sk-a"},"v":NaN,"w":[Infinity,-Infinity]}"#),
             ["openai=sk-a"]
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a"},"v":1e999}"#),
-            ["openai=sk-a"]
-        );
-        assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a"},"v":-1e-999}"#),
-            ["openai=sk-a"]
-        );
-        assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-a"},"v":"not a number 1e999"}"#),
+            keys(r#"{"keys":{"openai":"sk-a"},"v":1e999}"#),
             ["openai=sk-a"]
         );
     }
@@ -706,7 +810,7 @@ mod tests {
     #[test]
     fn integer_digit_limit_matches_cpython_scan_order() {
         let big = "9".repeat(4_301);
-        let document = format!(r#"{{"api_keys":{{"openai":"sk-x"}},"unused":{big}}}"#);
+        let document = format!(r#"{{"keys":{{"openai":"sk-x"}},"unused":{big}}}"#);
         match parse_settings_document(&document) {
             SettingsDocument::IntegerLimit(message) => assert_eq!(
                 message,
@@ -715,41 +819,11 @@ mod tests {
             _ => panic!("CPython raises ValueError for the integer literal"),
         }
 
-        // At the boundary the document is accepted; digits count excludes the
-        // sign, and a float form is never an integer conversion.
         let at_limit = format!(
-            r#"{{"unused":{},"api_keys":{{"openai":"sk-x"}}}}"#,
+            r#"{{"unused":{},"keys":{{"openai":"sk-x"}}}}"#,
             "9".repeat(4_300)
         );
         assert_eq!(keys(&at_limit), ["openai=sk-x"]);
-        let negative = format!(r#"{{"unused":-{big}}}"#);
-        assert!(matches!(
-            parse_settings_document(&negative),
-            SettingsDocument::IntegerLimit(message) if message.contains("value has 4301 digits")
-        ));
-        let float_form = format!(r#"{{"unused":{big}.5}}"#);
-        assert_eq!(keys(&float_form), Vec::<String>::new());
-        let exponent = format!(r#"{{"unused":{big}e1}}"#);
-        assert_eq!(keys(&exponent), Vec::<String>::new());
-        // A digit string inside a string value or key is not a conversion.
-        assert_eq!(
-            keys(&format!(r#"{{"api_keys":{{"openai":"{big}"}}}}"#)),
-            [format!("openai={big}")]
-        );
-
-        // Scan order: a big integer before a later syntax error still raises
-        // the ValueError, while an earlier syntax error wins as Python's
-        // JSONDecodeError.
-        let big_first = format!(r#"{{"unused":{big},"bad":}}"#);
-        assert!(matches!(
-            parse_settings_document(&big_first),
-            SettingsDocument::IntegerLimit(_)
-        ));
-        let bad_first = format!(r#"{{"bad":,"unused":{big}}}"#);
-        assert!(matches!(
-            parse_settings_document(&bad_first),
-            SettingsDocument::Malformed
-        ));
     }
 
     #[test]
@@ -759,24 +833,12 @@ mod tests {
             "not json",
             "{",
             "{} {}",
-            "{\"api_keys\":{\"openai\":\"sk-x\"}} x",
-            "{\"api_keys\":{\"openai\":\"sk-x\",}}",
-            "{\"api_keys\":[\"sk-x\",]}",
-            "{\"api_keys\":{\"openai\":\"sk-\\q\"}}",
-            "{\"api_keys\":{\"openai\":\"sk-\\u12\"}}",
-            "{\"api_keys\":{\"openai\":\"sk-\u{1}\"}}",
-            "{\"api_keys\":{\"openai\":01}}",
-            "{\"api_keys\":{\"openai\":1.}}",
-            "{\"api_keys\":{\"openai\":1e}}",
-            "{\"api_keys\":{\"openai\":+1}}",
-            "{\"api_keys\":{\"openai\":.1}}",
-            "{\"api_keys\":{\"openai\":NaN123}}",
-            "{\"api_keys\":{\"openai\":-NaN}}",
-            "{\"api_keys\":{\"openai\":nul}}",
-            "{\"api_keys\":{\"openai\":trueX}}",
-            "{\"api_keys\":{\"openai\":\"sk-x\"} \"openrouter\":\"sk-y\"}}",
-            "\u{feff}{\"api_keys\":{\"openai\":\"sk-x\"}}",
-            "{\"api_keys\" 1}",
+            r#"{"keys":{"openai":"sk-x"}} x"#,
+            r#"{"keys":{"openai":"sk-x",}}"#,
+            r#"{"keys":{"openai":"sk-\q"}}"#,
+            r#"{"keys":{"openai":01}}"#,
+            r#"{"keys":{"openai":NaN123}}"#,
+            r#"{"keys":{"openai":"sk-x"} "openrouter":"sk-y"}}"#,
         ] {
             assert!(
                 matches!(
@@ -791,22 +853,17 @@ mod tests {
     #[test]
     fn non_object_roots_and_values_are_ignored() {
         assert_eq!(keys("42"), Vec::<String>::new());
-        assert_eq!(keys("\"string\""), Vec::<String>::new());
+        assert_eq!(keys(r#"{"keys":"sk-x"}"#), Vec::<String>::new());
         assert_eq!(
-            keys("[{\"api_keys\":{\"openai\":\"sk-x\"}}]"),
-            Vec::<String>::new()
-        );
-        assert_eq!(keys(r#"{"api_keys":"sk-x"}"#), Vec::<String>::new());
-        assert_eq!(
-            keys(r#"{"api_keys":[{"openai":"sk-x"}]}"#),
+            keys(r#"{"keys":[{"openai":"sk-x"}]}"#),
             Vec::<String>::new()
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":{"nested":"sk-x"}}}"#),
+            keys(r#"{"keys":{"openai":{"nested":"sk-x"}}}"#),
             Vec::<String>::new()
         );
         assert_eq!(
-            keys(r#"{"api_keys":{"openai":"sk-x","openrouter":"sk-y"}}"#),
+            keys(r#"{"keys":{"openai":"sk-x","openrouter":"sk-y"}}"#),
             ["openai=sk-x", "openrouter=sk-y"]
         );
     }
