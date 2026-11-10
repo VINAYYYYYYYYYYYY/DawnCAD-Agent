@@ -446,3 +446,43 @@ def test_a_fused_script_still_exports_the_joined_result(
     assert [item.Name for item in document.Objects if isinstance(item, _Feature)] == ["Assembly"]
     measurement = cast("dict[str, object]", result["measurement"])
     assert measurement["volume_mm3"] == pytest.approx(1_000.0)
+
+
+def _plate(name: str) -> dict[str, object]:
+    return {
+        "name": name,
+        "steps": [
+            {"op": "sketch", "profile": "rectangle", "plane": "XY", "width": 10, "height": 10},
+            {"op": "extrude", "length": 5},
+        ],
+    }
+
+
+def test_a_partial_fuse_keeps_every_placed_body_it_did_not_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A screw jack fused its shaft and head while the base, nut and cap
+    # stayed separate parts; only the fused pair was exported before.
+    script = load_construction(
+        {
+            "summary": "two fused plates beside a separate one",
+            "components": [_plate("base"), _plate("riser"), _plate("side")],
+            "assembly": [
+                {"op": "place", "component": "base", "x": 0, "y": 0, "z": 0},
+                {"op": "place", "component": "riser", "x": 0, "y": 0, "z": 5},
+                {"op": "place", "component": "side", "x": 20, "y": 0, "z": 0},
+                {"op": "fuse", "components": ["base", "riser"]},
+            ],
+        }
+    )
+    result, part, _document = _run(monkeypatch, tmp_path, script)
+
+    assert len(part.exported) == 1
+    exported = part.exported[0]
+    assert exported.ShapeType == "Compound"
+    assert len(exported.Solids) == 2
+    assert exported.Volume == pytest.approx(1_500.0)
+    assert exported.BoundBox.XMax == pytest.approx(30.0)
+    assert exported.BoundBox.ZMax == pytest.approx(10.0)
+    measurement = cast("dict[str, object]", result["measurement"])
+    assert measurement["volume_mm3"] == pytest.approx(1_500.0)

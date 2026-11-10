@@ -230,6 +230,9 @@ class _Session:
         self._sketch_plane = "XY"
         self._occurrences: list[FreeCADObject] = []
         self._joined = False
+        # Every fuse or compound result, and the ids of the bodies it used up.
+        self._joined_results: list[FreeCADObject] = []
+        self._joined_member_ids: set[int] = set()
 
     def apply_all(
         self,
@@ -263,15 +266,23 @@ class _Session:
 
         A place-only assembly is a set of occurrences: every placed body is
         exported in one compound, and each body's shape already includes its
-        placement. A ``fuse`` or ``compound`` step produced the joined result
-        itself, so its tip feature stays the target. A part with no placement
-        exports its tip feature as before.
+        placement. A ``fuse`` or ``compound`` step joins only the bodies it
+        names: its result replaces those bodies, and every placed body it did
+        not use up is exported beside it, as the OpenCascade compiler does.
+        When one join used up every placed body, that join is the target. A
+        part with no placement exports its tip feature as before.
         """
         if not self._joined:
             shapes = self._occurrence_shapes()
             if shapes:
                 return self._occurrence_assembly(shapes)
-        return self._require_feature()
+            return self._require_feature()
+        remaining = [body for body in self._occurrences if id(body) not in self._joined_member_ids]
+        if not remaining and len(self._joined_results) <= 1:
+            return self._require_feature()
+        shapes = [_shape_of(result) for result in self._joined_results]
+        shapes.extend(_shape_of(body) for body in remaining)
+        return self._occurrence_assembly(shapes)
 
     def _occurrence_shapes(self) -> list[FreeCADObject]:
         shapes: list[FreeCADObject] = []
@@ -353,14 +364,11 @@ class _Session:
         if self._suppressed_cuts:
             noun = "pocket" if self._suppressed_cuts == 1 else "pockets"
             rows.append(
-                f"{WARNING_SUMMARY_PREFIX}{self._suppressed_cuts} more {noun} "
-                f"{CUT_NO_MATERIAL}"
+                f"{WARNING_SUMMARY_PREFIX}{self._suppressed_cuts} more {noun} {CUT_NO_MATERIAL}"
             )
         if self._suppressed_other:
             noun = "warning" if self._suppressed_other == 1 else "warnings"
-            rows.append(
-                f"{WARNING_SUMMARY_PREFIX}{self._suppressed_other} more {noun}"
-            )
+            rows.append(f"{WARNING_SUMMARY_PREFIX}{self._suppressed_other} more {noun}")
         return rows
 
     def _remember(self, feature: FreeCADObject) -> None:
@@ -659,6 +667,7 @@ class _Session:
 
     def part_fuse(self, arguments: Mapping[str, object]) -> None:
         shapes = self._member_shapes(arguments)
+        self._mark_joined(arguments)
         fused = shapes[0]
         for other in shapes[1:]:
             fuse = getattr(fused, "fuse", None)
@@ -667,14 +676,17 @@ class _Session:
             fused = fuse(other)
         self._primitive("Assembly", fused)
         self._joined = True
+        self._joined_results.append(self._require_feature())
 
     def part_compound(self, arguments: Mapping[str, object]) -> None:
         shapes = self._member_shapes(arguments)
+        self._mark_joined(arguments)
         make = getattr(self.modules.part, "makeCompound", None)
         if not callable(make):
             raise FreeCADOperationError("the Part module cannot make a compound")
         self._primitive("Compound", make(shapes))
         self._joined = True
+        self._joined_results.append(self._require_feature())
 
     def fem_pressure(self, arguments: Mapping[str, object]) -> None:
         maker = getattr(self.modules.objects_fem, "makeConstraintPressure", None)
@@ -735,6 +747,14 @@ class _Session:
     def _keep_feature(self, feature: FreeCADObject) -> None:
         if self._component:
             self._features[self._component] = feature
+
+    def _mark_joined(self, arguments: Mapping[str, object]) -> None:
+        """Record the bodies a fuse or compound uses up (names already checked)."""
+        names = arguments.get("components")
+        if isinstance(names, Sequence) and not isinstance(names, (str, bytes)):
+            for name in names:
+                if isinstance(name, str) and name in self._bodies:
+                    self._joined_member_ids.add(id(self._bodies[name]))
 
     def _member_shapes(self, arguments: Mapping[str, object]) -> list[FreeCADObject]:
         names = arguments.get("components")
@@ -1029,6 +1049,14 @@ def _measured_shape(shape: FreeCADObject) -> FreeCADObject:
             inner = solids[0]
             if getattr(inner, "ShapeType", "") == "Solid":
                 return inner
+    return shape
+
+
+def _shape_of(item: FreeCADObject) -> FreeCADObject:
+    shape = getattr(item, "Shape", None)
+    if shape is None:
+        name = str(getattr(item, "Name", "") or "the joined body")
+        raise FreeCADOperationError(f"{name} has no shape to export")
     return shape
 
 
