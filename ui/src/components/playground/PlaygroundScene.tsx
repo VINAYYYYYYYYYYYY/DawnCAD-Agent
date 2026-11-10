@@ -384,6 +384,9 @@ export const PlaygroundScene = forwardRef<PlaygroundSceneHandle, PlaygroundScene
             zoom(1 / 0.88);
             break;
           case '0':
+          case 'f':
+          case 'F':
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
             fit();
             break;
           default:

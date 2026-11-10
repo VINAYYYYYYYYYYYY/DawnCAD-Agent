@@ -380,7 +380,7 @@ export function Playground({
   const ariaLabel = hasMesh
     ? `${importShown ? 'View-only STEP import' : 'Primitive preview'}: ${formatCount(
         triangles,
-      )} triangles. Drag to orbit, wheel to zoom, arrow keys orbit 15 degrees, plus and minus zoom, and 0 resets the view.`
+      )} triangles. Drag to orbit, wheel to zoom, arrow keys orbit 15 degrees, plus and minus zoom, and 0 or F fits the model.`
     : 'Playground viewport: no mesh loaded yet.';
 
   return (

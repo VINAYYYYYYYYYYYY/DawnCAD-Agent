@@ -263,6 +263,11 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
       case '0':
         viewer.resetView();
         break;
+      case 'f':
+      case 'F':
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        viewer.fit();
+        break;
       case 'm':
       case 'M':
         toggleMeasure();
@@ -317,7 +322,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
           className="view3d__canvas"
           tabIndex={0}
           role="img"
-          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Drag to orbit; Shift plus drag or middle drag pans; the wheel zooms; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; M measures.`}
+          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Drag to orbit; Shift plus drag or middle drag pans; the wheel zooms; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; F fits the model; M measures.`}
           onKeyDown={onKeyDown}
         />
         {status === 'loading' ? (

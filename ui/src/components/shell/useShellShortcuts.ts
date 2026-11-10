@@ -70,6 +70,14 @@ export function useShellShortcuts(options: ShellShortcutOptions): void {
         options.onEscape();
         return;
       }
+      // The agent remains reachable from a focused field without hijacking
+      // ordinary text editing shortcuts.
+      if (mod && event.shiftKey && !event.altKey && key.toLowerCase() === 'a') {
+        if (dialogOpen()) return;
+        event.preventDefault();
+        options.onComposer();
+        return;
+      }
       if (typing) return;
 
       if (mod && event.shiftKey && key.toLowerCase() === 'e') {

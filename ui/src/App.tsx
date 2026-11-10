@@ -1360,7 +1360,10 @@ export default function App() {
     },
     onComposer: () => {
       if (!conversation) newChat();
-      else focusElement('[data-composer-input]');
+      else {
+        setRoute('chat');
+        focusElement('[data-composer-input]');
+      }
     },
     onShortcutHelp: () => openSettings('shortcuts'),
     onEscape: () => {
