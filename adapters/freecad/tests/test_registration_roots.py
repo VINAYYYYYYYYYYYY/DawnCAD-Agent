@@ -10,11 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-import kala_agent_freecad
-from kala_agent_freecad.availability import FreeCADAvailability
-from kala_agent_freecad.registration import worker_import_roots
+import dawn_cad_agent_freecad
+from dawn_cad_agent_freecad.availability import FreeCADAvailability
+from dawn_cad_agent_freecad.registration import worker_import_roots
 
-ADAPTER_PARENT: Final[Path] = Path(kala_agent_freecad.__file__).resolve().parent.parent
+ADAPTER_PARENT: Final[Path] = Path(dawn_cad_agent_freecad.__file__).resolve().parent.parent
 
 
 def _available(*roots: str) -> FreeCADAvailability:

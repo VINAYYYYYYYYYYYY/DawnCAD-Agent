@@ -1,6 +1,6 @@
-# The native Rust Kala Studio front door
+# The native Rust Dawn CAD front door
 
-This document describes the **Rust front door** of Kala Studio: what it
+This document describes the **Rust front door** of Dawn CAD: what it
 answers itself, how the geometry is now computed **natively** through the
 real OpenCascade, what the supervised Python geometry worker has become
 (a development-only fallback), and what the live differential proves. It
@@ -28,12 +28,12 @@ refuses honestly on Linux**, and there is **no fallback** provider.
 
 ## The two layers
 
-1. **Rust front door** — `backend/crates/kala-studio/`. It owns the HTTP
+1. **Rust front door** — `backend/crates/dawn-cad-studio/`. It owns the HTTP
    boundary (Host / Origin / bearer / body-size gates), the settings and
    token stores, the deterministic local chat provider, the fixed-endpoint
    remote chat providers, the CAD-provider routing, **and the geometry**. Its
    default feature is `native-geometry`.
-2. **Python reference server** — `python -m kala_agent.studio`, the parity
+2. **Python reference server** — `python -m dawn_cad_agent.studio`, the parity
    oracle the differential harnesses drive.
 
 ### What the native geometry backend is
@@ -43,15 +43,15 @@ the port of the Python `DesignService`, and it is backed by:
 
 | Crate | What it owns |
 |---|---|
-| `kala-cad` | the **OpenCascade adapter**: compile, measure, tessellate, STEP write and read, hidden-line drawings and exact-area sections — one narrow C++ shim over the real OCCT 7.9.3 SDK |
-| `kala-cad-providers` | the CAD provider **connections**: `FreeCADCmd` out of process, the Solid Edge loopback bridge |
-| `kala-design-intent` | the `DesignIntent` contract, the part templates and the strict prompt parser |
-| `kala-studio-journal` | the hash-chained session journal and the content-addressed artifact store (byte-compatible with the Python journal) |
-| `kala-contracts` | the typed construction script and its canonical form |
-| `kala-json`, `kala-persistence` | the canonical JSON and the lossless text rules |
-| `kala-geometry`, `kala-step` | the reviewed analytic meshes and the analytic STEP writer (behind `native-primitives`, which `native-geometry` enables) — they answer the primitive `preview` / `export` / `handoff` routes |
+| `dawn-cad` | the **OpenCascade adapter**: compile, measure, tessellate, STEP write and read, hidden-line drawings and exact-area sections — one narrow C++ shim over the real OCCT 7.9.3 SDK |
+| `dawn-cad-providers` | the CAD provider **connections**: `FreeCADCmd` out of process, the Solid Edge loopback bridge |
+| `dawn-cad-design-intent` | the `DesignIntent` contract, the part templates and the strict prompt parser |
+| `dawn-cad-studio-journal` | the hash-chained session journal and the content-addressed artifact store (byte-compatible with the Python journal) |
+| `dawn-cad-contracts` | the typed construction script and its canonical form |
+| `dawn-cad-json`, `dawn-cad-persistence` | the canonical JSON and the lossless text rules |
+| `dawn-cad-geometry`, `dawn-cad-step` | the reviewed analytic meshes and the analytic STEP writer (behind `native-primitives`, which `native-geometry` enables) — they answer the primitive `preview` / `export` / `handoff` routes |
 
-**Geometry is never re-implemented in Rust.** `kala-cad` **calls** OpenCascade
+**Geometry is never re-implemented in Rust.** `dawn-cad` **calls** OpenCascade
 through one owned C++ adapter (`src/ffi/adapter.cpp`); it does not rewrite
 OCCT. `Shape` owns exactly one kernel handle and is deliberately
 `!Send + !Sync`; every C++ entry point catches `Standard_Failure`,
@@ -59,7 +59,7 @@ OCCT. `Shape` owns exactly one kernel handle and is deliberately
 own geometry lock serialises the design, drawing and section work, exactly
 like the Python `_GEOMETRY_LOCK`.
 
-The **Python reference server** (`python -m kala_agent.studio`) still exists
+The **Python reference server** (`python -m dawn_cad_agent.studio`) still exists
 and still serves the same public Studio API without the Rust front door in
 front. The differential harnesses compare the two.
 
@@ -71,7 +71,7 @@ the provider model catalog `GET /providers/{id}/models`, which the Python
 public server does not mount. **All 18 are answered by Rust in-process** —
 7 of them directly, and 11 through the **geometry-backend seam**, which the
 default build also answers natively. The Python geometry worker is started
-only when `KALA_STUDIO_GEOMETRY_WORKER` names one, and it is a development
+only when `DAWN_CAD_STUDIO_GEOMETRY_WORKER` names one, and it is a development
 fallback.
 
 | Route | Owner |
@@ -109,20 +109,20 @@ mismatches** as well.
 
 ## The geometry worker is now a development fallback
 
-- **Command.** `KALA_STUDIO_GEOMETRY_WORKER` is either a JSON argv array
-  (`["/path/python","-m","kala_agent.studio","--worker"]`) or a single
+- **Command.** `DAWN_CAD_STUDIO_GEOMETRY_WORKER` is either a JSON argv array
+  (`["/path/python","-m","dawn_cad_agent.studio","--worker"]`) or a single
   executable path, in which case the fixed module arguments are appended.
   Whitespace splitting is never performed; a value that names an executable
   *and* arguments is refused rather than silently re-parsed. **The front door
   starts no worker at all unless this variable names one.**
 - **Token.** 32 fresh random bytes rendered as 64 hexadecimal characters,
-  passed **only** through `KALA_WORKER_TOKEN`. It is never in argv and never
+  passed **only** through `DAWN_CAD_WORKER_TOKEN`. It is never in argv and never
   logged; `worker_lifecycle` reads `/proc/<pid>/cmdline` and asserts that
   neither the token nor the variable name appears.
-- **Lifeline.** `KALA_WORKER_STDIN_LIFELINE=1` is set, so the worker stops
+- **Lifeline.** `DAWN_CAD_WORKER_STDIN_LIFELINE=1` is set, so the worker stops
   when the front door closes its stdin. A dead front door cannot orphan a
   worker.
-- **Readiness.** The worker prints exactly one `KALA_WORKER_READY {json}`
+- **Readiness.** The worker prints exactly one `DAWN_CAD_WORKER_READY {json}`
   line; the front door reads it with a bounded 30-second timeout. The port,
   version and `design_available` flag come from that line.
 - **Restart.** A dead worker is restarted with capped exponential backoff
@@ -151,7 +151,7 @@ build.
   `verified: true` (5/5 checks), 568 triangles / 586 vertices. The reply
   text is byte-identical to the Python server's.
 - With `cad_provider: "opencascade"` the real kernel builds it (the
-  `opencascade` opt-in provider is `kala-cad` itself).
+  `opencascade` opt-in provider is `dawn-cad` itself).
 - With `cad_provider: "solidedge"` on Linux the backend refuses with its own
   reason and the available providers. The front door relays that sentence
   verbatim, leaves `design: null`, and tries nothing else. No Solid Edge
@@ -166,7 +166,7 @@ from the journal keeps its `surface_area_mm2`. See
 ## The shared STEP import ceiling
 
 The view-only import has its own body ceiling, separate from the shared
-256 KiB Studio limit. `KALA_STEP_IMPORT_MAX_BYTES` has the worker's own
+256 KiB Studio limit. `DAWN_CAD_STEP_IMPORT_MAX_BYTES` has the worker's own
 semantics:
 
 | Value | Result |
@@ -191,10 +191,10 @@ re-run on this host on 2026-10-20 **with the native backend**:
 
 | Harness | Result |
 |---|---:|
-| `crates/kala-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
-| `crates/kala-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
-| `crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches** |
-| `crates/kala-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
+| `crates/dawn-cad-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
+| `crates/dawn-cad-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
+| `crates/dawn-cad-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches** |
+| `crates/dawn-cad-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
 
 The corpus replay used to be **red** (5 mismatches) while the front door
 proxied the geometry. The native backend brought the corpus' own declared
@@ -207,7 +207,7 @@ digest `c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`
 regenerated on 2026-11-03 for the UI removal; the three static-file cases
 were removed and the digest is
 `c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`, the
-value `backend/crates/kala-studio/tests/corpus_fixture.rs` pins now. The analysis is in
+value `backend/crates/dawn-cad-studio/tests/corpus_fixture.rs` pins now. The analysis is in
 [rust-migration-status.md §5.7](rust-migration-status.md).
 
 The 295 cases include three ADR-0011 chat cases — FreeCAD, OpenCascade and
@@ -247,10 +247,10 @@ and security headers are compared exactly. Only these are normalised:
 Run them from `backend/` with the repository venv:
 
 ```bash
-../.venv/bin/python crates/kala-studio/tests/worker_differential.py
-../.venv/bin/python crates/kala-studio/tests/python_differential.py
-../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py
-../.venv/bin/python crates/kala-studio/tests/python_provider_dto_oracle.py
+../.venv/bin/python crates/dawn-cad-studio/tests/worker_differential.py
+../.venv/bin/python crates/dawn-cad-studio/tests/python_differential.py
+../.venv/bin/python crates/dawn-cad-studio/tests/replay_binary_corpus.py
+../.venv/bin/python crates/dawn-cad-studio/tests/python_provider_dto_oracle.py
 ```
 
 ## Build and run
@@ -259,17 +259,17 @@ The release build is a root-workspace build:
 
 ```bash
 cd backend
-cargo build --release --locked -p kala-studio
+cargo build --release --locked -p dawn-cad-studio
 ```
 
 Launch the front door. **No worker, no Python, no virtual environment:**
 
 ```bash
-cd /home/v9i/Projects/Kala-Agent
-export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
-backend/target/release/kala-studio \
+cd /home/v9i/Projects/DawnCAD-Agent
+export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef
+backend/target/release/dawn-cad-studio \
   --host 127.0.0.1 --port 8796 \
-  --data-dir /tmp/kala-studio-data
+  --data-dir /tmp/dawn-cad-studio-data
 ```
 
 The token must be **16–128 characters**; a shorter one refuses startup. The
@@ -300,30 +300,30 @@ This was run on this host: the turn returned `provider: "freecad"`,
 served `cached: true` and its area intact.
 
 To develop against the **Python worker fallback** instead, set
-`KALA_STUDIO_GEOMETRY_WORKER` explicitly:
+`DAWN_CAD_STUDIO_GEOMETRY_WORKER` explicitly:
 
 ```bash
-export KALA_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"kala_agent.studio\",\"--worker\"]"
+export DAWN_CAD_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"dawn_cad_agent.studio\",\"--worker\"]"
 ```
 
 ### Serving the new UI (option A, restored 2026-11-03)
 
-`kala-studio` serves the built UI from the same loopback origin as
+`dawn-cad-studio` serves the built UI from the same loopback origin as
 `/api/studio`, so the page passes the Origin guard and its `connect-src
 'self'` CSP. The root is resolved in this order:
 
 1. `--static-dist <dir>`, which must contain an `index.html` (a bad value
    refuses startup with exit code 2);
-2. `KALA_STUDIO_DIST`, when it names a usable directory (an unusable value
+2. `DAWN_CAD_STUDIO_DIST`, when it names a usable directory (an unusable value
    is ignored so a stale variable cannot block a launch);
 3. a walk up from the executable's directory, then the working directory,
    looking for `ui/dist`;
 4. nothing: the server then has no static route at all.
 
 ```bash
-backend/target/release/kala-studio \
+backend/target/release/dawn-cad-studio \
   --host 127.0.0.1 --port 8796 \
-  --data-dir /tmp/kala-studio-data \
+  --data-dir /tmp/dawn-cad-studio-data \
   --static-dist ui/dist
 ```
 
@@ -340,9 +340,9 @@ blob:`.
 
 ### Launch nonce
 
-When `KALA_STUDIO_LAUNCH_NONCE` is set in the backend's environment (a
+When `DAWN_CAD_STUDIO_LAUNCH_NONCE` is set in the backend's environment (a
 desktop shell mints one per launch), `GET /api/studio/health` echoes it in
-the `x-kala-launch-nonce` response header and never in the body. A value
+the `x-dawn-cad-launch-nonce` response header and never in the body. A value
 that cannot be written as a header is ignored. The shell uses the echo to
 prove that the process answering is the child it spawned rather than a stale
 listener on the same port.
@@ -356,14 +356,14 @@ rustc/cargo 1.99.1.
 
 | Command | Result |
 |---|---|
-| `cd backend && cargo test --workspace --locked --release` | **449 passed**, 0 failed, 0 ignored (of which `kala-studio` is 175) |
-| `cd backend/crates/kala-cad && cargo test --locked --release` | **118 passed** (75 after the core, +43 from the HLR drawing and the section) |
-| `cd backend/crates/kala-studio-journal && cargo test --locked --release` | **60 passed** |
-| `cd backend/crates/kala-cad-providers && cargo test --locked --release` | **40 passed** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches** |
+| `cd backend && cargo test --workspace --locked --release` | **449 passed**, 0 failed, 0 ignored (of which `dawn-cad-studio` is 175) |
+| `cd backend/crates/dawn-cad && cargo test --locked --release` | **118 passed** (75 after the core, +43 from the HLR drawing and the section) |
+| `cd backend/crates/dawn-cad-studio-journal && cargo test --locked --release` | **60 passed** |
+| `cd backend/crates/dawn-cad-providers && cargo test --locked --release` | **40 passed** |
+| `cd backend && ../.venv/bin/python crates/dawn-cad-studio/tests/worker_differential.py` | **295 cases, 0 mismatches, 0 known gaps** |
+| `cd backend && ../.venv/bin/python crates/dawn-cad-studio/tests/python_differential.py` | **268 cases, 0 mismatches** |
+| `cd backend && ../.venv/bin/python crates/dawn-cad-studio/tests/python_provider_dto_oracle.py` | **20 cases, 0 failures** |
+| `cd backend && ../.venv/bin/python crates/dawn-cad-studio/tests/replay_binary_corpus.py` | **56 cases, 0 mismatches** |
 
 ### Carried over from the previous docs pass (not re-run here)
 
@@ -376,7 +376,7 @@ rustc/cargo 1.99.1.
 
 **Not run in this docs pass** (and not claimed): `cargo fmt`/`clippy` per
 crate, `pip install -e ".[geometry]"`, the Windows cross-check
-(`cargo check -p kala-studio --target x86_64-pc-windows-gnu` is blocked by
+(`cargo check -p dawn-cad-studio --target x86_64-pc-windows-gnu` is blocked by
 the missing MinGW C toolchain that `ring` needs), and any Solid Edge build.
 
 ## Honest limits
@@ -395,7 +395,7 @@ the missing MinGW C toolchain that `ring` needs), and any Solid Edge build.
   cross-process digest as a parity oracle. Compare size, geometry and the
   front door's own receipt instead.
 - The agent runtime is **not** part of the front door. It is now ported and
-  accepted in its own right (`kala-runtime`, 112 tests), but it is not
+  accepted in its own right (`dawn-cad-runtime`, 112 tests), but it is not
   composed into the front door and no runtime cutover is claimed.
 - The frozen corpus's **host-dependent** records are not a contract. The
   `studio.cad_providers` case records the CAD-provider probe of the machine

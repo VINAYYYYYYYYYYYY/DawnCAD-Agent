@@ -18,7 +18,7 @@ from collections.abc import Mapping
 
 import pytest
 
-from kala_agent.studio.providers.cli_runtime import CliProbe, CliSpec
+from dawn_cad_agent.studio.providers.cli_runtime import CliProbe, CliSpec
 
 
 def _probe_without_a_cli(spec: CliSpec, environ: Mapping[str, str]) -> CliProbe:
@@ -45,6 +45,6 @@ def no_real_subscription_cli(
     if getattr(request.module, "ALLOW_FAKE_CLI_PROBE", False):
         return
     monkeypatch.setattr(
-        "kala_agent.studio.providers.cli_runtime.probe",
+        "dawn_cad_agent.studio.providers.cli_runtime.probe",
         _probe_without_a_cli,
     )

@@ -6,10 +6,10 @@ import math
 
 import pytest
 
-from kala_agent.studio.design.compile_ocp import compile_script
-from kala_agent.studio.design.measure import Bounds, build_checks, measure_shape
-from kala_agent.studio.design.service import canonical_script_json
-from kala_agent.studio.design.templates import (
+from dawn_cad_agent.studio.design.compile_ocp import compile_script
+from dawn_cad_agent.studio.design.measure import Bounds, build_checks, measure_shape
+from dawn_cad_agent.studio.design.service import canonical_script_json
+from dawn_cad_agent.studio.design.templates import (
     TemplateError,
     TemplateResult,
     housing_envelope,

@@ -5,7 +5,7 @@ chain verifies after a design turn, and mutating a stored payload byte makes
 verification fail and names the first broken sequence. The tests also pin
 the two conventions the journal must not reinvent: the canonical JSON form
 of a payload and the chain preimage, which is recomputed here with the core
-:func:`~kala_agent.persistence.chain.chain_digest` function.
+:func:`~dawn_cad_agent.persistence.chain.chain_digest` function.
 """
 
 from __future__ import annotations
@@ -19,14 +19,14 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.persistence.chain import (
+from dawn_cad_agent.persistence.chain import (
     GENESIS_PREVIOUS_DIGEST,
     EventChainFields,
     JournalIntegrityError,
     chain_digest,
 )
-from kala_agent.studio import session_journal as session_journal_module
-from kala_agent.studio.session_journal import (
+from dawn_cad_agent.studio import session_journal as session_journal_module
+from dawn_cad_agent.studio.session_journal import (
     DEFAULT_AGGREGATE_ID,
     JournalEventType,
     JournalVerification,
@@ -359,10 +359,10 @@ def test_the_journal_never_reaches_the_core_application(tmp_path: Path) -> None:
     source = Path(session_journal_module.__file__).read_text(encoding="utf-8")
     imported = _imported_modules(source)
 
-    assert "kala_agent.application" not in imported
-    assert not any(name.startswith("kala_agent.application") for name in imported)
-    assert not any(name.startswith("kala_agent.runtime") for name in imported)
-    assert not any(name.startswith("kala_agent.tools") for name in imported)
+    assert "dawn_cad_agent.application" not in imported
+    assert not any(name.startswith("dawn_cad_agent.application") for name in imported)
+    assert not any(name.startswith("dawn_cad_agent.runtime") for name in imported)
+    assert not any(name.startswith("dawn_cad_agent.tools") for name in imported)
 
 
 def test_concurrent_appends_keep_the_chain_consistent(tmp_path: Path) -> None:

@@ -1,14 +1,14 @@
 """Portable import regression tests for the Windows-only deployment.
 
-The target runtime runs Kala and its CAD integration on one Windows desktop.
+The target runtime runs Dawn CAD and its CAD integration on one Windows desktop.
 Importing the portable surfaces must therefore never require the Linux
 execution layer: the strict sandbox loads ``libc`` with ``ctypes`` at import
 time and refuses to load on Windows.
 
 These tests prove the property the only way it can be proven on a Linux
 development host: each import runs in a fresh interpreter whose import hook
-refuses ``kala_agent.application``, ``kala_agent.tools`` and
-``kala_agent.runtime``, and whose ``ctypes.CDLL`` refuses to load a C library.
+refuses ``dawn_cad_agent.application``, ``dawn_cad_agent.tools`` and
+``dawn_cad_agent.runtime``, and whose ``ctypes.CDLL`` refuses to load a C library.
 A regression that reintroduces an eager Linux import fails the child process
 rather than passing silently on this host.
 """
@@ -26,7 +26,7 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).parents[2]
 SOURCE_ROOT = PROJECT_ROOT / "src"
-BLOCKED_PREFIXES = ("kala_agent.application", "kala_agent.tools", "kala_agent.runtime")
+BLOCKED_PREFIXES = ("dawn_cad_agent.application", "dawn_cad_agent.tools", "dawn_cad_agent.runtime")
 
 _PRELUDE = """
 import ctypes
@@ -89,22 +89,22 @@ def _run_isolated(
 
 
 def test_root_import_stays_portable() -> None:
-    """Importing ``kala_agent`` must not load the composition root or tool plane."""
+    """Importing ``dawn_cad_agent`` must not load the composition root or tool plane."""
     result = _run_isolated(
         """
-import kala_agent
+import dawn_cad_agent
 
 print(json.dumps({
-    "loaded": sorted(name for name in sys.modules if name.startswith("kala_agent")),
-    "settings_module": kala_agent.Settings.__module__,
+    "loaded": sorted(name for name in sys.modules if name.startswith("dawn_cad_agent")),
+    "settings_module": dawn_cad_agent.Settings.__module__,
     "libc_attempts": libc_attempts,
 }))
 """
     )
     loaded = cast("list[str]", result["loaded"])
-    assert result["settings_module"] == "kala_agent.config"
+    assert result["settings_module"] == "dawn_cad_agent.config"
     assert result["libc_attempts"] == []
-    assert "kala_agent.application" not in loaded
+    assert "dawn_cad_agent.application" not in loaded
     assert not any(name.startswith(BLOCKED_PREFIXES) for name in loaded)
 
 
@@ -112,16 +112,16 @@ def test_contracts_and_studio_import_without_the_linux_execution_layer() -> None
     """Contracts, the API boundary and Studio work with the core layers refused."""
     result = _run_isolated(
         """
-import kala_agent.api.boundary
-import kala_agent.contracts
-import kala_agent.studio
+import dawn_cad_agent.api.boundary
+import dawn_cad_agent.contracts
+import dawn_cad_agent.studio
 from fastapi.testclient import TestClient
 
 TOKEN = "portable-probe-token-0123456789abcdef"
 
 with tempfile.TemporaryDirectory() as scratch:
     data_dir = Path(scratch) / "studio"
-    app = kala_agent.studio.create_studio_app(data_dir=data_dir, api_token=TOKEN)
+    app = dawn_cad_agent.studio.create_studio_app(data_dir=data_dir, api_token=TOKEN)
     # The context manager runs the lifespan shutdown, which closes the studio
     # journal's SQLite connection. Without it, Windows refuses to delete the
     # still-open studio-journal.sqlite3 during TemporaryDirectory cleanup
@@ -142,7 +142,7 @@ print(json.dumps({
     "refused_host_status": refused_host.status_code,
     "refused_token_status": refused_token.status_code,
     "data_dir_exists": data_dir_exists,
-    "loaded": sorted(name for name in sys.modules if name.startswith("kala_agent")),
+    "loaded": sorted(name for name in sys.modules if name.startswith("dawn_cad_agent")),
     "libc_attempts": libc_attempts,
 }))
 """
@@ -155,25 +155,25 @@ print(json.dumps({
     assert result["refused_token_status"] == 401
     assert result["data_dir_exists"] is True
     assert result["libc_attempts"] == []
-    assert "kala_agent.studio" in loaded
-    assert "kala_agent.api.boundary" in loaded
-    assert "kala_agent.contracts" in loaded
+    assert "dawn_cad_agent.studio" in loaded
+    assert "dawn_cad_agent.api.boundary" in loaded
+    assert "dawn_cad_agent.contracts" in loaded
     for blocked in BLOCKED_PREFIXES:
         assert blocked not in loaded
-    assert "kala_agent.tools.sandbox" not in loaded
-    assert "kala_agent.tools.executor" not in loaded
+    assert "dawn_cad_agent.tools.sandbox" not in loaded
+    assert "dawn_cad_agent.tools.executor" not in loaded
 
 
 def test_api_boundary_import_does_not_reach_the_application() -> None:
     """The studio's only core dependency, ``api.boundary``, stays portable."""
     result = _run_isolated(
         """
-import kala_agent.api.boundary as boundary
+import dawn_cad_agent.api.boundary as boundary
 
 print(json.dumps({
     "loopback": boundary.is_loopback_host("127.0.0.1"),
     "wildcard_refused": boundary.is_permitted_authority("0.0.0.0:8000"),
-    "loaded": sorted(name for name in sys.modules if name.startswith("kala_agent")),
+    "loaded": sorted(name for name in sys.modules if name.startswith("dawn_cad_agent")),
     "libc_attempts": libc_attempts,
 }))
 """
@@ -188,7 +188,7 @@ print(json.dumps({
 def test_tools_package_imports_without_a_c_library() -> None:
     """Importing the tool plane must not load ``libc`` at import time.
 
-    Every CLI command imports ``kala_agent.tools``. The strict sandbox used to
+    Every CLI command imports ``dawn_cad_agent.tools``. The strict sandbox used to
     load the C library while the module was imported, which raised on Windows
     (there is no ``libc.so.6``) before any command could run. The load is now
     lazy, so the import succeeds and a namespace-sandbox request reports the
@@ -196,8 +196,8 @@ def test_tools_package_imports_without_a_c_library() -> None:
     """
     result = _run_isolated(
         """
-import kala_agent.tools
-from kala_agent.tools import sandbox
+import dawn_cad_agent.tools
+from dawn_cad_agent.tools import sandbox
 
 loaded_eagerly = sandbox._LIBC is not None
 try:
@@ -207,13 +207,13 @@ except Exception as error:
 else:
     failure = None
 print(json.dumps({
-    "imported": "kala_agent.tools" in sys.modules,
+    "imported": "dawn_cad_agent.tools" in sys.modules,
     "loaded_eagerly": loaded_eagerly,
     "failure": failure,
     "libc_attempts": libc_attempts,
 }))
 """,
-        blocked_prefixes=("kala_agent.application", "kala_agent.runtime"),
+        blocked_prefixes=("dawn_cad_agent.application", "dawn_cad_agent.runtime"),
     )
     assert result["imported"] is True
     assert result["loaded_eagerly"] is False
@@ -221,29 +221,29 @@ print(json.dumps({
 
 
 def test_api_package_import_is_lazy_but_complete() -> None:
-    """A bare ``import kala_agent.api`` loads no transport module eagerly."""
+    """A bare ``import dawn_cad_agent.api`` loads no transport module eagerly."""
     result = _run_isolated(
         """
-import kala_agent.api
+import dawn_cad_agent.api
 
-loaded = sorted(name for name in sys.modules if name.startswith("kala_agent"))
+loaded = sorted(name for name in sys.modules if name.startswith("dawn_cad_agent"))
 print(json.dumps({
     "loaded": loaded,
-    "public": sorted(kala_agent.api.__all__),
+    "public": sorted(dawn_cad_agent.api.__all__),
     "libc_attempts": libc_attempts,
 }))
 """
     )
     loaded = cast("list[str]", result["loaded"])
     assert result["libc_attempts"] == []
-    assert loaded == ["kala_agent", "kala_agent.api", "kala_agent.config"]
+    assert loaded == ["dawn_cad_agent", "dawn_cad_agent.api", "dawn_cad_agent.config"]
     assert "create_app" in cast("list[str]", result["public"])
 
 
 @pytest.mark.skipif(
     sys.platform != "linux",
     reason=(
-        "resolves kala_agent.application, the Linux core executor that is not ported to "
+        "resolves dawn_cad_agent.application, the Linux core executor that is not ported to "
         "Windows; the portable import boundary is covered by the isolated tests above"
     ),
 )
@@ -251,25 +251,25 @@ def test_root_lazy_exports_resolve_to_the_real_objects() -> None:
     """An explicit request for the composition root still returns the same object."""
     from importlib import import_module
 
-    import kala_agent
+    import dawn_cad_agent
 
-    application = import_module("kala_agent.application")
-    assert kala_agent.KalaApplication is application.KalaApplication
-    assert kala_agent.Settings is import_module("kala_agent.config").Settings
-    assert set(kala_agent.__all__) == {"KalaApplication", "Settings"}
+    application = import_module("dawn_cad_agent.application")
+    assert dawn_cad_agent.DawnCadApplication is application.DawnCadApplication
+    assert dawn_cad_agent.Settings is import_module("dawn_cad_agent.config").Settings
+    assert set(dawn_cad_agent.__all__) == {"DawnCadApplication", "Settings"}
 
 
 def test_root_dir_and_unknown_attribute_behaviour() -> None:
     """``dir`` advertises the public surface; an unknown name is an AttributeError."""
-    import kala_agent
+    import dawn_cad_agent
 
-    advertised = dir(kala_agent)
-    assert "KalaApplication" in advertised
+    advertised = dir(dawn_cad_agent)
+    assert "DawnCadApplication" in advertised
     assert "Settings" in advertised
     with pytest.raises(AttributeError) as error:
-        _ = kala_agent.NotAnExport
+        _ = dawn_cad_agent.NotAnExport
     assert "NotAnExport" in str(error.value)
-    assert "kala_agent" in str(error.value)
+    assert "dawn_cad_agent" in str(error.value)
 
 
 @pytest.mark.skipif(
@@ -283,14 +283,14 @@ def test_api_lazy_exports_match_their_defining_modules() -> None:
     """Every public API name resolves to the object its module defines."""
     from importlib import import_module
 
-    import kala_agent.api as api
+    import dawn_cad_agent.api as api
 
-    app_module = import_module("kala_agent.api.app")
-    boundary_module = import_module("kala_agent.api.boundary")
-    dependencies_module = import_module("kala_agent.api.dependencies")
-    envelope_module = import_module("kala_agent.api.envelope")
-    middleware_module = import_module("kala_agent.api.middleware")
-    schemas_module = import_module("kala_agent.api.schemas")
+    app_module = import_module("dawn_cad_agent.api.app")
+    boundary_module = import_module("dawn_cad_agent.api.boundary")
+    dependencies_module = import_module("dawn_cad_agent.api.dependencies")
+    envelope_module = import_module("dawn_cad_agent.api.envelope")
+    middleware_module = import_module("dawn_cad_agent.api.middleware")
+    schemas_module = import_module("dawn_cad_agent.api.schemas")
 
     assert api.create_app is app_module.create_app
     assert api.router is app_module.router
@@ -308,7 +308,7 @@ def test_api_lazy_exports_match_their_defining_modules() -> None:
 
 def test_api_dir_and_unknown_attribute_behaviour() -> None:
     """The API package advertises ``__all__`` and refuses unknown names."""
-    import kala_agent.api as api
+    import dawn_cad_agent.api as api
 
     advertised = dir(api)
     for name in api.__all__:
@@ -319,10 +319,10 @@ def test_api_dir_and_unknown_attribute_behaviour() -> None:
 
 
 def test_settings_public_import_compatibility() -> None:
-    """``from kala_agent import Settings`` keeps working and stays validated."""
-    from kala_agent import Settings
-    from kala_agent.config import Settings as ConfigSettings
+    """``from dawn_cad_agent import Settings`` keeps working and stays validated."""
+    from dawn_cad_agent import Settings
+    from dawn_cad_agent.config import Settings as ConfigSettings
 
     assert Settings is ConfigSettings
-    settings = Settings.from_env({"KALA_AGENT_WORKER_COUNT": "2"})
+    settings = Settings.from_env({"DAWN_CAD_AGENT_WORKER_COUNT": "2"})
     assert settings.worker_count == 2

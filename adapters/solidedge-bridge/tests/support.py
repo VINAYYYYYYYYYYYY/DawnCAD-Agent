@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     BuildRequest,
     PartMeasure,
     PartNew,

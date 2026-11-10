@@ -8,10 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.contracts import AnalysisReading, load_construction, load_reading
-from kala_agent_freecad.cad.compose import continue_design, design_request, realize, revise_design
-from kala_agent_freecad.cad.models import ModelChoice, WrittenIntent
-from kala_agent_freecad.errors import FreeCADDependencyError, FreeCADInputError
+from dawn_cad_agent.contracts import AnalysisReading, load_construction, load_reading
+from dawn_cad_agent_freecad.cad.compose import (
+    continue_design,
+    design_request,
+    realize,
+    revise_design,
+)
+from dawn_cad_agent_freecad.cad.models import ModelChoice, WrittenIntent
+from dawn_cad_agent_freecad.errors import FreeCADDependencyError, FreeCADInputError
 
 
 def _choose(state: str, options: Mapping[str, str]) -> str:
@@ -166,7 +171,7 @@ def test_a_helix_without_a_shaft_is_asked_again(monkeypatch: pytest.MonkeyPatch)
         )
     )
     monkeypatch.setattr(
-        "kala_agent_freecad.cad.compose.write_intent", lambda _prompt: next(replies)
+        "dawn_cad_agent_freecad.cad.compose.write_intent", lambda _prompt: next(replies)
     )
 
     plan = design_request("a screw")
@@ -381,8 +386,8 @@ def test_revise_design_follows_the_decision(monkeypatch: pytest.MonkeyPatch) -> 
         assert "rewrite=" in state
         return ModelChoice(choice=chosen["name"], note=f"Decision test: {chosen['name']}")
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.read_analysis", read_analysis)
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.choose_revision", choose_revision)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.read_analysis", read_analysis)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.choose_revision", choose_revision)
 
     accepted = revise_design(
         "a plate",
@@ -465,7 +470,7 @@ def test_a_refused_script_is_sent_back_to_the_model(
             )
         return WrittenIntent(text=jack, model="cohere/north-mini-code:free")
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", write)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", write)
 
     logged: list[str] = []
     plan = design_request("a screw jack", on_log=logged.append)
@@ -503,7 +508,7 @@ def test_a_missing_duty_is_sent_back_before_the_build(monkeypatch: pytest.Monkey
             return WrittenIntent(text=cylinder, model="cohere/north-mini-code:free")
         return WrittenIntent(text=json.dumps(_accepted_jack()), model="cohere/north-mini-code:free")
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", write)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", write)
     logged: list[str] = []
     plan = design_request("a screw jack", on_log=logged.append)
 
@@ -530,7 +535,7 @@ def test_a_second_refused_design_is_not_built(monkeypatch: pytest.MonkeyPatch) -
         }
     )
     monkeypatch.setattr(
-        "kala_agent_freecad.cad.compose.write_intent",
+        "dawn_cad_agent_freecad.cad.compose.write_intent",
         lambda _prompt: WrittenIntent(text=cylinder, model="cohere/north-mini-code:free"),
     )
 
@@ -543,8 +548,8 @@ def test_a_missing_key_does_not_invent_a_plate(
 ) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_DECIDE_API_KEY", raising=False)
-    monkeypatch.delenv("KALA_OPENCODE_MODEL", raising=False)
-    monkeypatch.setattr("kala_agent_freecad.cad.models.Path.home", lambda: tmp_path)
+    monkeypatch.delenv("DAWN_CAD_OPENCODE_MODEL", raising=False)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.models.Path.home", lambda: tmp_path)
     with pytest.raises(FreeCADDependencyError, match="reasoning key"):
         design_request("a screw jack")
 
@@ -610,7 +615,7 @@ def test_a_change_keeps_the_plate_and_adds_the_hole(monkeypatch: pytest.MonkeyPa
             text=json.dumps(_plate_with_hole()), model="cohere/north-mini-code:free"
         )
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", write)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", write)
     logged: list[str] = []
     plan = continue_design("a 10 mm hole in the center", _built_plate(), on_log=logged.append)
 
@@ -635,7 +640,7 @@ def test_a_replacement_is_sent_back_and_then_refused(monkeypatch: pytest.MonkeyP
             text=json.dumps(_plate_with_hole()), model="cohere/north-mini-code:free"
         )
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", write)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", write)
     plan = continue_design("a 10 mm hole in the center", _built_plate())
 
     assert "replaced the design" in seen[1]
@@ -647,7 +652,7 @@ def test_a_replacement_is_sent_back_and_then_refused(monkeypatch: pytest.MonkeyP
             text=json.dumps(_different_part()), model="cohere/north-mini-code:free"
         )
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", replace)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", replace)
     with pytest.raises(FreeCADInputError, match="replaced the current design"):
         continue_design("a 10 mm hole in the center", _built_plate())
 
@@ -678,7 +683,7 @@ def test_a_new_part_must_add_a_component(monkeypatch: pytest.MonkeyPatch) -> Non
             )
         return WrittenIntent(text=json.dumps(pin), model="cohere/north-mini-code:free")
 
-    monkeypatch.setattr("kala_agent_freecad.cad.compose.write_intent", write)
+    monkeypatch.setattr("dawn_cad_agent_freecad.cad.compose.write_intent", write)
     plan = continue_design("a 6 mm pin", _built_plate(), add_part=True)
 
     assert "Add one new component" in seen[0]

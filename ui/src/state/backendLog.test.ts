@@ -20,7 +20,7 @@ function bridge(snapshot: BackendLogSnapshot) {
 
 afterEach(() => {
   resetBackendLog();
-  delete window.kala;
+  delete window.dawncad;
   vi.useRealTimers();
 });
 
@@ -55,7 +55,7 @@ describe('the backend log store', () => {
   });
 
   it('reads the shell snapshot into a bounded in-memory tail', async () => {
-    window.kala = bridge({
+    window.dawncad = bridge({
       text: 'first\nsecond\n',
       bytes: 13,
       truncated: true,
@@ -73,7 +73,7 @@ describe('the backend log store', () => {
   });
 
   it('keeps the tab and an empty tail when the bridge read fails', async () => {
-    window.kala = {
+    window.dawncad = {
       getConnection: () => null,
       getBackendLog: vi.fn(async () => {
         throw new Error('log unreadable');
@@ -91,7 +91,7 @@ describe('the backend log store', () => {
   it('polls the bridge while started and stops on request', async () => {
     vi.useFakeTimers();
     const reader = bridge({ text: 'line', bytes: 4, truncated: false, maxBytes: 262_144 });
-    window.kala = reader;
+    window.dawncad = reader;
 
     startBackendLogPoller();
     await vi.advanceTimersByTimeAsync(0);

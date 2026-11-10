@@ -73,7 +73,7 @@ function sourceSentence(source: CredentialSource, envVar: string): string {
     case 'environment':
       return `Key loaded from the environment (${envVar})`;
     case 'subscription':
-      return "Uses the CLI's own sign-in session; no API key is stored in Kala.";
+      return "Uses the CLI's own sign-in session; no API key is stored in Dawn CAD.";
     default:
       return 'No credential';
   }
@@ -335,7 +335,7 @@ function ProviderCard({
           {provider.id === 'local'
             ? 'The local helper runs on this machine; no key is involved.'
             : credential?.source === 'subscription'
-              ? 'No key is stored in Kala; the CLI keeps its own session.'
+              ? 'No key is stored in Dawn CAD; the CLI keeps its own session.'
               : 'No key field: this route does not accept an API key.'}
         </p>
       )}

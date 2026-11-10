@@ -16,13 +16,18 @@ from typing import Any, Final, cast
 import pytest
 
 from conftest import BOX_ARGUMENTS, FEM_BOX_ARGUMENTS
-from kala_agent.contracts import ArtifactClassification, SideEffectLevel, ToolCall, ToolRunStatus
-from kala_agent.tools.executor import SandboxProfile, ToolExecutor
-from kala_agent.tools.protocol import ToolErrorCode, canonical_json_dumps, sha256_hex
-from kala_agent.tools.registry import ToolRegistry
-from kala_agent.tools.sandbox import IsolationProfile
-from kala_agent_freecad.availability import FreeCADAvailability
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent.contracts import (
+    ArtifactClassification,
+    SideEffectLevel,
+    ToolCall,
+    ToolRunStatus,
+)
+from dawn_cad_agent.tools.executor import SandboxProfile, ToolExecutor
+from dawn_cad_agent.tools.protocol import ToolErrorCode, canonical_json_dumps, sha256_hex
+from dawn_cad_agent.tools.registry import ToolRegistry
+from dawn_cad_agent.tools.sandbox import IsolationProfile
+from dawn_cad_agent_freecad.availability import FreeCADAvailability
+from dawn_cad_agent_freecad.contracts import (
     DESIGN_TOOL_ID,
     FEM_TOOL_ID,
     FEM_TOOL_VERSION,
@@ -30,8 +35,8 @@ from kala_agent_freecad.contracts import (
     GEOMETRY_TOOL_VERSION,
     TOOL_CAPABILITIES,
 )
-from kala_agent_freecad.policy import cad_profile
-from kala_agent_freecad.registration import register, worker_import_roots
+from dawn_cad_agent_freecad.policy import cad_profile
+from dawn_cad_agent_freecad.registration import register, worker_import_roots
 
 pytestmark = pytest.mark.freecad
 
@@ -120,7 +125,7 @@ def test_both_tools_register_and_dispatch(
         "dispatch-fem-step",
     }
     result = json.loads(cast(str, fem.result_json))
-    assert result["objects"]["analysis"] == "KalaAnalysis"
+    assert result["objects"]["analysis"] == "DawnCadAnalysis"
     if not availability.solver_available:
         assert result["solver"]["status"] == "solver_unavailable"
         assert result["solver"]["executed"] is False

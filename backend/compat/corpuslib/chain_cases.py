@@ -21,7 +21,7 @@ SCHEMA_FILE_NAME: Final[str] = "schema_v2.sqlite3"
 
 
 def _chain_preimage_cases() -> list[dict[str, object]]:
-    from kala_agent.persistence.chain import (
+    from dawn_cad_agent.persistence.chain import (
         GENESIS_PREVIOUS_DIGEST,
         EventChainFields,
         chain_digest,
@@ -124,10 +124,10 @@ def build_database(path: Path) -> dict[str, object]:
     """Create the schema-v2 database fixture and return its logical record."""
     from datetime import UTC, datetime, timedelta
 
-    from kala_agent.contracts import DesignSpec
-    from kala_agent.persistence.database import Database, SnapshotStore
-    from kala_agent.persistence.journal import EventJournal
-    from kala_agent.persistence.repositories import DesignSpecRepository
+    from dawn_cad_agent.contracts import DesignSpec
+    from dawn_cad_agent.persistence.database import Database, SnapshotStore
+    from dawn_cad_agent.persistence.journal import EventJournal
+    from dawn_cad_agent.persistence.repositories import DesignSpecRepository
 
     if path.exists():
         path.unlink()
@@ -401,7 +401,7 @@ def build_database(path: Path) -> dict[str, object]:
 
 
 def build(database_path: Path) -> dict[str, object]:
-    from kala_agent.persistence.chain import (
+    from dawn_cad_agent.persistence.chain import (
         CHAIN_ALGORITHM,
         CHAIN_DOMAIN,
         GENESIS_PREVIOUS_DIGEST,

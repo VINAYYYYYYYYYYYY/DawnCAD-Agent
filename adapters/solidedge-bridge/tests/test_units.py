@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from kala_solidedge_bridge.units import deg_to_rad, m2_to_mm2, m3_to_mm3, m_to_mm, mm_to_m
+from dawn_cad_solidedge_bridge.units import deg_to_rad, m2_to_mm2, m3_to_mm3, m_to_mm, mm_to_m
 
 
 def test_length_conversions() -> None:

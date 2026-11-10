@@ -1,5 +1,6 @@
 import { formatTimer } from '../../lib/format';
 import { usePreferences } from '../../state/preferences';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface WorkingRowProps {
   elapsedMs: number | null;
@@ -17,9 +18,7 @@ export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingR
   return (
     <div className="chat-working">
       <div className="chat-working__head">
-        <span className="chat-working__mark" aria-hidden="true">
-          K
-        </span>
+        <SunMark size={28} animation="cycle" className="chat-working__sun" />
         <span className="chat-working__title">{stopping ? 'Stopping…' : 'Working…'}</span>
         <span className="chat-dots" aria-hidden="true">
           <span />

@@ -124,13 +124,13 @@ describe('the primitive export block', () => {
   it('shows the real receipt when the callback returns one', async () => {
     const receipt: ExportReceipt = {
       format: 'step',
-      filename: 'kala-studio-primitive.step',
+      filename: 'dawn-cad-studio-primitive.step',
       byteLength: 512,
       digest: '7'.repeat(64),
     };
     renderPrimitive({ onExport: vi.fn().mockResolvedValue(receipt) });
     await userEvent.click(screen.getByRole('button', { name: 'Download STEP' }));
-    expect(await screen.findByText(/kala-studio-primitive\.step/)).toBeInTheDocument();
+    expect(await screen.findByText(/dawn-cad-studio-primitive\.step/)).toBeInTheDocument();
     expect(screen.getByText(/512 bytes/)).toBeInTheDocument();
   });
 

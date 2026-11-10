@@ -6,15 +6,15 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.tools.executor import SandboxProfile
-from kala_agent.tools.sandbox import (
+from dawn_cad_agent.tools.executor import SandboxProfile
+from dawn_cad_agent.tools.sandbox import (
     STRICT_OPTIONAL_CONTROLS,
     STRICT_REQUIRED_CONTROLS,
     IsolationProfile,
     SandboxProbe,
     judge_sandbox,
 )
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent_freecad.contracts import (
     CAD_DEFAULT_TIMEOUT_SECONDS,
     CAD_MAX_ARGUMENT_BYTES,
     CAD_MAX_ARTIFACT_BYTES,
@@ -23,7 +23,7 @@ from kala_agent_freecad.contracts import (
     CAD_MAX_WORKERS,
     CAD_PROFILE_NAME,
 )
-from kala_agent_freecad.policy import cad_profile, cad_report
+from dawn_cad_agent_freecad.policy import cad_profile, cad_report
 
 SHIPPED = SandboxProfile()
 

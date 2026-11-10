@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from kala_agent.studio.design.artifacts import (
+from dawn_cad_agent.studio.design.artifacts import (
     ARTIFACT_KINDS,
     DEFAULT_ARTIFACT_SLUG,
     MAX_ARTIFACT_SLUG_LENGTH,
@@ -32,7 +32,7 @@ def test_the_download_filename_is_the_slug_plus_eight_digest_characters() -> Non
         filename("corpus bracket", "7a50e9c4ffff", "step")
         == "corpus-bracket-7a50e9c4.step"
     )
-    assert filename("", "abc", "script") == "kala-studio-abc.json"
+    assert filename("", "abc", "script") == "dawn-cad-studio-abc.json"
     assert filename("part", "d" * 64, "stl") == "part-dddddddd.stl"
 
 

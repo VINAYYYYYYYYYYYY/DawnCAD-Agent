@@ -58,10 +58,10 @@ def _package_record(domain: str, package: object) -> dict[str, object]:
 
 
 def build() -> dict[str, object]:
-    from kala_agent.domains import IMPLEMENTATION_DIGEST_VERSION
-    from kala_agent.domains.building import BUILDING_PACKAGE
-    from kala_agent.domains.mechanical import MECHANICAL_PACKAGE
-    from kala_agent.domains.wing import WING_PACKAGE
+    from dawn_cad_agent.domains import IMPLEMENTATION_DIGEST_VERSION
+    from dawn_cad_agent.domains.building import BUILDING_PACKAGE
+    from dawn_cad_agent.domains.mechanical import MECHANICAL_PACKAGE
+    from dawn_cad_agent.domains.wing import WING_PACKAGE
 
     packages = [
         _package_record("building", BUILDING_PACKAGE),

@@ -9,9 +9,9 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import ArtifactClassification, ArtifactRef, ToolRunStatus
-from kala_agent.tools import protocol as protocol_module
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.contracts import ArtifactClassification, ArtifactRef, ToolRunStatus
+from dawn_cad_agent.tools import protocol as protocol_module
+from dawn_cad_agent.tools.protocol import (
     MAX_COLLECTION_ITEMS,
     MAX_JSON_BYTES,
     MAX_KEY_LENGTH,
@@ -918,7 +918,7 @@ def test_request_envelope_from_call_requires_a_tool_call(tmp_path: Path) -> None
 
 
 def test_request_envelope_from_call_carries_the_call_identity(tmp_path: Path) -> None:
-    from kala_agent.contracts import SideEffectLevel, ToolCall
+    from dawn_cad_agent.contracts import SideEffectLevel, ToolCall
 
     call = ToolCall(
         call_id="call-9",
@@ -1153,25 +1153,25 @@ def test_response_envelope_to_result_records_the_call() -> None:
 
 
 def test_subprocess_handler_validates_its_descriptor() -> None:
-    from kala_agent.tools.simulator import simulator_descriptor
+    from dawn_cad_agent.tools.simulator import simulator_descriptor
 
     descriptor = simulator_descriptor()
     with pytest.raises(ToolEnvelopeError, match="descriptor must be a ToolDescriptor"):
         SubprocessToolHandler(
             descriptor=cast(Any, object()),
-            entry_point="kala_agent.tools.simulator:invoke",
+            entry_point="dawn_cad_agent.tools.simulator:invoke",
         )
     assert (
         SubprocessToolHandler(
             descriptor=descriptor,
-            entry_point="kala_agent.tools.simulator:invoke",
+            entry_point="dawn_cad_agent.tools.simulator:invoke",
         ).descriptor
         is descriptor
     )
 
 
 def test_subprocess_handler_validates_the_entry_point() -> None:
-    from kala_agent.tools.simulator import simulator_descriptor
+    from dawn_cad_agent.tools.simulator import simulator_descriptor
 
     descriptor = simulator_descriptor()
     with pytest.raises(ToolEnvelopeError, match="entry_point must be a string"):
@@ -1189,7 +1189,7 @@ def test_subprocess_handler_validates_the_entry_point() -> None:
 
 
 def test_subprocess_handler_validates_interpreter_arguments() -> None:
-    from kala_agent.tools.simulator import simulator_descriptor
+    from dawn_cad_agent.tools.simulator import simulator_descriptor
 
     descriptor = simulator_descriptor()
     for arguments in (cast(Any, "-B"), cast(Any, cast("list[str]", ["-B", 7]))):
@@ -1208,7 +1208,7 @@ def test_subprocess_handler_validates_interpreter_arguments() -> None:
 
 
 def test_subprocess_handler_refuses_bootstrap_replacing_flags() -> None:
-    from kala_agent.tools.simulator import simulator_descriptor
+    from dawn_cad_agent.tools.simulator import simulator_descriptor
 
     descriptor = simulator_descriptor()
     for flag in ("-c", "-E", "-I", "-m", "not-a-flag"):
@@ -1221,7 +1221,7 @@ def test_subprocess_handler_refuses_bootstrap_replacing_flags() -> None:
 
 
 def test_subprocess_handler_cannot_run_in_process() -> None:
-    from kala_agent.tools.simulator import simulator_handler
+    from dawn_cad_agent.tools.simulator import simulator_handler
 
     with pytest.raises(protocol_module.ToolProtocolError, match="dispatched by the executor"):
         simulator_handler().invoke(_request())
@@ -1235,7 +1235,7 @@ def test_build_worker_command_requires_a_handler() -> None:
 def test_build_worker_command_reports_a_missing_interpreter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from kala_agent.tools.simulator import simulator_handler
+    from dawn_cad_agent.tools.simulator import simulator_handler
 
     monkeypatch.setattr(sys, "executable", "")
     with pytest.raises(protocol_module.ToolProtocolError, match="no python interpreter"):
@@ -1243,11 +1243,11 @@ def test_build_worker_command_reports_a_missing_interpreter(
 
 
 def test_build_worker_command_prefers_the_supplied_interpreter() -> None:
-    from kala_agent.tools.simulator import simulator_handler
+    from dawn_cad_agent.tools.simulator import simulator_handler
 
     command = build_worker_command(simulator_handler(), python_executable="/usr/bin/python3")
     assert command[0] == "/usr/bin/python3"
-    assert command[-1] == "kala_agent.tools.simulator:invoke"
+    assert command[-1] == "dawn_cad_agent.tools.simulator:invoke"
     assert "-c" in command
     assert protocol_module.WORKER_BOOTSTRAP in command
 
@@ -1261,7 +1261,7 @@ def test_build_child_environment_pins_every_protected_key(tmp_path: Path) -> Non
     assert environment["HOME"] == tmp_path.resolve().as_posix()
     assert environment["TMPDIR"] == environment["HOME"]
     assert environment["PYTHONPATH"] == "/opt/roots"
-    assert environment["KALA_TOOL_PROTOCOL"] == PROTOCOL_VERSION
+    assert environment["DAWN_CAD_TOOL_PROTOCOL"] == PROTOCOL_VERSION
     assert environment["EXTRA_FLAG"] == "1"
     assert environment["PATH"] == "/usr/local/bin:/usr/bin:/bin"
 

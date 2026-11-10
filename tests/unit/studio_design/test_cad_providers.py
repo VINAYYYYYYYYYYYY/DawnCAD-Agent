@@ -16,15 +16,15 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.contracts.construction import ConstructionScript
-from kala_agent.studio.design.intent import DesignIntent
-from kala_agent.studio.design.measure import Bounds
-from kala_agent.studio.design.providers import (
+from dawn_cad_agent.contracts.construction import ConstructionScript
+from dawn_cad_agent.studio.design.intent import DesignIntent
+from dawn_cad_agent.studio.design.measure import Bounds
+from dawn_cad_agent.studio.design.providers import (
     ALLOWED_PROVIDER_IDS,
     OpenCascadeProvider,
     SolidEdgeProvider,
 )
-from kala_agent.studio.design.providers.base import (
+from dawn_cad_agent.studio.design.providers.base import (
     Availability,
     CadProvider,
     CadProviderUnavailableError,
@@ -32,15 +32,15 @@ from kala_agent.studio.design.providers.base import (
     MeasuredProperties,
     ProviderBuild,
 )
-from kala_agent.studio.design.service import (
+from dawn_cad_agent.studio.design.service import (
     DesignRejectedError,
     DesignService,
     build_provider_checks,
     design_available,
     design_id_for,
 )
-from kala_agent.studio.design.templates import l_bracket
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.studio.design.templates import l_bracket
+from dawn_cad_agent.studio.server import create_studio_app
 
 pytestmark = pytest.mark.skipif(
     not design_available(), reason="the OCP geometry kernel is required for provider routing"
@@ -381,7 +381,7 @@ def test_drawing_and_section_use_the_imported_provider_shape(
     assert all(view.point_count > 0 for view in drawing.views)
     assert section.area_mm2 == pytest.approx(20.0 * 40.0, rel=1e-6)
     assert len(section.outer_loops) == 1
-    assert stl.data.startswith(b"kala-studio design mesh")
+    assert stl.data.startswith(b"dawn-cad-studio design mesh")
     assert fake.build_calls == 1
 
 
@@ -646,7 +646,7 @@ def test_provider_registry_import_does_not_touch_the_kernel() -> None:
     """The registry and its base contract are importable without OCP/FreeCAD."""
     import ast
 
-    import kala_agent.studio.design.providers.base as base_module
+    import dawn_cad_agent.studio.design.providers.base as base_module
 
     assert base_module.__file__ is not None
     tree = ast.parse(Path(base_module.__file__).read_text(encoding="utf-8"))
@@ -657,6 +657,6 @@ def test_provider_registry_import_does_not_touch_the_kernel() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module)
     assert not any(
-        name == "OCP" or name.startswith("OCP.") or name.startswith("kala_agent_freecad")
+        name == "OCP" or name.startswith("OCP.") or name.startswith("dawn_cad_agent_freecad")
         for name in imported
     )

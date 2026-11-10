@@ -28,7 +28,7 @@ The counter-extreme — a fully fixed pipeline with no model involvement — is 
 auditable, but it cannot respond to "what if I thicken this flange?", cannot interpret a surprising
 analysis result, and cannot help the user formulate the problem. It is a calculator, not an agent.
 
-Kala Agent also needs an explicit human control point. Some transitions must never happen without
+Dawn CAD Agent also needs an explicit human control point. Some transitions must never happen without
 explicit approval: agreeing a plan before work begins, introducing a tool class the user has not
 used before, sending anything off the device, and committing an immutable revision. Automatic
 progress past those points is how an agent silently produces a design the user did not sanction.

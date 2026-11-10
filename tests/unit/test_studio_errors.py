@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from kala_agent.studio.errors import (
+from dawn_cad_agent.studio.errors import (
     INTERNAL_ERROR_MESSAGE,
     REQUEST_REJECTED_MESSAGE,
     _safe_detail,

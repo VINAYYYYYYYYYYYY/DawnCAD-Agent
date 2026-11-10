@@ -11,8 +11,8 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.tools import sandbox as sandbox_module
-from kala_agent.tools.sandbox import (
+from dawn_cad_agent.tools import sandbox as sandbox_module
+from dawn_cad_agent.tools.sandbox import (
     CLONE_NEWNS,
     MS_BIND,
     MS_NODEV,

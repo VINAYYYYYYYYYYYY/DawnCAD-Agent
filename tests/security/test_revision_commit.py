@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.application import (
+from dawn_cad_agent.application import (
     BUDGET_STATE_AGGREGATE,
     COMMITTED_REVISION_EVENT,
     POLICY_STATE_AGGREGATE,
@@ -39,19 +39,19 @@ from kala_agent.application import (
     CheckpointDigestMismatchError,
     CheckpointNotPendingError,
     CorruptKernelStateError,
-    KalaApplication,
+    DawnCadApplication,
     ReservedIdentifierError,
     RevisionForkRefusedError,
     kernel_state_aggregate,
 )
-from kala_agent.config import Settings
-from kala_agent.contracts import ApprovalStatus
-from kala_agent.persistence.repositories import (
+from dawn_cad_agent.config import Settings
+from dawn_cad_agent.contracts import ApprovalStatus
+from dawn_cad_agent.persistence.repositories import (
     ApprovalAlreadyDecidedError,
     DesignRevisionRepository,
     HeadMovedError,
 )
-from kala_agent.tools.protocol import canonical_json_dumps
+from dawn_cad_agent.tools.protocol import canonical_json_dumps
 
 DESIGN = "commit-security"
 _RESERVED_WORKFLOW_CALLS = (
@@ -86,15 +86,15 @@ def data_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def application(data_dir: Path) -> Iterator[KalaApplication]:
-    resolved = KalaApplication(Settings(data_dir=data_dir))
+def application(data_dir: Path) -> Iterator[DawnCadApplication]:
+    resolved = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         yield resolved
     finally:
         resolved.close()
 
 
-def _revision_rows(application: KalaApplication) -> list[tuple[str, int]]:
+def _revision_rows(application: DawnCadApplication) -> list[tuple[str, int]]:
     with application.database.serialized() as connection:
         return [
             (str(row["revision_id"]), int(row["sequence"]))
@@ -105,7 +105,7 @@ def _revision_rows(application: KalaApplication) -> list[tuple[str, int]]:
 
 
 def test_a_prepared_commit_is_not_a_revision_and_needs_an_approval(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     prepared = application.prepare_design_revision(design_id=DESIGN, domain="mechanical")
     assert prepared.status.value == "pending"
@@ -141,7 +141,7 @@ def test_a_prepared_commit_is_not_a_revision_and_needs_an_approval(
 
 
 def test_the_state_digest_covers_the_head_the_spec_the_packages_and_the_artifacts(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     first = application.prepare_design_revision(design_id=DESIGN, domain="mechanical")
     application.commit_design_revision(first.request_id)
@@ -185,7 +185,7 @@ def test_the_state_digest_covers_the_head_the_spec_the_packages_and_the_artifact
     assert application.list_design_revisions(DESIGN)[0].revision.revision_id == f"rev-{DESIGN}-r0"
 
 
-def test_a_stale_approval_writes_nothing(application: KalaApplication) -> None:
+def test_a_stale_approval_writes_nothing(application: DawnCadApplication) -> None:
     reviewed = application.prepare_design_revision(
         design_id=DESIGN,
         domain="mechanical",
@@ -222,7 +222,7 @@ def test_a_stale_approval_writes_nothing(application: KalaApplication) -> None:
 
 
 def test_a_rejected_approval_writes_nothing_and_cannot_be_reused(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     prepared = application.prepare_design_revision(design_id=DESIGN, domain="mechanical")
     rejected = application.decide_revision_commit(
@@ -256,7 +256,7 @@ def test_a_rejected_approval_writes_nothing_and_cannot_be_reused(
     assert stored.checkpoint_type.value == "pre_commit"
 
 
-def test_a_revoked_capability_prevents_the_write(application: KalaApplication) -> None:
+def test_a_revoked_capability_prevents_the_write(application: DawnCadApplication) -> None:
     prepared = application.prepare_design_revision(design_id=DESIGN, domain="mechanical")
     assert application.policy.revoke("design.write") is True
     with pytest.raises(ApplicationError) as excinfo:
@@ -270,7 +270,7 @@ def test_a_revoked_capability_prevents_the_write(application: KalaApplication) -
     assert _revision_rows(application) == [(f"rev-{DESIGN}-r0", 0)]
 
 
-def test_a_commit_cannot_fork_the_design_history(application: KalaApplication) -> None:
+def test_a_commit_cannot_fork_the_design_history(application: DawnCadApplication) -> None:
 
     first = application.create_design_revision(design_id=DESIGN, domain="mechanical")
     second = application.create_design_revision(design_id=DESIGN, domain="mechanical")
@@ -301,10 +301,10 @@ def test_a_commit_cannot_fork_the_design_history(application: KalaApplication) -
 def test_the_head_compare_and_swap_is_transactional_and_leaves_no_orphan(
     data_dir: Path,
 ) -> None:
-    writer = KalaApplication(Settings(data_dir=data_dir))
+    writer = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         prepared = writer.prepare_design_revision(design_id=DESIGN, domain="mechanical")
-        winner = KalaApplication(Settings(data_dir=data_dir))
+        winner = DawnCadApplication(Settings(data_dir=data_dir))
         try:
             winner.create_design_revision(
                 design_id=DESIGN,
@@ -330,10 +330,10 @@ def test_the_head_compare_and_swap_is_transactional_and_leaves_no_orphan(
 def test_a_lost_race_reports_a_head_moved_conflict_and_writes_no_row(
     data_dir: Path,
 ) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         prepared = first.prepare_design_revision(design_id=DESIGN, domain="mechanical")
-        second = KalaApplication(Settings(data_dir=data_dir))
+        second = DawnCadApplication(Settings(data_dir=data_dir))
         try:
             resolved = second.prepare_design_revision(design_id=DESIGN, domain="mechanical")
             assert resolved.request_id == prepared.request_id
@@ -344,7 +344,7 @@ def test_a_lost_race_reports_a_head_moved_conflict_and_writes_no_row(
     finally:
         first.close()
 
-    observer = KalaApplication(Settings(data_dir=data_dir))
+    observer = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         repository = DesignRevisionRepository(observer.database)
         head = repository.latest_for_design(DESIGN)
@@ -374,17 +374,17 @@ def test_a_lost_race_reports_a_head_moved_conflict_and_writes_no_row(
 
 
 def test_two_concurrent_commits_produce_one_revision(
-    application: KalaApplication,
+    application: DawnCadApplication,
     data_dir: Path,
 ) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
-    second = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
+    second = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         results: list[str] = []
         errors: list[Exception] = []
         barrier = threading.Barrier(2)
 
-        def commit(resolved: KalaApplication, load_kn: float) -> None:
+        def commit(resolved: DawnCadApplication, load_kn: float) -> None:
             try:
                 barrier.wait(timeout=30)
                 record = resolved.create_design_revision(
@@ -413,7 +413,7 @@ def test_two_concurrent_commits_produce_one_revision(
 
 
 def test_the_workflow_revision_needs_its_own_approved_checkpoint(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     prepared = application.prepare_design_revision(
@@ -458,7 +458,7 @@ def test_the_workflow_revision_needs_its_own_approved_checkpoint(
 
 
 def test_a_rejected_workflow_leaves_no_revision_and_no_authorization(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     decided = application.reject_workflow_checkpoint(run.workflow_id, reason="declined")
@@ -478,7 +478,7 @@ def test_a_rejected_workflow_leaves_no_revision_and_no_authorization(
 
 
 def test_a_workflow_cannot_authorize_another_designs_commit(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     application.approve_workflow_checkpoint(run.workflow_id)
@@ -490,7 +490,7 @@ def test_a_workflow_cannot_authorize_another_designs_commit(
 
 
 def test_a_completed_workflow_without_a_stored_approval_authorizes_nothing(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     application.approve_workflow_checkpoint(run.workflow_id)
@@ -526,7 +526,7 @@ def test_a_commit_that_fails_midway_leaves_nothing_and_can_be_retried(
     data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         prepared = first.prepare_design_revision(design_id=DESIGN, domain="mechanical")
         events_before = first.journal.verify_chain().event_count
@@ -551,7 +551,7 @@ def test_a_commit_that_fails_midway_leaves_nothing_and_can_be_retried(
     finally:
         first.close()
 
-    second = KalaApplication(Settings(data_dir=data_dir))
+    second = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         record = second.commit_design_revision(prepared.request_id)
         assert record.revision.revision_id == f"rev-{DESIGN}-r0"
@@ -563,11 +563,11 @@ def test_a_commit_that_fails_midway_leaves_nothing_and_can_be_retried(
 def test_an_operation_that_is_never_closed_does_not_block_the_next_launch(
     data_dir: Path,
 ) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     first.evaluate_domain_design("mechanical")
     assert first.journal.verify_chain().event_count > 0
 
-    second = KalaApplication(Settings(data_dir=data_dir))
+    second = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert second.budget.usage == first.budget.usage
     finally:
@@ -576,7 +576,7 @@ def test_an_operation_that_is_never_closed_does_not_block_the_next_launch(
 
 
 def test_a_decided_revision_commit_cannot_be_prepared_again_from_the_store(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     prepared = application.prepare_design_revision(design_id=DESIGN, domain="mechanical")
     application.decide_revision_commit(prepared.request_id, "reject")
@@ -592,7 +592,7 @@ def test_a_decided_revision_commit_cannot_be_prepared_again_from_the_store(
 
 
 def test_policy_approvals_and_budget_usage_survive_a_restart(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         run = first.run_mechanical_reference_workflow(design_id=DESIGN)
         prepared = first.prepare_design_revision(design_id="durable", domain="mechanical")
@@ -606,7 +606,7 @@ def test_policy_approvals_and_budget_usage_survive_a_restart(data_dir: Path) -> 
     finally:
         first.close()
 
-    second = KalaApplication(Settings(data_dir=data_dir))
+    second = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert second.budget.usage == usage
         assert {record.request_id for record in second.policy.approvals} >= approvals
@@ -628,7 +628,7 @@ def test_policy_approvals_and_budget_usage_survive_a_restart(data_dir: Path) -> 
     finally:
         second.close()
 
-    third = KalaApplication(Settings(data_dir=data_dir))
+    third = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert third.budget.usage.artifact_bytes > usage.artifact_bytes
         approved = third.policy.get_approval(prepared.request_id)
@@ -640,14 +640,14 @@ def test_policy_approvals_and_budget_usage_survive_a_restart(data_dir: Path) -> 
 
 
 def test_a_revoked_capability_stays_revoked_across_a_restart(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         prepared = first.prepare_design_revision(design_id=DESIGN, domain="mechanical")
         first.policy.revoke("design.write")
     finally:
         first.close()
 
-    second = KalaApplication(Settings(data_dir=data_dir))
+    second = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert "design.write" not in second.policy.grants
         with pytest.raises(ApplicationError):
@@ -658,7 +658,7 @@ def test_a_revoked_capability_stays_revoked_across_a_restart(data_dir: Path) -> 
 
 
 def test_a_tampered_kernel_state_record_stops_the_launch(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
     finally:
@@ -671,7 +671,7 @@ def test_a_tampered_kernel_state_record_stops_the_launch(data_dir: Path) -> None
             (kernel_state_aggregate(POLICY_STATE_AGGREGATE),),
         )
     with pytest.raises(CorruptKernelStateError) as excinfo:
-        KalaApplication(Settings(data_dir=data_dir))
+        DawnCadApplication(Settings(data_dir=data_dir))
     assert excinfo.value.code == "corrupt_kernel_state"
     assert "verification" in str(excinfo.value)
 
@@ -681,13 +681,13 @@ def test_a_tampered_kernel_state_record_stops_the_launch(data_dir: Path) -> None
             (kernel_state_aggregate(BUDGET_STATE_AGGREGATE),),
         )
     with pytest.raises(CorruptKernelStateError):
-        KalaApplication(Settings(data_dir=data_dir))
+        DawnCadApplication(Settings(data_dir=data_dir))
 
 
 def test_a_kernel_state_record_that_does_not_validate_stops_the_launch(
     data_dir: Path,
 ) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
     finally:
@@ -710,12 +710,12 @@ def test_a_kernel_state_record_that_does_not_validate_stops_the_launch(
             ),
         )
     with pytest.raises(CorruptKernelStateError) as excinfo:
-        KalaApplication(Settings(data_dir=data_dir))
+        DawnCadApplication(Settings(data_dir=data_dir))
     assert "policy state" in str(excinfo.value)
 
 
 def test_a_clean_restart_restores_usage_grants_and_approvals(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
         granted = first.policy.grants
@@ -723,7 +723,7 @@ def test_a_clean_restart_restores_usage_grants_and_approvals(data_dir: Path) -> 
     finally:
         first.close()
 
-    reopened = KalaApplication(Settings(data_dir=data_dir))
+    reopened = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert reopened.list_design_revisions(DESIGN)[0].revision.revision_id == f"rev-{DESIGN}-r0"
         assert reopened.budget.usage == usage
@@ -734,7 +734,7 @@ def test_a_clean_restart_restores_usage_grants_and_approvals(data_dir: Path) -> 
 
 
 def _reserved_workflow_calls(
-    application: KalaApplication,
+    application: DawnCadApplication,
     workflow_id: str,
 ) -> tuple[Callable[[], object], ...]:
     calls: list[Callable[[], object]] = [
@@ -753,7 +753,7 @@ def _reserved_workflow_calls(
 
 
 def test_a_workflow_identifier_may_not_name_a_reserved_kernel_aggregate(
-    application: KalaApplication,
+    application: DawnCadApplication,
     data_dir: Path,
 ) -> None:
     reserved = (
@@ -786,7 +786,7 @@ def test_a_workflow_identifier_may_not_name_a_reserved_kernel_aggregate(
 
 
 def test_kernel_state_is_stored_under_the_reserved_namespace(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
     finally:
@@ -803,7 +803,7 @@ def test_kernel_state_is_stored_under_the_reserved_namespace(data_dir: Path) -> 
     for aggregate in (POLICY_STATE_AGGREGATE, BUDGET_STATE_AGGREGATE):
         assert aggregate not in aggregates
 
-    reopened = KalaApplication(Settings(data_dir=data_dir))
+    reopened = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert reopened.list_design_revisions(DESIGN)
         assert reopened.budget.usage.artifact_bytes > 0
@@ -812,7 +812,7 @@ def test_kernel_state_is_stored_under_the_reserved_namespace(data_dir: Path) -> 
 
 
 def test_a_legacy_kernel_state_record_is_still_restored(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
         usage = first.budget.usage
@@ -861,7 +861,7 @@ def test_a_legacy_kernel_state_record_is_still_restored(data_dir: Path) -> None:
             ),
         )
 
-    reopened = KalaApplication(Settings(data_dir=data_dir))
+    reopened = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert reopened.policy.grants == grants
         assert reopened.budget.usage == usage
@@ -871,7 +871,7 @@ def test_a_legacy_kernel_state_record_is_still_restored(data_dir: Path) -> None:
 
 
 def test_missing_kernel_state_in_a_used_directory_stops_the_launch(data_dir: Path) -> None:
-    first = KalaApplication(Settings(data_dir=data_dir))
+    first = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         first.create_design_revision(design_id=DESIGN, domain="mechanical")
     finally:
@@ -888,7 +888,7 @@ def test_missing_kernel_state_in_a_used_directory_stops_the_launch(data_dir: Pat
                 (removed,),
             )
         with pytest.raises(CorruptKernelStateError) as excinfo:
-            KalaApplication(Settings(data_dir=data_dir))
+            DawnCadApplication(Settings(data_dir=data_dir))
         assert excinfo.value.code == "corrupt_kernel_state"
         assert f"{subject} state" in str(excinfo.value)
         assert "missing" in str(excinfo.value)
@@ -915,13 +915,13 @@ def test_missing_kernel_state_in_a_used_directory_stops_the_launch(data_dir: Pat
     with sqlite3.connect(database) as connection:
         connection.execute("DELETE FROM workflow_snapshots WHERE workflow_id LIKE 'kernel-state:%'")
     with pytest.raises(CorruptKernelStateError):
-        KalaApplication(Settings(data_dir=data_dir))
+        DawnCadApplication(Settings(data_dir=data_dir))
 
 
 def test_a_fresh_directory_restores_default_kernel_state_without_a_record(
     data_dir: Path,
 ) -> None:
-    fresh = KalaApplication(Settings(data_dir=data_dir))
+    fresh = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert set(fresh.policy.grants) == set(_DEFAULT_GRANTS)
         assert fresh.budget.usage.artifact_bytes == 0
@@ -930,7 +930,7 @@ def test_a_fresh_directory_restores_default_kernel_state_without_a_record(
             assert connection.execute("SELECT COUNT(*) FROM workflow_snapshots").fetchone()[0] == 0
     finally:
         fresh.close()
-    reopened = KalaApplication(Settings(data_dir=data_dir))
+    reopened = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         assert set(reopened.policy.grants) == set(_DEFAULT_GRANTS)
         assert reopened.budget.usage.artifact_bytes == 0

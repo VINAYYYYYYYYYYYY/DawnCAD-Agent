@@ -121,11 +121,11 @@ describe('journal event summaries', () => {
       summariseEvent(
         event(10, 'export.completed', {
           format: 'step',
-          filename: 'kala.step',
+          filename: 'dawncad.step',
           size_bytes: 1024,
         }),
       ),
-    ).toBe('step · kala.step · 1,024 bytes');
+    ).toBe('step · dawncad.step · 1,024 bytes');
     expect(
       summariseEvent(event(11, 'view.imported', { solids: 1, triangles: 1842 })),
     ).toBe('OpenCascade import · 1 solids · 1,842 triangles');

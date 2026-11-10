@@ -19,6 +19,7 @@ import {
 import type { HlrSectionState } from '../../viewer/hlr';
 import { saveSvgAsPng } from '../../viewer/raster';
 import { useDrawing } from './useDrawing';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface Drawing2DProps {
   design: DesignResult;
@@ -117,7 +118,7 @@ export function Drawing2D({ design, section = null, onOpenExport }: Drawing2DPro
     setSaving(true);
     setSaveError(null);
     try {
-      const base = sanitizeFilename(design.label, 'kala-studio-drawing');
+      const base = sanitizeFilename(design.label, 'dawn-cad-studio-drawing');
       await saveSvgAsPng(svg, `${base}-drawing.png`, layout.width, layout.height);
       toastSuccess('Saved drawing PNG');
     } catch (reason) {
@@ -133,7 +134,7 @@ export function Drawing2D({ design, section = null, onOpenExport }: Drawing2DPro
     return (
       <div className="hlr">
         <div className="hlr__placeholder" role="status">
-          <div className="app-mark app-mark--lg">K</div>
+          <SunMark size={48} animation="cycle" />
           <p>Loading drawing…</p>
         </div>
       </div>

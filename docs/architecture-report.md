@@ -1,18 +1,18 @@
-# Kala Agent Architecture and Implementation Report
+# Dawn CAD Agent Architecture and Implementation Report
 
 | Field | Value |
 |---|---|
 | Document | Architecture and implementation report |
-| Product scope | Local-first, single-user Kala Agent MVP |
+| Product scope | Local-first, single-user Dawn CAD Agent MVP |
 | Date | 2026-09-26 |
-| Repository state | Working local-first MVP. Contracts, persistence, kernel, tool plane, model gateway, three domain packages, HTTP adapter, and CLI are implemented and tested. A **separate, optional** FreeCAD CAD/CAE/FEM adapter distribution (`adapters/freecad`, `kala-agent-freecad`) is implemented and tested but is **not** part of the product composition root (§3.2, §10.7). |
+| Repository state | Working local-first MVP. Contracts, persistence, kernel, tool plane, model gateway, three domain packages, HTTP adapter, and CLI are implemented and tested. A **separate, optional** FreeCAD CAD/CAE/FEM adapter distribution (`adapters/freecad`, `dawn-cad-agent-freecad`) is implemented and tested but is **not** part of the product composition root (§3.2, §10.7). |
 | Decision status | ADR-0001 through ADR-0007 remain **Proposed**. Implementation evidence does not convert a Proposed decision into accepted policy. |
-| Evidence basis | The repository source under `src/kala_agent/`, the test suite under `tests/`, the adapter source under `adapters/freecad/` with its suite under `adapters/freecad/tests/`, the seven ADRs in `docs/adr/`, and the measurements in `docs/verification-report.md` |
+| Evidence basis | The repository source under `src/dawn_cad_agent/`, the test suite under `tests/`, the adapter source under `adapters/freecad/` with its suite under `adapters/freecad/tests/`, the seven ADRs in `docs/adr/`, and the measurements in `docs/verification-report.md` |
 | Verification summary | **Root suite: 1,227 tests pass on CPython 3.11.16 and on CPython 3.14.7. Branch coverage 94.76% (3.11.16) / 94.77% (3.14.7) against a configured `fail_under = 90`, from a measured range of 94.74–94.80% across repeated runs. `ruff check`, `ruff format --check`, and strict `mypy` are clean on both interpreters. Adapter suite: 301 tests with 100.00% branch coverage, and `ruff check`, `ruff format --check`, and strict `mypy` clean over 30 files.** See `docs/verification-report.md` §2 and §2.7 for the exact commands and the reproducibility caveat. |
 
 ## 1. Executive summary and truth boundary
 
-Kala Agent is a local-first, single-user engineering design agent. It uses a
+Dawn CAD Agent is a local-first, single-user engineering design agent. It uses a
 field-independent kernel and declarative domain packages for mechanical components, parametric wings,
 and buildings. The end-to-end reference is a mechanical bracket-like component: it exercises typed
 parameters, deterministic derived evaluation, a report written to the content-addressed store, a
@@ -37,7 +37,7 @@ The central architecture is conservative and, as of 2026-09-26, largely implemen
   package-signature trust, and wired memory are **not** implemented (§3.4, §3.9).
 - The data directory is created `0o700` and the database `0o600` regardless of umask, and the only
   way to serve the API is a command that refuses any non-loopback bind.
-- One **optional** external integration exists: the `kala-agent-freecad` distribution at
+- One **optional** external integration exists: the `dawn-cad-agent-freecad` distribution at
   `adapters/freecad`, which publishes two real CAD/CAE tools (`cad.freecad-geometry`,
   `cad.freecad-fem`) behind the existing tool plane. It is a **separate distribution, not a core
   module**: the core never imports it, the core's dependencies are unchanged, and the composition root
@@ -81,10 +81,10 @@ High-severity runtime risk that is still open.
 | Model gateway | `runtime/model_gateway.py` | `ModelGateway`, `LLMClient` protocol, `LocalModelClient` (deterministic, offline), `OpenAICompatibleClient` (opt-in: consent + non-empty allowlist + per-request policy + manifest) |
 | Agent coordinator | `runtime/agent.py` | `StepCatalog`, `OfflinePlanner`, `ModelPlanner`, `DegradingPlanner`, `AgentCoordinator` |
 | Domain packages | `domains/__init__.py`, `domains/{mechanical,wing,building}/` | `DomainPackage`, `ParameterSpec`, `CatalogStep`, `DomainEvaluator`, `EvaluatorImplementation`, `run_reference_workflow`; 3 packages, 10 catalog steps |
-| Composition root | `application.py` | `KalaApplication`: two-phase `PRE_COMMIT` revision commit with head CAS, restart restore, reserved kernel-state namespace, workflow driver |
+| Composition root | `application.py` | `DawnCadApplication`: two-phase `PRE_COMMIT` revision commit with head CAS, restart restore, reserved kernel-state namespace, workflow driver |
 | HTTP adapter | `api/` | FastAPI app, 17 routes, Host guard, bearer token, cross-origin refusal, body limit, security headers |
 | CLI | `cli/main.py` | `argparse` CLI, **12** subcommands including a loopback-only `serve`, JSON to stdout, 4 exit codes |
-| **Optional FreeCAD adapter (separate distribution, not a core module)** | `adapters/freecad/src/kala_agent_freecad/` — `availability.py`, `contracts.py`, `registration.py`, `policy.py`, `worker.py`, `errors.py`, `cad/{runtime,arguments,artifacts,geometry,fem}.py` | Distribution **`kala-agent-freecad`**: 2 frozen tool contracts (`cad.freecad-geometry` 1.0.0, `cad.freecad-fem` 1.0.0), `discover`, `register`, `register_if_available`, `worker_import_roots`, `freecad_import_roots`, `tool_identifiers`, `cad_profile`, `cad_report`, `FREECAD_IMPORT_ORDER`, 6 typed error classes, 2 worker entry points. 13 modules, 301 tests, 100% branch coverage. **Not loaded by `KalaApplication`.** §3.2, §10.7 |
+| **Optional FreeCAD adapter (separate distribution, not a core module)** | `adapters/freecad/src/dawn_cad_agent_freecad/` — `availability.py`, `contracts.py`, `registration.py`, `policy.py`, `worker.py`, `errors.py`, `cad/{runtime,arguments,artifacts,geometry,fem}.py` | Distribution **`dawn-cad-agent-freecad`**: 2 frozen tool contracts (`cad.freecad-geometry` 1.0.0, `cad.freecad-fem` 1.0.0), `discover`, `register`, `register_if_available`, `worker_import_roots`, `freecad_import_roots`, `tool_identifiers`, `cad_profile`, `cad_report`, `FREECAD_IMPORT_ORDER`, 6 typed error classes, 2 worker entry points. 13 modules, 301 tests, 100% branch coverage. **Not loaded by `DawnCadApplication`.** §3.2, §10.7 |
 
 ## 3. Deviations, limitations, and remaining work
 
@@ -106,8 +106,8 @@ that cannot contain executable Python. What is implemented is a middle position:
 - There is **no** non-Turing-complete expression language, no sandboxed expression evaluator, and no
   data-only loader. A third-party package cannot be loaded at all.
 - The import boundary is enforced by a static AST test
-  (`tests/unit/test_domains.py:975`): domain code may import only `kala_agent.contracts` and
-  `kala_agent.domains`, never `kernel`, `tools`, `persistence`, `runtime`, `api`, `cli`, or
+  (`tests/unit/test_domains.py:975`): domain code may import only `dawn_cad_agent.contracts` and
+  `dawn_cad_agent.domains`, never `kernel`, `tools`, `persistence`, `runtime`, `api`, `cli`, or
   `config`. That constrains the damage a package can do, but it does not make a package *inert*.
 
 Two controls were added since the last revision of this report, and they are real improvements —
@@ -138,7 +138,7 @@ This section used to read "there is no native executable, no vendor SDK, no geom
 mesher, no FEA or CFD solver anywhere in the repository". That is no longer true, and the accurate
 statement has to be narrower.
 
-**What exists.** `adapters/freecad` is a **separate distribution**, `kala-agent-freecad`, with its own
+**What exists.** `adapters/freecad` is a **separate distribution**, `dawn-cad-agent-freecad`, with its own
 `pyproject.toml`, its own `src` root, its own tests, and its own lint, type, and coverage configuration.
 It publishes two frozen tool contracts through the existing tool plane:
 
@@ -149,25 +149,25 @@ It publishes two frozen tool contracts through the existing tool plane:
 
 **Why it is a separate distribution and not a core module.** The core never imports it, and a static
 AST test enforces that in both directions (`tests/unit/test_adapter_boundaries.py`): no module under
-`src/kala_agent/` imports `FreeCAD`, `femtools`, or `kala_agent_freecad`, and no module under the
-adapter imports `kala_agent.application`, `api`, `cli`, `domains`, `kernel`, `persistence`, or
+`src/dawn_cad_agent/` imports `FreeCAD`, `femtools`, or `dawn_cad_agent_freecad`, and no module under the
+adapter imports `dawn_cad_agent.application`, `api`, `cli`, `domains`, `kernel`, `persistence`, or
 `runtime`. The root `pyproject.toml` gains no dependency and no extra; its runtime dependencies remain
-exactly `fastapi` and `pydantic`. `pyproject.toml` in the adapter declares `kala-agent` and `pydantic`
+exactly `fastapi` and `pydantic`. `pyproject.toml` in the adapter declares `dawn-cad-agent` and `pydantic`
 only, and never a FreeCAD wheel.
 
 **Why that matters for the MVP's claims.** Three properties would all be false if the adapter were
 wired in:
 
-1. `kala-agent init` would list two more tools, and the tool catalog would depend on what happens to
+1. `dawn-cad-agent init` would list two more tools, and the tool catalog would depend on what happens to
    be installed on the host.
 2. The product's isolation profile and approval surface would change because of an optional system
    dependency.
 3. A host without FreeCAD would see an import error in the composition root instead of an unaffected
    product.
 
-**The composition root does not load the adapter.** `KalaApplication` does not import
-`kala_agent_freecad`, does not call `discover()`, does not register `cad.freecad-geometry` or
-`cad.freecad-fem`, and does not dispatch them. `kala-agent init` reports exactly
+**The composition root does not load the adapter.** `DawnCadApplication` does not import
+`dawn_cad_agent_freecad`, does not call `discover()`, does not register `cad.freecad-geometry` or
+`cad.freecad-fem`, and does not dispatch them. `dawn-cad-agent init` reports exactly
 `["mechanical.reference-simulator"]` under `tools`. No HTTP route and no CLI subcommand reaches either
 tool. **An embedder that wants CAD must install the distribution and register it explicitly** with
 `register_if_available(registry, discover())`, hand the executor `worker_import_roots(...)` as
@@ -211,7 +211,7 @@ bounds on surrogate arithmetic, **not** engineering acceptance criteria.
 
 `kernel/memory.py` implements a bounded two-tier `MemoryManager` (in-process working set plus durable
 `MemoryRepository` rows, with conflict detection, expiry, and optional provenance-on-promotion). It is
-tested and exported, but it is **not constructed by `KalaApplication`**, so no product path stores or
+tested and exported, but it is **not constructed by `DawnCadApplication`**, so no product path stores or
 retrieves a memory. There is no embedding, no similarity index, and no retrieval at all. Memory tier
 aspiration (T0–T5 in the old report) is not realized beyond the two tiers described here.
 
@@ -252,7 +252,7 @@ This is the most important security deviation and it is stated in code as well a
   non-empty `reason` and an **empty** `controls` tuple — the tool saying in one line that it confines
   a process and not a filesystem. The strict verdict is allowed with an empty `reason` and the full
   observed control set, every one verified from inside a real child.
-- The application (`KalaApplication.__init__`) does not select the strict profile, so the MVP runs
+- The application (`DawnCadApplication.__init__`) does not select the strict profile, so the MVP runs
   portable. **Consequence: the fail-closed path above is real, tested, and never reached by the
   shipped product.** Enabling strict mode is a configuration change, not a code path the reference
   loop exercises. This remains the only High-severity runtime risk that is open
@@ -277,7 +277,7 @@ This is the most important security deviation and it is stated in code as well a
 
 ### 3.8 No projection or replay product layer
 
-The journal is verified and queryable (`EventJournal.read`, `/api/v1/events`, `kala-agent events`),
+The journal is verified and queryable (`EventJournal.read`, `/api/v1/events`, `dawn-cad-agent events`),
 but there is no read-model projection, no projection rebuild, and no golden-replay harness that
 re-executes a recorded run. `SnapshotStore` persists canonical-JSON workflow state with a digest, and
 `WorkflowState.to_json()`/`from_json()` round-trip, which is the precondition for replay — the replay
@@ -299,14 +299,14 @@ manifest selection is likewise unimplemented.
   checkpoint types (`PLAN_APPROVAL`, `TOOL_CLASS_CHANGE`, `EGRESS`, `EXPORT`, `PROVIDER_DEGRADED`)
   exist in the contract, the policy engine, and the tool plane, and are covered by security tests,
   but the shipped mechanical workflow reaches only `PRE_COMMIT`.
-- `OfflinePlanner` and `ModelPlanner` exist; `KalaApplication` wires only `OfflinePlanner`. The
+- `OfflinePlanner` and `ModelPlanner` exist; `DawnCadApplication` wires only `OfflinePlanner`. The
   reference run therefore plans deterministically and never calls the gateway, so
   `provenance.model_transcript_digest` is `null` on the reference path.
 - **The reference workflow does not dispatch a tool.** `run_mechanical_reference_workflow` advances
   the workflow by calling each domain package's evaluator in-process, so
   `provenance.tool_call_ids` is `[]` on every reference revision. `ToolExecutor` is constructed,
   configured with the profile, budget ledger, and policy engine, and exposed as
-  `KalaApplication.tool_executor`; `mechanical.reference-simulator` is registered; and
+  `DawnCadApplication.tool_executor`; `mechanical.reference-simulator` is registered; and
   `AgentCoordinator` dispatches through the executor. But no HTTP route, CLI command, or workflow
   step routes a call through it. The out-of-process tool plane is real and independently tested
   (`tests/security/test_tool_executor.py`, 44 tests); it is simply not wired into the reference loop
@@ -320,9 +320,9 @@ manifest selection is likewise unimplemented.
   exists; field independence is enforced structurally by the import test and by the absence of
   domain nouns in `kernel/`.
 - **The optional FreeCAD adapter is not wired into the product.** It is implemented, tested, and
-  measured, and the composition root deliberately does not load it (§3.2, §10.7). `KalaApplication`
+  measured, and the composition root deliberately does not load it (§3.2, §10.7). `DawnCadApplication`
   does not call `discover()`, does not register `cad.freecad-geometry` or `cad.freecad-fem`, and does not
-  dispatch them; `kala-agent init` lists only `mechanical.reference-simulator`; no HTTP route and no
+  dispatch them; `dawn-cad-agent init` lists only `mechanical.reference-simulator`; no HTTP route and no
   CLI subcommand reaches either tool; and no catalog step or workflow step maps to them. The tools are
   reachable only by embedding code that calls `register_if_available` and constructs its own
   `ToolExecutor`. This is the same category of gap as the two rows above it — a real component off the
@@ -349,7 +349,7 @@ left-hand row as a fix.
 | 10 | **Fail-closed classification** — `_derive_classification` is monotone toward `design_binary`; a recognised signature, non-decodable bytes, an unrecognised extension, or the tool's own claim all yield `design_binary`, and an **unknown** format defaults to `design_binary` rather than falling through to a permissive case | `tools/executor.py:441` | `tests/security/test_tool_executor.py:1124` | The signature list is a fixed table. Safety does not depend on its completeness, because the default is the strict case. |
 | 11 | **Honest, probed Linux sandbox controls** — the probe builds the exact spec the executor would build and verifies each control from inside a real child; only observed controls are reported, a timeout is 30 s, and a missing required control yields `available=False` with a short sanitized reason | `tools/sandbox.py` | `tests/security/test_tool_executor.py:568`, `docs/verification-report.md` §5 | **G2.** The shipped default is still the portable profile, so the strict verdict and its fail-closed path are not reached by the product. |
 | 12 | **Portable-mode limitations stated in code** — `judge_sandbox` returns the literal reason `the portable profile confines a process, not the filesystem` with an **empty** control tuple, and `SandboxProfile.enforced_controls` never claims a filesystem control under the portable profile | `tools/sandbox.py` | `test_tool_executor.py:568` | Making the honest statement is not the same as fixing the limitation. See row 11. |
-| 13 | **3.11 interpreter and import-root fix** — the `runtime/model_gateway.py:306` dataclass field uses `default_factory`, removing the version sensitivity that made CPython 3.11 reject `MappingProxyType({})` as a mutable default. Verified on a real 3.11.16 venv with the `src` import root, driving the installed `kala-agent` console script | `runtime/model_gateway.py:306` | `docs/verification-report.md` §6 R1; 1,227 tests and all three gates pass on 3.11.16 | Nothing. The declared `requires-python = ">=3.11"` floor is now true. |
+| 13 | **3.11 interpreter and import-root fix** — the `runtime/model_gateway.py:306` dataclass field uses `default_factory`, removing the version sensitivity that made CPython 3.11 reject `MappingProxyType({})` as a mutable default. Verified on a real 3.11.16 venv with the `src` import root, driving the installed `dawn-cad-agent` console script | `runtime/model_gateway.py:306` | `docs/verification-report.md` §6 R1; 1,227 tests and all three gates pass on 3.11.16 | Nothing. The declared `requires-python = ">=3.11"` floor is now true. |
 | 14 | **Per-request egress policy and manifest** — a fresh `PolicyRequest` is built and authorized on **every** call rather than cached against a client-level grant, and an `ModelEgressManifest` must be recorded before dispatch; a missing or failing callback raises | `runtime/model_gateway.py:1269,1339` | `tests/security/test_model_residency.py:114,158,185,208,263,300` | The manifest sink is a callback; where it writes is a deployment decision, and no audit query reads it back (G6). |
 | 15 | **Byte-safe redaction and truncation** — truncation encodes to UTF-8, slices at the byte bound, and decodes with `errors="ignore"`, so a character straddling the cut is dropped whole; all size checks and outbound payload bounds are in bytes | `runtime/model_gateway.py:236,564,566,1017,1541,1550` | `tests/security/test_model_residency.py:340` | Redaction is a pattern match; a secret in an unusual shape is not caught. |
 | 16 | **`Host`/bearer/body boundary** — loopback `Host` only, exactly one `Host`, every wildcard refused explicitly, bearer token on every mutating method from one method set, body limit answering every method with buffered replay, any `Origin` refused, security headers on refusals too | `api/boundary.py`, `api/middleware.py` | `tests/security/test_api_boundary.py` (15), `tests/unit/test_api.py:612,629,652,677,800,815` | A proxy-header middleware that trusts `X-Forwarded-Host` would defeat the guard and is not detected at runtime. |
@@ -357,8 +357,8 @@ left-hand row as a fix.
 | 18 | **Health egress truth** — `egress_configured` is derived from the client the application actually holds, never from a setting or an intent, and `provider_endpoint_declared` reports whether an endpoint was ever declared | `application.py:1073`, `api/app.py:153` | `tests/unit/test_api.py:76,97,113,125,133,142`, `tests/unit/test_cli.py:175,640` | None identified. The property is client-derived, so it cannot report a path the client does not have. |
 | 19 | **Domain evaluator implementation digests** — every evaluator is identified by qualified name, the SHA-256 of its defining module's source file, its step, and its capabilities; the digest is folded into the package digest and pinned on every revision. An evaluator with no identifiable source is refused, not digested blind | `domains/__init__.py:55,169,383,463,570,623` | `tests/security/test_domain_integrity.py:261,320,333,366`, `tests/unit/test_domains.py:834` | **G1.** This identifies the implementation; it does not make it inert. See §3.1. |
 | 20 | **Domain capability enforcement** — a step and its evaluator must declare the same capability set, and a run's request must match the declared set **exactly** (not empty, not missing a declaration, not carrying an extra), checked **before any evaluation runs** | `domains/__init__.py:551,727,741,750,757` | `tests/security/test_domain_integrity.py:302,407`, `tests/unit/test_domains.py:872` | **G1.** Exact-match enforcement is not a judgement about whether the requested capability set is reasonable. |
-| 21 | **Optional system dependency kept out of the core** — FreeCAD support ships as the separate distribution `kala-agent-freecad` at `adapters/freecad`; no module under `src/kala_agent/` imports `FreeCAD`, `femtools`, or `kala_agent_freecad`, no adapter module imports `kala_agent.{application,api,cli,domains,kernel,persistence,runtime}`, the root `pyproject.toml` gains no dependency, and no adapter module imports FreeCAD at module scope — every import is call-time, in the fixed order `FreeCAD` → `Part` → `ObjectsFem` → optional `femtools.ccxtools` | `tests/unit/test_adapter_boundaries.py`, `adapters/freecad/src/kala_agent_freecad/cad/runtime.py:35`, `adapters/freecad/pyproject.toml` | `adapters/freecad/tests/test_cad_live.py:242` (observed import order in a real subprocess), `test_cad_runtime_loader.py` (16), 301 adapter tests at 100% branch coverage | **G9.** Keeping the dependency out of the core does not put the tools on a product path, and a discovered `ccx` is validated structurally, not by signature. §3.2, §10.7. |
-| 22 | **Solver honesty under absence** — the FEM tool always builds a real analysis document and runs the solver only behind a safely discovered `ccx`; without one it reports `solver_unavailable` with `executed: false`, `results.available: false`, and null displacement and stress. No FEM input field carries an executable path, and `is_safe_calculix` requires a bounded basename, no path separator, a regular non-empty file of at most 64 MiB, and an execute bit | `adapters/freecad/src/kala_agent_freecad/cad/fem.py:343`, `availability.py:189` | `adapters/freecad/tests/test_cad_live.py:177`, `test_cad_fem_fakes.py` (32), `test_executor_live.py::test_both_tools_register_and_dispatch` | **G9, G3.** A refused solve is the correct outcome, not an analysis. No mesher or solver is bundled, pinned, or verified. |
+| 21 | **Optional system dependency kept out of the core** — FreeCAD support ships as the separate distribution `dawn-cad-agent-freecad` at `adapters/freecad`; no module under `src/dawn_cad_agent/` imports `FreeCAD`, `femtools`, or `dawn_cad_agent_freecad`, no adapter module imports `dawn_cad_agent.{application,api,cli,domains,kernel,persistence,runtime}`, the root `pyproject.toml` gains no dependency, and no adapter module imports FreeCAD at module scope — every import is call-time, in the fixed order `FreeCAD` → `Part` → `ObjectsFem` → optional `femtools.ccxtools` | `tests/unit/test_adapter_boundaries.py`, `adapters/freecad/src/dawn_cad_agent_freecad/cad/runtime.py:35`, `adapters/freecad/pyproject.toml` | `adapters/freecad/tests/test_cad_live.py:242` (observed import order in a real subprocess), `test_cad_runtime_loader.py` (16), 301 adapter tests at 100% branch coverage | **G9.** Keeping the dependency out of the core does not put the tools on a product path, and a discovered `ccx` is validated structurally, not by signature. §3.2, §10.7. |
+| 22 | **Solver honesty under absence** — the FEM tool always builds a real analysis document and runs the solver only behind a safely discovered `ccx`; without one it reports `solver_unavailable` with `executed: false`, `results.available: false`, and null displacement and stress. No FEM input field carries an executable path, and `is_safe_calculix` requires a bounded basename, no path separator, a regular non-empty file of at most 64 MiB, and an execute bit | `adapters/freecad/src/dawn_cad_agent_freecad/cad/fem.py:343`, `availability.py:189` | `adapters/freecad/tests/test_cad_live.py:177`, `test_cad_fem_fakes.py` (32), `test_executor_live.py::test_both_tools_register_and_dispatch` | **G9, G3.** A refused solve is the correct outcome, not an analysis. No mesher or solver is bundled, pinned, or verified. |
 
 Rows 1–22 are closed defects or delivered controls. They are **not** a claim that the system is
 finished. The open gaps are enumerated in `docs/verification-report.md` §6 (G1–G9) and
@@ -370,7 +370,7 @@ finished. The open gaps are enumerated in `docs/verification-report.md` §6 (G1�
 
 | ID | Priority | Requirement | Status | Evidence |
 |---|---|---|---|---|
-| FR-01 | Critical | Local-first single-user, no required network service | Implemented | `KalaApplication` builds a `LocalModelClient` gateway; `/health` reports `offline: true`; `tests/security/test_model_residency.py` |
+| FR-01 | Critical | Local-first single-user, no required network service | Implemented | `DawnCadApplication` builds a `LocalModelClient` gateway; `/health` reports `offline: true`; `tests/security/test_model_residency.py` |
 | FR-02 | Critical | Field-independent kernel | Implemented | `tests/unit/test_kernel.py:268` parses every `kernel/*.py` and rejects imports of `domains`, `runtime`, `tools` |
 | FR-03 | High | Mechanical, wing, building packages | Implemented | `domains/{mechanical,wing,building}/`, 10 catalog steps, `tests/unit/test_domains.py:729` runs all three through one interface |
 | FR-04 | High | Simple mechanical component as first reference | Implemented | `tests/integration/test_mechanical_loop.py` (12 tests) |
@@ -386,7 +386,7 @@ finished. The open gaps are enumerated in `docs/verification-report.md` §6 (G1�
 | FR-16 | Critical | One served surface, loopback only, with an honest report of what the process can reach | Implemented | `build_serve_target` refuses any non-loopback bind before a socket exists (`cli/main.py:450`); `egress_configured` is client-derived (`application.py:1073`); `tests/unit/test_cli.py:99,175`, `tests/unit/test_api.py:113` |
 | FR-14 | Critical | Least privilege, trust, sandboxing, provenance, rollback, budgets | Partially | Least privilege, sandboxing, provenance recording, and budgets implemented; **rollback** and package-signature trust are not (3.9) |
 | FR-15 | Critical | Deterministic control flow with bounded LLM planning | Implemented | `WorkflowEngine` + `PlanValidator` (13 rejection codes) + `RunBudget.replanning_attempts`; `ModelPlanner` exists but is not the wired planner |
-| FR-17 | High | An optional CAD/CAE tool adapter, delivered outside the kernel, behind the existing tool plane | **Implemented as a separate distribution; not wired into any product path** | `adapters/freecad` (distribution `kala-agent-freecad`), tools `cad.freecad-geometry` 1.0.0 and `cad.freecad-fem` 1.0.0; `tests/unit/test_adapter_boundaries.py` (no core import, in both directions); 301 adapter tests at 100% branch coverage. `KalaApplication` does not register or dispatch either tool, and no HTTP route or CLI command reaches them (3.2, 3.10) |
+| FR-17 | High | An optional CAD/CAE tool adapter, delivered outside the kernel, behind the existing tool plane | **Implemented as a separate distribution; not wired into any product path** | `adapters/freecad` (distribution `dawn-cad-agent-freecad`), tools `cad.freecad-geometry` 1.0.0 and `cad.freecad-fem` 1.0.0; `tests/unit/test_adapter_boundaries.py` (no core import, in both directions); 301 adapter tests at 100% branch coverage. `DawnCadApplication` does not register or dispatch either tool, and no HTTP route or CLI command reaches them (3.2, 3.10) |
 
 ### 4.2 Non-functional requirements
 
@@ -410,7 +410,7 @@ finished. The open gaps are enumerated in `docs/verification-report.md` §6 (G1�
 | NFR-13 | Recovery from a verified checkpoint | `SnapshotStore.restore_latest` + policy/budget state restore; a tampered kernel-state record stops launch | Verified |
 | NFR-14 | Portability | Declared `requires-python = ">=3.11"`; 1,227 tests and all three gates pass on CPython 3.11.16 and 3.14.7 | **Met.** The `MappingProxyType` dataclass default that broke 3.11 is now a `default_factory`. See `docs/verification-report.md` R1. |
 | NFR-15 | Documentation honesty | This report, `docs/verification-report.md`, `docs/threat-model.md` | This document set |
-| NFR-19 | An optional system dependency must not become a core dependency | The root `pyproject.toml` declares only `fastapi` and `pydantic`; no module under `src/kala_agent/` imports `FreeCAD`, `femtools`, or `kala_agent_freecad`; the adapter's own dependencies are `kala-agent` and `pydantic` and never a FreeCAD wheel; 284 of the adapter's 301 tests run with no FreeCAD installed | Verified — `tests/unit/test_adapter_boundaries.py`; `docs/verification-report.md` §2.7. **Not verified:** that no import of the adapter is *possible*, only that none exists in the source tree. The boundary is a repository gate, not a runtime guard (§8.3 rule 7) |
+| NFR-19 | An optional system dependency must not become a core dependency | The root `pyproject.toml` declares only `fastapi` and `pydantic`; no module under `src/dawn_cad_agent/` imports `FreeCAD`, `femtools`, or `dawn_cad_agent_freecad`; the adapter's own dependencies are `dawn-cad-agent` and `pydantic` and never a FreeCAD wheel; 284 of the adapter's 301 tests run with no FreeCAD installed | Verified — `tests/unit/test_adapter_boundaries.py`; `docs/verification-report.md` §2.7. **Not verified:** that no import of the adapter is *possible*, only that none exists in the source tree. The boundary is a repository gate, not a runtime guard (§8.3 rule 7) |
 
 ## 5. Assumptions and explicit non-goals
 
@@ -435,7 +435,7 @@ finished. The open gaps are enumerated in `docs/verification-report.md` §6 (G1�
    together, but nothing verifies a signature. Every package today is first-party and trusted.
 8. Real CAD/CAE tools may be added later. Their licensing, native dependencies, hardware needs, and
    solver nondeterminism are outside this MVP. **This assumption has now been exercised once:** the
-   optional `kala-agent-freecad` distribution (§3.2, §10.7) integrates FreeCAD 1.1.3 (LGPL-2.0-only)
+   optional `dawn-cad-agent-freecad` distribution (§3.2, §10.7) integrates FreeCAD 1.1.3 (LGPL-2.0-only)
    as a **host system dependency** discovered at runtime, with no wheel, and handles the licensing,
    native-dependency, and isolation consequences explicitly. Solver nondeterminism and hardware needs
    remain open, and the integration is deliberately not wired in.
@@ -447,7 +447,7 @@ The MVP does **not**:
 - provide a multi-user, hosted, or collaborative service;
 - synchronize projects across devices or resolve concurrent edits by different people;
 - perform CAD authoring, geometry, meshing, FEA, CFD, thermal, structural, or optimization analysis
-  **as a product capability**. The optional `kala-agent-freecad` distribution builds primitive solids,
+  **as a product capability**. The optional `dawn-cad-agent-freecad` distribution builds primitive solids,
   measurements, exports, and a real FEM analysis *document* (§3.2, §10.7), and it is not a product
   path; it produces no solved FEM result without a solver this repository neither bundles nor verifies;
 - implement or interpret any building code;
@@ -502,7 +502,7 @@ flowchart TB
         API["FastAPI\napi/app.py\n17 routes, Host guard, bearer token"]
     end
 
-    APP["KalaApplication\napplication.py\ncomposition root, two-phase commit, restart restore"]
+    APP["DawnCadApplication\napplication.py\ncomposition root, two-phase commit, restart restore"]
 
     subgraph kernel["Field-independent kernel"]
         WF["WorkflowEngine\nkernel/workflow.py"]
@@ -521,11 +521,11 @@ flowchart TB
     end
 
     subgraph adapter["Optional external distribution (NOT a core module)"]
-        ADAPT["kala-agent-freecad\nadapters/freecad\nseparate distribution, own pyproject"]
+        ADAPT["dawn-cad-agent-freecad\nadapters/freecad\nseparate distribution, own pyproject"]
         ADTOOLS["cad.freecad-geometry 1.0.0\ncad.freecad-fem 1.0.0\nSubprocessToolHandler"]
         ADREG["discover / register_if_available\nworker_import_roots\ncad_profile() strict Linux"]
         ADWF["worker: invoke_geometry, invoke_fem\nlazy import: FreeCAD, Part, ObjectsFem,\noptional femtools.ccxtools"]
-        NOTE["no core import in either direction\nKalaApplication does not load it"]
+        NOTE["no core import in either direction\nDawnCadApplication does not load it"]
     end
 
     subgraph model["Provider-neutral model gateway"]
@@ -544,7 +544,7 @@ flowchart TB
     end
 
     subgraph store["Local system of record"]
-        DB[("SQLite schema v2\nkala.sqlite3 0600\nin a 0700 data directory\nserialized single writer")]
+        DB[("SQLite schema v2\ndawncad.sqlite3 0600\nin a 0700 data directory\nserialized single writer")]
         JRN[("events: append-only,\nhash-chained")]
         KSN[("kernel-state: reserved\naggregates")]
         CAS[("Content-addressed\nartifact store\nSHA-256, 0700/0600")]
@@ -586,16 +586,16 @@ flowchart TB
     AG -.not used by the adapters.-> EXE
 ```
 
-Dotted edges are real components that the reference path does not take. `KalaApplication` constructs
+Dotted edges are real components that the reference path does not take. `DawnCadApplication` constructs
 the executor and registers the simulator tool, and `AgentCoordinator` dispatches through the executor,
 but no workflow step, HTTP route, or CLI command does. See section 3.10. The `serve` edge is solid
 because it is the one path that actually opens a socket, and it is loopback-only by construction.
 
-The `adapter` subgraph is the one part of that diagram that is **not** in `src/kala_agent/` at all. It
+The `adapter` subgraph is the one part of that diagram that is **not** in `src/dawn_cad_agent/` at all. It
 is a separate distribution with its own `pyproject.toml`, its own tests, and its own quality gates. The
 only edge into the kernel is the dotted `EXE` → `ADREG` edge, and it is labelled with the entire seam:
 `SubprocessToolHandler`, `ToolRegistry.register`, `ToolExecutor(import_roots=…)`, and
-`SandboxProfile`. There is **no** edge from `APP` to the adapter, because `KalaApplication` does not
+`SandboxProfile`. There is **no** edge from `APP` to the adapter, because `DawnCadApplication` does not
 import it, does not discover FreeCAD, and does not register either tool. See §3.2 and §10.7.
 
 ### 7.2 The mechanical reference run, as built
@@ -606,7 +606,7 @@ This is the exact path exercised by `tests/integration/test_mechanical_loop.py` 
 sequenceDiagram
     participant U as Local operator
     participant P as CLI or HTTP adapter
-    participant A as KalaApplication
+    participant A as DawnCadApplication
     participant W as WorkflowEngine
     participant D as Domain package
     participant S as SQLite and CAS
@@ -653,7 +653,7 @@ The two-phase commit is the security-relevant part and is spelled out in section
 The note at the end of that diagram is a material fact, not a footnote. The reference workflow
 evaluates each catalog step by calling the domain package's evaluator **in the kernel process**, and
 its plan comes from `OfflinePlanner`, so it never contacts a model. `ToolExecutor` is constructed,
-configured, and exposed by `KalaApplication`, and `mechanical.reference-simulator` is registered in
+configured, and exposed by `DawnCadApplication`, and `mechanical.reference-simulator` is registered in
 the tool registry, but **no tool is dispatched on the reference path** — which is why
 `provenance.tool_call_ids` is `[]` and `model_transcript_digest` is `null` on every reference
 revision. The out-of-process tool plane is fully implemented and independently exercised by
@@ -665,7 +665,7 @@ path yet. See section 3.10.
 ### 8.1 As-built layout
 
 ```text
-src/kala_agent/
+src/dawn_cad_agent/
 ├── config.py              validated Settings, 7 env overrides, 4 derived paths
 ├── application.py         composition root: wiring, revision commit, restart restore
 ├── contracts/             frozen strict Pydantic vocabulary; leaf package
@@ -682,9 +682,9 @@ src/kala_agent/
 └── cli/                   argparse CLI
 
 adapters/
-└── freecad/               SEPARATE DISTRIBUTION kala-agent-freecad, not on any import path above
-    ├── pyproject.toml     own distribution name, own deps (kala-agent, pydantic), own quality config
-    ├── src/kala_agent_freecad/
+└── freecad/               SEPARATE DISTRIBUTION dawn-cad-agent-freecad, not on any import path above
+    ├── pyproject.toml     own distribution name, own deps (dawn-cad-agent, pydantic), own quality config
+    ├── src/dawn_cad_agent_freecad/
     │   ├── availability.py   discovery, isolated version probe, is_safe_calculix
     │   ├── contracts.py      2 frozen tool contracts, schemas, digests, handlers
     │   ├── registration.py   register, register_if_available, worker_import_roots
@@ -695,7 +695,7 @@ adapters/
     └── tests/           301 tests, 100% branch coverage
 ```
 
-There is no `adapters/` **inside** `src/kala_agent/`, and no `security/` or `memory/` package. Their
+There is no `adapters/` **inside** `src/dawn_cad_agent/`, and no `security/` or `memory/` package. Their
 responsibilities are distributed: provider adaptation lives in `runtime/model_gateway.py`, trust and
 sandbox policy in `tools/sandbox.py` and `tools/registry.py`, provenance recording in
 `application.py`, memory in `kernel/memory.py`. The one directory named `adapters/` is a **sibling of
@@ -714,14 +714,14 @@ sandbox policy in `tools/sandbox.py` and `tools/registry.py`, provenance recordi
 | `api` | ASGI transport, request boundary, error shapes, request/response models | Business rules, direct provider calls, direct database writes | `tests/security/test_api_boundary.py` (15) |
 | `cli` | Argument parsing, JSON presentation, exit codes, loopback-only bind decision | Business rules, approval decisions, network access, binding a routable address | `tests/unit/test_cli.py` (19) |
 | `application` | Composition, lifecycle, domain bindings, revision commit, restart restore | Engineering rules of its own; anything not already a rule of a component it holds | `tests/integration/test_mechanical_loop.py` |
-| `adapters/freecad` (external distribution) | Host discovery of FreeCAD, two frozen CAD/CAE tool contracts, the CAD sandbox profile, worker entry points, workspace-confined artifact publication | Importing `kala_agent.{application,api,cli,domains,kernel,persistence,runtime}`; importing FreeCAD at module scope; self-authorizing; accepting a solver path from a caller | `tests/unit/test_adapter_boundaries.py` (core direction and adapter direction), `adapters/freecad/tests/` (301) |
+| `adapters/freecad` (external distribution) | Host discovery of FreeCAD, two frozen CAD/CAE tool contracts, the CAD sandbox profile, worker entry points, workspace-confined artifact publication | Importing `dawn_cad_agent.{application,api,cli,domains,kernel,persistence,runtime}`; importing FreeCAD at module scope; self-authorizing; accepting a solver path from a caller | `tests/unit/test_adapter_boundaries.py` (core direction and adapter direction), `adapters/freecad/tests/` (301) |
 
 ### 8.3 Import and vocabulary rules, as enforced
 
-1. `contracts` is a leaf and imports no other Kala Agent subsystem.
+1. `contracts` is a leaf and imports no other Dawn CAD Agent subsystem.
 2. `kernel` must not import `domains`, `runtime`, or `tools` — enforced by
    `tests/unit/test_kernel.py:268`, which parses every `kernel/*.py` with `ast`.
-3. `domains` may import only `kala_agent.contracts` and `kala_agent.domains` — enforced by
+3. `domains` may import only `dawn_cad_agent.contracts` and `dawn_cad_agent.domains` — enforced by
    `tests/unit/test_domains.py:975`, which parses every file under `domains/` and checks a fixed
    module count.
 4. `tools` must not import the network stack — enforced by
@@ -730,15 +730,15 @@ sandbox policy in `tools/sandbox.py` and `tools/registry.py`, provenance recordi
 6. **Not enforced:** a domain-vocabulary deny-list scan, and a transitive import-linter contract.
    Field independence currently rests on rules 2 and 3 plus review.
 7. **The optional adapter boundary, enforced in both directions** by
-   `tests/unit/test_adapter_boundaries.py`, which parses every file under `src/kala_agent/` and every
-   file under `adapters/freecad/src/kala_agent_freecad/` with `ast`:
-   - no core module imports `FreeCAD`, `femtools`, or `kala_agent_freecad`;
-   - no adapter module imports `kala_agent.application`, `kala_agent.api`, `kala_agent.cli`,
-     `kala_agent.domains`, `kala_agent.kernel`, `kala_agent.persistence`, or
-     `kala_agent.runtime`.
+   `tests/unit/test_adapter_boundaries.py`, which parses every file under `src/dawn_cad_agent/` and every
+   file under `adapters/freecad/src/dawn_cad_agent_freecad/` with `ast`:
+   - no core module imports `FreeCAD`, `femtools`, or `dawn_cad_agent_freecad`;
+   - no adapter module imports `dawn_cad_agent.application`, `dawn_cad_agent.api`, `dawn_cad_agent.cli`,
+     `dawn_cad_agent.domains`, `dawn_cad_agent.kernel`, `dawn_cad_agent.persistence`, or
+     `dawn_cad_agent.runtime`.
 
-   The adapter reaches the kernel only through `kala_agent.contracts` and
-   `kala_agent.tools.{protocol,registry,executor,sandbox}`. **This is a repository gate, not a runtime
+   The adapter reaches the kernel only through `dawn_cad_agent.contracts` and
+   `dawn_cad_agent.tools.{protocol,registry,executor,sandbox}`. **This is a repository gate, not a runtime
    guard**: it constrains the source tree, not installed bytecode, and it does not prevent an embedder
    from importing the adapter and calling `register_if_available`. That is the intended API.
 8. **Not enforced statically:** that no adapter module imports FreeCAD at module scope. The property is
@@ -751,7 +751,7 @@ sandbox policy in `tools/sandbox.py` and `tools/registry.py`, provenance recordi
 
 | Data | Authority | Storage | Rebuildable | Notes |
 |---|---|---|---|---|
-| Journal events | Authoritative | `events` table in `kala.sqlite3` | No | Append-only, hash-chained, schema-versioned |
+| Journal events | Authoritative | `events` table in `dawncad.sqlite3` | No | Append-only, hash-chained, schema-versioned |
 | Design revisions | Authoritative history | `design_revisions` table | State is reconstructible; the revision record is preserved | One writer, parent-linked, no mutation |
 | Design specifications | Authoritative | `design_specs` table | No | Written on first revision insert |
 | Checkpoint decisions | Authoritative | `approval_requests` table | No | Pending checkpoints are durable |
@@ -763,7 +763,7 @@ sandbox policy in `tools/sandbox.py` and `tools/registry.py`, provenance recordi
 | Model transcripts | Evidence of a recorded interaction | In-memory on the gateway, with a transcript callback | Not by re-querying a provider | Required for audit; may contain sensitive text |
 
 `Settings` exposes both `journal_path` (`<data_dir>/journal.sqlite3`) and `database_path`
-(`<data_dir>/kala.sqlite3`). **The journal path is not used by the implementation** — the
+(`<data_dir>/dawncad.sqlite3`). **The journal path is not used by the implementation** — the
 composition root opens `database_path`, and the event journal is the `events` table inside it. Treat
 `database_path` as the single authoritative local database, and treat the `journal_path` property as
 vestigial.
@@ -807,7 +807,7 @@ There is one `sqlite3.Connection` per `Database`, created with `check_same_threa
   to take that same lock, which closes the remaining escape hatch: code holding only the connection
   cannot interleave a statement with another thread's transaction.
 - `Database.transaction()` is a context manager that issues `BEGIN IMMEDIATE` at the top level and
-  `SAVEPOINT kala_agent_persistence` when already inside a transaction, rolling back only the
+  `SAVEPOINT dawn_cad_agent_persistence` when already inside a transaction, rolling back only the
   savepoint on a nested failure.
 - `Database.serialized()` is the read counterpart: it takes the lock for the duration of a read, so a
   read cannot observe a partially applied multi-statement write.
@@ -829,7 +829,7 @@ Each event commits to its own immutable content and to the digest of the event b
 
 - `EventChainFields` covers `sequence`, `event_type`, `aggregate_id`, `workflow_id`, `run_id`,
   `occurred_at`, the **payload** digest, and `previous_event_digest`.
-- The preimage is domain-separated (`kala-agent.event-chain.v1.sha256`) and every part is
+- The preimage is domain-separated (`dawn-cad-agent.event-chain.v1.sha256`) and every part is
   length-prefixed with an 8-byte big-endian length, so no field boundary can be forged by shifting
   characters between adjacent fields.
 - The genesis predecessor is `"0" * 64`.
@@ -934,7 +934,7 @@ Observed event sequence for one approved reference run:
 
 ### 9.7 Restart restore
 
-`KalaApplication.__init__` calls `_restore_kernel_state()` when it owns the policy engine or the
+`DawnCadApplication.__init__` calls `_restore_kernel_state()` when it owns the policy engine or the
 budget ledger. It reads the last `kernel-policy-state` and `kernel-budget-state` journal events and
 imports them. Import is strict:
 
@@ -979,7 +979,7 @@ Verified by `tests/security/test_revision_commit.py:676,709,735` and `tests/unit
 - exposes `require_capabilities()` with a precise `missing_capabilities` list.
 
 `RegisteredTool.trusted_in_process` is the only way tool code may run in the kernel process, and it
-is granted only to a handler that is (a) implemented by a module inside the `kala_agent` package
+is granted only to a handler that is (a) implemented by a module inside the `dawn_cad_agent` package
 directory, (b) not a `SubprocessToolHandler`, (c) `side_effect_level = none`, (d) not destructive, and
 (e) declares none of `egress`, `export`, `network`, `network.access`, `network.egress`,
 `network.internet`, `process.spawn`, `shell.execute`, `system.admin`.
@@ -1149,13 +1149,13 @@ elapsed:   ~224 ms
 ### 10.6 The reference tool
 
 `mechanical.reference-simulator` v1.0.0 (`tools/simulator.py`), entry point
-`kala_agent.tools.simulator:invoke`. It is a `SubprocessToolHandler` with strict input and output
+`dawn_cad_agent.tools.simulator:invoke`. It is a `SubprocessToolHandler` with strict input and output
 schemas, `side_effect_level = local_write`, and capabilities read from `SIMULATOR_CAPABILITIES`
 (`artifact.read`, `artifact.write`, `design.read`, `tool.execute`). It supports two operations,
 `beam_volume` and `bar_summary`, and can write `outputs/reference-report.json` into the call
 workspace.
 
-`KalaApplication` registers it in the tool registry — `kala-agent init` reports it under `tools` — and
+`DawnCadApplication` registers it in the tool registry — `dawn-cad-agent init` reports it under `tools` — and
 `mechanical_step_catalog()` maps every mechanical catalog step to it. **It is not dispatched by the
 reference workflow** (see section 3.10); it is dispatched by the tool plane's own tests and by
 `AgentCoordinator`.
@@ -1176,8 +1176,8 @@ Full detail, including the reasoning and the rejected alternatives, is in ADR-00
 
 | Item | Value |
 |---|---|
-| Distribution | `kala-agent-freecad` 0.1.0, package `kala_agent_freecad`, 13 modules |
-| Declared dependencies | `kala-agent>=0.1`, `pydantic>=2.10,<3`. **No FreeCAD, and no FreeCAD wheel** — it is a host system dependency |
+| Distribution | `dawn-cad-agent-freecad` 0.1.0, package `dawn_cad_agent_freecad`, 13 modules |
+| Declared dependencies | `dawn-cad-agent>=0.1`, `pydantic>=2.10,<3`. **No FreeCAD, and no FreeCAD wheel** — it is a host system dependency |
 | Tools | `cad.freecad-geometry` 1.0.0 (`…worker:invoke_geometry`), `cad.freecad-fem` 1.0.0 (`…worker:invoke_fem`), both `1.0.0` and both `SubprocessToolHandler` |
 | Capabilities | `("artifact.write", "design.write", "tool.execute")` — a subset of the kernel's default grant |
 | Side effect | `local_write`, `destructive = false`, `idempotent = true` |
@@ -1217,7 +1217,7 @@ list crossed with a fixed relative-layout table, and **keeps a candidate only if
 `FreeCAD.so`, `FreeCAD.dylib`, or `FreeCAD.py`.** It then reads the version in an isolated
 `python -I -B -c` probe with a constructed environment, a fresh temporary `HOME`, `cwd` inside that
 directory, a fixed `PATH`, no inherited `PYTHONPATH`, and a 30 s timeout; the roots travel in
-`KALA_FREECAD_PROBE_ROOTS` precisely because an isolated interpreter ignores `PYTHONPATH` on purpose.
+`DAWN_CAD_FREECAD_PROBE_ROOTS` precisely because an isolated interpreter ignores `PYTHONPATH` on purpose.
 The result is a frozen `FreeCADAvailability` whose fields are all bounded strings or tuples, and
 `availability.to_payload()` is safe to log.
 
@@ -1277,7 +1277,7 @@ exactly what happens when the executor computes its own probe, so:
 - the host itself **can** build the jail. Run outside the suite with the venv interpreter, the probe
   reports all six required controls plus `device_nodes_minimal`, `ipc_namespace`, `pid_namespace`,
   `procfs`, and `uts_namespace`, and no `scratch_tmpfs`. The refusal is therefore the executor's
-  `python_executable` default resolving to an interpreter that cannot import `kala_agent` before it
+  `python_executable` default resolving to an interpreter that cannot import `dawn_cad_agent` before it
   isolates — a kernel concern, recorded as an ADR-0007 Revisit Trigger and as **RR-19**.
 
 #### The lazy import order, and why it is a safety property
@@ -1399,9 +1399,9 @@ written to the protocol channel.
 #### The public registration pattern, and an executor construction
 
 ```python
-from kala_agent.tools.executor import ToolExecutor
-from kala_agent.tools.registry import ToolRegistry
-from kala_agent_freecad import (
+from dawn_cad_agent.tools.executor import ToolExecutor
+from dawn_cad_agent.tools.registry import ToolRegistry
+from dawn_cad_agent_freecad import (
     cad_profile, discover, register_if_available, tool_identifiers, worker_import_roots,
 )
 
@@ -1428,8 +1428,8 @@ wants to add them to something else. `tool_identifiers()` returns the published
 
 #### What the composition root does not do
 
-**`KalaApplication` performs none of the above.** It does not import `kala_agent_freecad`, does not call
-`discover()`, does not register either tool, and does not dispatch them. `kala-agent init` reports
+**`DawnCadApplication` performs none of the above.** It does not import `dawn_cad_agent_freecad`, does not call
+`discover()`, does not register either tool, and does not dispatch them. `dawn-cad-agent init` reports
 `tools: ["mechanical.reference-simulator"]` and nothing else. There is no HTTP route and no CLI
 subcommand for either CAD tool. **Embedding code must register the adapter explicitly**, and an
 operator who has not written that code has no CAD capability in this product even though the
@@ -1529,7 +1529,7 @@ than overwriting. `promote` re-checks conflicts, can require a `provenance_id` w
 set is bounded by `max_working_records` and expired entries are evicted first; exceeding the bound
 without an expired entry raises `MemoryPromotionError`.
 
-**It is not constructed by `KalaApplication`,** so no product path writes or reads a memory. See
+**It is not constructed by `DawnCadApplication`,** so no product path writes or reads a memory. See
 section 3.4.
 
 ## 12. The model gateway
@@ -1599,7 +1599,7 @@ because `OfflinePlanner` never calls the gateway.
 
 | Planner | Behaviour |
 |---|---|
-| `OfflinePlanner` | Deterministic keyword match against a `StepCatalog`, with a declared fallback step. This is what `KalaApplication` wires. |
+| `OfflinePlanner` | Deterministic keyword match against a `StepCatalog`, with a declared fallback step. This is what `DawnCadApplication` wires. |
 | `ModelPlanner` | Calls the gateway with a strict response schema derived from the catalog, converts the response to `PlanStep`s, and requires the caller to validate them. Not wired. |
 | `DegradingPlanner` | Wraps a planner and may fall back on transient provider errors, but never on the `NEVER_DEGRADED_ERRORS` set, which includes every policy denial. It records each degradation for reporting. |
 
@@ -1683,7 +1683,7 @@ failure and records the blocked step.
 | building | `building.storey-envelope` v0.1.0 | `building.envelope-evaluation` | `building.storey-model`, `building.area-model`, `building.thermal-envelope` | 3 |
 
 The mechanical package is the only one wired into a runnable workflow in the product. All three are
-reachable through `kala-agent evaluate --domain <name>` and `POST /api/v1/domains/{domain}/evaluations`.
+reachable through `dawn-cad-agent evaluate --domain <name>` and `POST /api/v1/domains/{domain}/evaluations`.
 `tests/unit/test_domains.py:729` runs all three through the same `DomainEvaluator` interface, which
 is the field-independence evidence for the declarative half.
 
@@ -1694,7 +1694,7 @@ steady-state UA/transmittance surrogate for the building. Every evaluation carri
 
 ## 14. The HTTP adapter
 
-`create_app()` builds a FastAPI application bound to one `KalaApplication`. It is transport only: it
+`create_app()` builds a FastAPI application bound to one `DawnCadApplication`. It is transport only: it
 holds no engineering rule, writes no database row, calls no provider, and opens no outbound
 connection. The declared server is `http://127.0.0.1:8000`, "Local loopback only". `redoc_url` is
 `None`; `/docs` is served.
@@ -1725,8 +1725,8 @@ List limits: `limit` is bounded 1..200 with a default of 50; `after_sequence` is
 
 **Scope note — no CAD route exists.** The seventeen routes above are the complete API surface. There is
 no route that lists, describes, or dispatches `cad.freecad-geometry` or `cad.freecad-fem`, and
-`/health` does not report FreeCAD availability. The optional `kala-agent-freecad` distribution is not
-imported by `KalaApplication`, so even with it installed the API cannot reach either tool. That is
+`/health` does not report FreeCAD availability. The optional `dawn-cad-agent-freecad` distribution is not
+imported by `DawnCadApplication`, so even with it installed the API cannot reach either tool. That is
 recorded as a gap in §3.2 and §3.10 and as ADR-0007 D9, not as a deliberate API design.
 
 Error mapping: `UnknownDomainError`, `UnknownRevisionError`, `UnknownPreparedRevisionError`,
@@ -1760,7 +1760,7 @@ Middleware, outermost first. **The order is the policy.**
    limit answers identically for an unauthenticated caller.
 4. `BearerTokenMiddleware` — `DELETE`, `PATCH`, `POST`, and `PUT` must present
    `Authorization: Bearer <token>`, compared with `secrets.compare_digest` against the token this
-   process holds. Refusal is **401** with `WWW-Authenticate: Bearer realm="kala-agent"` and a message
+   process holds. Refusal is **401** with `WWW-Authenticate: Bearer realm="dawn-cad-agent"` and a message
    that gives no hint about the expected value. `GET`, `HEAD`, and `OPTIONS` are read-only and need no
    token, because a local process that can reach the data directory can already read it.
 5. `CrossOriginGuardMiddleware` — **any** request carrying an `Origin` header is refused with
@@ -1771,7 +1771,7 @@ The token is `secrets.token_urlsafe(32)`, validated to 16..128 characters of `[A
 written to `<data_dir>/api-token` with mode `0o600` and `O_NOFOLLOW`, and rotated on every launch. It
 is never logged, never returned in a response, and never echoed in an error. If the data directory is
 unusable the token still guards the process, in memory only, and the failure is logged by type.
-`kala-agent token` is the only way to read it back.
+`dawn-cad-agent token` is the only way to read it back.
 
 **Deployment note carried in the module docstring:** serve this app without a proxy-header middleware.
 One that trusts `X-Forwarded-Host` rewrites the very header the Host guard judges. And do not bind it
@@ -1779,7 +1779,7 @@ to a routable address — doing so publishes a design surface.
 
 ## 15. The CLI
 
-`kala-agent` (also `python -m kala_agent.cli`) is presentation only. Every command prints one
+`dawn-cad-agent` (also `python -m dawn_cad_agent.cli`) is presentation only. Every command prints one
 indented, key-sorted JSON document to stdout and returns an exit code. Exit codes: **0** completed,
 **1** could not complete, **2** usage error from `argparse`, **3** completed with a failed outcome
 (a hard-constraint violation or a workflow that ended failed). There are **twelve** subcommands;
@@ -1800,27 +1800,27 @@ indented, key-sorted JSON document to stdout and returns an exit code. Exit code
 | `commit-revision` | `--request-id` | `--decision {approve,reject}`, `--state-digest`, `--action-digest`, `--actor`, `--reason` | Approve (honoured only against the digests the state carries now) or reject. |
 | `events` | — | `--after-sequence`, `--limit` (1..1000, default 50), `--workflow-id`, `--event-type`, `--aggregate-id` | Print a bounded page of journal events. |
 
-Global: `--data-dir` overrides `KALA_AGENT_DATA_DIR` for one invocation. Errors go to stderr as
+Global: `--data-dir` overrides `DAWN_CAD_AGENT_DATA_DIR` for one invocation. Errors go to stderr as
 `{"error": {"code": ..., "message": ...}}` with the message truncated to 512 characters and a
 configuration error summarised by field and validation type only — never the invalid value.
 
 **Scope note — no CAD subcommand exists.** The twelve commands above are the complete CLI surface.
 There is no `cad` command, no FreeCAD availability probe, and no way to dispatch
 `cad.freecad-geometry` or `cad.freecad-fem` from the shell. `init` reports `tools:
-["mechanical.reference-simulator"]` and never mentions the adapter, because `KalaApplication` does not
-load it. A user who has installed `kala-agent-freecad` still has to write the embedding code in §10.7
+["mechanical.reference-simulator"]` and never mentions the adapter, because `DawnCadApplication` does not
+load it. A user who has installed `dawn-cad-agent-freecad` still has to write the embedding code in §10.7
 before the tools are reachable at all.
 
 Verified end-to-end sequence:
 
 ```console
-$ export KALA_AGENT_DATA_DIR=/tmp/kala-data
-$ kala-agent init                    # -> status "ready", schema_version 2, offline true
-$ kala-agent evaluate --domain mechanical          # -> status "passed"
-$ kala-agent run-mechanical          # -> status "waiting_for_approval" + both digests
-$ kala-agent approve --workflow-id workflow-mechanical-reference
+$ export DAWN_CAD_AGENT_DATA_DIR=/tmp/dawn-cad-data
+$ dawn-cad-agent init                    # -> status "ready", schema_version 2, offline true
+$ dawn-cad-agent evaluate --domain mechanical          # -> status "passed"
+$ dawn-cad-agent run-mechanical          # -> status "waiting_for_approval" + both digests
+$ dawn-cad-agent approve --workflow-id workflow-mechanical-reference
                                        # -> status "completed" + revision rev-mechanical-reference-r0
-$ kala-agent events --limit 50       # -> 20 events, see section 9.6
+$ dawn-cad-agent events --limit 50       # -> 20 events, see section 9.6
 ```
 
 ## 16. Failure modes and observed behavior
@@ -1857,7 +1857,7 @@ $ kala-agent events --limit 50       # -> 20 events, see section 9.6
 | Worker pool saturated | `BoundedSemaphore` with `max_queue_seconds` | `worker_capacity_exhausted`; never an unbounded queue. | `test_tool_executor.py:757,790` |
 | A `serve` launch is asked for a routable bind | `build_serve_target`, `is_loopback_host` | Refused **before any socket is created**. | `tests/unit/test_cli.py:99` |
 | Budget exhausted | Per-dimension check before and after dispatch | Denied before the side effect; reservation released. | `test_tool_executor.py:1612` |
-| Memory contradicts itself | `MemoryManager.try_add` | `MemoryConflictError`; nothing overwritten. **Unreachable from the product**: `MemoryManager` is not constructed by `KalaApplication`. | `tests/unit/test_kernel_memory_planning.py` |
+| Memory contradicts itself | `MemoryManager.try_add` | `MemoryConflictError`; nothing overwritten. **Unreachable from the product**: `MemoryManager` is not constructed by `DawnCadApplication`. | `tests/unit/test_kernel_memory_planning.py` |
 | An evaluator is swapped behind an unchanged catalog | `evaluator_implementation` digest | Package digest changes; a revision pinned to the old digest no longer matches. | `tests/security/test_domain_integrity.py:261,333` |
 | An evaluator declares an undeclared capability | step/evaluator equality check, then `enforce_capability_request` | Package refuses to construct, or the run is refused **before any evaluation**. | `tests/security/test_domain_integrity.py:302,407` |
 | A user-supplied `workflow_id` names a reserved kernel aggregate | `_is_reserved_identifier` | `ReservedIdentifierError`; refused in-process and over HTTP. | `test_revision_commit.py:676`, `tests/unit/test_api.py:780` |
@@ -1903,7 +1903,7 @@ validated the kernel.
 | 4. Provider-neutral model and egress | `LLMClient`, gateway, fail-closed egress, redaction, transcripts, manifests, deterministic offline client | Complete; the hosted client is opt-in and off by default |
 | 5. Domain packages and reference workflow | Mechanical package and reference loop; wing and building packages on the same kernel | Complete for the mechanical loop; all three packages evaluate through one interface |
 | 6. Trust, provenance, budgets, hardening | Budget accounting, provenance recording, policy/budget state restore under a reserved namespace, evaluator implementation digests, exact capability enforcement, private on-disk modes, strict regex admission, local security tests | Partial: **no rollback, no package signature verification, no retention policy, and the evaluators are still trusted Python rather than data-only (3.1)** |
-| 7. Real CAD/CAE/BIM/solver integrations | Reviewed native adapters, licensing, hardware, exchange formats, nondeterminism handling | **Started, and deliberately narrow.** `adapters/freecad` ships the separate distribution `kala-agent-freecad` with two real FreeCAD tools (geometry with measurements and STEP/IGES/FCStd exports; FEM document construction with a material, a fixed constraint, a mesh object, and a solver object), 301 tests at 100% branch coverage, and a strict-by-default CAD profile that fails closed. **Not done: no wiring into the composition root, no HTTP route or CLI command, no BIM or building-code integration, and no mesher or solver — so no solved FEM result is demonstrated anywhere.** §3.2, §10.7, ADR-0007 |
+| 7. Real CAD/CAE/BIM/solver integrations | Reviewed native adapters, licensing, hardware, exchange formats, nondeterminism handling | **Started, and deliberately narrow.** `adapters/freecad` ships the separate distribution `dawn-cad-agent-freecad` with two real FreeCAD tools (geometry with measurements and STEP/IGES/FCStd exports; FEM document construction with a material, a fixed constraint, a mesh object, and a solver object), 301 tests at 100% branch coverage, and a strict-by-default CAD profile that fails closed. **Not done: no wiring into the composition root, no HTTP route or CLI command, no BIM or building-code integration, and no mesher or solver — so no solved FEM result is demonstrated anywhere.** §3.2, §10.7, ADR-0007 |
 | 8. Projection, replay, and broader surfaces | Read-model projections, a replay driver, provenance graph queries, retention, richer UI | Not started |
 
 Phase 5's field-independence gate is met **for the declarative half**: the wing and building packages
@@ -1938,7 +1938,7 @@ objects, not data (3.1).
 | AC-21 | Confidential files are not readable by another local account | Met — `tests/unit/test_persistence.py:190` and the mode assertions in `test_artifacts_branches.py:298`, `test_executor_branches.py:1895` |
 | AC-22 | The only shipped way to open a socket refuses a routable bind | Met — `tests/unit/test_cli.py:99`, `tests/security/test_api_boundary.py:436` |
 | AC-23 | A user identifier cannot name a reserved kernel-state aggregate | Met — `tests/security/test_revision_commit.py:676,709,735`, `tests/unit/test_api.py:780` |
-| AC-24 | An optional external tool dependency does not become a core dependency | Met — no core module imports `FreeCAD`, `femtools`, or `kala_agent_freecad`; the root `pyproject.toml` gains no dependency; the adapter imports no core application layer (`tests/unit/test_adapter_boundaries.py`); 284 adapter tests run with no FreeCAD installed |
+| AC-24 | An optional external tool dependency does not become a core dependency | Met — no core module imports `FreeCAD`, `femtools`, or `dawn_cad_agent_freecad`; the root `pyproject.toml` gains no dependency; the adapter imports no core application layer (`tests/unit/test_adapter_boundaries.py`); 284 adapter tests run with no FreeCAD installed |
 | AC-25 | A CAD/CAE tool that cannot solve says so rather than inventing a result | Met — `cad.freecad-fem` builds the analysis document unconditionally and reports `solver_unavailable` with `executed: false` and null extrema when no safely discovered `ccx` exists; no input field carries a solver path; verified live on a host with FreeCAD 1.1.3 and no solver (`adapters/freecad/tests/test_cad_live.py:177`, `test_cad_fem_fakes.py`) |
 | AC-26 | A CAD/CAE tool runs under the same capability, checkpoint, and confinement controls as any other tool | Met by inheritance — both tools are `SubprocessToolHandler`s registered through `ToolRegistry`, dispatched out of process, `local_write`, denied without a capability grant, gated by a `TOOL_CLASS_CHANGE` first-use approval, and their artifacts re-verified by the executor. **Not met: filesystem confinement**, because the configuration the functional tests exercise is portable (§3.6, **RR-1**, **RR-19**) |
 
@@ -1956,7 +1956,7 @@ objects, not data (3.1).
 | FR-10, FR-11, FR-14, NFR-06–07 | ADR-0005, ADR-0006 | `tools/executor.py`, `registry.py`, `sandbox.py`, `protocol.py` | `test_tool_executor.py` (44), `test_schema_redos.py` (9) |
 | FR-12, FR-13, FR-14, NFR-09–10 | ADR-0002, ADR-0006 | `domains/`, `kernel/memory.py`, `kernel/budget.py` | `test_domains.py`, `test_kernel_memory_planning.py` |
 | FR-16, NFR-14 | — | `cli/main.py` `build_serve_target`, `pyproject.toml` `requires-python` | **Met** — `tests/unit/test_cli.py:99,175`; 1,227 tests and all three gates on CPython 3.11.16. See `docs/verification-report.md` R1 |
-| **FR-17, NFR-19, AC-24, AC-25, AC-26** | **ADR-0007** | `adapters/freecad/` (distribution `kala-agent-freecad`): `availability.py`, `contracts.py`, `registration.py`, `policy.py`, `worker.py`, `cad/*`; boundary test in the root suite | `tests/unit/test_adapter_boundaries.py` (2); 301 adapter tests at 100.00% branch coverage, including 17 that drive a real FreeCAD 1.1.3 |
+| **FR-17, NFR-19, AC-24, AC-25, AC-26** | **ADR-0007** | `adapters/freecad/` (distribution `dawn-cad-agent-freecad`): `availability.py`, `contracts.py`, `registration.py`, `policy.py`, `worker.py`, `cad/*`; boundary test in the root suite | `tests/unit/test_adapter_boundaries.py` (2); 301 adapter tests at 100.00% branch coverage, including 17 that drive a real FreeCAD 1.1.3 |
 | NFR-11, NFR-18 | ADR-0003, ADR-0004 | `runtime/model_gateway.py`, `application.py` | `test_model_residency.py:340`, `test_revision_commit.py:676,709,735` |
 | NFR-15 | All ADRs | `docs/architecture-report.md`, `docs/verification-report.md`, `docs/threat-model.md` | This document set |
 
@@ -1998,7 +1998,7 @@ them against production use.
 14. Should encryption at rest be implemented, or documented as an operator responsibility with an
     encrypted-backup requirement? The private file modes decide who on the host can read the data; they
     do not protect the bytes.
-15. Should the optional FreeCAD adapter be wired into the product — registered by `KalaApplication`,
+15. Should the optional FreeCAD adapter be wired into the product — registered by `DawnCadApplication`,
     exposed over HTTP and the CLI, and mapped to workflow steps — or is explicit embedding the right
     permanent posture? Wiring it would make the tool catalog, the approval surface, and the isolation
     profile depend on which optional system packages are installed on the host, which ADR-0007 D9
@@ -2012,7 +2012,7 @@ them against production use.
 17. Should the executor's strict sandbox probe be given a usable interpreter by default? On the
     verification host the CAD profile's strict probe is unavailable because
     `os.path.realpath(sys.executable)` resolves the venv launcher to a system interpreter that cannot
-    import `kala_agent` before it isolates — so a host that *can* build the jail is refused. This is a
+    import `dawn_cad_agent` before it isolates — so a host that *can* build the jail is refused. This is a
     kernel concern raised by the adapter, recorded as **RR-19** and as an ADR-0007 Revisit Trigger.
 
 ## 22. Definition of done for the MVP

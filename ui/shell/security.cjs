@@ -1,4 +1,4 @@
-// Kala Studio — renderer security policy shared by the Electron main process.
+// Dawn CAD — renderer security policy shared by the Electron main process.
 //
 // This module is Electron-free: the tests exercise the same URLs and fake
 // sender objects the real handlers see. The shell is a thin window around a

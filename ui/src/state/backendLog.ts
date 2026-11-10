@@ -2,7 +2,7 @@
  * The desktop shell's backend-log tail (SPEC §11 gap 4).
  *
  * The shell owns the log file and exposes only a bounded, already-scrubbed
- * snapshot through `window.kala.getBackendLog()`. This store keeps the last
+ * snapshot through `window.dawncad.getBackendLog()`. This store keeps the last
  * read in memory and polls it while Logs is open. It never writes anything,
  * never takes a path and never persists the text.
  */
@@ -54,9 +54,9 @@ function bridgeLogReader():
   | (() => Promise<BackendLogSnapshot>)
   | null {
   if (typeof window === 'undefined') return null;
-  const reader = window.kala?.getBackendLog;
+  const reader = window.dawncad?.getBackendLog;
   if (typeof reader !== 'function') return null;
-  return () => reader.call(window.kala);
+  return () => reader.call(window.dawncad);
 }
 
 export const useBackendLog = create<BackendLogState>()((set, get) => ({

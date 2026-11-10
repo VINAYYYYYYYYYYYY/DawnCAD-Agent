@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Kala Studio">
-  <rect width="32" height="32" rx="6" fill="#2B5B84" />
-  <path d="M10 8v16M10 16.5 20 8M10 15.5 20 24" fill="none" stroke="#F6F3EB" stroke-width="2.4" stroke-linecap="round" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Dawn CAD">
+  <rect width="32" height="32" rx="7" fill="#000000" />
+  <g transform="translate(4 4) scale(1)" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2.6 3.6 7.3v9.4l8.4 4.7 8.4-4.7V7.3M3.6 7.3 12 12l8.4-4.7M12 12v9.4" stroke="#68A9BC" />
+    <path d="M12 2.6l8.4 4.7L12 12" stroke="#F47B32" />
+  </g>
 </svg>

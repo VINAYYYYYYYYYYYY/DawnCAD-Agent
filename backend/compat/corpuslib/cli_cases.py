@@ -101,7 +101,7 @@ def _run_main(
     *,
     root: Path,
 ) -> dict[str, object]:
-    from kala_agent.cli.main import main
+    from dawn_cad_agent.cli.main import main
 
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -131,12 +131,12 @@ def _run_main(
 
 
 def _core_command_cases(root: Path) -> list[dict[str, object]]:
-    from kala_agent.application import KalaApplication
-    from kala_agent.config import Settings
+    from dawn_cad_agent.application import DawnCadApplication
+    from dawn_cad_agent.config import Settings
 
     settings = Settings(data_dir=root / "data")
     clock = FixedClock()
-    application = KalaApplication(settings, clock=clock)
+    application = DawnCadApplication(settings, clock=clock)
     journal_clock = fixed_journal_clock(clock)
     journal_clock.__enter__()
     try:
@@ -198,8 +198,8 @@ def _target_record(target: object) -> dict[str, object]:
 
 
 def _core_inventory() -> dict[str, object]:
-    from kala_agent import cli
-    from kala_agent.cli.main import (
+    from dawn_cad_agent import cli
+    from dawn_cad_agent.cli.main import (
         DEFAULT_EVENT_LIMIT,
         EXIT_ERROR,
         EXIT_FAILED_OUTCOME,
@@ -226,7 +226,7 @@ def _core_inventory() -> dict[str, object]:
         targets.append({"host": host, "port": port, "expected": result})
     return {
         "program_name": PROGRAM_NAME,
-        "module": getattr(cli, "__name__", "kala_agent.cli"),
+        "module": getattr(cli, "__name__", "dawn_cad_agent.cli"),
         "exit_codes": {
             "ok": EXIT_OK,
             "error": EXIT_ERROR,
@@ -241,12 +241,12 @@ def _core_inventory() -> dict[str, object]:
 
 
 def _studio_inventory() -> dict[str, object]:
-    from kala_agent.studio.boundary import (
+    from dawn_cad_agent.studio.boundary import (
         STUDIO_TOKEN_ENV_VAR,
         STUDIO_TOKEN_FILE_NAME,
         validate_studio_token,
     )
-    from kala_agent.studio.cli import (
+    from dawn_cad_agent.studio.cli import (
         DEFAULT_HOST,
         DEFAULT_PORT,
         EXIT_ERROR,

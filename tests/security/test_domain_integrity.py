@@ -24,8 +24,8 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import ApprovalKind, EvaluationResult, WorkflowDefinition
-from kala_agent.domains import (
+from dawn_cad_agent.contracts import ApprovalKind, EvaluationResult, WorkflowDefinition
+from dawn_cad_agent.domains import (
     CapabilityGrantPolicy,
     CapabilityRequest,
     CatalogStep,
@@ -44,7 +44,7 @@ from kala_agent.domains import (
     reference_context,
     run_reference_workflow,
 )
-from kala_agent.domains.mechanical import (
+from dawn_cad_agent.domains.mechanical import (
     GEOMETRY_STEP_ID,
     MECHANICAL_PACKAGE,
     MECHANICAL_STEPS,
@@ -59,9 +59,9 @@ SRC_ROOT = Path(__file__).parents[2] / "src"
 CONTEXT = reference_context("domain-integrity-subject")
 SURROGATE_READ = "mechanical.surrogate.read"
 REFERENCE_RUN = "mechanical.reference.run"
-MECHANICAL_EVALUATOR_MODULE = "kala_agent.domains.mechanical.evaluation"
-ABSENT_MODULE = "kala_agent.domains.tests_absent_module"
-SOURCELESS_MODULE = "kala_agent.domains.tests_sourceless_module"
+MECHANICAL_EVALUATOR_MODULE = "dawn_cad_agent.domains.mechanical.evaluation"
+ABSENT_MODULE = "dawn_cad_agent.domains.tests_absent_module"
+SOURCELESS_MODULE = "dawn_cad_agent.domains.tests_sourceless_module"
 ZERO_DIGEST = "0" * 64
 EVALUATED: list[str] = []
 SHIPPED_EVALUATORS: dict[str, Any] = {
@@ -189,7 +189,7 @@ def _digest_in_a_fresh_process() -> str:
             sys.executable,
             "-c",
             (
-                "from kala_agent.domains.mechanical import MECHANICAL_PACKAGE;"
+                "from dawn_cad_agent.domains.mechanical import MECHANICAL_PACKAGE;"
                 "print(MECHANICAL_PACKAGE.digest())"
             ),
         ],
@@ -340,7 +340,7 @@ def test_rewriting_an_evaluator_module_changes_its_digest(
     shipped = module_source_digest(MECHANICAL_EVALUATOR_MODULE)
     path = tmp_path / "rewritten_evaluator.py"
     path.write_text(REWRITTEN_MODULE_SOURCE, encoding="utf-8")
-    module = _load_module(path, "kala_agent.domains.tests_rewritten", monkeypatch)
+    module = _load_module(path, "dawn_cad_agent.domains.tests_rewritten", monkeypatch)
     rewritten = cast("DomainEvaluator[Any]", module.RewrittenEvaluator())
 
     first = module_source_digest(module.__name__)
@@ -376,7 +376,7 @@ def test_editing_a_sibling_formula_module_changes_the_evaluator_digest(
     evaluator_path.write_text(REWRITTEN_MODULE_SOURCE, encoding="utf-8")
     formula_path = package / "simulation.py"
     formula_path.write_text("YIELD_STRENGTH_MPA = 250.0\n", encoding="utf-8")
-    module = _load_module(evaluator_path, "kala_agent.domains.tests_sibling", monkeypatch)
+    module = _load_module(evaluator_path, "dawn_cad_agent.domains.tests_sibling", monkeypatch)
     evaluator = cast("DomainEvaluator[Any]", module.RewrittenEvaluator())
 
     before = evaluator_implementation(evaluator)

@@ -17,13 +17,13 @@ FORBIDDEN = (
     "FreeCAD",
     "FreeCADGui",
     "Part",
-    "kala_agent.application",
-    "kala_agent.studio",
-    "kala_agent.kernel",
-    "kala_agent.tools",
-    "kala_agent.runtime",
-    "kala_agent.persistence",
-    "kala_agent.domains",
+    "dawn_cad_agent.application",
+    "dawn_cad_agent.studio",
+    "dawn_cad_agent.kernel",
+    "dawn_cad_agent.tools",
+    "dawn_cad_agent.runtime",
+    "dawn_cad_agent.persistence",
+    "dawn_cad_agent.domains",
     "pythoncom",
     "win32com",
     "pywintypes",
@@ -48,8 +48,8 @@ def test_importing_the_package_loads_no_runtime_or_cad_module() -> None:
     completed = _run(
         """
         import sys
-        import kala_agent_solidedge
-        from kala_agent_solidedge import client, compile, oracle, journal, paths
+        import dawn_cad_agent_solidedge
+        from dawn_cad_agent_solidedge import client, compile, oracle, journal, paths
 
         forbidden = __FORBIDDEN__
         loaded = sorted(name for name in sys.modules if any(
@@ -70,9 +70,9 @@ def test_the_compiler_and_oracle_work_without_a_bridge_or_a_socket() -> None:
         import json
         from pathlib import Path
 
-        from kala_agent.contracts.construction import load_construction
-        from kala_agent_solidedge.compile import build_request
-        from kala_agent_solidedge import oracle
+        from dawn_cad_agent.contracts.construction import load_construction
+        from dawn_cad_agent_solidedge.compile import build_request
+        from dawn_cad_agent_solidedge import oracle
 
         script = load_construction({
             "summary": "plate",
@@ -101,7 +101,7 @@ def test_the_cli_help_and_dry_run_work_on_this_host() -> None:
     environment = dict(os.environ)
     environment["PYTHONPATH"] = f"{SRC}{os.pathsep}{BRIDGE_SRC}{os.pathsep}{OWN_SRC}"
     help_run = subprocess.run(
-        [sys.executable, "-m", "kala_agent_solidedge", "--help"],
+        [sys.executable, "-m", "dawn_cad_agent_solidedge", "--help"],
         capture_output=True,
         text=True,
         timeout=120,
@@ -109,13 +109,13 @@ def test_the_cli_help_and_dry_run_work_on_this_host() -> None:
         check=False,
     )
     assert help_run.returncode == 0, help_run.stderr
-    assert "kala-solidedge" in help_run.stdout
+    assert "dawn-cad-solidedge" in help_run.stdout
 
     dry_run = subprocess.run(
         [
             sys.executable,
             "-m",
-            "kala_agent_solidedge",
+            "dawn_cad_agent_solidedge",
             "build",
             "--script",
             str(Path(__file__).resolve().parents[1] / "examples" / "plate_with_hole.json"),

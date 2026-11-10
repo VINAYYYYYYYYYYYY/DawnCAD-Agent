@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from kala_agent.contracts import ApprovalKind, SideEffectLevel
-from kala_agent.kernel import (
+from dawn_cad_agent.contracts import ApprovalKind, SideEffectLevel
+from dawn_cad_agent.kernel import (
     ApprovalRecord,
     CapabilityGrant,
     PolicyDecision,

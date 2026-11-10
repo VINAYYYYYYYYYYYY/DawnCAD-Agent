@@ -1,0 +1,95 @@
+[package]
+name = "dawn-cad-studio"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Standalone native Dawn CAD HTTP service"
+
+[[bin]]
+name = "dawn-cad-studio"
+path = "src/main.rs"
+
+[features]
+default = ["native-geometry"]
+# ADR-0010 phase 2: the native geometry backend is the front door's default.
+# The default build links the real OpenCascade adapter (`dawn-cad`), the CAD
+# provider connections (`dawn-cad-providers`), the design-intent contract
+# (`dawn-cad-design-intent`) and the Studio journal (`dawn-cad-studio-journal`), so the
+# front door serves design, import, journal, intent and CAD-provider routes
+# with no Python process anywhere in the picture.
+native-geometry = [
+    "native-primitives",
+    "dep:dawn-cad",
+    "dep:dawn-cad-providers",
+    "dep:dawn-cad-contracts",
+    "dep:dawn-cad-design-intent",
+    "dep:dawn-cad-persistence",
+    "dep:dawn-cad-studio-journal",
+]
+# ADR-0010 parks the native primitive geometry behind this feature: the
+# reviewed `dawn-cad-geometry` mesh builder and the reviewed `dawn-cad-step` analytic
+# B-rep writer. The native geometry backend needs them for the primitive
+# preview/export/handoff routes, so it enables this feature itself.
+native-primitives = ["dep:dawn-cad-geometry", "dep:dawn-cad-step"]
+# The former name of the parked build. It is not a default feature either.
+native-step = ["native-primitives"]
+
+[dependencies]
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server", "server-graceful", "tokio"] }
+# The real OpenCascade adapter. It calls OCCT and never rewrites it.
+dawn-cad = { path = "../dawn-cad", optional = true }
+# The CAD provider connections: FreeCAD out of process, Solid Edge over the
+# ADR-0008 loopback bridge.
+dawn-cad-providers = { path = "../dawn-cad-providers", optional = true }
+# The accepted construction contract: the typed script and its wire form.
+dawn-cad-contracts = { path = "../dawn-cad-contracts", optional = true }
+# The design-intent contract, the templates and the strict prompt parser.
+dawn-cad-design-intent = { path = "../dawn-cad-design-intent", optional = true }
+dawn-cad-geometry = { path = "../dawn-cad-geometry", optional = true }
+dawn-cad-json = { path = "../dawn-cad-json" }
+# The persistence-domain canonical JSON, used to measure a journal payload
+# exactly the way the Python journal canonicalises it.
+dawn-cad-persistence = { path = "../dawn-cad-persistence", optional = true }
+dawn-cad-process = { path = "../dawn-cad-process" }
+# The accepted model runtime's secret redactor, consumed read-only. Studio
+# chat/design egress reuses the same pattern set and replacement marker as the
+# core gateway instead of maintaining a second copy.
+dawn-cad-runtime = { path = "../dawn-cad-runtime" }
+# The Studio session journal and its content-addressed artifact store.
+dawn-cad-studio-journal = { path = "../dawn-cad-studio-journal", optional = true }
+dawn-cad-step = { path = "../dawn-cad-step", optional = true }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "process", "sync"] }
+
+# Windows system trust stores. `schannel` is the safe, supported binding for
+# the CryptoAPI certificate stores CPython's `ssl.enum_certificates` reads
+# (`CA` and `ROOT`, current user and local machine).
+[target.'cfg(windows)'.dependencies]
+schannel = "0.1"
+
+# A safe (no `unsafe` in this crate) wrapper for `kill(-pgid, SIGKILL)`. The
+# crate forbids unsafe code, and a CLI turn must kill its whole process
+# group, not only the direct child.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[dev-dependencies]
+dawn-cad-geometry = { path = "../dawn-cad-geometry" }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

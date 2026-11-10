@@ -1,6 +1,6 @@
 name: studio
 
-# Build and validate the native Kala Studio backend and the Python reference.
+# Build and validate the native Dawn CAD backend and the Python reference.
 #
 # The desktop UI was removed on 2026-11-03; its look and feel is recorded in
 # docs/ui-design-dna.md. The product target is now the native Rust HTTP
@@ -19,7 +19,7 @@ name: studio
     paths:
       - "adapters/freecad/**"
       - "backend/**"
-      - "src/kala_agent/studio/**"
+      - "src/dawn_cad_agent/studio/**"
       - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/studio.yml"
@@ -28,7 +28,7 @@ name: studio
     paths:
       - "adapters/freecad/**"
       - "backend/**"
-      - "src/kala_agent/studio/**"
+      - "src/dawn_cad_agent/studio/**"
       - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/studio.yml"
@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           PYTHON_BIN="$(python -c 'import sys; print(sys.executable)')"
-          for name in KALA_PYTHON KALA_GEOMETRY_PYTHON KALA_STEP_ORACLE_PYTHON KALA_STUDIO_OCP_PYTHON; do
+          for name in DAWN_CAD_PYTHON DAWN_CAD_GEOMETRY_PYTHON DAWN_CAD_STEP_ORACLE_PYTHON DAWN_CAD_STUDIO_OCP_PYTHON; do
             echo "${name}=${PYTHON_BIN}" >> "$GITHUB_ENV"
           done
 
@@ -105,9 +105,9 @@ jobs:
         run: |
           set -euo pipefail
           if command -v FreeCADCmd >/dev/null 2>&1; then
-            echo "KALA_STEP_FREECAD=$(command -v FreeCADCmd)" >> "$GITHUB_ENV"
+            echo "DAWN_CAD_STEP_FREECAD=$(command -v FreeCADCmd)" >> "$GITHUB_ENV"
           else
-            echo "KALA_STEP_SKIP_FREECAD=1" >> "$GITHUB_ENV"
+            echo "DAWN_CAD_STEP_SKIP_FREECAD=1" >> "$GITHUB_ENV"
           fi
 
       - name: Rust format check
@@ -155,14 +155,14 @@ jobs:
         run: |
           set -euo pipefail
           python -m ruff check \
-            src/kala_agent/studio \
+            src/dawn_cad_agent/studio \
             tests/security/test_studio*.py \
             tests/unit/test_studio*.py
           python -m ruff format --check \
-            src/kala_agent/studio \
+            src/dawn_cad_agent/studio \
             tests/security/test_studio*.py \
             tests/unit/test_studio*.py
-          python -m mypy --strict src/kala_agent/studio
+          python -m mypy --strict src/dawn_cad_agent/studio
 
       - name: Python Studio reference tests
         shell: bash

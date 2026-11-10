@@ -275,6 +275,254 @@ dependencies = [
 ]
 
 [[package]]
+name = "dawn-cad"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "dawn-cad-contracts",
+]
+
+[[package]]
+name = "dawn-cad-artifacts"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-json",
+ "getrandom 0.3.4",
+ "libc",
+ "rustix",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dawn-cad-budget"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-json",
+ "num-bigint",
+ "num-traits",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-contracts"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-budget",
+ "dawn-cad-json",
+ "idna",
+ "num-bigint",
+ "num-traits",
+ "thiserror",
+ "unicode-casefold",
+]
+
+[[package]]
+name = "dawn-cad-design-intent"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "num-bigint",
+ "num-traits",
+ "regex",
+]
+
+[[package]]
+name = "dawn-cad-geometry"
+version = "0.1.0"
+dependencies = [
+ "ryu",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "dawn-cad-json"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "ryu",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-kernel"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "indexmap",
+ "num-bigint",
+ "num-traits",
+]
+
+[[package]]
+name = "dawn-cad-persistence"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dawn-cad-json",
+ "parking_lot",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dawn-cad-providers"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "dawn-cad-process",
+ "dawn-cad-solidedge-client",
+ "num-bigint",
+ "num-traits",
+ "regex",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dawn-cad-budget",
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "dawn-cad-kernel",
+ "dawn-cad-tools",
+ "num-bigint",
+ "num-traits",
+ "regex",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
+name = "dawn-cad-sandbox"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-json",
+ "dawn-cad-process",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-solidedge-client"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "getrandom 0.3.4",
+ "num-bigint",
+ "num-traits",
+ "sha2",
+]
+
+[[package]]
+name = "dawn-cad-step"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-geometry",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dawn-cad-studio"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "clap",
+ "dawn-cad",
+ "dawn-cad-contracts",
+ "dawn-cad-design-intent",
+ "dawn-cad-geometry",
+ "dawn-cad-json",
+ "dawn-cad-persistence",
+ "dawn-cad-process",
+ "dawn-cad-providers",
+ "dawn-cad-runtime",
+ "dawn-cad-step",
+ "dawn-cad-studio-journal",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "regex",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "rustls-pemfile",
+ "schannel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "dawn-cad-studio-journal"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dawn-cad-artifacts",
+ "dawn-cad-json",
+ "dawn-cad-persistence",
+ "parking_lot",
+ "rusqlite",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-tools"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-budget",
+ "dawn-cad-contracts",
+ "dawn-cad-json",
+ "dawn-cad-kernel",
+ "dawn-cad-process",
+ "dawn-cad-sandbox",
+ "libc",
+ "num-bigint",
+ "num-traits",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -739,254 +987,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "kala-artifacts"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "kala-json",
- "libc",
- "rustix",
- "sha2",
- "tempfile",
- "thiserror",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "kala-budget"
-version = "0.1.0"
-dependencies = [
- "kala-json",
- "num-bigint",
- "num-traits",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "kala-cad"
-version = "0.1.0"
-dependencies = [
- "cc",
- "kala-contracts",
-]
-
-[[package]]
-name = "kala-cad-providers"
-version = "0.1.0"
-dependencies = [
- "kala-contracts",
- "kala-json",
- "kala-process",
- "kala-solidedge-client",
- "num-bigint",
- "num-traits",
- "regex",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "kala-contracts"
-version = "0.1.0"
-dependencies = [
- "idna",
- "kala-budget",
- "kala-json",
- "num-bigint",
- "num-traits",
- "thiserror",
- "unicode-casefold",
-]
-
-[[package]]
-name = "kala-design-intent"
-version = "0.1.0"
-dependencies = [
- "kala-contracts",
- "kala-json",
- "num-bigint",
- "num-traits",
- "regex",
-]
-
-[[package]]
-name = "kala-geometry"
-version = "0.1.0"
-dependencies = [
- "ryu",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "kala-json"
-version = "0.1.0"
-dependencies = [
- "num-bigint",
- "ryu",
- "serde_json",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "kala-kernel"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "indexmap",
- "kala-contracts",
- "kala-json",
- "num-bigint",
- "num-traits",
-]
-
-[[package]]
-name = "kala-persistence"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "kala-json",
- "parking_lot",
- "rusqlite",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "kala-process"
-version = "0.1.0"
-dependencies = [
- "libc",
- "serde_json",
- "tempfile",
- "thiserror",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "kala-runtime"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "kala-budget",
- "kala-contracts",
- "kala-json",
- "kala-kernel",
- "kala-tools",
- "num-bigint",
- "num-traits",
- "regex",
- "reqwest",
- "tokio",
-]
-
-[[package]]
-name = "kala-sandbox"
-version = "0.1.0"
-dependencies = [
- "kala-json",
- "kala-process",
- "libc",
- "serde_json",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "kala-solidedge-client"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "kala-contracts",
- "kala-json",
- "num-bigint",
- "num-traits",
- "sha2",
-]
-
-[[package]]
-name = "kala-step"
-version = "0.1.0"
-dependencies = [
- "kala-geometry",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kala-studio"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "clap",
- "getrandom 0.3.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kala-cad",
- "kala-cad-providers",
- "kala-contracts",
- "kala-design-intent",
- "kala-geometry",
- "kala-json",
- "kala-persistence",
- "kala-process",
- "kala-runtime",
- "kala-step",
- "kala-studio-journal",
- "regex",
- "reqwest",
- "rustix",
- "rustls",
- "rustls-pemfile",
- "schannel",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-rustls",
-]
-
-[[package]]
-name = "kala-studio-journal"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "kala-artifacts",
- "kala-json",
- "kala-persistence",
- "parking_lot",
- "rusqlite",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "kala-tools"
-version = "0.1.0"
-dependencies = [
- "kala-budget",
- "kala-contracts",
- "kala-json",
- "kala-kernel",
- "kala-process",
- "kala-sandbox",
- "libc",
- "num-bigint",
- "num-traits",
- "sha2",
- "thiserror",
 ]
 
 [[package]]

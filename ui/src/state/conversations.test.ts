@@ -219,7 +219,7 @@ describe('transcript', () => {
     const markdown = transcriptMarkdown(item);
     expect(markdown).toContain('# Bracket');
     expect(markdown).toContain('## You');
-    expect(markdown).toContain('## Kala · ');
+    expect(markdown).toContain('## Dawn CAD · ');
     expect(markdown).toContain('local · 12 in · 3 out');
     expect(markdown).toContain('Here it is.');
   });

@@ -1,13 +1,13 @@
 // Temporary fake Codex/Claude CLIs for the subscription integration flow.
 //
 // The fixtures are ordinary executable scripts in a throw-away directory. They
-// answer only the commands Kala actually runs (version, auth status, model
+// answer only the commands Dawn CAD actually runs (version, auth status, model
 // metadata and one non-interactive turn), append every invocation to a JSONL
 // log, and never contact a network. A prompt containing FAIL_ONCE fails one
 // turn so the UI retry path can be exercised deterministically.
 //
 // The scripts are run by the real backend with its sanitized child
-// environment, so they also record whether Kala leaked a token, key, data
+// environment, so they also record whether Dawn CAD leaked a token, key, data
 // directory or the CLI override into the child.
 
 import fs from 'node:fs';
@@ -130,16 +130,16 @@ function main(tool) {
     cwd: process.cwd(),
     env: {
       home: process.env.HOME || null,
-      hasKalaToken: Boolean(process.env.KALA_STUDIO_TOKEN),
+      hasDawnCadToken: Boolean(process.env.DAWN_CAD_STUDIO_TOKEN),
       hasOpenAiKey: Boolean(process.env.OPENAI_API_KEY),
       hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
       hasDataDir: Boolean(
-        process.env.KALA_STUDIO_DATA_DIR || process.env.KALA_AGENT_DATA_DIR,
+        process.env.DAWN_CAD_STUDIO_DATA_DIR || process.env.DAWN_CAD_AGENT_DATA_DIR,
       ),
       hasCliOverride: Boolean(
-        process.env.KALA_STUDIO_CODEX_CLI_PATH ||
-          process.env.KALA_STUDIO_CLAUDE_CLI_PATH ||
-          process.env.KALA_STUDIO_OPENCODE_CLI_PATH,
+        process.env.DAWN_CAD_STUDIO_CODEX_CLI_PATH ||
+          process.env.DAWN_CAD_STUDIO_CLAUDE_CLI_PATH ||
+          process.env.DAWN_CAD_STUDIO_OPENCODE_CLI_PATH,
       ),
       hasCodexHome: Boolean(process.env.CODEX_HOME),
       hasClaudeConfig: Boolean(process.env.CLAUDE_CONFIG_DIR),

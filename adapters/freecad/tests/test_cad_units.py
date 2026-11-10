@@ -11,10 +11,10 @@ from typing import Any, Final, cast
 
 import pytest
 
-from kala_agent.contracts import ArtifactClassification
-from kala_agent.tools.protocol import ToolWorkspaceError, sha256_hex
-from kala_agent_freecad.cad import arguments, fem, geometry
-from kala_agent_freecad.cad.artifacts import (
+from dawn_cad_agent.contracts import ArtifactClassification
+from dawn_cad_agent.tools.protocol import ToolWorkspaceError, sha256_hex
+from dawn_cad_agent_freecad.cad import arguments, fem, geometry
+from dawn_cad_agent_freecad.cad.artifacts import (
     PublishedArtifact,
     bounded_label,
     digest_artifact,
@@ -24,7 +24,7 @@ from kala_agent_freecad.cad.artifacts import (
     prepare_target,
     resolve_target,
 )
-from kala_agent_freecad.errors import (
+from dawn_cad_agent_freecad.errors import (
     FreeCADArtifactError,
     FreeCADInputError,
     FreeCADOutputTooLargeError,
@@ -53,14 +53,14 @@ def test_member_accepts_only_a_closed_set() -> None:
 
 
 def test_text_falls_back_to_a_bounded_default() -> None:
-    assert arguments.text({}, "document_name", "kala") == "kala"
-    assert arguments.text({"document_name": "run"}, "document_name", "kala") == "run"
+    assert arguments.text({}, "document_name", "dawncad") == "dawncad"
+    assert arguments.text({"document_name": "run"}, "document_name", "dawncad") == "run"
     with pytest.raises(FreeCADInputError):
-        arguments.text({"document_name": ""}, "document_name", "kala")
+        arguments.text({"document_name": ""}, "document_name", "dawncad")
     with pytest.raises(FreeCADInputError):
-        arguments.text({"document_name": 4}, "document_name", "kala")
+        arguments.text({"document_name": 4}, "document_name", "dawncad")
     with pytest.raises(FreeCADInputError):
-        arguments.text({"document_name": "x" * 65}, "document_name", "kala")
+        arguments.text({"document_name": "x" * 65}, "document_name", "dawncad")
 
 
 @pytest.mark.parametrize("name", ("length_mm", "width_mm", "height_mm", "radius_mm"))
@@ -118,8 +118,8 @@ def test_unique_members_rejects_repeats_and_unknowns() -> None:
 def test_geometry_request_defaults() -> None:
     request = geometry.parse_request({"shape": "box", "export_formats": ["step"]})
     assert request.shape == "box"
-    assert request.document_name == "kala-freecad"
-    assert request.artifact_stem == "kala-model"
+    assert request.document_name == "dawn-cad-freecad"
+    assert request.artifact_stem == "dawn-cad-model"
     assert request.measure is True
     assert request.radius_mm == 0.0
 
@@ -131,7 +131,7 @@ def test_geometry_request_rejects_a_foreign_mapping() -> None:
 
 def test_fem_request_defaults() -> None:
     request = fem.parse_request({"shape": "box"})
-    assert request.analysis_name == "KalaAnalysis"
+    assert request.analysis_name == "DawnCadAnalysis"
     assert request.material_name == "StructuralSteel"
     assert request.youngs_modulus_mpa == 210_000.0
     assert request.poisson_ratio == 0.3
@@ -280,7 +280,7 @@ def test_finalize_describes_a_published_file(tmp_path: Path) -> None:
         target,
         relative_path="artifacts/model.step",
         export_format="step",
-        artifact_id="kala-call-1-step",
+        artifact_id="dawn-cad-call-1-step",
         max_artifact_bytes=4_096,
     )
     assert published.digest == sha256_hex(PAYLOAD)
@@ -296,7 +296,7 @@ def test_finalize_describes_a_published_file(tmp_path: Path) -> None:
     }
     artifact = published.artifact
     assert artifact.classification is ArtifactClassification.DESIGN_BINARY
-    assert artifact.artifact_id == "kala-call-1-step"
+    assert artifact.artifact_id == "dawn-cad-call-1-step"
 
 
 def test_finalize_uses_the_media_type_of_every_format(tmp_path: Path) -> None:
@@ -311,7 +311,7 @@ def test_finalize_uses_the_media_type_of_every_format(tmp_path: Path) -> None:
             target,
             relative_path=f"artifacts/model.{export_format}",
             export_format=export_format,
-            artifact_id=f"kala-call-1-{export_format}",
+            artifact_id=f"dawn-cad-call-1-{export_format}",
             max_artifact_bytes=4_096,
         )
         assert published.media_type == media_type
@@ -325,7 +325,7 @@ def test_finalize_refuses_an_empty_export(tmp_path: Path) -> None:
             target,
             relative_path="artifacts/model.step",
             export_format="step",
-            artifact_id="kala-call-1-step",
+            artifact_id="dawn-cad-call-1-step",
             max_artifact_bytes=4_096,
         )
 
@@ -337,7 +337,7 @@ def test_finalize_refuses_an_export_above_the_budget(tmp_path: Path) -> None:
             target,
             relative_path="artifacts/model.step",
             export_format="step",
-            artifact_id="kala-call-1-step",
+            artifact_id="dawn-cad-call-1-step",
             max_artifact_bytes=1_024,
         )
 
@@ -348,7 +348,7 @@ def test_finalize_refuses_a_file_that_disappeared(tmp_path: Path) -> None:
             tmp_path / "artifacts" / "model.step",
             relative_path="artifacts/model.step",
             export_format="step",
-            artifact_id="kala-call-1-step",
+            artifact_id="dawn-cad-call-1-step",
             max_artifact_bytes=4_096,
         )
 
@@ -371,7 +371,7 @@ def test_labels_and_messages_are_bounded() -> None:
 
 def test_published_artifact_is_immutable() -> None:
     published = PublishedArtifact(
-        artifact_id="kala-call-1-step",
+        artifact_id="dawn-cad-call-1-step",
         relative_path="artifacts/model.step",
         export_format="step",
         media_type="model/step",

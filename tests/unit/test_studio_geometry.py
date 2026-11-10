@@ -21,7 +21,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from kala_agent.studio.geometry.limits import (
+from dawn_cad_agent.studio.geometry.limits import (
     MAX_BOX_EDGE_SUBDIVISIONS,
     MAX_CYLINDER_RADIAL_SEGMENTS,
     MAX_DIMENSION_MM,
@@ -29,7 +29,7 @@ from kala_agent.studio.geometry.limits import (
     MAX_SPHERE_SECTORS,
     MIN_DIMENSION_MM,
 )
-from kala_agent.studio.geometry.meshes import (
+from dawn_cad_agent.studio.geometry.meshes import (
     ANALYTIC_WARNING,
     MESH_ENGINE,
     Bounds,
@@ -42,7 +42,7 @@ from kala_agent.studio.geometry.meshes import (
     signed_volume,
     welded_edges_by_position_pairs,
 )
-from kala_agent.studio.geometry.stl import STL_HEADER_SIZE, write_binary_stl
+from dawn_cad_agent.studio.geometry.stl import STL_HEADER_SIZE, write_binary_stl
 
 
 def _outward_dots(m: Mesh) -> list[float]:
@@ -270,7 +270,7 @@ def test_min_dimension_is_enforced() -> None:
 def test_stl_writer_writes_a_binary_stl() -> None:
     box = build_box(10, 10, 10)
     data = write_binary_stl(box)
-    assert data.startswith(b"kala-studio ")
+    assert data.startswith(b"dawn-cad-studio ")
     assert len(data) == STL_HEADER_SIZE + 4 + box.triangle_count * 50
     # Triangle count encoded little-endian at offset 80.
     import struct

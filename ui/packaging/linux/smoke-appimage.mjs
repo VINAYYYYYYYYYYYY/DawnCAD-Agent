@@ -2,7 +2,7 @@
 // Headless smoke test for the built Linux AppImage.
 //
 // The AppImage is extracted with `--appimage-extract` (no FUSE, no X server).
-// The packaged `resources/backend/kala-studio` is then started directly against
+// The packaged `resources/backend/dawn-cad-studio` is then started directly against
 // an isolated temporary data/home directory and the bundled `ui/dist` is
 // served through `--static-dist`, exactly as the Electron shell does. The
 // smoke checks:
@@ -35,7 +35,7 @@ const DEFAULT_RELEASE_DIR = path.join(UI_ROOT, 'packaging', 'release');
 const L_BRACKET_VOLUME_MM3 = 28_440.0;
 const VOLUME_REL_TOLERANCE = 1e-6;
 const HEALTH_PATH = '/api/studio/health';
-const LAUNCH_NONCE_HEADER = 'x-kala-launch-nonce';
+const LAUNCH_NONCE_HEADER = 'x-dawn-cad-launch-nonce';
 
 function usage() {
   return [
@@ -216,10 +216,10 @@ function verifyPackagedDist(packagedDist, sourceDist) {
 }
 
 function verifyPayload(backend, metadata) {
-  const binary = path.join(backend, metadata.binary || 'kala-studio');
+  const binary = path.join(backend, metadata.binary || 'dawn-cad-studio');
   if (!fs.existsSync(binary)) throw new Error(`packaged backend binary is missing: ${binary}`);
   if (typeof metadata.binarySha256 !== 'string' || sha256File(binary) !== metadata.binarySha256) {
-    throw new Error('the packaged kala-studio binary digest does not match native-build.json');
+    throw new Error('the packaged dawn-cad-studio binary digest does not match native-build.json');
   }
 
   const staticDist = path.join(backend, metadata.staticRoot || path.join('ui', 'dist'));
@@ -266,9 +266,9 @@ function verifyPayload(backend, metadata) {
 
   const adapterRoot = path.join(backend, 'adapters', 'freecad');
   for (const required of [
-    path.join(adapterRoot, 'src', 'kala_agent_freecad', '__init__.py'),
-    path.join(adapterRoot, 'src', 'kala_agent', '__init__.py'),
-    path.join(adapterRoot, 'mod', 'Kala', 'InitGui.py'),
+    path.join(adapterRoot, 'src', 'dawn_cad_agent_freecad', '__init__.py'),
+    path.join(adapterRoot, 'src', 'dawn_cad_agent', '__init__.py'),
+    path.join(adapterRoot, 'mod', 'DawnCAD', 'InitGui.py'),
     path.join(adapterRoot, 'vendor.json'),
   ]) {
     if (!fs.existsSync(required)) throw new Error(`bundled FreeCAD adapter is incomplete: ${required}`);
@@ -392,7 +392,7 @@ async function startBackend({ binary, staticDist, temporaryRoot, timeoutSeconds,
     fs.mkdirSync(directory, { recursive: true });
   }
   const port = await pickFreePort();
-  const token = `kala-appimage-smoke-${crypto.randomBytes(16).toString('hex')}`;
+  const token = `dawn-cad-appimage-smoke-${crypto.randomBytes(16).toString('hex')}`;
   const nonce = crypto.randomBytes(24).toString('base64url');
   const captured = [];
   const pathValue = freecadDirectory
@@ -402,17 +402,17 @@ async function startBackend({ binary, staticDist, temporaryRoot, timeoutSeconds,
     PATH: pathValue,
     HOME: homeDir,
     XDG_DATA_HOME: xdgDir,
-    KALA_STUDIO_DATA_DIR: dataDir,
-    KALA_AGENT_DATA_DIR: dataDir,
-    KALA_STUDIO_TOKEN: token,
-    KALA_STUDIO_LAUNCH_NONCE: nonce,
-    KALA_FREECAD_SYS_PATH: path.join(path.dirname(binary), 'adapters', 'freecad', 'src'),
+    DAWN_CAD_STUDIO_DATA_DIR: dataDir,
+    DAWN_CAD_AGENT_DATA_DIR: dataDir,
+    DAWN_CAD_STUDIO_TOKEN: token,
+    DAWN_CAD_STUDIO_LAUNCH_NONCE: nonce,
+    DAWN_CAD_FREECAD_SYS_PATH: path.join(path.dirname(binary), 'adapters', 'freecad', 'src'),
     TMPDIR: temporaryRoot,
     TEMP: temporaryRoot,
     TMP: temporaryRoot,
     LC_ALL: 'C.UTF-8',
   };
-  for (const key of ['PYTHONPATH', 'PYTHONHOME', 'KALA_STUDIO_GEOMETRY_WORKER', 'KALA_STUDIO_DIST']) {
+  for (const key of ['PYTHONPATH', 'PYTHONHOME', 'DAWN_CAD_STUDIO_GEOMETRY_WORKER', 'DAWN_CAD_STUDIO_DIST']) {
     if (key in env) delete env[key];
   }
   const child = spawn(
@@ -620,7 +620,7 @@ async function main(argv) {
     console.log(`[appimage-smoke] size: ${fs.statSync(appimage).size} bytes`);
     console.log(`[appimage-smoke] sha256: ${sha256File(appimage)}`);
 
-    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kala-appimage-smoke-'));
+    temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dawn-cad-appimage-smoke-'));
     const extraction = spawnSync(appimage, ['--appimage-extract'], {
       cwd: temporaryRoot,
       env: { ...process.env, HOME: path.join(temporaryRoot, 'home') },

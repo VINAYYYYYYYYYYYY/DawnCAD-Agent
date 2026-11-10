@@ -8,10 +8,10 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import ArtifactClassification
-from kala_agent.kernel.policy import PolicyEngine
-from kala_agent.runtime import model_gateway as gateway_module
-from kala_agent.runtime.model_gateway import (
+from dawn_cad_agent.contracts import ArtifactClassification
+from dawn_cad_agent.kernel.policy import PolicyEngine
+from dawn_cad_agent.runtime import model_gateway as gateway_module
+from dawn_cad_agent.runtime.model_gateway import (
     MAX_ENDPOINT_LENGTH,
     MAX_OUTPUT_TOKENS,
     MAX_RESPONSE_BYTES,
@@ -59,7 +59,7 @@ from kala_agent.runtime.model_gateway import (
     redact_secrets,
     truncate_encoded,
 )
-from kala_agent.tools.protocol import JSONValue, canonical_json_dumps, sha256_hex
+from dawn_cad_agent.tools.protocol import JSONValue, canonical_json_dumps, sha256_hex
 
 RECORDED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 DIGEST = sha256_hex(b"payload")

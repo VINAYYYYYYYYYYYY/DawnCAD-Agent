@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kala_agent_freecad.cad.journal import RunLog, log_directory
+from dawn_cad_agent_freecad.cad.journal import RunLog, log_directory
 
 
 def test_a_run_is_appended_and_kept(tmp_path: Path) -> None:

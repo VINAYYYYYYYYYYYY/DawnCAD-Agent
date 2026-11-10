@@ -38,7 +38,7 @@ describe('preferences', () => {
     usePreferences.getState().setTheme('dark');
     usePreferences.getState().setDensity('compact');
     usePreferences.getState().setMotion('reduced');
-    const raw = localStorage.getItem('kala-studio.preferences.v1') ?? '';
+    const raw = localStorage.getItem('dawn-cad-studio.preferences.v1') ?? '';
     expect(raw).toContain('"theme":"dark"');
     expect(raw).toContain('"density":"compact"');
     expect(raw).toContain('"motion":"reduced"');
@@ -52,7 +52,7 @@ describe('preferences', () => {
     expect(usePreferences.getState().startup).toBe('new');
     usePreferences.getState().setStartup('restore');
     usePreferences.getState().rememberModel('openai', 'gpt-5');
-    const raw = localStorage.getItem('kala-studio.preferences.v1') ?? '';
+    const raw = localStorage.getItem('dawn-cad-studio.preferences.v1') ?? '';
     expect(raw).toContain('"startup":"restore"');
     expect(raw).toContain('"openai":"gpt-5"');
     expect(usePreferences.getState().defaultModels['openai']).toBe('gpt-5');
@@ -72,7 +72,7 @@ describe('preferences', () => {
     usePreferences.getState().setGenerationAnimations(false);
     usePreferences.getState().setAutoScroll(false);
     usePreferences.getState().setShowStageLines(false);
-    const raw = localStorage.getItem('kala-studio.preferences.v1') ?? '';
+    const raw = localStorage.getItem('dawn-cad-studio.preferences.v1') ?? '';
     expect(raw).toContain('"chatAnimations":false');
     expect(raw).toContain('"generationAnimations":false');
     expect(raw).toContain('"autoScroll":false');

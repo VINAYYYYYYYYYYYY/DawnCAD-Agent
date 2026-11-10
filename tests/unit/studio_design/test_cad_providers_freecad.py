@@ -20,11 +20,11 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts.construction import ConstructionScript
-from kala_agent.studio.design.importer import import_step_bytes
-from kala_agent.studio.design.intent import DesignIntent
-from kala_agent.studio.design.providers.freecad import FreeCadProvider
-from kala_agent.studio.design.service import DesignService, design_available
+from dawn_cad_agent.contracts.construction import ConstructionScript
+from dawn_cad_agent.studio.design.importer import import_step_bytes
+from dawn_cad_agent.studio.design.intent import DesignIntent
+from dawn_cad_agent.studio.design.providers.freecad import FreeCadProvider
+from dawn_cad_agent.studio.design.service import DesignService, design_available
 
 pytestmark = [
     pytest.mark.freecad,
@@ -77,7 +77,7 @@ def _service(data_dir: Path, provider: FreeCadProvider) -> DesignService:
 
 
 def _lbracket_script() -> ConstructionScript:
-    from kala_agent.studio.design.templates import l_bracket
+    from dawn_cad_agent.studio.design.templates import l_bracket
 
     return l_bracket(
         width=60,

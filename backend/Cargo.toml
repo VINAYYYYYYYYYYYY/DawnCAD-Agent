@@ -1,12 +1,12 @@
 [workspace]
 members = [
-    "crates/kala-json",
-    "crates/kala-persistence",
-    "crates/kala-geometry",
-    "crates/kala-budget",
-    "crates/kala-step",
-    "crates/kala-artifacts",
-    "crates/kala-studio",
+    "crates/dawn-cad-json",
+    "crates/dawn-cad-persistence",
+    "crates/dawn-cad-geometry",
+    "crates/dawn-cad-budget",
+    "crates/dawn-cad-step",
+    "crates/dawn-cad-artifacts",
+    "crates/dawn-cad-studio",
 ]
 # The crates that remain separate standalone workspaces with their own
 # manifests and locks, written by independent cells under review. They are
@@ -14,17 +14,17 @@ members = [
 # members, and so a path dependency on one of them is accepted instead of
 # being reported as a second workspace root.
 exclude = [
-    "crates/kala-contracts",
-    "crates/kala-process",
-    "crates/kala-solidedge-client",
-    "crates/kala-cad",
-    "crates/kala-cad-providers",
-    "crates/kala-design-intent",
-    "crates/kala-studio-journal",
+    "crates/dawn-cad-contracts",
+    "crates/dawn-cad-process",
+    "crates/dawn-cad-solidedge-client",
+    "crates/dawn-cad",
+    "crates/dawn-cad-providers",
+    "crates/dawn-cad-design-intent",
+    "crates/dawn-cad-studio-journal",
     # The model runtime is consumed read-only by path for the shared secret
     # redactor; it keeps its own workspace and lockfile, and its own
     # standalone siblings (kernel, tools) come with it.
-    "crates/kala-runtime",
+    "crates/dawn-cad-runtime",
 ]
 resolver = "3"
 

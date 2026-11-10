@@ -8,14 +8,14 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ApprovalKind,
     ApprovalStatus,
     WorkflowDefinition,
     WorkflowStatus,
     WorkflowTransition,
 )
-from kala_agent.kernel.workflow import (
+from dawn_cad_agent.kernel.workflow import (
     StepAttempt,
     WorkflowApproval,
     WorkflowApprovalError,
@@ -169,7 +169,7 @@ def test_status_rejects_unknown_values() -> None:
 
 
 def test_checkpoint_status_rejects_unknown_values() -> None:
-    from kala_agent.kernel.workflow import _checkpoint_status
+    from dawn_cad_agent.kernel.workflow import _checkpoint_status
 
     assert _checkpoint_status(ApprovalStatus.PENDING) is ApprovalStatus.PENDING
     assert _checkpoint_status("pending") is ApprovalStatus.PENDING
@@ -178,7 +178,7 @@ def test_checkpoint_status_rejects_unknown_values() -> None:
 
 
 def test_checkpoint_kind_rejects_unknown_values() -> None:
-    from kala_agent.kernel.workflow import _checkpoint_kind
+    from dawn_cad_agent.kernel.workflow import _checkpoint_kind
 
     assert _checkpoint_kind(ApprovalKind.PRE_COMMIT) is ApprovalKind.PRE_COMMIT
     assert _checkpoint_kind("pre_commit") is ApprovalKind.PRE_COMMIT
@@ -187,7 +187,7 @@ def test_checkpoint_kind_rejects_unknown_values() -> None:
 
 
 def test_parse_datetime_rejects_non_strings() -> None:
-    from kala_agent.kernel.workflow import _parse_datetime
+    from dawn_cad_agent.kernel.workflow import _parse_datetime
 
     assert _parse_datetime(None) is None
     with pytest.raises(WorkflowTransitionError, match="timestamp is invalid"):
@@ -195,21 +195,21 @@ def test_parse_datetime_rejects_non_strings() -> None:
 
 
 def test_parse_datetime_rejects_unparsable_text() -> None:
-    from kala_agent.kernel.workflow import _parse_datetime
+    from dawn_cad_agent.kernel.workflow import _parse_datetime
 
     with pytest.raises(WorkflowTransitionError, match="timestamp is invalid"):
         _parse_datetime("not-a-time")
 
 
 def test_parse_datetime_requires_a_timezone() -> None:
-    from kala_agent.kernel.workflow import _parse_datetime
+    from dawn_cad_agent.kernel.workflow import _parse_datetime
 
     with pytest.raises(WorkflowTransitionError, match="must include a timezone"):
         _parse_datetime("2026-01-02T03:04:05")
 
 
 def test_parse_datetime_normalizes_to_utc() -> None:
-    from kala_agent.kernel.workflow import _parse_datetime
+    from dawn_cad_agent.kernel.workflow import _parse_datetime
 
     assert _parse_datetime("2026-01-02T03:04:05Z") == DECIDED_AT
 

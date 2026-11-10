@@ -13,7 +13,7 @@
 
 ## Context
 
-Kala Agent is a local-first, single-user agent for engineering design work across three domains
+Dawn CAD Agent is a local-first, single-user agent for engineering design work across three domains
 (mechanical components, parametric wings, buildings). The design data it will hold is
 confidential intellectual property: geometry, dimensions, materials, load cases, and derived
 engineering results.
@@ -114,7 +114,7 @@ explicit recorded action, or proceeding without model assistance.
   later run reproduce a decision exactly even if the model has since changed.
 - Local model support is not a second-class path, so the confidential-by-default configuration is
   also the simplest and cheapest one.
-- Because egress is a capability, a future multi-user or hosted Kala deployment can add egress
+- Because egress is a capability, a future multi-user or hosted Dawn CAD deployment can add egress
   without changing the kernel's core model.
 
 ### Negative
@@ -261,7 +261,7 @@ How each decision maps to code:
 
 | Decision | Implementation | Reference |
 |---|---|---|
-| D1 local-first system of record | `KalaApplication` builds `LocalModelClient`; `/health` reports `offline: true`; no socket is opened | `application.py`, `api/app.py:153` |
+| D1 local-first system of record | `DawnCadApplication` builds `LocalModelClient`; `/health` reports `offline: true`; no socket is opened | `application.py`, `api/app.py:153` |
 | D2 single egress choke point, deny by default | `ModelGateway._authorize_egress` builds a fresh `PolicyRequest` on **every** call; `EGRESS_CAPABILITIES = ("model.egress",)`, which is absent from `_default_capabilities()`. `OpenAICompatibleClient._authorize_destination` requires the destination to be in `allowed_endpoints`, which defaults to empty — so an empty allow-list denies | `runtime/model_gateway.py:980,1269,1339`, `application.py` |
 | D3 kernel-owned artifact classification | `_derive_classification` is **monotone**: a recognised binary signature, non-decodable bytes, an unrecognised extension, or the tool's own claim all yield `design_binary`, and an **unknown** format defaults to `design_binary` rather than falling through to a permissive case. A tool can never downgrade the verdict | `tools/executor.py:441` |
 | D4 provider-neutral `LLMClient` protocol | `LLMClient` `Protocol` with `provider_id`, `model_id`, `requires_egress`, `supports`, `complete`; two implementations | `runtime/model_gateway.py` |

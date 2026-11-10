@@ -70,7 +70,7 @@ export function AboutSection({
   ];
 
   const diagnostics = [
-    `Kala Studio diagnostics`,
+    `Dawn CAD diagnostics`,
     `app_version=${appVersion}`,
     `backend_version=${health?.version ?? MISSING}`,
     `health=${health?.status ?? MISSING}`,

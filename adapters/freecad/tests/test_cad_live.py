@@ -24,31 +24,31 @@ from conftest import (
     make_fem_request,
     make_request,
 )
-from kala_agent.contracts import ArtifactClassification, ToolRunStatus
-from kala_agent.contracts.construction import ConstructionScript
-from kala_agent.studio.design.templates import l_bracket
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.contracts import ArtifactClassification, ToolRunStatus
+from dawn_cad_agent.contracts.construction import ConstructionScript
+from dawn_cad_agent.studio.design.templates import l_bracket
+from dawn_cad_agent.tools.protocol import (
     JSONValue,
     ToolErrorCode,
     ToolResponseEnvelope,
     sha256_hex,
     validate_against_schema,
 )
-from kala_agent_freecad.availability import FreeCADAvailability
-from kala_agent_freecad.cad.compile import compile_construction
-from kala_agent_freecad.cad.runtime import (
+from dawn_cad_agent_freecad.availability import FreeCADAvailability
+from dawn_cad_agent_freecad.cad.compile import compile_construction
+from dawn_cad_agent_freecad.cad.runtime import (
     FREECAD_IMPORT_ORDER,
     LIB_ROOT_ENVIRONMENT_KEY,
     freecad_session,
 )
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent_freecad.contracts import (
     DESIGN_OUTPUT_SCHEMA,
     DESIGN_TOOL_ID,
     DESIGN_TOOL_VERSION,
     FEM_OUTPUT_SCHEMA,
     GEOMETRY_OUTPUT_SCHEMA,
 )
-from kala_agent_freecad.worker import invoke_design, invoke_fem, invoke_geometry
+from dawn_cad_agent_freecad.worker import invoke_design, invoke_fem, invoke_geometry
 
 pytestmark = pytest.mark.freecad
 
@@ -86,9 +86,9 @@ def test_geometry_builds_measures_and_exports(
     assert str(result["freecad_version"]).count(".") == 2
     assert len(response.artifacts) == 3
     assert {artifact.artifact_id for artifact in response.artifacts} == {
-        "kala-call-1-step",
-        "kala-call-1-iges",
-        "kala-call-1-fcstd",
+        "dawn-cad-call-1-step",
+        "dawn-cad-call-1-iges",
+        "dawn-cad-call-1-fcstd",
     }
     for artifact in response.artifacts:
         target = tmp_path / "artifacts" / Path(artifact.uri.removeprefix("file://")).name
@@ -97,7 +97,7 @@ def test_geometry_builds_measures_and_exports(
         assert target.stat().st_size == artifact.size_bytes
         assert sha256_hex(target.read_bytes()) == artifact.digest
         assert artifact.classification is ArtifactClassification.DESIGN_BINARY
-    assert (tmp_path / "artifacts" / "kala-model.step").read_bytes().startswith(b"ISO-10303")
+    assert (tmp_path / "artifacts" / "dawn-cad-model.step").read_bytes().startswith(b"ISO-10303")
 
 
 def test_geometry_cylinder_volume_is_analytic(
@@ -134,9 +134,9 @@ def test_geometry_confines_every_write_to_the_workspace(
     written = sorted(path.relative_to(workspace).as_posix() for path in workspace.rglob("*"))
     assert all(not entry.startswith("..") for entry in written)
     assert {entry for entry in written if entry.endswith((".step", ".iges", ".fcstd"))} == {
-        "artifacts/kala-model.step",
-        "artifacts/kala-model.iges",
-        "artifacts/kala-model.fcstd",
+        "artifacts/dawn-cad-model.step",
+        "artifacts/dawn-cad-model.iges",
+        "artifacts/dawn-cad-model.fcstd",
     }
 
 
@@ -164,14 +164,14 @@ def test_fem_builds_an_analysis_without_a_solver(
     objects = cast("Mapping[str, JSONValue]", result["objects"])
     assert set(objects) == {"analysis", "constraint", "material", "mesh", "solver"}
     assert all(str(name) for name in objects.values())
-    assert result["analysis_name"] == "KalaAnalysis"
+    assert result["analysis_name"] == "DawnCadAnalysis"
     material = cast("Mapping[str, JSONValue]", result["material"])
     assert material["youngs_modulus_mpa"] == 210_000.0
     assert material["poisson_ratio"] == 0.3
     assert material["density_kg_m3"] == 7_850.0
     assert {artifact.artifact_id for artifact in response.artifacts} == {
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
     }
     for artifact in response.artifacts:
         target = Path(artifact.uri.removeprefix("file://"))
@@ -224,7 +224,9 @@ def test_fem_exports_only_the_document_when_asked(
     arguments: dict[str, Any] = dict(FEM_BOX_ARGUMENTS)
     arguments["export_solid"] = False
     response = invoke_fem(make_fem_request(cast("Any", arguments), workspace=tmp_path))
-    assert [artifact.artifact_id for artifact in response.artifacts] == ["kala-fem-call-1-fcstd"]
+    assert [artifact.artifact_id for artifact in response.artifacts] == [
+        "dawn-cad-fem-call-1-fcstd"
+    ]
 
 
 def test_documents_are_closed_after_every_call(
@@ -257,7 +259,7 @@ def test_freecad_is_imported_before_its_workbenches(
             "import sys",
             f"sys.path.insert(0, {str(root)!r})",
             f"sys.path.insert(0, {str(ADAPTER_PACKAGE_ROOT)!r})",
-            "from kala_agent_freecad.cad.runtime import freecad_session",
+            "from dawn_cad_agent_freecad.cad.runtime import freecad_session",
             "with freecad_session() as modules:",
             "    payload = {",
             "        'order': list(modules.import_order),",
@@ -342,5 +344,5 @@ def test_design_entry_point_builds_the_long_l_bracket_call_list(
     assert measurement["solid"] is True
     assert result["valid"] is True
     assert result["stage"] == "solid"
-    step = tmp_path / "artifacts" / "kala-model.step"
+    step = tmp_path / "artifacts" / "dawn-cad-model.step"
     assert step.read_bytes().startswith(b"ISO-10303-21;")

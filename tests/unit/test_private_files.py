@@ -17,19 +17,19 @@ import subprocess
 
 import pytest
 
-from kala_agent.api import boundary as api_boundary
-from kala_agent.api.boundary import (
+from dawn_cad_agent.api import boundary as api_boundary
+from dawn_cad_agent.api.boundary import (
     API_TOKEN_FILE_NAME,
     API_TOKEN_FILE_MODE,
     issue_api_token,
     read_api_token,
 )
-from kala_agent.private_files import (
+from dawn_cad_agent.private_files import (
     atomic_write_private_text,
     restrict_windows_acl,
     tighten_file_permissions,
 )
-from kala_agent.studio.settings import (
+from dawn_cad_agent.studio.settings import (
     STUDIO_SETTINGS_FILE_NAME,
     read_stored_keys,
     write_stored_key,
@@ -131,7 +131,7 @@ def test_tighten_file_permissions_never_raises_for_an_unrestrictable_file(
     def refuse(*_args, **_kwargs) -> None:
         raise OSError("icacls failed")
 
-    monkeypatch.setattr("kala_agent.private_files.restrict_windows_acl", refuse)
+    monkeypatch.setattr("dawn_cad_agent.private_files.restrict_windows_acl", refuse)
     monkeypatch.setattr(os, "chmod", refuse, raising=False)
 
     tighten_file_permissions(destination)

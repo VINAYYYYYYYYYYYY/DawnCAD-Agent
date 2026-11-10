@@ -103,11 +103,11 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "1000.0000000000001",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 684,
-        "sha256": "e6c04f2a46a0897aaa157a63b3efc89f0632201728753ce82c7ca0e7d2c7dfd5",
+        "sha256": "2ae837cce9a21f8c2da1a39256bd4a96f4cac70434e0a6f1b843eb0cf1996e74",
         "stored_file": "box_default.stl",
-        "stored_file_sha256": "e6c04f2a46a0897aaa157a63b3efc89f0632201728753ce82c7ca0e7d2c7dfd5",
+        "stored_file_sha256": "2ae837cce9a21f8c2da1a39256bd4a96f4cac70434e0a6f1b843eb0cf1996e74",
         "triangle_count_from_header": 12,
         "triangle_count_matches_mesh": true
       },
@@ -202,9 +202,9 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "1000.0000000007183",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 2457684,
-        "sha256": "6ae74307e1e3ac9101e3fcf0a2ca8ebd3af1b04fc88be7f269a82429da2febde",
+        "sha256": "f921ddeca7e5c1be46eb61ee11a2547087366d5cd80a32b000db20a6479143f7",
         "stored_file": null,
         "stored_file_note": "large mesh: regenerate the mesh and compare sha256/length",
         "triangle_count_from_header": 49152,
@@ -299,11 +299,11 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "783.1571533203099",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 9684,
-        "sha256": "0c87786bde66b7cffd9a7c71ff7b501922c4d747eb8e768f4ae7469ca8548243",
+        "sha256": "e3fbedc9b5cbc0678fd0c64f016fc9cfec71cbc43c182445b505c365ffb93b0d",
         "stored_file": "cylinder_default.stl",
-        "stored_file_sha256": "0c87786bde66b7cffd9a7c71ff7b501922c4d747eb8e768f4ae7469ca8548243",
+        "stored_file_sha256": "e3fbedc9b5cbc0678fd0c64f016fc9cfec71cbc43c182445b505c365ffb93b0d",
         "triangle_count_from_header": 192,
         "triangle_count_matches_mesh": true
       },
@@ -399,9 +399,9 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "785.3193127335953",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 1664084,
-        "sha256": "cd67e50d0b99d4bb364e1b7c32c35187c55ec0752cf0072df610e62c770efcec",
+        "sha256": "6991ef816432eeae3c1dc39a8a460e17da64e7071a27e512a0cf9b03d2241e28",
         "stored_file": null,
         "stored_file_note": "large mesh: regenerate the mesh and compare sha256/length",
         "triangle_count_from_header": 33280,
@@ -496,11 +496,11 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "518.0154923770376",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 73684,
-        "sha256": "ea50ff2ea4f09bffcee161e017f85565f0ad87434ea8c4743881d40f202419e3",
+        "sha256": "b3b070c6883fe59de8002da436ecc5a4337684c08f560b1c3e2edfa8ddbc35e2",
         "stored_file": "sphere_default.stl",
-        "stored_file_sha256": "ea50ff2ea4f09bffcee161e017f85565f0ad87434ea8c4743881d40f202419e3",
+        "stored_file_sha256": "b3b070c6883fe59de8002da436ecc5a4337684c08f560b1c3e2edfa8ddbc35e2",
         "triangle_count_from_header": 1472,
         "triangle_count_matches_mesh": true
       },
@@ -596,9 +596,9 @@
       "signed_volume_note": "diagnostic oracle; compare with a small tolerance because accumulation order is not a product contract",
       "signed_volume_repr": "523.2484117733442",
       "stl": {
-        "header_ascii": "kala-studio analytic tessellation, binary STL export",
+        "header_ascii": "dawn-cad-studio analytic tessellation, binary STL export",
         "length": 1216084,
-        "sha256": "b7b27e4721efe1f832eca21370e10406039305bec941baf4e0e463b8cc32ea61",
+        "sha256": "89ab446d6de42a728c02c68750b7874916b6698b3bee50af96838928f1da83c9",
         "stored_file": null,
         "stored_file_note": "large mesh: regenerate the mesh and compare sha256/length",
         "triangle_count_from_header": 24320,
@@ -614,9 +614,9 @@
     }
   ],
   "oracle_modules": [
-    "kala_agent.studio.geometry.meshes",
-    "kala_agent.studio.geometry.stl",
-    "kala_agent.studio.geometry.step"
+    "dawn_cad_agent.studio.geometry.meshes",
+    "dawn_cad_agent.studio.geometry.stl",
+    "dawn_cad_agent.studio.geometry.step"
   ],
   "step": {
     "available": true,
@@ -670,7 +670,7 @@
   "stl_layout": {
     "attribute_byte_count": 0,
     "header_bytes": 80,
-    "header_fill": "kala-studio analytic tessellation, binary STL export",
+    "header_fill": "dawn-cad-studio analytic tessellation, binary STL export",
     "normal_source": "per-triangle geometric normal, not the smooth vertex normals",
     "triangle_record_bytes": 50,
     "triangle_record_format": "<12fH"

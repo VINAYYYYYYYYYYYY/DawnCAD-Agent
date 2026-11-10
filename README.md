@@ -1,10 +1,10 @@
-# Kala Agent
+# Dawn CAD Agent
 
 Local-first engineering design agent with a hardened Python core, an
 optional FreeCAD tool adapter, a native Rust Studio HTTP service and a
 desktop UI.
 
-The Kala Studio desktop client lives in [`ui/`](ui/): a React 19 +
+The Dawn CAD desktop client lives in [`ui/`](ui/): a React 19 +
 TypeScript frontend built with Vite, wrapped by an Electron shell
 (`ui/shell/`) and packaged from `ui/packaging/`. The Rust service can serve
 the built client itself with `--static-dist ui/dist`; the Electron shell
@@ -12,19 +12,19 @@ starts its own backend and supplies the loopback base URL and token.
 
 ## Architecture
 
-The native Rust Studio service (`backend/crates/kala-studio`) owns the HTTP
+The native Rust Studio service (`backend/crates/dawn-cad-studio`) owns the HTTP
 boundary, the settings and token stores, the chat providers **and the
 geometry**. The geometry comes from the **real OpenCascade 7.9.3**, called
-through one narrow C++ adapter (`backend/crates/kala-cad/src/ffi/adapter.cpp`)
+through one narrow C++ adapter (`backend/crates/dawn-cad/src/ffi/adapter.cpp`)
 that never rewrites the kernel.
 
-The Python tree (`src/kala_agent/`, including the Python Studio reference
+The Python tree (`src/dawn_cad_agent/`, including the Python Studio reference
 server and the `cadquery-ocp` bindings) is the **development-only
 reference**: it is the parity oracle the differential harnesses compare the
 Rust backend against, and the optional fallback geometry worker. It is
 **not** the product runtime.
 
-Kala Studio's agent is chat-first. A chat turn captures the engineering
+Dawn CAD's agent is chat-first. A chat turn captures the engineering
 intent, and a CAD tool builds the design. The conversation is the centre of
 the screen; a drawing appears only after a CAD tool has built something, and
 setup/developer data (journal, providers, sliders) stays behind on-demand
@@ -76,8 +76,8 @@ limits of every number the studio reports.
 
 | Path | What lives there |
 |---|---|
-| `src/kala_agent/` | Core agent (kernel, domains, persistence, API, CLI) and the **development-only** Python Studio reference |
-| `backend/crates/` | The native Rust runtime: `kala-studio` (the Studio HTTP service), `kala-cad` (the OpenCascade adapter), `kala-cad-providers`, `kala-design-intent`, `kala-studio-journal` |
+| `src/dawn_cad_agent/` | Core agent (kernel, domains, persistence, API, CLI) and the **development-only** Python Studio reference |
+| `backend/crates/` | The native Rust runtime: `dawn-cad-studio` (the Studio HTTP service), `dawn-cad` (the OpenCascade adapter), `dawn-cad-providers`, `dawn-cad-design-intent`, `dawn-cad-studio-journal` |
 | `ui/` | The React/TypeScript Studio client, the Electron shell (`ui/shell/`) and the Linux packaging (`ui/packaging/`) |
 | `adapters/freecad/` | Optional FreeCAD adapter (separate distribution) |
 | `tests/` | Core test suite |
@@ -91,23 +91,23 @@ limits of every number the studio reports.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,serve]"
-uvicorn app:app --factory --app-dir src/kala_agent/api --host 127.0.0.1 --port 8765
+uvicorn app:app --factory --app-dir src/dawn_cad_agent/api --host 127.0.0.1 --port 8765
 ```
 
-### Kala Studio backend (developer mode) — the native Rust service
+### Dawn CAD backend (developer mode) — the native Rust service
 
 ```bash
 cd backend
-cargo build --release -p kala-studio --locked
+cargo build --release -p dawn-cad-studio --locked
 cd ..
 
-export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef     # 16–128 characters
-backend/target/release/kala-studio \
+export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef     # 16–128 characters
+backend/target/release/dawn-cad-studio \
   --host 127.0.0.1 --port 8765 \
-  --data-dir /tmp/kala-studio-data
+  --data-dir /tmp/dawn-cad-studio-data
 ```
 
-### Kala Studio desktop UI
+### Dawn CAD desktop UI
 
 The client talks to the loopback service through `/api/studio`; the Electron
 shell starts the backend and supplies the base URL and token. For a browser
@@ -118,14 +118,14 @@ cd ui
 npm install
 npm run build                 # typechecks, then writes ui/dist
 cd ..
-backend/target/release/kala-studio \
+backend/target/release/dawn-cad-studio \
   --host 127.0.0.1 --port 8765 \
   --static-dist ui/dist
 # open http://127.0.0.1:8765 and paste the token
 ```
 
 For live development, `npm run dev` serves the client on `:5173` and proxies
-`/api` to `KALA_STUDIO_DEV_BACKEND` (`http://127.0.0.1:8765` by default).
+`/api` to `DAWN_CAD_STUDIO_DEV_BACKEND` (`http://127.0.0.1:8765` by default).
 `npm run desktop` launches the Electron shell against a development backend;
 see [ui/shell/README.md](ui/shell/README.md).
 
@@ -138,8 +138,8 @@ compare against — it is not the product runtime.
 ```bash
 pip install -e ".[serve,geometry]"
 
-KALA_STUDIO_PYTHON="$PWD/.venv/bin/python" \
-  python -m kala_agent.studio --host 127.0.0.1 --port 8765
+DAWN_CAD_STUDIO_PYTHON="$PWD/.venv/bin/python" \
+  python -m dawn_cad_agent.studio --host 127.0.0.1 --port 8765
 ```
 
 ## Documentation
@@ -156,7 +156,7 @@ KALA_STUDIO_PYTHON="$PWD/.venv/bin/python" \
 
 ## Honesty disclaimer
 
-Kala Studio is a preview build. The native Rust Studio service and the
+Dawn CAD is a preview build. The native Rust Studio service and the
 Python reference are honest about what they do and what they do not do:
 
 - The agent chat is a text surface, not a code interpreter: prompts sent to
@@ -188,7 +188,7 @@ Python reference are honest about what they do and what they do not do:
   Altair OptiStruct) are listed as representative target integrations, not as
   ranked top-five or evidence-backed market leaders.
 - Exact STEP export in the native service uses the **native OpenCascade
-  7.9.3** through the Rust `kala-cad` adapter; the `cadquery-ocp` binding
+  7.9.3** through the Rust `dawn-cad` adapter; the `cadquery-ocp` binding
   belongs to the **development-only Python reference**.
 
 See [docs/studio-limitations.md](docs/studio-limitations.md) for the full

@@ -30,7 +30,7 @@ const DESIGN_ID = 'a'.repeat(64);
 function health(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     status: 'ok',
-    service: 'kala-studio',
+    service: 'dawn-cad-studio',
     version: '0.1.0',
     offline: true,
     design_turn_budget_seconds: 3960,

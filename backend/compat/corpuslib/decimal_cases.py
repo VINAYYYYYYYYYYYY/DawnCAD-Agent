@@ -61,7 +61,7 @@ DECIMAL_STRINGS: Final[tuple[str, ...]] = (
 
 
 def _run_budget_cases() -> list[dict[str, object]]:
-    from kala_agent.contracts import RunBudget
+    from dawn_cad_agent.contracts import RunBudget
 
     cases: list[dict[str, object]] = []
     for index, text in enumerate(DECIMAL_STRINGS):
@@ -78,7 +78,7 @@ def _run_budget_cases() -> list[dict[str, object]]:
 
 
 def _usage_cases() -> list[dict[str, object]]:
-    from kala_agent.kernel.budget import BudgetUsage
+    from dawn_cad_agent.kernel.budget import BudgetUsage
 
     cases: list[dict[str, object]] = []
 
@@ -137,7 +137,7 @@ def _usage_cases() -> list[dict[str, object]]:
 
 
 def _duration_cases() -> list[dict[str, object]]:
-    from kala_agent.kernel.budget import BudgetUsage
+    from dawn_cad_agent.kernel.budget import BudgetUsage
 
     values: tuple[float, ...] = (
         0.0,
@@ -175,8 +175,8 @@ def _duration_cases() -> list[dict[str, object]]:
 
 
 def _ledger_cases() -> list[dict[str, object]]:
-    from kala_agent.contracts import RunBudget
-    from kala_agent.kernel.budget import BudgetLedger
+    from dawn_cad_agent.contracts import RunBudget
+    from dawn_cad_agent.kernel.budget import BudgetLedger
 
     def scenario() -> dict[str, object]:
         ledger = BudgetLedger(
@@ -238,7 +238,7 @@ def _ledger_cases() -> list[dict[str, object]]:
 
 
 def _clamp_cases() -> list[dict[str, object]]:
-    from kala_agent.domains import clamp_unit_interval
+    from dawn_cad_agent.domains import clamp_unit_interval
 
     values: list[dict[str, object]] = [
         {"value": 0.0},
@@ -271,9 +271,9 @@ def build() -> dict[str, object]:
         "corpus_schema_version": 1,
         "kind": "decimal_budget",
         "oracle_modules": (
-            "kala_agent.kernel.budget",
-            "kala_agent.contracts.models.RunBudget",
-            "kala_agent.domains.clamp_unit_interval",
+            "dawn_cad_agent.kernel.budget",
+            "dawn_cad_agent.contracts.models.RunBudget",
+            "dawn_cad_agent.domains.clamp_unit_interval",
         ),
         "facts": {
             "source_range": (

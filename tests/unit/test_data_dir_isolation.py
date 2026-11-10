@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from kala_agent.config import Settings
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.config import Settings
+from dawn_cad_agent.studio.server import create_studio_app
 
 TOKEN = "isolation-test-token-0123456789abcdef"
 
@@ -21,17 +21,17 @@ def test_environment_points_every_data_source_at_the_temp_tree(
     tmp_path: Path,
     isolated_home: Path,
     isolated_xdg_data_home: Path,
-    isolated_kala_data_dir: Path,
+    isolated_dawn_cad_data_dir: Path,
     isolated_studio_data_dir: Path,
 ) -> None:
     assert Path.home() == isolated_home
     assert Path(os.environ["XDG_DATA_HOME"]) == isolated_xdg_data_home
-    assert Path(os.environ["KALA_AGENT_DATA_DIR"]) == isolated_kala_data_dir
-    assert Path(os.environ["KALA_STUDIO_DATA_DIR"]) == isolated_studio_data_dir
+    assert Path(os.environ["DAWN_CAD_AGENT_DATA_DIR"]) == isolated_dawn_cad_data_dir
+    assert Path(os.environ["DAWN_CAD_STUDIO_DATA_DIR"]) == isolated_studio_data_dir
     for path in (
         isolated_home,
         isolated_xdg_data_home,
-        isolated_kala_data_dir,
+        isolated_dawn_cad_data_dir,
         isolated_studio_data_dir,
     ):
         assert path.is_relative_to(tmp_path), f"{path} escaped the test temp tree"
@@ -39,7 +39,7 @@ def test_environment_points_every_data_source_at_the_temp_tree(
 
 def test_settings_default_resolves_under_the_isolated_home(isolated_home: Path) -> None:
     settings = Settings.from_env({})
-    expected = (isolated_home / ".local" / "share" / "kala-agent").resolve(strict=False)
+    expected = (isolated_home / ".local" / "share" / "dawn-cad-agent").resolve(strict=False)
     assert settings.data_dir == expected
 
 
@@ -55,6 +55,8 @@ def test_studio_app_default_resolves_under_the_isolated_home(isolated_home: Path
         max_body_bytes=4096,
         environ={"HOME": str(isolated_home)},
     )
-    expected = (isolated_home / ".local" / "share" / "kala-agent" / "studio").resolve(strict=False)
+    expected = (isolated_home / ".local" / "share" / "dawn-cad-agent" / "studio").resolve(
+        strict=False
+    )
     assert app.state.studio_data_dir == expected
     assert expected.is_dir()

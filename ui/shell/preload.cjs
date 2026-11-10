@@ -1,10 +1,10 @@
-// Kala Studio — preload bridge.
+// Dawn CAD — preload bridge.
 //
 // Loaded with `contextIsolation: true` and `sandbox: true`. Exposes exactly
 // two read-only calls:
 //
-//   window.kala.getConnection()  -> { baseUrl, token } | null
-//   window.kala.getBackendLog()  -> { text, bytes, truncated, maxBytes }
+//   window.dawncad.getConnection()  -> { baseUrl, token } | null
+//   window.dawncad.getBackendLog()  -> { text, bytes, truncated, maxBytes }
 //
 // The bearer token stays in the main process and is handed to the renderer
 // only through this bridge, per request, in memory. No generic IPC, no Node
@@ -20,8 +20,8 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNEL_CONNECTION = 'kala:get-connection';
-const CHANNEL_BACKEND_LOG = 'kala:get-backend-log';
+const CHANNEL_CONNECTION = 'dawncad:get-connection';
+const CHANNEL_BACKEND_LOG = 'dawncad:get-backend-log';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
 const MIN_TOKEN_LENGTH = 16;
 const MAX_TOKEN_LENGTH = 128;
@@ -93,4 +93,4 @@ const bridge = Object.freeze({
   },
 });
 
-contextBridge.exposeInMainWorld('kala', bridge);
+contextBridge.exposeInMainWorld('dawncad', bridge);

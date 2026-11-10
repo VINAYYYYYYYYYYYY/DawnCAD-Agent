@@ -16,8 +16,7 @@ from typing import Any, cast
 
 import pytest
 
-from freecad_fakes import calculator
-from kala_agent_freecad.availability import (
+from dawn_cad_agent_freecad.availability import (
     LIB_ROOT_RELATIVE_CANDIDATES,
     MAX_PATH_LENGTH,
     MAX_SOLVER_BYTES,
@@ -32,6 +31,7 @@ from kala_agent_freecad.availability import (
     read_version,
     resolve_calculix,
 )
+from freecad_fakes import calculator
 
 
 def _record(**overrides: object) -> FreeCADAvailability:

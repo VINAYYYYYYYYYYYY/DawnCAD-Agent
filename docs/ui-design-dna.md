@@ -1,4 +1,4 @@
-# Kala Studio — UI Design DNA
+# Dawn CAD — UI Design DNA
 
 **Status:** archival record, written 2026-11-03.
 **Scope:** the desktop UI that lived in `studio/` (React + TypeScript + Vite + Three.js renderer, Electron
@@ -17,7 +17,7 @@ no source-code dumps.
 
 ## 1. Vibe in one paragraph, and the product stance
 
-Kala Studio looked like a working engineering document, not like software pretending to be one: a warm
+Dawn CAD looked like a working engineering document, not like software pretending to be one: a warm
 cotton-vellum sheet, a graphite 2B line, a 2H construction grey, a vermilion redline, a Prussian-blue
 annotation and a rubber-stamp green, all held inside a strictly rectilinear frame of 1 px drafted
 borders and 0.5 px hairlines. There were no rounded cards, no drop shadows, no gradients, no glow and no
@@ -115,7 +115,7 @@ elements are height 100% with overflow hidden.
 
 ```
 ┌ top bar 44 px ────────────────────────────────────────────────────────────────┐
-│ KALA // STUDIO                                  Drawing  Details  Export  ⚙   │
+│ DAWN CAD // STUDIO                                  Drawing  Details  Export  ⚙   │
 ├───────────────────────────────┬───────────────────────────┬───────────────────┤
 │ chat column (primary)         │ drawing split panel       │ Details 360       │
 │ content capped at 760 px      │ (only while open)         │ (only while open) │
@@ -163,7 +163,7 @@ column instead of adding a fourth track: `position: absolute`, inset block 0, ri
 **Top bar — 44 px, permanent.** Background `--panel` (`#EFECE4` / `#121214`), bottom border
 **1.5 px solid `--ink`**. Three-column grid `minmax(0,1fr) auto minmax(0,1fr)` with 12 px gaps and
 12 px horizontal padding.
-- Left: the wordmark only, `KALA // STUDIO`, JetBrains Mono **11 px / 700**, letter-spacing **0.14em**,
+- Left: the wordmark only, `DAWN CAD // STUDIO`, JetBrains Mono **11 px / 700**, letter-spacing **0.14em**,
   uppercase; the `//` is `--redline-ink`.
 - Centre: intentionally empty. The render mode lives in the drawing panel header.
 - Right: three text buttons (`Drawing`, `Details`, `Export`) and one icon button (gear).
@@ -217,8 +217,8 @@ Escape closes; focus is trapped and returns to the trigger.
 
 **Boot gate.** Full viewport on the sheet grid; a single card, **max-width 480 px**, 20 px padding,
 `--card`, 1.5 px ink border + 0.5 px hairline outline offset 4 px, and two `+` registration marks at
-the top-left and bottom-right inside the card. Kicker line `KALA STUDIO // LOOPBACK BOOT GATE` in mono
-9 px / 0.12em with a hairline rule below; title `Kala Studio` in headline 22 px uppercase, 0.06em.
+the top-left and bottom-right inside the card. Kicker line `DAWN CAD // LOOPBACK BOOT GATE` in mono
+9 px / 0.12em with a hairline rule below; title `Dawn CAD` in headline 22 px uppercase, 0.06em.
 The card scrolls if the window is short.
 
 ### Breakpoints
@@ -409,13 +409,13 @@ ICO):
 - A drafted frame: 460 × 460 rounded rectangle at (26, 26), radius 72, no fill, stroke `#C8C2B6`,
   stroke width **6**.
 - A construction line: horizontal at y = 256 from x = 116 to 396, stroke `#DFDBD0`, width 6.
-- The K of Kala in Prussian `#2B5B84`, stroke width **64**, butt caps, miter joins: one vertical stem
+- The K of Dawn CAD in Prussian `#2B5B84`, stroke width **64**, butt caps, miter joins: one vertical stem
   from (176, 140) to (176, 372); an upper arm from (168, 256) to (340, 140); a lower arm from (168, 256)
   to (340, 372).
 - Nothing is filled or shaded; no gradient. Strokes are deliberately heavy so the mark survives at
   16 px, where the frame and construction line fall away.
-- **Wordmark:** `KALA // STUDIO` — mono, uppercase, 0.14em, `//` in redline-ink. In document titles:
-  `Kala Studio`.
+- **Wordmark:** `DAWN CAD // STUDIO` — mono, uppercase, 0.14em, `//` in redline-ink. In document titles:
+  `Dawn CAD`.
 
 ### 4.5 Motion
 
@@ -453,7 +453,7 @@ Each entry gives purpose, contents, states and behaviour. This is the checklist 
   (manual form), error (`role="alertdialog"`, message, Retry, help note), ready (renders children).
 - “Ready” is stricter than “connected”: connection ready **and** health known **and** at least one
   integration **and** at least one provider. Until then the card stays.
-- Desktop path calls `window.kalaStudio.getConnection()`; a missing bridge switches to the manual form;
+- Desktop path calls `window.dawnCadStudio.getConnection()`; a missing bridge switches to the manual form;
   any other bridge error is shown verbatim.
 - Manual path validates the loopback origin and a token of at least 16 characters, then loads the three
   registries with 5 s timeouts each.
@@ -464,7 +464,7 @@ Each entry gives purpose, contents, states and behaviour. This is the checklist 
 **ConnectionForm** — in-page loopback connection.
 - Fields: `Backend origin` (`type="url"`, prefilled from the window origin only when it is a valid
   loopback URL with a port), `Bearer token` (`type="password"`, placeholder “Paste the per-launch
-  KALA_STUDIO_TOKEN”).
+  DAWN_CAD_STUDIO_TOKEN”).
 - Labels are mono 9 px uppercase; inputs are mono 11 px.
 - Help text states the token stays in this tab, is never persisted/logged/echoed, and clears on reload.
 - Inline error block: 0.5 px `--error` border, mono 9 px, `role="alert"`.
@@ -766,12 +766,12 @@ Opened by the gear, Ctrl/Cmd+, or the status-bar connection link. 860 × 600; sh
 210 px + one section; four sections numbered `01`–`04`:
 
 1. **Workspace** — theme switch `Vellum | Slate`; explains that the paper choice is remembered on this
-   machine. Of the theme choice, only the name is stored (`kala-studio.theme`).
+   machine. Of the theme choice, only the name is stored (`dawn-cad-studio.theme`).
 2. **Models & keys** — honesty note (keys go once to the local backend, are stored server-side, never
    echoed, never in localStorage); provider list with status badges and notes; API-key forms for
    OpenAI/OpenRouter (password input, `Save key`, `Clear key` only when the key is stored; environment
    keys carry a note that they cannot be removed here); subscription CLIs explain that they use the
-   session already signed in on the machine and that Kala never sees or stores that credential.
+   session already signed in on the machine and that Dawn CAD never sees or stores that credential.
 3. **CAD** — integration registry (name, status badge: Neutral file / Native API unavailable / Not
    configured, capabilities, notes) and live CAD providers (name, Available/Unavailable, version,
    reason). The first visit runs the same read-only probe as the composer if no result exists.
@@ -820,7 +820,7 @@ append, click, remove, revoke. Used by every download control.
 ### 6.1 First run, boot and connection
 
 1. The renderer starts with the persisted theme applied before first paint. The boot gate shows
-   “Connecting to Kala Studio backend…” on the vellum grid.
+   “Connecting to Dawn CAD backend…” on the vellum grid.
 2. In the desktop app, the preload bridge returns `{ baseUrl, token }` from the Electron main process.
    The URL and token are validated: exact loopback host, explicit port, no credentials/query/hash,
    token at least 16 characters.
@@ -831,8 +831,8 @@ append, click, remove, revoke. Used by every download control.
    5 s budget. The gate opens only when health is known and both lists are non-empty.
 5. A failure shows the real message and a Retry. Retry records a journal line, clears server state and
    re-runs the bridge probe.
-6. The document title follows the state: `Kala Studio · Desktop`, `Kala Studio · Browser fallback`, or
-   `Kala Studio · Connecting`.
+6. The document title follows the state: `Dawn CAD · Desktop`, `Dawn CAD · Browser fallback`, or
+   `Dawn CAD · Connecting`.
 
 ### 6.2 Choosing a provider, model and CAD target
 
@@ -996,7 +996,7 @@ value is 9 px / 600 ink, ellipsized.
 **Without a design**:
 `SUBJECT // PART ID` (`STUDIO-BOX`), `DRAWING` (`box · 40.00 × 20.00 × 30.00 mm`), `SCALE` (`FIT`),
 `UNITS` (`METRIC (MM)`), `PROJECTION` (`3RD ANGLE`), `SHEET` (`SHEET 01`), `TOLERANCE` (`—`), `REV`
-(`DRAFT`), `AUTHOR` (`Kala Studio`).
+(`DRAFT`), `AUTHOR` (`Dawn CAD`).
 
 Never invent a revision, tolerance, verification or material. An absent value is `—`.
 
@@ -1041,7 +1041,7 @@ output in view-plane millimetres. The UI only fits and strokes it.
 - Ortho aux: third-angle HLR views in a 300 × 180 cell, top above front, right of front, faint centre
   lines, visible/hidden weights matching the sheet (1.1 px / 0.8 px dash 4/2.5), captions and a
   truncation note.
-- Tolerance aux: declared strings only; the sentence “The backend reports declared limits only. Kala
+- Tolerance aux: declared strings only; the sentence “The backend reports declared limits only. Dawn CAD
   Studio computes no fits, GD&T, or tolerance stacks.” No tolerance stack, no fit class, no GD&T.
 
 ### 7.6 Clay viewport conventions
@@ -1066,7 +1066,7 @@ and `referrerPolicy: 'no-referrer'`, and accepted JSON (or file bytes on export 
 
 ### 8.1 Connection and auth
 
-- **Desktop:** `window.kalaStudio.getConnection()` returns `{ baseUrl, token }` from the Electron main
+- **Desktop:** `window.dawnCadStudio.getConnection()` returns `{ baseUrl, token }` from the Electron main
   process; the bridge validates the sender window and frame.
 - **Browser fallback:** the operator enters a loopback origin (`http://127.0.0.1:<port>`,
   `http://localhost:<port>`, `http://[::1]:<port>`) and a token of at least 16 characters.
@@ -1076,8 +1076,8 @@ and `referrerPolicy: 'no-referrer'`, and accepted JSON (or file bytes on export 
   (`/design/{id}/drawing`, `/design/{id}/section`, `/design/{id}/artifact/{kind}`, `/journal`,
   `/journal/verify`, `/providers/cad`, `/providers/{id}/models`) also carry it. The older public GETs
   (`/health`, `/integrations`, `/providers`, `/settings`) are sent without it.
-- **Persisted state:** only the theme name (`kala-studio.theme`) and one model id per provider
-  (`kala-studio.model.<provider>`). No prompt, token, key, origin or journal content.
+- **Persisted state:** only the theme name (`dawn-cad-studio.theme`) and one model id per provider
+  (`dawn-cad-studio.model.<provider>`). No prompt, token, key, origin or journal content.
 
 ### 8.2 Common request behaviour
 
@@ -1150,7 +1150,7 @@ Export, handoff and artifact routes answer with the file bytes, not JSON. The cl
 `content-disposition` (filename), `x-studio-digest` (SHA-256 of the bytes, when reported),
 `x-studio-design-id`, `x-studio-artifact-kind`, and `x-studio-handoff` (integration id).
 The filename is reduced to a basename; control characters and quotes are stripped; a missing or empty
-name falls back to `kala-studio-<id8>.<ext>`. Extensions: script `json`, step `step`, stl `stl`, native
+name falls back to `dawn-cad-studio-<id8>.<ext>`. Extensions: script `json`, step `step`, stl `stl`, native
 `FCStd`; design export `step`/`stl`.
 
 ### 8.5 Timeouts, polling and compatibility
@@ -1211,11 +1211,11 @@ ticked.
 
 ### Electron window and security
 
-- Window: 1280 × 820, minimum 960 × 640, title `Kala Studio`, native OS frame (no custom title bar),
+- Window: 1280 × 820, minimum 960 × 640, title `Dawn CAD`, native OS frame (no custom title bar),
   background `#0C1116`, shown on `ready-to-show`.
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`,
   `allowRunningInsecureContent: false`.
-- One preload bridge: `window.kalaStudio.getConnection()` → `{ baseUrl, token }`; the main process
+- One preload bridge: `window.dawnCadStudio.getConnection()` → `{ baseUrl, token }`; the main process
   validates the sender window, main frame and exact origin.
 - All navigation off the trusted origin is denied, including server redirects; `<webview>` attachment
   is denied; `window.open` is denied; no external links are opened.
@@ -1229,16 +1229,16 @@ ticked.
   every line. A startup failure opens a modal naming the missing binary/early exit/timeout, the log
   location and its last lines, before the app exits. The backend child is shut down on window close,
   quit, unexpected exit and startup failure.
-- Packaged mode resolves only `resources/backend/kala-studio[.exe]`, strips Python selection variables,
+- Packaged mode resolves only `resources/backend/dawn-cad-studio[.exe]`, strips Python selection variables,
   and stages the OCCT libraries and FreeCAD adapter. Development defaults to the staged native slice;
   the Python reference is an explicit development-only override.
 
 ### Linux and Windows
 
 - Linux: unsigned AppImage; native window frame; logs under the Electron logs directory
-  (`~/.config/kala-studio/logs/backend.log`); OCCT libraries staged with an `$ORIGIN/lib` runpath.
+  (`~/.config/dawn-cad-studio/logs/backend.log`); OCCT libraries staged with an `$ORIGIN/lib` runpath.
 - Windows: NSIS installer script (not executed at the time of the UI); logs under
-  `%APPDATA%\kala-studio\logs\backend.log`; the OCCT DLL closure sits next to `kala-studio.exe`.
+  `%APPDATA%\dawn-cad-studio\logs\backend.log`; the OCCT DLL closure sits next to `dawn-cad-studio.exe`.
 - The browser fallback is the same build served from the loopback backend; it is the only way to reach
   the UI without the Electron shell and requires manual token entry.
 - No auto-login, no third-party auth, no telemetry, no update check in the UI.
@@ -1258,7 +1258,7 @@ chat-first: centred conversation, drawing on demand”) and the work it builds o
 
 | Commit | Date | Why it matters |
 |---|---|---|
-| `c1ead69` | 2026-10-18 | original Kala Studio UI, tokens, fonts, chat/agent workflow |
+| `c1ead69` | 2026-10-18 | original Dawn CAD UI, tokens, fonts, chat/agent workflow |
 | `3cae767` | 2026-10-21 | native runtime and design-provider support behind the UI |
 | `19f0fce` | 2026-10-20 | native Studio / Solid Edge CI |
 | `e930481` | 2026-10-28 | security-audit and Windows portability fixes |
@@ -1305,7 +1305,7 @@ It stayed **exploration only**, and must not be copied back:
 - the full-bleed sheet touching the top edge with no top bar, and the 48 px multi-control bottom ruler
   bar (retired by the chat-first wave);
 - fake telemetry and sample data: socket latency, RAM/GPU readouts, PID, “FreeCAD 1.1.3”, 28.16 cm³,
-  `sha256:8f3a…`, “PRE_COMMIT READY”, “SUBJECT // PART ID: KALA-BRKT-01”, 1:1 scale, “audit.merkle”,
+  `sha256:8f3a…`, “PRE_COMMIT READY”, “SUBJECT // PART ID: DAWN-CAD-BRKT-01”, 1:1 scale, “audit.merkle”,
   CLI import commands, FIPS/security claims;
 - the invented “Apply 8 mm Web” action card and the voice/sketch input icons;
 - the dark terminal styling as the default (Slate is a paper, not a cyberpunk theme).

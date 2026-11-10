@@ -15,6 +15,13 @@ from typing import Any, Final, cast
 
 import pytest
 
+from dawn_cad_agent.tools.protocol import sha256_hex
+from dawn_cad_agent_freecad.cad import geometry
+from dawn_cad_agent_freecad.cad.geometry import GeometryOutcome, GeometryRequest
+from dawn_cad_agent_freecad.errors import (
+    FreeCADOperationError,
+    FreeCADWorkspaceError,
+)
 from freecad_fakes import (
     DOCUMENT_PAYLOAD,
     STEP_PAYLOAD,
@@ -29,16 +36,9 @@ from freecad_fakes import (
     session_factory,
     silent_shape,
 )
-from kala_agent.tools.protocol import sha256_hex
-from kala_agent_freecad.cad import geometry
-from kala_agent_freecad.cad.geometry import GeometryOutcome, GeometryRequest
-from kala_agent_freecad.errors import (
-    FreeCADOperationError,
-    FreeCADWorkspaceError,
-)
 
 BUDGET: Final[int] = 8_388_608
-CALL_ID: Final[str] = "kala-call-1"
+CALL_ID: Final[str] = "dawn-cad-call-1"
 EXPECTED_VOLUME: Final[float] = 120.0 * 40.0 * 20.0
 
 
@@ -46,8 +46,8 @@ def _request(**overrides: object) -> GeometryRequest:
     values: dict[str, Any] = {
         "shape": "box",
         "export_formats": ("step", "fcstd"),
-        "document_name": "kala-freecad",
-        "artifact_stem": "kala-model",
+        "document_name": "dawn-cad-freecad",
+        "artifact_stem": "dawn-cad-model",
         "length_mm": 120.0,
         "width_mm": 40.0,
         "height_mm": 20.0,
@@ -102,7 +102,7 @@ def test_a_box_is_measured_and_every_export_published(
     assert outcome.result["shape"] == "box"
     assert outcome.result["valid"] is True
     assert outcome.result["shape_name"] == "Shape"
-    assert outcome.result["document_name"] == "kala-freecad"
+    assert outcome.result["document_name"] == "dawn-cad-freecad"
     assert outcome.result["freecad_version"] == "1.1.3"
     assert outcome.result["import_root"] == "/usr/lib/freecad/lib"
     measurement = cast("dict[str, object]", outcome.result["measurement"])
@@ -118,15 +118,15 @@ def test_a_box_is_measured_and_every_export_published(
     entries = cast("list[dict[str, object]]", outcome.result["artifacts"])
     assert [entry["format"] for entry in entries] == ["step", "fcstd"]
     assert [entry["relative_path"] for entry in entries] == [
-        "artifacts/kala-model.step",
-        "artifacts/kala-model.fcstd",
+        "artifacts/dawn-cad-model.step",
+        "artifacts/dawn-cad-model.fcstd",
     ]
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [
-        "kala-call-1-step",
-        "kala-call-1-fcstd",
+        "dawn-cad-call-1-step",
+        "dawn-cad-call-1-fcstd",
     ]
-    step = tmp_path / "artifacts" / "kala-model.step"
-    document = tmp_path / "artifacts" / "kala-model.fcstd"
+    step = tmp_path / "artifacts" / "dawn-cad-model.step"
+    document = tmp_path / "artifacts" / "dawn-cad-model.fcstd"
     assert step.read_bytes() == STEP_PAYLOAD
     assert document.read_bytes() == DOCUMENT_PAYLOAD
     assert [artifact.digest for artifact in outcome.artifacts] == [
@@ -137,7 +137,7 @@ def test_a_box_is_measured_and_every_export_published(
         len(STEP_PAYLOAD),
         len(DOCUMENT_PAYLOAD),
     ]
-    assert freecad.closed == ["kala-freecad"]
+    assert freecad.closed == ["dawn-cad-freecad"]
     assert noted == [[]]
 
 
@@ -187,7 +187,7 @@ def test_a_call_without_a_shape_is_refused(tmp_path: Path, monkeypatch: pytest.M
             part=FakePart(shape=silent_shape()),
             freecad=freecad,
         )
-    assert freecad.closed == ["kala-freecad"]
+    assert freecad.closed == ["dawn-cad-freecad"]
     assert list(tmp_path.iterdir()) == []
 
 
@@ -359,8 +359,8 @@ def test_a_document_that_will_not_save_leaves_nothing_behind(
             _request(export_formats=("step", "fcstd")),
             freecad=FakeFreeCAD(save_fails=True),
         )
-    assert not (tmp_path / "artifacts" / "kala-model.fcstd").exists()
-    assert (tmp_path / "artifacts" / "kala-model.step").read_bytes() == STEP_PAYLOAD
+    assert not (tmp_path / "artifacts" / "dawn-cad-model.fcstd").exists()
+    assert (tmp_path / "artifacts" / "dawn-cad-model.step").read_bytes() == STEP_PAYLOAD
 
 
 def test_an_export_above_the_budget_is_refused(
@@ -389,6 +389,6 @@ def test_a_document_the_module_cannot_name_is_left_to_the_session(
         freecad=freecad,
         noted=noted,
     )
-    assert noted == [["kala-freecad"]]
+    assert noted == [["dawn-cad-freecad"]]
     assert len(outcome.artifacts) == 1
     assert freecad.listDocuments() == []

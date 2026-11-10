@@ -1,7 +1,7 @@
 # Compatibility corpus generator
 
 This directory contains the Python reference generator for the Rust backend
-migration. It imports the live `kala_agent` implementation and records what
+migration. It imports the live `dawn_cad_agent` implementation and records what
 that implementation actually produces. It does not contain Rust product code,
 a Cargo workspace, or a packaging cutover.
 
@@ -101,8 +101,8 @@ listed in this cell's `REPORT.md`, so the reconstruction can be recomputed.
 4. **Timestamps are deterministic.** The application clock is injected.
    `EventJournal.append` and `StudioSessionJournal.append` use
    `datetime.now(UTC)` in production, so HTTP and CLI generation temporarily
-   substitute a fixed clock for `kala_agent.persistence.journal.datetime` and
-   for `kala_agent.studio.session_journal.datetime`. The hashing and
+   substitute a fixed clock for `dawn_cad_agent.persistence.journal.datetime` and
+   for `dawn_cad_agent.studio.session_journal.datetime`. The hashing and
    serialization code is unchanged. This override is recorded in the fixtures.
 5. **SQLite bytes are not the contract.** The database fixture is a real
    SQLite file, but its bytes can vary with the SQLite library. Logical rows,

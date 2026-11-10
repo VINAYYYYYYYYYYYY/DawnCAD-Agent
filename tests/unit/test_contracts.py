@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from kala_agent import Settings
-from kala_agent.contracts import (
+from dawn_cad_agent import Settings
+from dawn_cad_agent.contracts import (
     ApprovalKind,
     ApprovalRequest,
     ApprovalStatus,
@@ -391,14 +391,14 @@ def test_settings_parse_allowlisted_environment_without_retaining_secrets(
     secret = "do-not-retain-this-secret"
     settings = Settings.from_env(
         {
-            "KALA_AGENT_DATA_DIR": str(tmp_path),
-            "KALA_AGENT_MODEL_PROVIDER": "LOCAL",
-            "KALA_AGENT_MODEL_ID": "local-model",
-            "KALA_AGENT_MODEL_ENDPOINT": "http://127.0.0.1:8080/v1",
-            "KALA_AGENT_REQUEST_TIMEOUT_SECONDS": "12.5",
-            "KALA_AGENT_TOOL_TIMEOUT_SECONDS": "30",
-            "KALA_AGENT_WORKER_COUNT": "8",
-            "KALA_AGENT_MODEL_API_KEY": secret,
+            "DAWN_CAD_AGENT_DATA_DIR": str(tmp_path),
+            "DAWN_CAD_AGENT_MODEL_PROVIDER": "LOCAL",
+            "DAWN_CAD_AGENT_MODEL_ID": "local-model",
+            "DAWN_CAD_AGENT_MODEL_ENDPOINT": "http://127.0.0.1:8080/v1",
+            "DAWN_CAD_AGENT_REQUEST_TIMEOUT_SECONDS": "12.5",
+            "DAWN_CAD_AGENT_TOOL_TIMEOUT_SECONDS": "30",
+            "DAWN_CAD_AGENT_WORKER_COUNT": "8",
+            "DAWN_CAD_AGENT_MODEL_API_KEY": secret,
             "OPENAI_API_KEY": secret,
         }
     )

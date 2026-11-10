@@ -8,9 +8,9 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import ApprovalKind, PlanStep, WorkflowDefinition, WorkflowTransition
-from kala_agent.kernel import memory as memory_module
-from kala_agent.kernel.memory import (
+from dawn_cad_agent.contracts import ApprovalKind, PlanStep, WorkflowDefinition, WorkflowTransition
+from dawn_cad_agent.kernel import memory as memory_module
+from dawn_cad_agent.kernel.memory import (
     MemoryAddResult,
     MemoryConflictError,
     MemoryEntry,
@@ -24,7 +24,7 @@ from kala_agent.kernel.memory import (
     _now,
     _validated_record,
 )
-from kala_agent.kernel.planning import (
+from dawn_cad_agent.kernel.planning import (
     NormalizedPlan,
     PlanRejectedError,
     PlanValidationCode,
@@ -35,7 +35,7 @@ from kala_agent.kernel.planning import (
     _find_cycle,
     _step_sequence,
 )
-from kala_agent.persistence import Database, MemoryRecord, MemoryRepository
+from dawn_cad_agent.persistence import Database, MemoryRecord, MemoryRepository
 
 RECORDED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 

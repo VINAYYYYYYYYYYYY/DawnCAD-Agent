@@ -31,13 +31,14 @@ import { Input } from '../shared/Input';
 import { KeyHint } from '../shared/KeyHint';
 import type { ThemePreference } from '../../state/preferences';
 import { nextTheme } from '../../state/preferences';
+import { CadMark } from '../shared/BrandMarks';
 
 export type ShellRoute = 'chat' | 'builds' | 'logs' | 'playground';
 
 const THEME_LABELS: Record<ThemePreference, string> = {
   system: 'System',
-  light: 'Light',
-  dark: 'Dark',
+  light: 'First Light',
+  dark: 'Last Light',
 };
 
 export interface SidebarProps {
@@ -286,9 +287,9 @@ export function Sidebar(props: SidebarProps) {
     >
       <div className="sidebar__header">
         <span className="app-mark" aria-hidden="true">
-          K
+          <CadMark size={18} />
         </span>
-        <span className="sidebar__wordmark">Kala Studio</span>
+        <span className="sidebar__wordmark">Dawn CAD</span>
         <button
           type="button"
           className="sidebar__palette-hint"

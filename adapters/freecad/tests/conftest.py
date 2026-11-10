@@ -14,15 +14,15 @@ from typing import Final
 
 import pytest
 
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.tools.protocol import (
     PROTOCOL_VERSION,
     JSONValue,
     ToolEnvelopeKind,
     ToolRequestEnvelope,
 )
-from kala_agent_freecad.availability import FreeCADAvailability, discover
-from kala_agent_freecad.cad.runtime import LIB_ROOT_ENVIRONMENT_KEY
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent_freecad.availability import FreeCADAvailability, discover
+from dawn_cad_agent_freecad.cad.runtime import LIB_ROOT_ENVIRONMENT_KEY
+from dawn_cad_agent_freecad.contracts import (
     FEM_TOOL_ID,
     FEM_TOOL_VERSION,
     GEOMETRY_TOOL_ID,
@@ -57,7 +57,7 @@ def make_request(
     arguments: Mapping[str, JSONValue],
     *,
     workspace: Path,
-    call_id: str = "kala-call-1",
+    call_id: str = "dawn-cad-call-1",
     tool_id: str = GEOMETRY_TOOL_ID,
     tool_version: str = GEOMETRY_TOOL_VERSION,
     max_artifact_bytes: int = MAX_TEST_ARTIFACT_BYTES,
@@ -82,7 +82,7 @@ def make_fem_request(
     arguments: Mapping[str, JSONValue],
     *,
     workspace: Path,
-    call_id: str = "kala-fem-call-1",
+    call_id: str = "dawn-cad-fem-call-1",
     max_artifact_bytes: int = MAX_TEST_ARTIFACT_BYTES,
 ) -> ToolRequestEnvelope:
     return make_request(

@@ -1,9 +1,9 @@
-// Kala Studio — desktop launch logic, independent of Electron.
+// Dawn CAD — desktop launch logic, independent of Electron.
 //
 // Responsibilities (SPEC §10.1–10.4, §10.9):
 //   * pick a free loopback port;
 //   * mint a 24-byte base64url bearer token and a launch nonce;
-//   * resolve the bundled or development `kala-studio` binary and `ui/dist`;
+//   * resolve the bundled or development `dawn-cad-studio` binary and `ui/dist`;
 //   * spawn the backend with `--host`, `--port` and `--static-dist`, passing
 //     the token and nonce through the environment only;
 //   * wait for `/api/studio/health` and require the launch-nonce echo;
@@ -22,9 +22,9 @@ const path = require('node:path');
 const TRUSTED_HOST = '127.0.0.1';
 const TOKEN_BYTES = 24;
 const HEALTH_PATH = '/api/studio/health';
-const LAUNCH_NONCE_ENV = 'KALA_STUDIO_LAUNCH_NONCE';
-const LAUNCH_NONCE_HEADER = 'x-kala-launch-nonce';
-const TOKEN_ENV = 'KALA_STUDIO_TOKEN';
+const LAUNCH_NONCE_ENV = 'DAWN_CAD_STUDIO_LAUNCH_NONCE';
+const LAUNCH_NONCE_HEADER = 'x-dawn-cad-launch-nonce';
+const TOKEN_ENV = 'DAWN_CAD_STUDIO_TOKEN';
 const STATIC_DIST_FLAG = '--static-dist';
 const READINESS_TIMEOUT_MS = 15_000;
 const READINESS_POLL_MS = 250;
@@ -36,15 +36,15 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const PACKAGED_ENV_KEYS_TO_REMOVE = [
   'PYTHONPATH',
   'PYTHONHOME',
-  'KALA_STUDIO_PYTHON',
-  'KALA_STUDIO_DEV_BACKEND',
-  'KALA_STUDIO_GEOMETRY_WORKER',
-  'KALA_STUDIO_REPO_ROOT',
-  'KALA_STUDIO_DIST',
+  'DAWN_CAD_STUDIO_PYTHON',
+  'DAWN_CAD_STUDIO_DEV_BACKEND',
+  'DAWN_CAD_STUDIO_GEOMETRY_WORKER',
+  'DAWN_CAD_STUDIO_REPO_ROOT',
+  'DAWN_CAD_STUDIO_DIST',
 ];
 
 function backendBinaryName(platform = process.platform) {
-  return platform === 'win32' ? 'kala-studio.exe' : 'kala-studio';
+  return platform === 'win32' ? 'dawn-cad-studio.exe' : 'dawn-cad-studio';
 }
 
 function isFile(candidate) {
@@ -242,7 +242,7 @@ function packagedBackendEnvironment({
   }
   const adapterSrc = path.join(backendDir, 'adapters', 'freecad', 'src');
   if (isDirectory(adapterSrc)) {
-    env.KALA_FREECAD_SYS_PATH = adapterSrc;
+    env.DAWN_CAD_FREECAD_SYS_PATH = adapterSrc;
   }
   return augmentDesktopPath(env, {
     home: env.HOME || env.USERPROFILE || null,
@@ -258,21 +258,21 @@ function packagedInstructions(candidate) {
 }
 
 /**
- * Resolve `KALA_STUDIO_BACKEND` against `ui/`, the directory both
+ * Resolve `DAWN_CAD_STUDIO_BACKEND` against `ui/`, the directory both
  * `npm run desktop` and the Electron main process run in. A relative override
- * such as `../backend/target/release/kala-studio` therefore names the same
+ * such as `../backend/target/release/dawn-cad-studio` therefore names the same
  * file in the dev preflight and in the launcher.
  */
 function developmentBackendOverride(environ = process.env, baseDir = path.join(REPO_ROOT, 'ui')) {
-  const explicit = String(environ.KALA_STUDIO_BACKEND || '').trim();
+  const explicit = String(environ.DAWN_CAD_STUDIO_BACKEND || '').trim();
   return explicit ? path.resolve(baseDir, explicit) : null;
 }
 
 function developmentInstructions(candidate) {
   return (
     `The development backend is not executable at ${candidate}. ` +
-    'Build it with `cargo build --release -p kala-studio --features native-geometry` ' +
-    'in backend/, or set KALA_STUDIO_BACKEND to the binary to use.'
+    'Build it with `cargo build --release -p dawn-cad-studio --features native-geometry` ' +
+    'in backend/, or set DAWN_CAD_STUDIO_BACKEND to the binary to use.'
   );
 }
 
@@ -280,8 +280,8 @@ function developmentInstructions(candidate) {
  * Resolve the backend program and the static UI root.
  *
  * Packaged mode reads only `resources/backend/`. Development mode prefers
- * `KALA_STUDIO_BACKEND`, then the release and debug `cargo` outputs. The
- * static root is `KALA_STUDIO_DIST` in development when it is usable, then
+ * `DAWN_CAD_STUDIO_BACKEND`, then the release and debug `cargo` outputs. The
+ * static root is `DAWN_CAD_STUDIO_DIST` in development when it is usable, then
  * `ui/dist`; packaged mode uses the bundled `ui/dist`.
  */
 function resolveBackendCommand({
@@ -328,7 +328,7 @@ function resolveBackendCommand({
     }
   }
 
-  const envDist = String(environ.KALA_STUDIO_DIST || '').trim();
+  const envDist = String(environ.DAWN_CAD_STUDIO_DIST || '').trim();
   const explicitDist = envDist ? path.resolve(repoRoot, envDist) : null;
   const staticDist = explicitDist && usableStaticDist(explicitDist)
     ? explicitDist

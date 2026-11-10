@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build the Linux AppImage for Kala Studio.
+# Build the Linux AppImage for Dawn CAD.
 #
 # Pipeline:
-#   Vite UI -> native kala-studio release (native-geometry) -> OCCT/FreeCAD
+#   Vite UI -> native dawn-cad-studio release (native-geometry) -> OCCT/FreeCAD
 #   stage -> electron-builder AppImage -> headless smoke test.
 #
 # It never publishes, never uses sudo and never reads a user data directory.
@@ -15,10 +15,10 @@
 # Environment:
 #   RUSTUP_HOME / CARGO_HOME   Rust toolchain locations (inherited)
 #   CARGO_TARGET_DIR           optional cargo target directory
-#   KALA_OCCT_LIB_DIR          optional explicit OCCT lib directory
-#   KALA_FREECAD_ABI           optional FreeCAD Python ABI (default: probe FreeCADCmd)
-#   KALA_FREECAD_SITE_PACKAGES optional pydantic/pydantic_core source directory
-#   KALA_REQUIRE_FREECAD=1     fail unless the FreeCAD adapter is vendored
+#   DAWN_CAD_OCCT_LIB_DIR          optional explicit OCCT lib directory
+#   DAWN_CAD_FREECAD_ABI           optional FreeCAD Python ABI (default: probe FreeCADCmd)
+#   DAWN_CAD_FREECAD_SITE_PACKAGES optional pydantic/pydantic_core source directory
+#   DAWN_CAD_REQUIRE_FREECAD=1     fail unless the FreeCAD adapter is vendored
 #
 # The build uses `ui/packaging/release/` and `/tmp`; at least 3 GB free in /tmp is
 # required so a half-written AppImage never fills the tmpfs.
@@ -87,16 +87,16 @@ NATIVE_ARGS=()
 if [[ "$BUILD_BACKEND" == "0" ]]; then
   NATIVE_ARGS+=(--skip-build)
 fi
-if [[ -n "${KALA_OCCT_LIB_DIR:-}" ]]; then
-  NATIVE_ARGS+=(--occt-lib-dir "$KALA_OCCT_LIB_DIR")
+if [[ -n "${DAWN_CAD_OCCT_LIB_DIR:-}" ]]; then
+  NATIVE_ARGS+=(--occt-lib-dir "$DAWN_CAD_OCCT_LIB_DIR")
 fi
-if [[ -n "${KALA_FREECAD_ABI:-}" ]]; then
-  NATIVE_ARGS+=(--freecad-abi "$KALA_FREECAD_ABI")
+if [[ -n "${DAWN_CAD_FREECAD_ABI:-}" ]]; then
+  NATIVE_ARGS+=(--freecad-abi "$DAWN_CAD_FREECAD_ABI")
 fi
-if [[ -n "${KALA_FREECAD_SITE_PACKAGES:-}" ]]; then
-  NATIVE_ARGS+=(--freecad-site-packages "$KALA_FREECAD_SITE_PACKAGES")
+if [[ -n "${DAWN_CAD_FREECAD_SITE_PACKAGES:-}" ]]; then
+  NATIVE_ARGS+=(--freecad-site-packages "$DAWN_CAD_FREECAD_SITE_PACKAGES")
 fi
-if [[ "${KALA_REQUIRE_FREECAD:-0}" == "1" ]]; then
+if [[ "${DAWN_CAD_REQUIRE_FREECAD:-0}" == "1" ]]; then
   NATIVE_ARGS+=(--require-freecad)
 fi
 if [[ "$KEEP" == "1" ]]; then
@@ -127,7 +127,7 @@ echo "[build-appimage] sha256: $(sha256sum "$APPIMAGE" | cut -d' ' -f1)"
 if [[ "$RUN_SMOKE" == "1" ]]; then
   echo "[build-appimage] headless smoke (extraction path; no X server)"
   SMOKE_ARGS=(--appimage "$APPIMAGE")
-  if [[ "${KALA_REQUIRE_FREECAD:-0}" == "1" ]]; then
+  if [[ "${DAWN_CAD_REQUIRE_FREECAD:-0}" == "1" ]]; then
     SMOKE_ARGS+=(--require-freecad)
   fi
   node "$SCRIPT_DIR/smoke-appimage.mjs" "${SMOKE_ARGS[@]}"

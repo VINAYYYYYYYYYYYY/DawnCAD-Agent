@@ -216,7 +216,7 @@ export function ConversationView({
         <div className="screen__body">
           <EmptyState
             title="No conversation selected"
-            description="Create a conversation to ask Kala for a part or an explanation."
+            description="Create a conversation to ask Dawn CAD for a part or an explanation."
             action={
               <Button
                 variant="primary"

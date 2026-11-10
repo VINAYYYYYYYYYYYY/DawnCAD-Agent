@@ -5,6 +5,7 @@ import { usePreferences } from '../../state/preferences';
 import { Button } from '../shared/Button';
 import { Toggle } from '../shared/Toggle';
 import { SettingsGroup, SettingsSectionShell } from './settings-ui';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface GenerationSectionProps {
   /** Jump to Chat, where message motion lives. */
@@ -23,7 +24,7 @@ function GenerationAnimationPreview({ animations }: { animations: boolean }) {
         aria-hidden="true"
       >
         <div className="settings-preview__working">
-          <span className="settings-preview__ring">K</span>
+          <SunMark size={24} animation="cycle" />
           <span className="settings-preview__working-title">Working…</span>
           <span className="settings-preview__working-clock mono">0.6 s</span>
         </div>

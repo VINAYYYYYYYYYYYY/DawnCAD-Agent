@@ -7,9 +7,9 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
-from kala_agent.contracts.construction import ConstructionScript, load_construction
-from kala_agent_solidedge import oracle
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_agent.contracts.construction import ConstructionScript, load_construction
+from dawn_cad_agent_solidedge import oracle
+from dawn_cad_solidedge_bridge.protocol import (
     BuildResult,
     JobState,
     PartResult,

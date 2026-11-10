@@ -14,13 +14,13 @@ from typing import Final
 
 import pytest
 
-from kala_agent_freecad.cad import artifacts
-from kala_agent_freecad.cad.artifacts import (
+from dawn_cad_agent_freecad.cad import artifacts
+from dawn_cad_agent_freecad.cad.artifacts import (
     digest_artifact,
     finalize,
     prepare_target,
 )
-from kala_agent_freecad.errors import (
+from dawn_cad_agent_freecad.errors import (
     FreeCADArtifactError,
     FreeCADOutputTooLargeError,
     FreeCADWorkspaceError,
@@ -79,7 +79,7 @@ def test_an_export_that_changes_while_it_is_measured_is_refused(
             target,
             relative_path="artifacts/model.step",
             export_format="step",
-            artifact_id="kala-call-1-step",
+            artifact_id="dawn-cad-call-1-step",
             max_artifact_bytes=BUDGET,
         )
     assert target.read_bytes() == PAYLOAD
@@ -92,7 +92,7 @@ def test_a_file_above_the_budget_is_measured_refused(tmp_path: Path) -> None:
             target,
             relative_path="artifacts/model.step",
             export_format="step",
-            artifact_id="kala-call-1-step",
+            artifact_id="dawn-cad-call-1-step",
             max_artifact_bytes=4_096,
         )
     digest, size = digest_artifact(target, max_artifact_bytes=65_536)

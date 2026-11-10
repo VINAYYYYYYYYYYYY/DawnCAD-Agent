@@ -1,0 +1,17 @@
+[package]
+name = "dawn-cad-step"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Native exact analytic B-rep STEP export for Dawn CAD primitives"
+
+[dependencies]
+# Reviewed geometry crate: canonical primitive kinds, dimension defaults,
+# validation messages and the JSON parameter adapter.
+dawn-cad-geometry = { path = "../dawn-cad-geometry" }
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }

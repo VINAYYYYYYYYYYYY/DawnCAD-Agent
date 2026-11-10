@@ -9,9 +9,9 @@
 
 ## Why this document exists
 
-Kala already has a neutral construction language:
-`kala_agent.contracts.ConstructionScript` in
-`src/kala_agent/contracts/construction.py`. It is what the FreeCAD
+Dawn CAD already has a neutral construction language:
+`dawn_cad_agent.contracts.ConstructionScript` in
+`src/dawn_cad_agent/contracts/construction.py`. It is what the FreeCAD
 adapter compiles and what a future CAD integration should compile too.
 The Solid Edge client does not invent a second script language. It
 accepts the same `ConstructionScript`, refuses everything outside a

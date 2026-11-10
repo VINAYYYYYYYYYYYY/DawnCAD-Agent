@@ -8,17 +8,17 @@
 
 ## Decision
 
-1. **Kala is the orchestrator, not the modeller.** The agent turns a request into a `ConstructionScript` plus declared intent (material, tolerances). A **CAD provider** builds the model.
+1. **Dawn CAD is the orchestrator, not the modeller.** The agent turns a request into a `ConstructionScript` plus declared intent (material, tolerances). A **CAD provider** builds the model.
 2. **Providers** (same `ConstructionScript` contract, same result shape):
 
    | Provider | Availability | Builds and measures | Delivers |
    |---|---|---|---|
    | `solidedge` | Windows with Solid Edge, via the ADR-0008 bridge | Solid Edge | Native part, STEP export, Solid Edge mass properties |
    | `freecad` | Any OS with FreeCAD (1.1.4 on the dev host), via the ADR-0007 adapter | FreeCAD | FCStd, STEP export, FreeCAD-measured properties |
-   | `opencascade` | Built-in. **Only when the user explicitly selects it** | Kala's ADR-0009 OCP compiler and measure | STEP, OCP-measured properties |
+   | `opencascade` | Built-in. **Only when the user explicitly selects it** | Dawn CAD's ADR-0009 OCP compiler and measure | STEP, OCP-measured properties |
 
    There is no silent fallback. If the selected provider is unavailable, the turn says so and suggests the available ones. `opencascade` is never picked automatically.
-3. **OpenCascade's default role is view-only.** The provider's exported STEP is stored in the artifact store (sha256). OpenCascade **imports** it and **tessellates** it for display; the display aids (section-cut rendering, hidden-line pencil view) are rendered views of the imported model. The model is never modified, re-measured as if authoritative, or re-exported by Kala unless the provider is `opencascade`.
+3. **OpenCascade's default role is view-only.** The provider's exported STEP is stored in the artifact store (sha256). OpenCascade **imports** it and **tessellates** it for display; the display aids (section-cut rendering, hidden-line pencil view) are rendered views of the imported model. The model is never modified, re-measured as if authoritative, or re-exported by Dawn CAD unless the provider is `opencascade`.
 4. **Numbers come from the provider that built the model.** The agent card and bottom bar label the source, e.g. "measured by Solid Edge" / "measured by FreeCAD" / "measured by OpenCascade (opt-in)". "Verified" compares the provider-reported properties with the declared intent. If a provider reports no properties, the UI shows "—", never an OpenCascade substitute.
 5. **Viewer import is backend-side** (same OpenCascade backend as the opt-in provider). No in-browser WASM kernel, so no CSP change.
 

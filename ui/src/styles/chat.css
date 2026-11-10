@@ -2559,3 +2559,13 @@
     height: calc(100vh - var(--space-8));
   }
 }
+
+.chat-empty__sun {
+  margin-bottom: var(--space-2);
+}
+
+/* Dawn CAD mark tile (the cube sits on a quiet card, not an accent fill). */
+.chat-mark {
+  border: 1px solid var(--hairline);
+  background: var(--card);
+}

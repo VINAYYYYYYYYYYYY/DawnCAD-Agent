@@ -13,6 +13,7 @@ import { usePreferences } from '../../state/preferences';
 import type { ChatMessage } from '../../state/conversations';
 import { useCopyFeedback } from './clipboard';
 import { DesignCard } from './DesignCard';
+import { CadMark } from '../shared/BrandMarks';
 
 export interface AssistantMessageProps {
   message: ChatMessage;
@@ -62,13 +63,13 @@ export function AssistantMessage({
       : 'Round trip, measured by this window.';
 
   return (
-    <article className="chat-row" aria-label="Kala reply">
+    <article className="chat-row" aria-label="Dawn CAD reply">
       <div className="chat-assistant" data-entering={entering ? 'true' : undefined}>
         <div className="chat-assistant__header">
           <span className="chat-mark" aria-hidden="true">
-            K
+            <CadMark size={16} />
           </span>
-          <span className="chat-assistant__name">Kala</span>
+          <span className="chat-assistant__name">Dawn CAD</span>
           {chip ? (
             <span className="chat-provider-chip" title="Reported by the backend for this turn">
               {chip}

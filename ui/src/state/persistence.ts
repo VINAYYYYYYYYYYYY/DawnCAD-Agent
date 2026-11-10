@@ -9,7 +9,7 @@ export interface StoredConversation {
   id: string;
 }
 
-const DATABASE_NAME = 'kala-studio';
+const DATABASE_NAME = 'dawn-cad-studio';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'conversations';
 

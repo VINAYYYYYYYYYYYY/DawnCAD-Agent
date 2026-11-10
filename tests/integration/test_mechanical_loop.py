@@ -38,17 +38,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from kala_agent.api import create_app
-from kala_agent.api.boundary import read_api_token
-from kala_agent.application import (
+from dawn_cad_agent.api import create_app
+from dawn_cad_agent.api.boundary import read_api_token
+from dawn_cad_agent.application import (
     ApplicationError,
     CheckpointDecisionDeniedError,
-    KalaApplication,
+    DawnCadApplication,
     WorkflowFinishedError,
     mechanical_step_catalog,
 )
-from kala_agent.cli import main
-from kala_agent.config import Settings
+from dawn_cad_agent.cli import main
+from dawn_cad_agent.config import Settings
 
 API = "/api/v1"
 DESIGN = "bracket-integration"
@@ -79,8 +79,8 @@ def _forbid_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture
-def application(tmp_path: Path) -> Iterator[KalaApplication]:
-    resolved = KalaApplication(Settings(data_dir=tmp_path / "data"))
+def application(tmp_path: Path) -> Iterator[DawnCadApplication]:
+    resolved = DawnCadApplication(Settings(data_dir=tmp_path / "data"))
     try:
         yield resolved
     finally:
@@ -88,7 +88,7 @@ def application(tmp_path: Path) -> Iterator[KalaApplication]:
 
 
 @pytest.fixture
-def client(application: KalaApplication) -> Iterator[TestClient]:
+def client(application: DawnCadApplication) -> Iterator[TestClient]:
     with _client(create_app(application, api_token=LAUNCH_TOKEN), token=LAUNCH_TOKEN) as resolved:
         yield resolved
 
@@ -103,7 +103,7 @@ def _cli(
     return code, (json.loads(out.getvalue()) if out.getvalue() else {}), err.getvalue()
 
 
-def test_artifact_digest_matches_the_stored_bytes(application: KalaApplication) -> None:
+def test_artifact_digest_matches_the_stored_bytes(application: DawnCadApplication) -> None:
     record = application.create_design_revision(design_id=DESIGN, domain="mechanical")
     artifact = record.revision.artifacts[0]
     stored = application.artifact_store.get_bytes(artifact.digest)
@@ -124,7 +124,7 @@ def test_artifact_digest_matches_the_stored_bytes(application: KalaApplication) 
     assert application.artifact_store.get_size(artifact.digest) == len(stored)
 
 
-def test_revisions_are_immutable_chained_and_listed(application: KalaApplication) -> None:
+def test_revisions_are_immutable_chained_and_listed(application: DawnCadApplication) -> None:
     first = application.create_design_revision(design_id=DESIGN, domain="mechanical")
     second = application.create_design_revision(design_id=DESIGN, domain="mechanical")
     assert first.revision.revision_id == "rev-bracket-integration-r0"
@@ -151,7 +151,7 @@ def test_revisions_are_immutable_chained_and_listed(application: KalaApplication
     ) == application.artifact_store.get_bytes(listed[1].revision.artifacts[0].digest)
 
 
-def test_full_loop_through_the_api(client: TestClient, application: KalaApplication) -> None:
+def test_full_loop_through_the_api(client: TestClient, application: DawnCadApplication) -> None:
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["offline"] is True
@@ -269,7 +269,7 @@ def test_full_loop_through_the_api(client: TestClient, application: KalaApplicat
 
 
 def test_full_loop_through_the_cli(tmp_path: Path) -> None:
-    environ = {"KALA_AGENT_DATA_DIR": str(tmp_path / "cli-data")}
+    environ = {"DAWN_CAD_AGENT_DATA_DIR": str(tmp_path / "cli-data")}
 
     code, payload, errors = _cli(["init"], environ)
     assert code == 0, errors
@@ -325,14 +325,14 @@ def test_full_loop_through_the_cli(tmp_path: Path) -> None:
 def test_cli_subprocess_runs_the_same_loop(tmp_path: Path) -> None:
     data_dir = tmp_path / "subprocess-data"
     environ = dict(os.environ)
-    environ["KALA_AGENT_DATA_DIR"] = str(data_dir)
+    environ["DAWN_CAD_AGENT_DATA_DIR"] = str(data_dir)
     environ["PYTHONPATH"] = os.pathsep.join(
         [str(SOURCE_ROOT), environ.get("PYTHONPATH", "")]
     ).rstrip(os.pathsep)
 
     def run(*arguments: str) -> dict[str, Any]:
         completed = subprocess.run(
-            [sys.executable, "-m", "kala_agent.cli", *arguments],
+            [sys.executable, "-m", "dawn_cad_agent.cli", *arguments],
             capture_output=True,
             text=True,
             timeout=120,
@@ -354,7 +354,7 @@ def test_cli_subprocess_runs_the_same_loop(tmp_path: Path) -> None:
 
 def test_api_and_cli_share_one_local_data_directory(tmp_path: Path) -> None:
     data_dir = tmp_path / "shared"
-    environ = {"KALA_AGENT_DATA_DIR": str(data_dir)}
+    environ = {"DAWN_CAD_AGENT_DATA_DIR": str(data_dir)}
     assert _cli(["init"], environ)[0] == 0
     code, payload, _ = _cli(
         ["run-mechanical", "--design-id", DESIGN, "--workflow-id", WORKFLOW], environ
@@ -385,7 +385,7 @@ def test_api_and_cli_share_one_local_data_directory(tmp_path: Path) -> None:
     )
 
 
-def test_failure_paths_are_reported(client: TestClient, application: KalaApplication) -> None:
+def test_failure_paths_are_reported(client: TestClient, application: DawnCadApplication) -> None:
     assert client.get(f"{API}/domains/absent").status_code == 404
     assert client.get(f"{API}/workflows/absent").status_code == 404
     assert client.get(f"{API}/revisions/rev-absent-r0").status_code == 404
@@ -395,7 +395,7 @@ def test_failure_paths_are_reported(client: TestClient, application: KalaApplica
 
     code, payload, errors = _cli(
         ["evaluate", "--domain", "mechanical", "--param", "thickness_mm=0.5"],
-        {"KALA_AGENT_DATA_DIR": str(application.settings.data_dir)},
+        {"DAWN_CAD_AGENT_DATA_DIR": str(application.settings.data_dir)},
     )
     assert code == 3
     assert payload["data"]["passed"] is False
@@ -406,7 +406,7 @@ def test_failure_paths_are_reported(client: TestClient, application: KalaApplica
     assert excinfo.value.code == "unknown_domain"
 
 
-def test_rejected_checkpoint_leaves_no_revision(application: KalaApplication) -> None:
+def test_rejected_checkpoint_leaves_no_revision(application: DawnCadApplication) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     rejected = application.reject_workflow_checkpoint(
         run.workflow_id, reason="integration rejection"
@@ -425,7 +425,7 @@ def test_rejected_checkpoint_leaves_no_revision(application: KalaApplication) ->
 
 
 def test_revoked_capability_blocks_and_recovers_the_checkpoint(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     assert application.policy.revoke("design.write") is True
@@ -441,7 +441,7 @@ def test_revoked_capability_blocks_and_recovers_the_checkpoint(
     assert len(application.list_design_revisions(DESIGN)) == 1
 
 
-def test_stale_checkpoint_digests_are_refused(application: KalaApplication) -> None:
+def test_stale_checkpoint_digests_are_refused(application: DawnCadApplication) -> None:
     run = application.run_mechanical_reference_workflow(design_id=DESIGN)
     with pytest.raises(CheckpointDecisionDeniedError) as excinfo:
         application.approve_workflow_checkpoint(run.workflow_id, state_digest="0" * 64)
@@ -450,7 +450,7 @@ def test_stale_checkpoint_digests_are_refused(application: KalaApplication) -> N
 
 
 def test_closed_application_refuses_further_work(tmp_path: Path) -> None:
-    resolved = KalaApplication(Settings(data_dir=tmp_path / "closed"))
+    resolved = DawnCadApplication(Settings(data_dir=tmp_path / "closed"))
     resolved.create_design_revision(design_id=DESIGN, domain="mechanical")
     resolved.close()
     with pytest.raises(ApplicationError) as excinfo:
@@ -466,17 +466,17 @@ def test_every_component_can_be_injected_and_injected_resources_survive_close(
 ) -> None:
     from datetime import UTC, datetime, timedelta
 
-    from kala_agent.config import Settings
-    from kala_agent.kernel.budget import BudgetLedger
-    from kala_agent.kernel.policy import PolicyEngine
-    from kala_agent.persistence.artifacts import ContentAddressedArtifactStore
-    from kala_agent.persistence.database import Database
-    from kala_agent.persistence.journal import EventJournal
-    from kala_agent.runtime.agent import OfflinePlanner
-    from kala_agent.runtime.model_gateway import LocalModelClient, ModelGateway
-    from kala_agent.tools.executor import ToolExecutor
-    from kala_agent.tools.registry import ToolRegistry
-    from kala_agent.tools.simulator import register_simulator
+    from dawn_cad_agent.config import Settings
+    from dawn_cad_agent.kernel.budget import BudgetLedger
+    from dawn_cad_agent.kernel.policy import PolicyEngine
+    from dawn_cad_agent.persistence.artifacts import ContentAddressedArtifactStore
+    from dawn_cad_agent.persistence.database import Database
+    from dawn_cad_agent.persistence.journal import EventJournal
+    from dawn_cad_agent.runtime.agent import OfflinePlanner
+    from dawn_cad_agent.runtime.model_gateway import LocalModelClient, ModelGateway
+    from dawn_cad_agent.tools.executor import ToolExecutor
+    from dawn_cad_agent.tools.registry import ToolRegistry
+    from dawn_cad_agent.tools.simulator import register_simulator
 
     settings = Settings(data_dir=tmp_path / "injected")
     database = Database(settings.database_path)
@@ -501,7 +501,7 @@ def test_every_component_can_be_injected_and_injected_resources_survive_close(
     fixed = datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)
     clock_values = iter([fixed + timedelta(seconds=index) for index in range(64)])
 
-    resolved = KalaApplication(
+    resolved = DawnCadApplication(
         settings,
         database=database,
         journal=journal,

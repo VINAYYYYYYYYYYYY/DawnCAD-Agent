@@ -2,8 +2,8 @@
   "schema_version": 1,
   "generator": {
     "command": "PYTHONPATH=adapters/solidedge/src:src .venv/bin/python tests/fixtures/generate_construction_parity.py",
-    "oracle_module": "kala_agent_solidedge.oracle",
-    "oracle_source": "adapters/solidedge/src/kala_agent_solidedge/oracle.py",
+    "oracle_module": "dawn_cad_agent_solidedge.oracle",
+    "oracle_source": "adapters/solidedge/src/dawn_cad_agent_solidedge/oracle.py",
     "oracle_sha256": "1473586009080c0843acdf32af928796349d60bcf3a8d49c9e5ae42a90c12dbe",
     "comparison": {
       "volume_relative_tolerance": 1e-06,

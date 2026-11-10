@@ -15,6 +15,7 @@ import {
   buildSectionLayout,
 } from '../../viewer/section';
 import { useSection } from './useSection';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface SectionViewProps {
   design: DesignResult;
@@ -175,7 +176,7 @@ export function SectionView({
 
         {!waitingForField && section.loading && !section.data ? (
           <div className="section-view__placeholder">
-            <div className="app-mark app-mark--lg">K</div>
+            <SunMark size={48} animation="cycle" />
             <p>Loading section…</p>
           </div>
         ) : null}

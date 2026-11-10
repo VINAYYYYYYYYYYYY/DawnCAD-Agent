@@ -13,15 +13,15 @@ from typing import Final
 
 import pytest
 
-from kala_agent_solidedge.client import BridgeClient, validate_bridge_url
-from kala_agent_solidedge.errors import (
+from dawn_cad_agent_solidedge.client import BridgeClient, validate_bridge_url
+from dawn_cad_agent_solidedge.errors import (
     ArtifactError,
     AuthenticationError,
     ClientError,
     NetworkError,
     ProtocolError,
 )
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     Artifact,
     ArtifactFormat,
     BuildRequest,
@@ -394,7 +394,7 @@ class _Drip:
 
 
 def test_an_overall_deadline_abandons_a_drip_fed_json_body() -> None:
-    from kala_agent_solidedge.client import _read_capped
+    from dawn_cad_agent_solidedge.client import _read_capped
 
     clock = iter([0.0, 0.0, 99.0])
     with pytest.raises(NetworkError, match="overall timeout"):
@@ -406,7 +406,7 @@ def test_an_overall_deadline_abandons_a_drip_fed_json_body() -> None:
 
 
 def test_the_json_reader_stops_at_the_cap_without_trusting_content_length() -> None:
-    from kala_agent_solidedge.client import MAX_JSON_BYTES, _read_capped
+    from dawn_cad_agent_solidedge.client import MAX_JSON_BYTES, _read_capped
 
     over = _Drip([b"x" * (MAX_JSON_BYTES + 1)])
     with pytest.raises(ProtocolError, match="1 MiB"):

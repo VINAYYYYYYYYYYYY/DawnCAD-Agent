@@ -90,7 +90,7 @@ function credentialSentence(settings: SettingsResponse | null, providerId: strin
     case 'environment':
       return 'Set in the backend environment; remove it there.';
     case 'subscription':
-      return "Uses the CLI's own sign-in. Kala never sees or stores the credential.";
+      return "Uses the CLI's own sign-in. Dawn CAD never sees or stores the credential.";
     case 'none':
       return 'No credential is reported for this provider.';
     default:
@@ -410,7 +410,7 @@ export function WelcomeFlow({
         >
           <div className="welcome-card__head">
             <div>
-              <DialogPrimitive.Title className="welcome-title">Kala Studio</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="welcome-title">Dawn CAD</DialogPrimitive.Title>
               <DialogPrimitive.Description className="visually-hidden">
                 Set up the local connection, a model provider and an optional CAD tool.
               </DialogPrimitive.Description>

@@ -123,7 +123,7 @@ function seedTurn(): void {
   useSession.setState({
     health: {
       status: 'ok',
-      service: 'kala-studio',
+      service: 'dawn-cad-studio',
       version: '0.1.0',
       offline: false,
       step_available: true,

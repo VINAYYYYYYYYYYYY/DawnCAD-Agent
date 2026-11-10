@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from kala_agent.studio.providers.base import (
+from dawn_cad_agent.studio.providers.base import (
     ProviderConfigurationError,
     ProviderMissingCredentialError,
     ProviderNetworkError,
@@ -25,8 +25,8 @@ from kala_agent.studio.providers.base import (
     ProviderTimeoutError,
     TooLargeResponseError,
 )
-from kala_agent.studio.providers.dispatch import chat as dispatch_chat
-from kala_agent.studio.providers.openai_compat import (
+from dawn_cad_agent.studio.providers.dispatch import chat as dispatch_chat
+from dawn_cad_agent.studio.providers.openai_compat import (
     MAX_HTTP_RESPONSE_BYTES,
     OPENAI_DEFAULT_ENDPOINT,
     OPENROUTER_DEFAULT_ENDPOINT,

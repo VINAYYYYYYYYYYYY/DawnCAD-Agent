@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-09-27 |
-| Scope | `src/kala_agent/`, `adapters/freecad/src/kala_agent_freecad/` |
+| Scope | `src/dawn_cad_agent/`, `adapters/freecad/src/dawn_cad_agent_freecad/` |
 | Baseline | `docs/architecture-report.md` (2026-09-26), ADR-0001..0007 |
 | Test baseline | 1,227 tests pass on CPython 3.14 |
 | Method | Four subsystem reviews (persistence/commit, tool plane, kernel/gateway, domains/API/CLI/adapter); top findings re-verified by hand; many reproduced with scratch scripts |
@@ -47,7 +47,7 @@ never runs.
 (`mechanical/simulation.py`) and yield strengths (`mechanical/parameters.py`) live elsewhere, so
 editing them leaves the pinned package digest unchanged. Contradicts §13.1.
 
-**Fix:** digest every module under the package directory plus `kala_agent.domains`.
+**Fix:** digest every module under the package directory plus `dawn_cad_agent.domains`.
 
 ### H5. Worker descendants survive a normal exit
 `tools/executor.py:1445`. `_terminate_process_group` runs only when `failure is not None`, so a
@@ -124,14 +124,14 @@ CLI revocation is invisible to a running server.
 ## Architecture suggestions
 
 1. **Unit-of-work + split `application.py` (~3,000 lines)** into `RevisionCommitService`,
-   `KernelStateStore`, `WorkflowDriver`, `DomainRegistry`, with `KalaApplication` as thin wiring,
+   `KernelStateStore`, `WorkflowDriver`, `DomainRegistry`, with `DawnCadApplication` as thin wiring,
    plus a startup reconciler for half-done commits. Fixes H1, H2, H8.
 2. **Kernel state in its own tables**, written in the operation's transaction; configuration stays
    authoritative for grants and limits.
 3. **One process owns the data directory** (exclusive `flock`, or the CLI talks to the server).
    Serve over `<data_dir>/api.sock` (0600) and require the token on every method.
 4. **Incremental journal verification** from a cached verified head; full walk at startup and in a
-   `kala-agent verify` command; expose the head digest for anchoring.
+   `dawn-cad-agent verify` command; expose the head digest for anchoring.
 5. **Tool-plane hardening, in order:** exec'd launcher (or `bwrap`) instead of `preexec_fn`, cgroup
    tracking; probe uses the worker's exact launch; strict mode default for side-effecting tools,
    refusing rather than degrading; key `TOOL_CLASS_CHANGE` on a class digest.
@@ -168,7 +168,7 @@ are clean.
 
 | Finding | Status | Change |
 |---|---|---|
-| H1 | Fixed | `KalaApplication._unit_of_work()` commits approval rows, revisions, journal events, and kernel state in one transaction for prepare, decide, workflow run, checkpoint decision, and domain evaluation. A lost head CAS is journalled and raised after the unit commits. A failed unit restores the policy engine. |
+| H1 | Fixed | `DawnCadApplication._unit_of_work()` commits approval rows, revisions, journal events, and kernel state in one transaction for prepare, decide, workflow run, checkpoint decision, and domain evaluation. A lost head CAS is journalled and raised after the unit commits. A failed unit restores the policy engine. |
 | H2 | Fixed | `PolicyEngine`: REJECTED/ABORTED survive `invalidate`, evict last. `ApprovalRequestRepository.save` refuses to change a decided row (`ApprovalAlreadyDecidedError`); `prepare_design_revision` checks the store. |
 | H3 | Fixed | Public `enforce_capability_request`; used by `run_reference_workflow` and `_evaluate_step`; a surplus grant to a capability-free run is refused. |
 | H4 | Fixed | `EvaluatorImplementation.package_digest` covers every file under the evaluator's package plus enclosing package `__init__` files (`evaluator-implementation-digest-v2`). |

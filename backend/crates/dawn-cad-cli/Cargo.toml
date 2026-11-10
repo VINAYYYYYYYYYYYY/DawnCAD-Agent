@@ -1,0 +1,43 @@
+# The Dawn CAD command line is a standalone workspace with its own lockfile, like
+# every other accepted crate in this wave. The parent `backend/Cargo.toml` is
+# owned by another cell and is never touched. The accepted sibling crates are
+# consumed READ-ONLY by path.
+[workspace]
+members = []
+resolver = "3"
+
+[package]
+name = "dawn-cad-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The Dawn CAD local command line: JSON presentation over the native composition root"
+
+[[bin]]
+name = "dawn-cad-agent"
+path = "src/main.rs"
+
+[dependencies]
+dawn-cad-api = { path = "../dawn-cad-api" }
+dawn-cad-api-server = { path = "../dawn-cad-api/server" }
+dawn-cad-application = { path = "../dawn-cad-application" }
+dawn-cad-domains = { path = "../dawn-cad-domains" }
+dawn-cad-json = { path = "../dawn-cad-json" }
+num-bigint = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+# Restoring the default disposition of SIGTERM before re-raising it, exactly
+# as the Python `serve` command's server does when it stops on that signal.
+signal-hook = "0.3"
+
+[dev-dependencies]
+libc = "0.2"
+regex = "1"
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+tempfile = "3.20"
+
+[profile.release]
+strip = "symbols"

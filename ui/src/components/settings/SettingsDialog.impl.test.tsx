@@ -86,7 +86,7 @@ const BASE_PROPS: SettingsDialogProps = {
   onSectionChange: () => undefined,
   health: {
     status: 'ok',
-    service: 'kala-studio',
+    service: 'dawn-cad-studio',
     version: '0.1.0',
     offline: false,
     step_available: true,
@@ -203,7 +203,7 @@ describe('SettingsDialog appearance and keyboard', () => {
     const onMotionChange = vi.fn();
     renderSettings({ onThemeChange, onDensityChange, onMotionChange });
 
-    await userEvent.click(screen.getByRole('radio', { name: /Dark/ }));
+    await userEvent.click(screen.getByRole('radio', { name: /Last Light/ }));
     expect(onThemeChange).toHaveBeenCalledWith('dark');
 
     await userEvent.click(screen.getByRole('radio', { name: /Compact/ }));
@@ -220,8 +220,8 @@ describe('SettingsDialog appearance and keyboard', () => {
   it('shows simply Light and Dark while keeping System and the saved ids', async () => {
     renderSettings();
     const theme = screen.getByRole('radiogroup', { name: 'Theme' });
-    expect(within(theme).getByRole('radio', { name: 'Light' })).toBeInTheDocument();
-    expect(within(theme).getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'First Light' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'Last Light' })).toBeInTheDocument();
     expect(within(theme).getByRole('radio', { name: /System/ })).toBeInTheDocument();
     expect(screen.queryByText('Vellum')).toBeNull();
     expect(screen.queryByText('Slate')).toBeNull();

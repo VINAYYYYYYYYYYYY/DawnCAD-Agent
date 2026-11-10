@@ -20,7 +20,7 @@ const CONNECTION_WORDS: Record<ConnectionStatus, string> = {
 export function StatusBar({ status, health, runningBuildCount, designCount, appVersion, onOpenConnection }: StatusBarProps) {
   const cadReady = health?.design_available ?? health?.geometry_worker?.design_available;
   const details = [
-    `Kala Studio ${appVersion}`, `Backend ${health?.version ?? '—'}`,
+    `Dawn CAD ${appVersion}`, `Backend ${health?.version ?? '—'}`,
     health?.geometry_worker ? `CAD engine ${health.geometry_worker.state} ${health.geometry_worker.version ?? ''}`.trim() : '',
     health ? `STEP export ${health.step_available ? 'available' : 'unavailable'}` : '',
   ].filter(Boolean).join(' · ');

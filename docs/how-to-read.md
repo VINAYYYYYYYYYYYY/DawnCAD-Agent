@@ -1,6 +1,6 @@
 # How to read this codebase
 
-Read this repository as two products that share a vocabulary, not as one file from top to bottom. The core is a local engineering-design agent under `src/kala_agent/`. The optional FreeCAD adapter under `adapters/freecad/` is a separate package that the core never imports.
+Read this repository as two products that share a vocabulary, not as one file from top to bottom. The core is a local engineering-design agent under `src/dawn_cad_agent/`. The optional FreeCAD adapter under `adapters/freecad/` is a separate package that the core never imports.
 
 The module docstrings are the map. Almost every file starts by stating what it owns, what it refuses to do, and which other layers it may touch. Read that paragraph before any function.
 
@@ -20,15 +20,15 @@ Follow one mechanical design from a typed parameter set to a committed revision.
 | Order | Where | What you are learning |
 |---|---|---|
 | 1 | `docs/architecture-report.md`, sections 1 and 2 only | What exists, and the three limits: domain math is a surrogate, evaluators are trusted Python, the default sandbox does not confine the host filesystem. |
-| 2 | `src/kala_agent/contracts/models.py` | The nouns: design spec, revision, workflow, approval, artifact, tool call. Later files only pass these records around. |
-| 3 | `src/kala_agent/config.py` | How a data directory and settings are validated. |
-| 4 | `src/kala_agent/domains/__init__.py`, then `domains/mechanical/parameters.py`, `evaluation.py`, `workflow.py` | A domain declares parameters, catalog steps, and a workflow. It computes bounded arithmetic. It must not import `kernel`, `tools`, `persistence`, `runtime`, `api`, or `cli`. |
-| 5 | `src/kala_agent/persistence/database.py`, then `journal.py`, `artifacts.py`, `repositories.py` | SQLite is the record. Events have one order. Revisions are immutable. Artifact files are named by their SHA-256 digest. |
-| 6 | `src/kala_agent/kernel/policy.py`, `budget.py`, `workflow.py`, `planning.py` | The kernel decides checkpoints, budgets, and workflow steps. It must not import `domains`, `runtime`, or `tools`. |
-| 7 | `src/kala_agent/tools/protocol.py`, `registry.py`, `executor.py` | A tool is a typed contract that runs in a child process. The reference workflow does not dispatch one. |
-| 8 | `src/kala_agent/runtime/model_gateway.py`, then `runtime/agent.py` | The model may propose a bounded plan. It does not own control flow or tool authority. The default client is offline and deterministic. |
-| 9 | `src/kala_agent/application.py`, class `KalaApplication` only | The only place that wires the layers. Start at `run_mechanical_reference_workflow`, `prepare_design_revision`, and `commit_design_revision`. |
-| 10 | `src/kala_agent/cli/main.py` and `src/kala_agent/api/app.py` | Thin adapters over `KalaApplication`. Read them last. |
+| 2 | `src/dawn_cad_agent/contracts/models.py` | The nouns: design spec, revision, workflow, approval, artifact, tool call. Later files only pass these records around. |
+| 3 | `src/dawn_cad_agent/config.py` | How a data directory and settings are validated. |
+| 4 | `src/dawn_cad_agent/domains/__init__.py`, then `domains/mechanical/parameters.py`, `evaluation.py`, `workflow.py` | A domain declares parameters, catalog steps, and a workflow. It computes bounded arithmetic. It must not import `kernel`, `tools`, `persistence`, `runtime`, `api`, or `cli`. |
+| 5 | `src/dawn_cad_agent/persistence/database.py`, then `journal.py`, `artifacts.py`, `repositories.py` | SQLite is the record. Events have one order. Revisions are immutable. Artifact files are named by their SHA-256 digest. |
+| 6 | `src/dawn_cad_agent/kernel/policy.py`, `budget.py`, `workflow.py`, `planning.py` | The kernel decides checkpoints, budgets, and workflow steps. It must not import `domains`, `runtime`, or `tools`. |
+| 7 | `src/dawn_cad_agent/tools/protocol.py`, `registry.py`, `executor.py` | A tool is a typed contract that runs in a child process. The reference workflow does not dispatch one. |
+| 8 | `src/dawn_cad_agent/runtime/model_gateway.py`, then `runtime/agent.py` | The model may propose a bounded plan. It does not own control flow or tool authority. The default client is offline and deterministic. |
+| 9 | `src/dawn_cad_agent/application.py`, class `DawnCadApplication` only | The only place that wires the layers. Start at `run_mechanical_reference_workflow`, `prepare_design_revision`, and `commit_design_revision`. |
+| 10 | `src/dawn_cad_agent/cli/main.py` and `src/dawn_cad_agent/api/app.py` | Thin adapters over `DawnCadApplication`. Read them last. |
 
 `docs/adr/0001` through `0007` explain why those boundaries exist. Read an ADR when a boundary surprises you, not before the code.
 
@@ -36,8 +36,8 @@ Follow one mechanical design from a typed parameter set to a committed revision.
 
 Read this slice on its own, after the core vocabulary:
 
-1. `src/kala_agent/contracts/construction.py` — the script the adapter is allowed to accept.
-2. `adapters/freecad/src/kala_agent_freecad/cad/models.py` — the adapter's records.
+1. `src/dawn_cad_agent/contracts/construction.py` — the script the adapter is allowed to accept.
+2. `adapters/freecad/src/dawn_cad_agent_freecad/cad/models.py` — the adapter's records.
 3. `procedure.py`, `design.py`, `compose.py`, `accept.py` — turn a script into a design and decide whether to accept it.
 4. The test next to each file (`adapters/freecad/tests/test_procedure.py`, `test_design.py`, `test_compose.py`, `test_accept.py`, and `tests/unit/test_construction.py`).
 

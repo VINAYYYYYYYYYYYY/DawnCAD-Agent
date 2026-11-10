@@ -1,8 +1,8 @@
-// Kala Studio — Electron main process.
+// Dawn CAD — Electron main process.
 //
 // The window is a thin, hardened view of the local Studio backend:
 //
-//   1. resolve the native `kala-studio` binary and the built `ui/dist`;
+//   1. resolve the native `dawn-cad-studio` binary and the built `ui/dist`;
 //   2. pick a free loopback port and mint a bearer token plus launch nonce;
 //   3. spawn the backend with `--host 127.0.0.1 --port <port>
 //      --static-dist <ui/dist>` and both secrets in the environment only;
@@ -42,9 +42,9 @@ const {
 } = require('./security.cjs');
 
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
-const CHANNEL_CONNECTION = 'kala:get-connection';
-const CHANNEL_BACKEND_LOG = 'kala:get-backend-log';
-const APP_ID = 'dev.kala.studio';
+const CHANNEL_CONNECTION = 'dawncad:get-connection';
+const CHANNEL_BACKEND_LOG = 'dawncad:get-backend-log';
+const APP_ID = 'dev.dawncad.studio';
 const WINDOW_WIDTH = 1280;
 const WINDOW_HEIGHT = 820;
 const MIN_WINDOW_WIDTH = 1024;
@@ -132,7 +132,7 @@ function stopBackend() {
   if (backendProcess) backendProcess.shutdown();
 }
 
-function startupFailure(reason, title = 'Kala Studio could not start') {
+function startupFailure(reason, title = 'Dawn CAD could not start') {
   reportStartupFailure({ dialog, logger, title, reason });
 }
 
@@ -144,8 +144,8 @@ function createWindow(origin, token) {
     minHeight: MIN_WINDOW_HEIGHT,
     frame: true,
     show: false,
-    title: 'Kala Studio',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A0A0B' : '#F6F3EB',
+    title: 'Dawn CAD',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#FAF7F1',
     autoHideMenuBar: true,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -203,7 +203,7 @@ async function main() {
   });
 
   logLine(
-    `[shell] Kala Studio ${app.getVersion()} starting ` +
+    `[shell] Dawn CAD ${app.getVersion()} starting ` +
     `(${app.isPackaged ? 'packaged' : 'development'}, mode=${resolved.mode})`,
   );
   logLine(`[shell] backend=${resolved.command}`);
@@ -243,7 +243,7 @@ async function main() {
     backendProcess.shutdown();
     logLine(`[shell] the backend did not become ready: ${detail}`);
     startupFailure(
-      'The Kala Studio backend did not become ready, so the workspace could not open.\n\n' +
+      'The Dawn CAD backend did not become ready, so the workspace could not open.\n\n' +
       detail,
     );
     app.exit(1);
@@ -259,9 +259,9 @@ async function main() {
     );
     stopBackend();
     startupFailure(
-      'The Kala Studio backend process exited unexpectedly, so the workspace can no ' +
+      'The Dawn CAD backend process exited unexpectedly, so the workspace can no ' +
       'longer work. The application will now close.',
-      'Kala Studio backend stopped',
+      'Dawn CAD backend stopped',
     );
     app.quit();
   };
@@ -297,7 +297,7 @@ function bootstrap() {
       const detail = cause instanceof Error ? cause.message : String(cause);
       logLine(`[shell] unexpected startup failure: ${detail}`);
       startupFailure(
-        'Kala Studio could not finish starting.\n\n' + detail,
+        'Dawn CAD could not finish starting.\n\n' + detail,
       );
       app.exit(1);
       return null;

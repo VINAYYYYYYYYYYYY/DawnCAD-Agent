@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ConstructionError,
     RevisionAction,
     load_analysis,

@@ -108,7 +108,7 @@ counts every call's usage.
 
 ## Implementation
 
-Rust (`backend/crates/kala-studio/`):
+Rust (`backend/crates/dawn-cad-studio/`):
 
 - `src/schemas.rs` — `ChatHistoryMessage`/`ChatHistoryRole`, the three
   limits, `history_field` validation and the `history` member of
@@ -123,7 +123,7 @@ Rust (`backend/crates/kala-studio/`):
   `remote_design_turn_with_history`; the legacy `remote_design_turn` keeps
   its old signature and passes empty history.
 
-Python reference (`src/kala_agent/studio/`):
+Python reference (`src/dawn_cad_agent/studio/`):
 
 - `schemas.py` — the same limits and nested model/validator.
 - `providers/dispatch.py` — the same JSON block and the same prepend rule on
@@ -131,7 +131,7 @@ Python reference (`src/kala_agent/studio/`):
 - `server.py` — passes the validated history to dispatch and to the build
   repair.
 
-Provider signatures in `backend/crates/kala-studio/src/providers/**` are
+Provider signatures in `backend/crates/dawn-cad-studio/src/providers/**` are
 unchanged: composition happens before `dispatch`.
 
 ## Evidence
@@ -140,25 +140,25 @@ Checked on 2026-11-03 with no live model call:
 
 ```console
 $ cd backend
-$ cargo check -p kala-studio --tests
+$ cargo check -p dawn-cad-studio --tests
 Finished `dev` profile
-$ cargo test -p kala-studio --lib
+$ cargo test -p dawn-cad-studio --lib
 210 passed
-$ cargo test -p kala-studio --lib schemas::tests
+$ cargo test -p dawn-cad-studio --lib schemas::tests
 11 passed
-$ cargo test -p kala-studio --lib context::tests
+$ cargo test -p dawn-cad-studio --lib context::tests
 3 passed
-$ cargo test -p kala-studio --lib chat_design::tests
+$ cargo test -p dawn-cad-studio --lib chat_design::tests
 30 passed
-$ cargo test -p kala-studio --test conversation_context
+$ cargo test -p dawn-cad-studio --test conversation_context
 4 passed
-$ cargo test -p kala-studio --test subscription_context
+$ cargo test -p dawn-cad-studio --test subscription_context
 3 passed
-$ cargo test -p kala-studio --test chat_and_remote
+$ cargo test -p dawn-cad-studio --test chat_and_remote
 8 passed
-$ cargo test -p kala-studio --test edit_turns
+$ cargo test -p dawn-cad-studio --test edit_turns
 8 passed
-$ cargo test -p kala-studio --test chat_mock_provider_design
+$ cargo test -p dawn-cad-studio --test chat_mock_provider_design
 16 passed
 ```
 
@@ -180,11 +180,11 @@ Python focused checks:
 ```console
 $ .venv/bin/python -m pytest -q tests/unit/test_studio_server.py tests/unit/test_studio_providers.py
 64 passed
-$ .venv/bin/python -m ruff check src/kala_agent/studio/schemas.py \
-    src/kala_agent/studio/server.py src/kala_agent/studio/providers/dispatch.py \
+$ .venv/bin/python -m ruff check src/dawn_cad_agent/studio/schemas.py \
+    src/dawn_cad_agent/studio/server.py src/dawn_cad_agent/studio/providers/dispatch.py \
     tests/unit/test_studio_server.py tests/unit/test_studio_providers.py
 All checks passed
-$ .venv/bin/python -m mypy src/kala_agent/studio/schemas.py \
-    src/kala_agent/studio/server.py src/kala_agent/studio/providers/dispatch.py
+$ .venv/bin/python -m mypy src/dawn_cad_agent/studio/schemas.py \
+    src/dawn_cad_agent/studio/server.py src/dawn_cad_agent/studio/providers/dispatch.py
 Success: no issues found in 3 source files
 ```

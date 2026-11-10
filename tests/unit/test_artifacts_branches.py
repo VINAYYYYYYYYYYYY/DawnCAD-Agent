@@ -9,9 +9,9 @@ from typing import cast
 
 import pytest
 
-from kala_agent.config import Settings
-from kala_agent.persistence import artifacts as artifacts_module
-from kala_agent.persistence.artifacts import (
+from dawn_cad_agent.config import Settings
+from dawn_cad_agent.persistence import artifacts as artifacts_module
+from dawn_cad_agent.persistence.artifacts import (
     _BINARY,
     _CLOEXEC,
     _DIRECTORY_ONLY,

@@ -1,5 +1,5 @@
 {
-  "name": "kala-studio-ui",
+  "name": "dawn-cad-studio-ui",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -48,5 +48,5 @@
     "electron-builder": "^26.0.0"
   },
   "main": "shell/bootstrap.cjs",
-  "desktopName": "kala-studio.desktop"
+  "desktopName": "dawn-cad-studio.desktop"
 }

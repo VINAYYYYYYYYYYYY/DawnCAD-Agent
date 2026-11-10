@@ -194,14 +194,14 @@ def _schema_digest(connection: sqlite3.Connection) -> str:
 
 
 def _check_database(root: Path) -> dict[str, object]:
-    from kala_agent.persistence.database import Database
-    from kala_agent.persistence.journal import EventJournal
+    from dawn_cad_agent.persistence.database import Database
+    from dawn_cad_agent.persistence.journal import EventJournal
 
     payload = _load(root / "event_chain.json")
     database_record = payload["database"]
     source = root / str(database_record["database_file"])
     _require(source.is_file(), "schema fixture is missing")
-    with tempfile.TemporaryDirectory(prefix="kala-corpus-db-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-corpus-db-") as temporary:
         copy = Path(temporary) / "fixture.sqlite3"
         shutil.copyfile(source, copy)
         database = Database(copy)
@@ -366,7 +366,7 @@ def _check_cli(root: Path) -> dict[str, object]:
     exit_codes = {int(item["exit_code"]) for item in payload["executions"]}
     _require({0, 1, 2, 3} <= exit_codes, "CLI fixture does not exercise 0, 1, 2, and 3")
     _require(payload["studio"]["default_port"] == 8765, "studio default port")
-    _require(payload["studio"]["token_environment_variable"] == "KALA_STUDIO_TOKEN", "studio env")
+    _require(payload["studio"]["token_environment_variable"] == "DAWN_CAD_STUDIO_TOKEN", "studio env")
     return payload
 
 
@@ -451,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         _check_volatile_fields(root, "core_http.json")
         _check_coverage(manifest)
         if not arguments.skip_regenerate:
-            with tempfile.TemporaryDirectory(prefix="kala-corpus-selfcheck-") as temporary:
+            with tempfile.TemporaryDirectory(prefix="dawn-cad-corpus-selfcheck-") as temporary:
                 regenerated = Path(temporary) / "corpus"
                 generate_all(regenerated)
                 problems = compare(root, regenerated)

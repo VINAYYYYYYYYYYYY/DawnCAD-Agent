@@ -4,13 +4,13 @@ These tests are static or import-only. They never execute Windows-specific
 code, never open a socket, and never call Solid Edge. They encode the rules the
 integration must keep:
 
-* Kala core never imports the new adapters or any shared CAD package.
-* The bridge never imports ``kala_agent``; the client imports core contracts
+* Dawn CAD core never imports the new adapters or any shared CAD package.
+* The bridge never imports ``dawn_cad_agent``; the client imports core contracts
   only (no Studio, no application, no kernel, no tool plane).
 * Neither package couples to FreeCAD.
 * ``pywin32`` is imported lazily, only from ``session.py``.
 * Importing the bridge protocol on a Linux development host loads no
-  ``pywin32`` module and no Kala core module.
+  ``pywin32`` module and no Dawn CAD core module.
 """
 
 from __future__ import annotations
@@ -23,14 +23,14 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parents[2]
-CORE_SRC = PROJECT_ROOT / "src" / "kala_agent"
+CORE_SRC = PROJECT_ROOT / "src" / "dawn_cad_agent"
 ROOT_SRC = PROJECT_ROOT / "src"
 BRIDGE_SRC = PROJECT_ROOT / "adapters" / "solidedge-bridge" / "src"
 CLIENT_SRC = PROJECT_ROOT / "adapters" / "solidedge" / "src"
-BRIDGE_PACKAGE = BRIDGE_SRC / "kala_solidedge_bridge"
-CLIENT_PACKAGE = CLIENT_SRC / "kala_agent_solidedge"
+BRIDGE_PACKAGE = BRIDGE_SRC / "dawn_cad_solidedge_bridge"
+CLIENT_PACKAGE = CLIENT_SRC / "dawn_cad_agent_solidedge"
 
-_CAD_PACKAGES = ("kala_agent_solidedge", "kala_solidedge_bridge", "FreeCAD", "FreeCADGui")
+_CAD_PACKAGES = ("dawn_cad_agent_solidedge", "dawn_cad_solidedge_bridge", "FreeCAD", "FreeCADGui")
 _WINDOWS_MODULES = ("pythoncom", "win32com", "pywintypes", "win32api", "wintypes")
 
 
@@ -87,10 +87,10 @@ def test_core_never_imports_the_solidedge_packages_or_shared_cad() -> None:
             assert not module.startswith(_CAD_PACKAGES), f"{path}: {module}"
 
 
-def test_the_bridge_never_imports_kala_core() -> None:
+def test_the_bridge_never_imports_dawn_cad_core() -> None:
     for path in _python_files(BRIDGE_PACKAGE):
         for module in _imported_modules(path):
-            assert module != "kala_agent" and not module.startswith("kala_agent."), (
+            assert module != "dawn_cad_agent" and not module.startswith("dawn_cad_agent."), (
                 f"{path}: {module}"
             )
 
@@ -99,9 +99,9 @@ def test_the_client_imports_core_contracts_only() -> None:
     """The Windows-local client may use the shared construction contract only."""
     for path in _python_files(CLIENT_PACKAGE):
         for module in _imported_modules(path):
-            if module == "kala_agent" or module.startswith("kala_agent."):
-                assert module == "kala_agent.contracts" or module.startswith(
-                    "kala_agent.contracts."
+            if module == "dawn_cad_agent" or module.startswith("dawn_cad_agent."):
+                assert module == "dawn_cad_agent.contracts" or module.startswith(
+                    "dawn_cad_agent.contracts."
                 ), f"{path}: {module}"
 
 
@@ -149,16 +149,16 @@ def test_importing_the_bridge_protocol_loads_no_windows_module_or_core() -> None
 import json
 import sys
 
-import kala_solidedge_bridge
-import kala_solidedge_bridge.protocol
+import dawn_cad_solidedge_bridge
+import dawn_cad_solidedge_bridge.protocol
 
 blocked = ("pythoncom", "win32com", "pywintypes", "win32api")
 loaded_windows = sorted(name for name in blocked if name in sys.modules)
-loaded_core = sorted(name for name in sys.modules if name.startswith("kala_agent"))
+loaded_core = sorted(name for name in sys.modules if name.startswith("dawn_cad_agent"))
 print(json.dumps({
     "loaded_windows": loaded_windows,
     "loaded_core": loaded_core,
-    "protocol_version": kala_solidedge_bridge.PROTOCOL_VERSION,
+    "protocol_version": dawn_cad_solidedge_bridge.PROTOCOL_VERSION,
 }))
 """
     )
@@ -174,11 +174,11 @@ def test_importing_the_client_compiler_loads_no_windows_module_or_linux_runtime(
 import json
 import sys
 
-from kala_agent_solidedge import compile, oracle, paths
+from dawn_cad_agent_solidedge import compile, oracle, paths
 
 blocked = ("pythoncom", "win32com", "pywintypes", "win32api")
 loaded_windows = sorted(name for name in blocked if name in sys.modules)
-loaded_core = sorted(name for name in sys.modules if name.startswith("kala_agent"))
+loaded_core = sorted(name for name in sys.modules if name.startswith("dawn_cad_agent"))
 print(json.dumps({
     "loaded_windows": loaded_windows,
     "loaded_core": loaded_core,
@@ -188,7 +188,7 @@ print(json.dumps({
     )
 
     assert result["loaded_windows"] == []
-    assert "kala_agent.application" not in result["loaded_core"]  # type: ignore[operator]
-    assert "kala_agent.runtime" not in result["loaded_core"]  # type: ignore[operator]
-    assert "kala_agent.tools" not in result["loaded_core"]  # type: ignore[operator]
+    assert "dawn_cad_agent.application" not in result["loaded_core"]  # type: ignore[operator]
+    assert "dawn_cad_agent.runtime" not in result["loaded_core"]  # type: ignore[operator]
+    assert "dawn_cad_agent.tools" not in result["loaded_core"]  # type: ignore[operator]
     assert result["token_filename"] == "bridge.token"

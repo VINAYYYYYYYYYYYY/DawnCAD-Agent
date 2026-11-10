@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts.construction import (
+from dawn_cad_agent.contracts.construction import (
     AnalysisScript,
     ConstructionError,
     ConstructionScript,
@@ -19,8 +19,8 @@ from kala_agent.contracts.construction import (
     load_analysis,
     load_construction,
 )
-from kala_agent.studio.design.compile_ocp import CompilationResult, compile_script
-from kala_agent.studio.design.measure import Bounds, build_checks, measure_shape
+from dawn_cad_agent.studio.design.compile_ocp import CompilationResult, compile_script
+from dawn_cad_agent.studio.design.measure import Bounds, build_checks, measure_shape
 
 PROJECT_ROOT = Path(__file__).parents[3]
 FIXTURE_PATH = PROJECT_ROOT / "tests" / "fixtures" / "construction_parity.json"
@@ -171,7 +171,7 @@ def test_the_fixture_exists_and_records_its_generator_and_oracle_digest() -> Non
         "PYTHONPATH=adapters/solidedge/src:src .venv/bin/python "
         "tests/fixtures/generate_construction_parity.py"
     )
-    assert generator["oracle_source"] == "adapters/solidedge/src/kala_agent_solidedge/oracle.py"
+    assert generator["oracle_source"] == "adapters/solidedge/src/dawn_cad_agent_solidedge/oracle.py"
     digest = generator["oracle_sha256"]
     assert isinstance(digest, str)
     assert len(digest) == 64

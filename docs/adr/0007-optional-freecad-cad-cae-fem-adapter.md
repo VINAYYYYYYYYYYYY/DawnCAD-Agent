@@ -8,7 +8,7 @@
 | Scope | An optional external engineering tool adapter, its seam to the kernel, its dependency model, and its honesty obligations |
 | Requirements addressed | A new FR-17 (an optional, separately distributed CAD/CAE tool adapter) and NFR-19 (an optional system dependency must not become a core dependency); it does not satisfy any of the MVP's existing acceptance criteria on its own |
 | Related ADRs | ADR-0001 (local-first, no egress), ADR-0002 (field-independent kernel, declarative packages), ADR-0004 (immutable revisions, content-addressed artifacts), ADR-0005 (capability-based tool contracts, isolated processes), ADR-0006 (package trust, sandboxing, provenance) |
-| Implementation status | **Implemented as a separate distribution, and explicitly not part of the product composition root.** `adapters/freecad` builds the distribution `kala-agent-freecad` (package `kala_agent_freecad`), which publishes two frozen tool contracts — `cad.freecad-geometry` 1.0.0 and `cad.freecad-fem` 1.0.0 — behind `SubprocessToolHandler`, an availability probe, a CAD sandbox profile, and two worker entry points. **Not implemented: automatic core wiring (KalaApplication does not discover, register, or dispatch these tools), any certified engineering result, and a bundled mesher or solver.** Verified on a host with FreeCAD 1.1.3, and verified absent-safe on a host without it. |
+| Implementation status | **Implemented as a separate distribution, and explicitly not part of the product composition root.** `adapters/freecad` builds the distribution `dawn-cad-agent-freecad` (package `dawn_cad_agent_freecad`), which publishes two frozen tool contracts — `cad.freecad-geometry` 1.0.0 and `cad.freecad-fem` 1.0.0 — behind `SubprocessToolHandler`, an availability probe, a CAD sandbox profile, and two worker entry points. **Not implemented: automatic core wiring (DawnCadApplication does not discover, register, or dispatch these tools), any certified engineering result, and a bundled mesher or solver.** Verified on a host with FreeCAD 1.1.3, and verified absent-safe on a host without it. |
 | Verification | **301 adapter tests pass with 100% branch coverage** (1 152 statements, 306 branches, 0 missed, 0 partial), `ruff check`, `ruff format --check`, and strict `mypy` clean over 30 files. Root suite unchanged at **1 227 tests**, `ruff` and strict `mypy` clean. 17 of the 301 tests are marked `freecad` and exercise a real installation; 284 run without one. See `docs/verification-report.md` §2.7 and §4.14. |
 
 ## Context
@@ -66,18 +66,18 @@ granted new authority."**
 core never imports it.**
 
 `adapters/freecad` is an independent `pyproject.toml` with its own distribution name
-(`kala-agent-freecad`), its own `src` root, its own tests, its own lint/type/coverage configuration,
-and one declared dependency on `kala-agent`. The core `pyproject.toml` gains nothing: no dependency, no
+(`dawn-cad-agent-freecad`), its own `src` root, its own tests, its own lint/type/coverage configuration,
+and one declared dependency on `dawn-cad-agent`. The core `pyproject.toml` gains nothing: no dependency, no
 extra, no optional group, and no import. The core's declared runtime dependencies remain exactly
 `fastapi` and `pydantic`.
 
 The boundary is enforced statically, not by convention. `tests/unit/test_adapter_boundaries.py` walks
-every file under `src/kala_agent/` and asserts that **no core module imports `FreeCAD`, `femtools`, or
-`kala_agent_freecad`**, and it walks every file under the adapter and asserts that **no adapter module
-imports `kala_agent.application`, `kala_agent.api`, `kala_agent.cli`, `kala_agent.domains`,
-`kala_agent.kernel`, `kala_agent.persistence`, or `kala_agent.runtime`**. The adapter reaches the
-kernel only through `kala_agent.contracts`, `kala_agent.tools.protocol`, `kala_agent.tools.registry`,
-`kala_agent.tools.executor`, and `kala_agent.tools.sandbox`.
+every file under `src/dawn_cad_agent/` and asserts that **no core module imports `FreeCAD`, `femtools`, or
+`dawn_cad_agent_freecad`**, and it walks every file under the adapter and asserts that **no adapter module
+imports `dawn_cad_agent.application`, `dawn_cad_agent.api`, `dawn_cad_agent.cli`, `dawn_cad_agent.domains`,
+`dawn_cad_agent.kernel`, `dawn_cad_agent.persistence`, or `dawn_cad_agent.runtime`**. The adapter reaches the
+kernel only through `dawn_cad_agent.contracts`, `dawn_cad_agent.tools.protocol`, `dawn_cad_agent.tools.registry`,
+`dawn_cad_agent.tools.executor`, and `dawn_cad_agent.tools.sandbox`.
 
 **D2 — FreeCAD is a discovered system dependency. There is no FreeCAD PyPI wheel, and the adapter
 never installs one.**
@@ -95,7 +95,7 @@ decides whether the adapter has anything to offer:
 - It reads the version in an **isolated probe process** (`python -I -B -c …`) with a constructed
   environment, a fresh temporary `HOME`, `cwd` inside that temporary directory, a fixed
   `PATH=/usr/local/bin:/usr/bin:/bin`, no inherited `PYTHONPATH`, and a 30-second timeout. The
-  discovered import roots travel in one dedicated variable, `KALA_FREECAD_PROBE_ROOTS`, because an
+  discovered import roots travel in one dedicated variable, `DAWN_CAD_FREECAD_PROBE_ROOTS`, because an
   isolated interpreter ignores `PYTHONPATH` on purpose. The FreeCAD banner (`freecadcmd -v`) is a
   fallback, not the primary path.
 - The result is a frozen `FreeCADAvailability` record with bounded string and tuple fields, carrying
@@ -111,7 +111,7 @@ The adapter does not reimplement dispatch, isolation, authorization, or artifact
 
 | Seam | Kernel type | What the adapter supplies |
 |---|---|---|
-| Execution | `SubprocessToolHandler` | `entry_point = "kala_agent_freecad.worker:invoke_geometry"` / `…:invoke_fem"`, with default `interpreter_args = ("-B", "-s")`. `invoke()` raises by design: only the executor dispatches a subprocess handler. |
+| Execution | `SubprocessToolHandler` | `entry_point = "dawn_cad_agent_freecad.worker:invoke_geometry"` / `…:invoke_fem"`, with default `interpreter_args = ("-B", "-s")`. `invoke()` raises by design: only the executor dispatches a subprocess handler. |
 | Admission | `ToolRegistry.register(descriptor, handler, input_schema=…, output_schema=…)` | Frozen `ToolDescriptor` records with pre-computed canonical schema digests; the registry deep-freezes both schemas, recomputes the digests, and raises on mismatch. |
 | Loader visibility | `ToolExecutor(..., import_roots=(…))` | The FreeCAD import root plus the adapter's own package root. `_normalize_import_roots` refuses a root that is not an existing directory, and `_child_import_roots` appends the kernel package root and the interpreter's `stdlib`/`platstdlib`/`purelib`/`platlib`. |
 | Budget and isolation | `cad_profile()` → `SandboxProfile` | Larger artifact/time/worker budgets, `profile_name = "freecad-cad"`, and `isolation_profile = IsolationProfile.STRICT_LINUX` by default. |
@@ -212,11 +212,11 @@ self-authorize, cannot grant itself a capability, and cannot mark its own action
 The public registration surface is small and host-agnostic:
 
 ```python
-from kala_agent_freecad import (
+from dawn_cad_agent_freecad import (
     cad_profile, discover, register, register_if_available, worker_import_roots,
 )
-from kala_agent.tools.registry import ToolRegistry
-from kala_agent.tools.executor import ToolExecutor
+from dawn_cad_agent.tools.registry import ToolRegistry
+from dawn_cad_agent.tools.executor import ToolExecutor
 
 availability = discover()                      # filesystem only; never imports FreeCAD
 registry = ToolRegistry()
@@ -241,9 +241,9 @@ adapter's own package root, collapsing non-directories and duplicates.
 wrong type, and returns `()` when the host has no usable FreeCAD. `register_if_available()` is the
 same thing without the type checks, for embedding code that wants a no-op on a host without FreeCAD.
 
-**KalaApplication does not perform any of this.** The core composition root does not import
-`kala_agent_freecad`, does not call `discover()`, does not register either tool, and does not dispatch
-them. `kala-agent init` does not list them under `tools`, no HTTP route exposes them, and no CLI
+**DawnCadApplication does not perform any of this.** The core composition root does not import
+`dawn_cad_agent_freecad`, does not call `discover()`, does not register either tool, and does not dispatch
+them. `dawn-cad-agent init` does not list them under `tools`, no HTTP route exposes them, and no CLI
 command invokes them. **An embedder that wants CAD must install the distribution and register it
 explicitly.** That is a deliberate property, not an oversight: automatic discovery at startup would
 make an optional system dependency change the product's tool catalog, its approval surface, and its
@@ -321,7 +321,7 @@ zeros rather than omitting the block, so the output shape never varies with inpu
 - The tools are `local_write`, `idempotent`, and non-destructive, and their required capabilities are a
   subset of the kernel's default grant. Whether that is the right authority for a CAD kernel is a
   deployment judgement, not a change to this decision.
-- The adapter declares `depends on kala-agent`, so the dependency direction is adapter → kernel. The
+- The adapter declares `depends on dawn-cad-agent`, so the dependency direction is adapter → kernel. The
   kernel can never reach the adapter, which is what makes D9's "explicit registration" sustainable.
 - `cad.freecad-fem` builds a Gmsh *mesh object*. It does not run Gmsh. The object is part of a real
   analysis document; `mesh.generated` is `false` and `node_count`/`element_count` are `0` until a
@@ -436,7 +436,7 @@ closed-form beam deflection, an interpolation table).**
 - The strict sandbox probe becomes verifiable through the executor's own `python_executable` default on
   the verification host. Today the probe succeeds when it is given the venv interpreter and fails when
   the executor resolves `sys.executable` to the system interpreter, because the probe entry point must
-  be able to import `kala_agent` before it isolates. That is worth fixing, and it is a kernel concern
+  be able to import `dawn_cad_agent` before it isolates. That is worth fixing, and it is a kernel concern
   rather than an adapter one.
 - The composition root gains a first-class embedding/extension surface. If it does, the natural place
   for `register_if_available` is that surface, and D9's "explicit" should become "explicit through the
@@ -456,14 +456,14 @@ Status as of 2026-09-26. Full commands and results are in `docs/verification-rep
 
 | # | Claim | Evidence | Result |
 |---|---|---|---|
-| D1 | The adapter is a separate distribution, and the core never imports FreeCAD or the adapter | `tests/unit/test_adapter_boundaries.py` (2 tests): an AST walk of every `src/kala_agent/**/*.py` rejecting `FreeCAD`, `femtools`, `kala_agent_freecad`; and an AST walk of every adapter file rejecting `kala_agent.{application,api,cli,domains,kernel,persistence,runtime}`. `adapters/freecad/pyproject.toml` declares `name = "kala-agent-freecad"` and never lists FreeCAD | **Met.** All 52 core modules import none of the three forbidden roots. The core's runtime dependencies are still `fastapi` and `pydantic` only. |
+| D1 | The adapter is a separate distribution, and the core never imports FreeCAD or the adapter | `tests/unit/test_adapter_boundaries.py` (2 tests): an AST walk of every `src/dawn_cad_agent/**/*.py` rejecting `FreeCAD`, `femtools`, `dawn_cad_agent_freecad`; and an AST walk of every adapter file rejecting `dawn_cad_agent.{application,api,cli,domains,kernel,persistence,runtime}`. `adapters/freecad/pyproject.toml` declares `name = "dawn-cad-agent-freecad"` and never lists FreeCAD | **Met.** All 52 core modules import none of the three forbidden roots. The core's runtime dependencies are still `fastapi` and `pydantic` only. |
 | D2 | FreeCAD is a discovered system dependency, not a wheel; discovery never imports it and never reaches the network | `test_availability.py` (31), `test_availability_records.py` (28) | **Met.** Discovery is a fixed name list, a fixed prefix list, a fixed relative-layout table, and a module-marker test; the version probe runs `python -I -B -c` in a temporary `HOME` with a constructed environment and a 30 s timeout; `FreeCADAvailability` refuses unbounded fields in `__post_init__`. |
 | D3 | The seam is `SubprocessToolHandler` + `ToolRegistry` + `ToolExecutor(import_roots=…)` + `SandboxProfile` | `test_registration.py` (17), `test_registration_roots.py` (2), `test_contracts.py` (44), `test_executor_live.py` (5) | **Met.** Registration refuses a non-`ToolRegistry` and a wrong-typed availability; a non-directory import root is dropped and a duplicate root is collapsed; `import_roots` that is not a directory is refused by the executor. |
-| D3 | With those four types, a real CAD call succeeds out of process and the kernel verifies what FreeCAD wrote | `test_executor_live.py::test_both_tools_register_and_dispatch` | **Met on a host with FreeCAD 1.1.3.** The geometry call succeeds with three artifacts; each artifact's bytes re-hash to the reported digest and every one is classified `design_binary`. The FEM call succeeds with `fcstd` and `step` artifacts and `objects.analysis == "KalaAnalysis"`. |
+| D3 | With those four types, a real CAD call succeeds out of process and the kernel verifies what FreeCAD wrote | `test_executor_live.py::test_both_tools_register_and_dispatch` | **Met on a host with FreeCAD 1.1.3.** The geometry call succeeds with three artifacts; each artifact's bytes re-hash to the reported digest and every one is classified `design_binary`. The FEM call succeeds with `fcstd` and `step` artifacts and `objects.analysis == "DawnCadAnalysis"`. |
 | D4 | FreeCAD is never imported at module scope, and the import order is fixed and observed | `test_cad_live.py::test_freecad_is_imported_before_its_workbenches` runs a real `python -I -B` subprocess that calls `freecad_session()` and writes the observed order; `test_cad_live.py::test_the_session_reports_the_fem_modules_it_loaded`; `test_cad_runtime_loader.py` (16) | **Met.** The observed order begins `FreeCAD`, `Part`, `ObjectsFem`, matching `FREECAD_IMPORT_ORDER[:3]`, and the session reports a real version and the root it loaded from. `FREECAD_IMPORT_ORDER` is published from the package root. |
 | D4 | Native fd-1 output cannot corrupt the protocol channel | `test_cad_runtime_loader.py` plus every live call, which run real FreeCAD that writes a native banner | **Met.** `native_output_to_stderr` redirects fd 1 around every FreeCAD call and restores it afterwards; no live test has ever seen a corrupted envelope. |
 | D4 | Documents are closed after every call, success or failure | `test_cad_live.py::test_documents_are_closed_after_every_call` | **Met.** After a geometry call and an FEM call in the same process, `FreeCAD.listDocuments()` is empty. |
-| D5 | The FEM tool builds a real analysis document: analysis, material, fixed constraint, mesh, solver | `test_cad_live.py::test_fem_builds_an_analysis_without_a_solver` validates the result against `FEM_OUTPUT_SCHEMA` and asserts all five object names are non-empty | **Met on FreeCAD 1.1.3.** `objects` carries `analysis`, `constraint`, `material`, `mesh`, and `solver`; the material card reports the requested `youngs_modulus_mpa`, `poisson_ratio`, and `density_kg_m3`; `analysis_name == "KalaAnalysis"`. |
+| D5 | The FEM tool builds a real analysis document: analysis, material, fixed constraint, mesh, solver | `test_cad_live.py::test_fem_builds_an_analysis_without_a_solver` validates the result against `FEM_OUTPUT_SCHEMA` and asserts all five object names are non-empty | **Met on FreeCAD 1.1.3.** `objects` carries `analysis`, `constraint`, `material`, `mesh`, and `solver`; the material card reports the requested `youngs_modulus_mpa`, `poisson_ratio`, and `density_kg_m3`; `analysis_name == "DawnCadAnalysis"`. |
 | D5 | With no solver, the tool returns `solver_unavailable` and no fabricated result | `test_cad_live.py::test_fem_reports_a_missing_solver_without_inventing_results`; `test_cad_fem_fakes.py` (32) for the branch logic | **Met on this host.** `status == "solver_unavailable"`, `executed is False`, `available is False`, `executable is None`, the message says no safe CalculiX executable was discovered, `max_displacement_mm` and `max_stress_mpa` are `null`, `results.node_count == 0`, and `mesh.generated is False`. The test skips itself on a host that does have a solver, so the assertion cannot silently become vacuous. |
 | D5 | A caller cannot supply the solver path | `test_cad_fem_fakes.py`; `worker.py:invoke_fem` calls `resolve_calculix()` itself and never reads a path from `request.arguments`; `is_safe_calculix` enforces the bounded name pattern, no separator, regular file, non-empty, ≤ 64 MiB, execute bit | **Met.** No FEM input schema field carries a path. |
 | D5 | `run_solver: false` is reported as a clean skip, not as a failure | `test_cad_live.py::test_fem_without_a_solve_reports_a_clean_skip` | **Met.** `status == "not_requested"`, `executed is False`, message `the caller did not ask for a solve`. |
@@ -475,7 +475,7 @@ Status as of 2026-09-26. Full commands and results are in `docs/verification-rep
 | D8 | Arguments outside the schema are refused | `test_executor_live.py::test_dispatch_refuses_arguments_the_schema_forbids` | **Met.** An extra property is rejected with `invalid_arguments` and no result is returned. |
 | D8 | The first use of each tool class requires a `TOOL_CLASS_CHANGE` approval | The kernel's own tests: `tests/security/test_tool_executor.py:504,516,552,618` and `tests/security/test_policy.py:373,406,456` | **Met by the kernel, inherited unchanged.** The adapter supplies no policy code and cannot bypass it; both CAD tools are distinct classes and each re-approves on a changed capability set. |
 | D9 | Registration is explicit and no-ops without FreeCAD | `test_registration.py` (17) | **Met.** `register_if_available` returns `()` for an unavailable record; `register` refuses a non-`ToolRegistry` and a wrong-typed availability; `tool_identifiers()` publishes exactly `("cad.freecad-geometry", "1.0.0")` and `("cad.freecad-fem", "1.0.0")`. |
-| D9 | The composition root does not load the adapter | `tests/unit/test_adapter_boundaries.py`; absence of any `freecad` reference under `src/`; `kala-agent init` output listing exactly `["mechanical.reference-simulator"]` | **Met.** No HTTP route and no CLI command registers or dispatches either tool. This is stated as a gap in `docs/architecture-report.md` §3.2 and §3.10, not as a feature. |
+| D9 | The composition root does not load the adapter | `tests/unit/test_adapter_boundaries.py`; absence of any `freecad` reference under `src/`; `dawn-cad-agent init` output listing exactly `["mechanical.reference-simulator"]` | **Met.** No HTTP route and no CLI command registers or dispatches either tool. This is stated as a gap in `docs/architecture-report.md` §3.2 and §3.10, not as a feature. |
 | D10 | The result block is a real lookup, not a synthesis | `test_cad_fem_fakes.py` (32); `fem.result_summary` | **Met.** A missing `Fem::FemResultObjectPython` object yields `available: false` with `no Fem result object exists in the analysis`; a present one is read for `DisplacementLengths` and `vonMises`, and non-numeric or non-finite entries are rejected rather than coerced. |
 | Suite | The adapter is as well tested as the core | `docs/verification-report.md` §2.7 | **Met.** 301 tests, **100.00% branch coverage** (1 152 statements, 306 branches, 0 missed, 0 partial, all 13 files skipped as fully covered), `ruff check` and `ruff format --check` clean, strict `mypy` clean over 30 files. 17 tests are marked `freecad` and 284 run without an installation. |
 
@@ -498,9 +498,9 @@ Status as of 2026-09-26. Full commands and results are in `docs/verification-rep
 
 | Decision | Implementation | Reference |
 |---|---|---|
-| D1 separate distribution | `adapters/freecad/pyproject.toml`: `name = "kala-agent-freecad"`, `dependencies = ["kala-agent>=0.1", "pydantic>=2.10,<3"]`, and a comment stating FreeCAD is a system dependency discovered on the host and never a wheel. `pythonpath = ["../../src", "src"]` so the suite runs against the uninstalled tree. | `adapters/freecad/pyproject.toml` |
+| D1 separate distribution | `adapters/freecad/pyproject.toml`: `name = "dawn-cad-agent-freecad"`, `dependencies = ["dawn-cad-agent>=0.1", "pydantic>=2.10,<3"]`, and a comment stating FreeCAD is a system dependency discovered on the host and never a wheel. `pythonpath = ["../../src", "src"]` so the suite runs against the uninstalled tree. | `adapters/freecad/pyproject.toml` |
 | D1 no core import | The core's runtime dependency list is unchanged. A static AST test enforces the boundary in both directions. | `tests/unit/test_adapter_boundaries.py` |
-| D2 discovery | `FREECAD_EXECUTABLE_NAMES`, `CALCULIX_EXECUTABLE_NAMES`, `SEARCH_PREFIXES`, `LIB_ROOT_RELATIVE_CANDIDATES`, `MODULE_MARKERS`, `VERSION_PROBE_TIMEOUT_SECONDS = 30.0`, `PROBE_ROOTS_ENVIRONMENT_KEY = "KALA_FREECAD_PROBE_ROOTS"`, `candidate_lib_roots`, `is_safe_calculix`, `resolve_calculix`, `read_version`, `discover` | `availability.py` |
+| D2 discovery | `FREECAD_EXECUTABLE_NAMES`, `CALCULIX_EXECUTABLE_NAMES`, `SEARCH_PREFIXES`, `LIB_ROOT_RELATIVE_CANDIDATES`, `MODULE_MARKERS`, `VERSION_PROBE_TIMEOUT_SECONDS = 30.0`, `PROBE_ROOTS_ENVIRONMENT_KEY = "DAWN_CAD_FREECAD_PROBE_ROOTS"`, `candidate_lib_roots`, `is_safe_calculix`, `resolve_calculix`, `read_version`, `discover` | `availability.py` |
 | D3 execution | `SubprocessToolHandler(descriptor=…, entry_point=…)` for both tools; `ToolRegistry.register(…, input_schema=…, output_schema=…)`; `ToolExecutor(…, import_roots=worker_import_roots(availability))` | `contracts.py:geometry_handler, fem_handler`, `registration.py:register` |
 | D3 loader visibility | `ToolExecutor._normalize_import_roots` refuses a non-directory; `_child_import_roots` appends the kernel package root and the interpreter's own `stdlib`/`platstdlib`/`purelib`/`platlib`; `worker_import_roots` prepends the discovered FreeCAD roots and appends `Path(__file__).resolve().parent.parent` | `tools/executor.py:1202,1677`, `registration.py:89` |
 | D4 lazy import | `FREECAD_IMPORT_ORDER = ("FreeCAD", "Part", "ObjectsFem", "femtools.ccxtools")`, `REQUIRED_MODULE_ORDER`, `OPTIONAL_MODULE`, `freecad_session`, `_import_solver_bridge`, `native_output_to_stderr`, `close_documents`, `import_roots_from_path` | `cad/runtime.py` |
@@ -539,14 +539,14 @@ rather than a solved result.
 
 ## References
 
-- `adapters/freecad/pyproject.toml` — the `kala-agent-freecad` distribution
-- `adapters/freecad/src/kala_agent_freecad/availability.py` — discovery, the version probe, and solver safety
-- `adapters/freecad/src/kala_agent_freecad/contracts.py` — the two frozen tool contracts, schemas, and digests
-- `adapters/freecad/src/kala_agent_freecad/registration.py` — the public registration surface
-- `adapters/freecad/src/kala_agent_freecad/policy.py` — `cad_profile` and `cad_report`
-- `adapters/freecad/src/kala_agent_freecad/worker.py` — the two entry points the executor dispatches
-- `adapters/freecad/src/kala_agent_freecad/cad/runtime.py` — the fixed import order and the call-scoped session
-- `adapters/freecad/src/kala_agent_freecad/cad/geometry.py`, `cad/fem.py`, `cad/artifacts.py`, `cad/arguments.py`
+- `adapters/freecad/pyproject.toml` — the `dawn-cad-agent-freecad` distribution
+- `adapters/freecad/src/dawn_cad_agent_freecad/availability.py` — discovery, the version probe, and solver safety
+- `adapters/freecad/src/dawn_cad_agent_freecad/contracts.py` — the two frozen tool contracts, schemas, and digests
+- `adapters/freecad/src/dawn_cad_agent_freecad/registration.py` — the public registration surface
+- `adapters/freecad/src/dawn_cad_agent_freecad/policy.py` — `cad_profile` and `cad_report`
+- `adapters/freecad/src/dawn_cad_agent_freecad/worker.py` — the two entry points the executor dispatches
+- `adapters/freecad/src/dawn_cad_agent_freecad/cad/runtime.py` — the fixed import order and the call-scoped session
+- `adapters/freecad/src/dawn_cad_agent_freecad/cad/geometry.py`, `cad/fem.py`, `cad/artifacts.py`, `cad/arguments.py`
 - `adapters/freecad/tests/` — 301 tests, 100% branch coverage
 - `tests/unit/test_adapter_boundaries.py` — the static no-core-import boundary
 - `docs/architecture-report.md` §3.2, §3.6, §3.10, §10.7, §18 — status of the adapter in the product

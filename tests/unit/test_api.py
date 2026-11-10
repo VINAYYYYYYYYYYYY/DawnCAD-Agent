@@ -1,4 +1,4 @@
-"""Unit tests for the local Kala HTTP adapter.
+"""Unit tests for the local Dawn CAD HTTP adapter.
 
 Every test runs offline: no socket is opened, the model gateway is the
 deterministic local client, and the tool plane is never dispatched. Every test
@@ -16,15 +16,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from kala_agent.api import create_app
-from kala_agent.api.middleware import (
+from dawn_cad_agent.api import create_app
+from dawn_cad_agent.api.middleware import (
     MAX_REQUEST_BODY_BYTES,
     SECURITY_HEADERS,
     validate_max_body_bytes,
 )
-from kala_agent.application import KalaApplication
-from kala_agent.config import Settings
-from kala_agent.runtime.model_gateway import ModelGateway, OpenAICompatibleClient
+from dawn_cad_agent.application import DawnCadApplication
+from dawn_cad_agent.config import Settings
+from dawn_cad_agent.runtime.model_gateway import ModelGateway, OpenAICompatibleClient
 
 API = "/api/v1"
 SECRET = "sk-this-value-must-never-be-echoed-1234567890"
@@ -59,8 +59,8 @@ def _client(app: FastAPI, *, token: str | None = LAUNCH_TOKEN) -> TestClient:
 
 
 @pytest.fixture
-def application(tmp_path: Path) -> Iterator[KalaApplication]:
-    resolved = KalaApplication(_settings(tmp_path))
+def application(tmp_path: Path) -> Iterator[DawnCadApplication]:
+    resolved = DawnCadApplication(_settings(tmp_path))
     try:
         yield resolved
     finally:
@@ -68,14 +68,14 @@ def application(tmp_path: Path) -> Iterator[KalaApplication]:
 
 
 @pytest.fixture
-def client(application: KalaApplication) -> Iterator[TestClient]:
+def client(application: DawnCadApplication) -> Iterator[TestClient]:
     with _client(create_app(application, api_token=LAUNCH_TOKEN, max_body_bytes=4096)) as resolved:
         yield resolved
 
 
 def test_health_reports_local_facts_and_security_headers(
     client: TestClient,
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     response = client.get("/health")
     assert response.status_code == 200
@@ -96,7 +96,7 @@ def test_health_reports_local_facts_and_security_headers(
 
 def test_health_never_claims_a_provider_path_that_is_not_wired(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path / "data", model_endpoint="http://127.0.0.1:11434/v1")
-    resolved = KalaApplication(settings)
+    resolved = DawnCadApplication(settings)
     try:
         with _client(create_app(resolved)) as test_client:
             response = test_client.get("/health")
@@ -120,7 +120,7 @@ def test_health_reports_egress_only_for_a_supplied_gateway(tmp_path: Path) -> No
         )
     )
     settings = Settings(data_dir=tmp_path / "data")
-    resolved = KalaApplication(settings, model_gateway=gateway)
+    resolved = DawnCadApplication(settings, model_gateway=gateway)
     try:
         assert resolved.egress_configured is True
         assert resolved.offline is False
@@ -137,7 +137,7 @@ def test_health_reports_egress_only_for_a_supplied_gateway(tmp_path: Path) -> No
         assert "11434" not in response.text
     finally:
         resolved.close()
-    local = KalaApplication(Settings(data_dir=tmp_path / "other"))
+    local = DawnCadApplication(Settings(data_dir=tmp_path / "other"))
     try:
         assert local.egress_configured is False
         assert local.offline is True
@@ -303,7 +303,7 @@ def test_missing_revision_records_are_not_found(client: TestClient) -> None:
 
 def test_a_prepared_commit_writes_nothing_until_it_is_approved(
     client: TestClient,
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     prepared = client.post(
         f"{API}/revision-commits",
@@ -350,7 +350,7 @@ def test_a_prepared_commit_writes_nothing_until_it_is_approved(
 
 def test_a_rejected_prepared_commit_writes_nothing(
     client: TestClient,
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     commit = client.post(
         f"{API}/revision-commits",
@@ -377,7 +377,7 @@ def test_a_rejected_prepared_commit_writes_nothing(
 
 def test_a_stale_prepared_commit_is_refused_without_writing(
     client: TestClient,
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     prepared = client.post(
         f"{API}/revision-commits",
@@ -675,7 +675,7 @@ def test_error_responses_never_echo_submitted_values(client: TestClient) -> None
 
 
 def test_cross_origin_requests_are_refused_and_never_granted(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     with _client(create_app(application, api_token=LAUNCH_TOKEN)) as client:
         for origin in (
@@ -713,7 +713,7 @@ def test_cross_origin_requests_are_refused_and_never_granted(
 
 
 def test_lifespan_closes_only_an_owned_application(tmp_path: Path) -> None:
-    injected = KalaApplication(_settings(tmp_path / "injected"))
+    injected = DawnCadApplication(_settings(tmp_path / "injected"))
     with _client(create_app(injected, api_token=LAUNCH_TOKEN)) as client:
         assert client.get("/health").status_code == 200
     assert injected.closed is False
@@ -722,10 +722,10 @@ def test_lifespan_closes_only_an_owned_application(tmp_path: Path) -> None:
     owned = create_app(settings=_settings(tmp_path / "owned"), api_token=LAUNCH_TOKEN)
     with _client(owned) as client:
         assert client.get("/health").status_code == 200
-    assert owned.state.kala_application.closed is True
+    assert owned.state.dawn_cad_application.closed is True
     with pytest.raises(ValueError, match="not both"):
         create_app(
-            KalaApplication(_settings(tmp_path / "both")),
+            DawnCadApplication(_settings(tmp_path / "both")),
             settings=_settings(tmp_path),
         )
 
@@ -805,14 +805,14 @@ def test_docs_are_local_only_and_uncached(client: TestClient) -> None:
     assert client.get("/redoc").status_code == 404
 
 
-def test_create_app_returns_a_fastapi_application(application: KalaApplication) -> None:
+def test_create_app_returns_a_fastapi_application(application: DawnCadApplication) -> None:
     app: FastAPI = create_app(application, api_token=LAUNCH_TOKEN)
     assert isinstance(app, FastAPI)
-    assert app.state.kala_application is application
-    assert app.state.kala_owns_application is False
+    assert app.state.dawn_cad_application is application
+    assert app.state.dawn_cad_owns_application is False
 
 
-def test_unexpected_failures_fail_closed(application: KalaApplication) -> None:
+def test_unexpected_failures_fail_closed(application: DawnCadApplication) -> None:
     def boom() -> dict[str, str]:
         raise RuntimeError(f"internal detail {SECRET}")
 

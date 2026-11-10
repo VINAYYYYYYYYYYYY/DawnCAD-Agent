@@ -16,7 +16,7 @@ describe('the Data tab', () => {
     expect(screen.getAllByText('FreeCAD 1.1.4').length).toBeGreaterThan(0);
     expect(
       screen.getByText(
-        'The backend reports declared limits only. Kala computes no fits, GD&T or tolerance stacks.',
+        'The backend reports declared limits only. Dawn CAD computes no fits, GD&T or tolerance stacks.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/FEA/i)).toBeNull();

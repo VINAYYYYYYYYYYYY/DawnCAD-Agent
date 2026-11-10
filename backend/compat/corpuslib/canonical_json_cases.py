@@ -1,7 +1,7 @@
 """Canonical JSON oracle cases.
 
 Every expected value is produced by calling the live
-``kala_agent.tools.protocol`` functions. Inputs are stored as JSON text or as
+``dawn_cad_agent.tools.protocol`` functions. Inputs are stored as JSON text or as
 a tagged typed source so that an integer, a float, a string, and a Decimal
 never collapse into the same fixture representation.
 """
@@ -55,7 +55,7 @@ def _dumps_expected(
     *,
     max_bytes: int | None = None,
 ) -> dict[str, object]:
-    from kala_agent.tools.protocol import canonical_json_dumps
+    from dawn_cad_agent.tools.protocol import canonical_json_dumps
 
     try:
         value = _materialize(source)
@@ -77,7 +77,7 @@ def _dumps_expected(
 
 
 def _loads_expected(source: dict[str, object]) -> dict[str, object]:
-    from kala_agent.tools.protocol import canonical_json_dumps, strict_json_loads
+    from dawn_cad_agent.tools.protocol import canonical_json_dumps, strict_json_loads
 
     kind = source["kind"]
     if kind == "hex":
@@ -143,7 +143,7 @@ def _loads_case(
 def build() -> dict[str, object]:
     # The protocol's own bounds: a case "at the limit" must move with the
     # constant, or the corpus stops describing the shipped protocol.
-    from kala_agent.tools.protocol import (
+    from dawn_cad_agent.tools.protocol import (
         MAX_COLLECTION_ITEMS,
         MAX_JSON_BYTES,
         MAX_JSON_DEPTH,
@@ -333,7 +333,7 @@ def build() -> dict[str, object]:
     return {
         "corpus_schema_version": 1,
         "kind": "canonical_json",
-        "oracle_module": "kala_agent.tools.protocol",
+        "oracle_module": "dawn_cad_agent.tools.protocol",
         "functions": ("canonical_json_dumps", "strict_json_loads", "canonical_json_digest"),
         "limits": {
             "MAX_JSON_BYTES": MAX_JSON_BYTES,

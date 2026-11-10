@@ -16,6 +16,25 @@ from typing import Any, Final, cast
 import pytest
 
 from conftest import BOX_ARGUMENTS, FEM_BOX_ARGUMENTS, make_fem_request, make_request
+from dawn_cad_agent.contracts import ToolRunStatus
+from dawn_cad_agent.tools.protocol import (
+    JSONValue,
+    ToolErrorCode,
+    ToolRequestEnvelope,
+    ToolResponseEnvelope,
+    validate_against_schema,
+)
+from dawn_cad_agent_freecad import worker
+from dawn_cad_agent_freecad.cad import design, fem, geometry
+from dawn_cad_agent_freecad.cad.runtime import FreeCADModules
+from dawn_cad_agent_freecad.contracts import (
+    DESIGN_OUTPUT_SCHEMA,
+    DESIGN_TOOL_ID,
+    DESIGN_TOOL_VERSION,
+    FEM_OUTPUT_SCHEMA,
+    GEOMETRY_OUTPUT_SCHEMA,
+)
+from dawn_cad_agent_freecad.errors import FreeCADDependencyError
 from freecad_fakes import (
     RESULT_PAYLOAD,
     STEP_PAYLOAD,
@@ -27,28 +46,9 @@ from freecad_fakes import (
     modules_for,
     session_factory,
 )
-from kala_agent.contracts import ToolRunStatus
-from kala_agent.tools.protocol import (
-    JSONValue,
-    ToolErrorCode,
-    ToolRequestEnvelope,
-    ToolResponseEnvelope,
-    validate_against_schema,
-)
-from kala_agent_freecad import worker
-from kala_agent_freecad.cad import design, fem, geometry
-from kala_agent_freecad.cad.runtime import FreeCADModules
-from kala_agent_freecad.contracts import (
-    DESIGN_OUTPUT_SCHEMA,
-    DESIGN_TOOL_ID,
-    DESIGN_TOOL_VERSION,
-    FEM_OUTPUT_SCHEMA,
-    GEOMETRY_OUTPUT_SCHEMA,
-)
-from kala_agent_freecad.errors import FreeCADDependencyError
 
 SMALL_BUDGET: Final[int] = 4
-CALL_ID: Final[str] = "kala-call-1"
+CALL_ID: Final[str] = "dawn-cad-call-1"
 
 
 def _tampered(request: ToolRequestEnvelope, workspace: str) -> ToolRequestEnvelope:
@@ -112,20 +112,20 @@ def test_a_geometry_call_publishes_verifiable_artifacts(
     assert response.error_code is None
     assert response.result_json is not None
     assert [artifact.artifact_id for artifact in response.artifacts] == [
-        "kala-call-1-step",
-        "kala-call-1-iges",
-        "kala-call-1-fcstd",
+        "dawn-cad-call-1-step",
+        "dawn-cad-call-1-iges",
+        "dawn-cad-call-1-fcstd",
     ]
     for artifact in response.artifacts:
         target = Path(artifact.uri.removeprefix("file://"))
         assert target.is_file()
         assert target.is_relative_to(tmp_path)
         assert target.stat().st_size == artifact.size_bytes
-    assert (tmp_path / "artifacts" / "kala-model.step").read_bytes() == STEP_PAYLOAD
+    assert (tmp_path / "artifacts" / "dawn-cad-model.step").read_bytes() == STEP_PAYLOAD
     assert sorted(entry.name for entry in (tmp_path / "artifacts").iterdir()) == [
-        "kala-model.fcstd",
-        "kala-model.iges",
-        "kala-model.step",
+        "dawn-cad-model.fcstd",
+        "dawn-cad-model.iges",
+        "dawn-cad-model.step",
     ]
 
 
@@ -188,8 +188,8 @@ def test_a_fem_call_without_a_solver_invents_nothing(
     assert results["max_displacement_mm"] is None
     assert results["max_stress_mpa"] is None
     assert [artifact.artifact_id for artifact in response.artifacts] == [
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
     ]
 
 
@@ -211,12 +211,12 @@ def test_a_fem_call_reports_a_completed_solve_with_its_result(
     assert results["max_displacement_mm"] == 1.5
     assert results["max_stress_mpa"] == 220.0
     assert [artifact.artifact_id for artifact in response.artifacts] == [
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
-        "kala-fem-call-1-frd",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
+        "dawn-cad-fem-call-1-frd",
     ]
-    assert (tmp_path / "artifacts" / "kala-model.frd").read_bytes() == RESULT_PAYLOAD
-    assert response.artifacts[-1].uri.endswith("artifacts/kala-model.frd")
+    assert (tmp_path / "artifacts" / "dawn-cad-model.frd").read_bytes() == RESULT_PAYLOAD
+    assert response.artifacts[-1].uri.endswith("artifacts/dawn-cad-model.frd")
 
 
 def test_a_fem_call_with_a_broken_bridge_still_reports_the_analysis(
@@ -273,12 +273,12 @@ DESIGN_RESULT: Final[dict[str, JSONValue]] = {
             "digest": "0" * 64,
             "format": "step",
             "media_type": "model/step",
-            "relative_path": "artifacts/kala-model.step",
+            "relative_path": "artifacts/dawn-cad-model.step",
             "size_bytes": 2_048,
         }
     ],
     "degrees_of_freedom": 0,
-    "document_name": "kala-freecad",
+    "document_name": "dawn-cad-freecad",
     "freecad_version": "1.1.4",
     "import_root": "/usr/lib/freecad/lib",
     "measurement": {

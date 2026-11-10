@@ -9,7 +9,7 @@ from typing import Any, Final, cast
 import pytest
 from pydantic import ValidationError
 
-from kala_solidedge_bridge.errors import (
+from dawn_cad_solidedge_bridge.errors import (
     BridgeError,
     BusyError,
     CalibrationRequiredError,
@@ -17,7 +17,7 @@ from kala_solidedge_bridge.errors import (
     InputError,
     UnavailableError,
 )
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     MAX_ARTIFACTS,
     MAX_OPERATIONS,
     MAX_PARTS,

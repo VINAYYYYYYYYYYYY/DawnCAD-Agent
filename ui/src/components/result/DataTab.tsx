@@ -290,7 +290,7 @@ export function DataTab({ design }: DataTabProps) {
           </div>
         </dl>
         <p className="result-data__declared-note">
-          The backend reports declared limits only. Kala computes no fits, GD&amp;T or tolerance
+          The backend reports declared limits only. Dawn CAD computes no fits, GD&amp;T or tolerance
           stacks.
         </p>
       </section>

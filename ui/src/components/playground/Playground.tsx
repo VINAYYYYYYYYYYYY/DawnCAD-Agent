@@ -355,7 +355,7 @@ export function Playground({
         expectedDigest: null,
         label: `primitive ${format} export`,
       });
-      const fallback = `kala-playground-${kind}.${format}`;
+      const fallback = `dawn-cad-playground-${kind}.${format}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,

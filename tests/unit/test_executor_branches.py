@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ArtifactClassification,
     ArtifactRef,
     RunBudget,
@@ -22,9 +22,9 @@ from kala_agent.contracts import (
     ToolCall,
     ToolRunStatus,
 )
-from kala_agent.kernel.budget import BudgetLedger
-from kala_agent.tools import executor as executor_module
-from kala_agent.tools.executor import (
+from dawn_cad_agent.kernel.budget import BudgetLedger
+from dawn_cad_agent.tools import executor as executor_module
+from dawn_cad_agent.tools.executor import (
     MAX_ERROR_MESSAGE_LENGTH,
     MAX_WORKERS,
     TEXTUAL_MEDIA_SUFFIXES,
@@ -42,7 +42,7 @@ from kala_agent.tools.executor import (
     _resource_limits_available,
     _terminate_process_group,
 )
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.tools.protocol import (
     SubprocessToolHandler,
     ToolErrorCode,
     ToolProtocolError,
@@ -51,13 +51,13 @@ from kala_agent.tools.protocol import (
     ToolWorkspaceError,
     sha256_hex,
 )
-from kala_agent.tools.registry import RegisteredTool, ToolRegistry
-from kala_agent.tools.sandbox import (
+from dawn_cad_agent.tools.registry import RegisteredTool, ToolRegistry
+from dawn_cad_agent.tools.sandbox import (
     STRICT_REQUIRED_CONTROLS,
     IsolationProfile,
     SandboxProbe,
 )
-from kala_agent.tools.simulator import (
+from dawn_cad_agent.tools.simulator import (
     INPUT_SCHEMA,
     OUTPUT_SCHEMA,
     ReferenceEvaluatorHandler,
@@ -1441,7 +1441,7 @@ def test_executor_trusted_in_process_rejects_a_subprocess_handler(
         "handler",
         SubprocessToolHandler(
             descriptor=tool.descriptor,
-            entry_point="kala_agent.tools.simulator:invoke",
+            entry_point="dawn_cad_agent.tools.simulator:invoke",
         ),
     )
     with pytest.raises(ToolIsolationError, match="cannot run inside the kernel process"):

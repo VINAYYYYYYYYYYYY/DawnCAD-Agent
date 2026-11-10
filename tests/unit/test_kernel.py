@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ApprovalKind,
     PlanStep,
     RunBudget,
@@ -18,7 +18,7 @@ from kala_agent.contracts import (
     WorkflowStatus,
     WorkflowTransition,
 )
-from kala_agent.kernel import (
+from dawn_cad_agent.kernel import (
     BudgetCounterError,
     BudgetExhaustedError,
     BudgetLedger,
@@ -36,10 +36,10 @@ from kala_agent.kernel import (
     WorkflowEngine,
     WorkflowTransitionError,
 )
-from kala_agent.persistence import Database, MemoryRecord, MemoryRepository
+from dawn_cad_agent.persistence import Database, MemoryRecord, MemoryRepository
 
 RECORDED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
-KERNEL_ROOT = Path(__file__).parents[2] / "src" / "kala_agent" / "kernel"
+KERNEL_ROOT = Path(__file__).parents[2] / "src" / "dawn_cad_agent" / "kernel"
 
 
 def _workflow(*, checkpoint: bool = False) -> WorkflowDefinition:
@@ -267,9 +267,9 @@ def test_workflow_cancellation_and_bounded_retries_are_terminal_and_local() -> N
 
 def test_kernel_imports_do_not_depend_on_domain_runtime_or_tool_packages() -> None:
     forbidden_prefixes = (
-        "kala_agent.domains",
-        "kala_agent.runtime",
-        "kala_agent.tools",
+        "dawn_cad_agent.domains",
+        "dawn_cad_agent.runtime",
+        "dawn_cad_agent.tools",
     )
     for path in KERNEL_ROOT.glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

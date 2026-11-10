@@ -1,0 +1,21 @@
+[package]
+name = "dawn-cad-persistence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Native SQLite schema, append-only event journal and snapshots compatible with Dawn CAD Agent"
+
+[dependencies]
+chrono.workspace = true
+dawn-cad-json = { path = "../dawn-cad-json" }
+parking_lot.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+dawn-cad-json = { path = "../dawn-cad-json" }
+serde_json.workspace = true
+tempfile.workspace = true

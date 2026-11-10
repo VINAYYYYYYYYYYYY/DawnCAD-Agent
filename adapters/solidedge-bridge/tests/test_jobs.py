@@ -9,14 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from kala_solidedge_bridge.calibration import CalibrationStore
-from kala_solidedge_bridge.errors import (
+from dawn_cad_solidedge_bridge.calibration import CalibrationStore
+from dawn_cad_solidedge_bridge.errors import (
     BusyError,
     CalibrationRequiredError,
     ConflictError,
     UnavailableError,
 )
-from kala_solidedge_bridge.jobs import (
+from dawn_cad_solidedge_bridge.jobs import (
     ArtifactSpec,
     BackendEvent,
     BackendHealth,
@@ -27,7 +27,7 @@ from kala_solidedge_bridge.jobs import (
     _Job,
     native_readiness,
 )
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     ArtifactFormat,
     ErrorCode,
     ErrorResponse,
@@ -420,7 +420,7 @@ def test_recovery_skips_a_tampered_build_id_without_writing_outside_the_jobs_dir
     (job_dir / "job.json").write_text(json.dumps(payload), encoding="utf-8")
     before = {path.name for path in (tmp_path / "jobs").iterdir()}
 
-    with caplog.at_level(logging.WARNING, logger="kala_solidedge_bridge.jobs"):
+    with caplog.at_level(logging.WARNING, logger="dawn_cad_solidedge_bridge.jobs"):
         restarted = JobManager(
             tmp_path,
             lambda: ScriptedBackend(),
@@ -443,7 +443,7 @@ def test_recovery_skips_a_tampered_build_id_without_writing_outside_the_jobs_dir
     bridge_messages = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "kala_solidedge_bridge.jobs"
+        if record.name == "dawn_cad_solidedge_bridge.jobs"
     ]
     assert bridge_messages
     assert all(tampered_build_id not in message for message in bridge_messages)
@@ -495,7 +495,7 @@ def test_lost_submission_acknowledgement_is_indeterminate_and_blocks(
 
 
 def test_a_known_prestart_refusal_may_fail_definitely(tmp_path: Path) -> None:
-    from kala_solidedge_bridge.jobs import BuildNotStartedError
+    from dawn_cad_solidedge_bridge.jobs import BuildNotStartedError
 
     class RefusingBackend(ScriptedBackend):
         def submit(self, job: JobContext) -> None:

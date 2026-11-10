@@ -6,6 +6,7 @@ import { Button } from '../shared/Button';
 import { Toggle } from '../shared/Toggle';
 import { ChoiceGroup, SettingsGroup, SettingsSectionShell } from './settings-ui';
 import type { ChatTextSize, SendShortcut } from '../../state/preferences';
+import { CadMark } from '../shared/BrandMarks';
 
 export interface ChatSectionProps {
   /** Jump to General, where the global motion preference lives. */
@@ -29,7 +30,7 @@ function ChatAnimationPreview({ animations }: { animations: boolean }) {
       >
         <div className="settings-preview__bubble">Size an L-bracket with two ⌀8 holes.</div>
         <div className="settings-preview__reply">
-          <span className="settings-preview__mark">K</span>
+          <span className="settings-preview__mark"><CadMark size={14} /></span>
           <span className="settings-preview__lines">
             <i />
             <i />
@@ -78,9 +79,6 @@ export function ChatSection({ onOpenGeneral }: ChatSectionProps) {
             { value: 'enter', label: 'Enter' },
             { value: 'mod-enter', label: 'Ctrl / ⌘ + Enter' },
           ]}
-          hint={
-            sendShortcut === 'enter' ? 'Shift + Enter adds a new line.' : 'Enter adds a new line.'
-          }
         />
         <ChoiceGroup<ChatTextSize>
           label="Message text size"

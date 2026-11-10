@@ -21,7 +21,7 @@ describe('PromptComposer', () => {
   it('renders the composer, the no-CAD attention state and the shared-context help', () => {
     render(<PromptComposer {...COMPOSER_PROPS} />);
 
-    expect(screen.getByPlaceholderText('Ask Kala to design or explain…')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ask Dawn CAD to design or explain…')).toBeInTheDocument();
     expect(screen.getByText('CAD: none')).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -35,7 +35,7 @@ describe('PromptComposer', () => {
   it('sends on Enter, leaves Shift+Enter to the textarea and ignores IME Enter', () => {
     const onSend = vi.fn();
     render(<PromptComposer {...COMPOSER_PROPS} draft="size a bracket" onSend={onSend} />);
-    const textarea = screen.getByRole('textbox', { name: 'Message Kala' });
+    const textarea = screen.getByRole('textbox', { name: 'Message Dawn CAD' });
 
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
     expect(onSend).not.toHaveBeenCalled();
@@ -248,7 +248,7 @@ describe('PromptComposer', () => {
     expect(
       screen.getByText(/Stop ends this window’s wait; the backend may still finish the build./),
     ).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Message Kala' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Message Dawn CAD' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Stop' }));
     expect(onStop).toHaveBeenCalledTimes(1);
   });

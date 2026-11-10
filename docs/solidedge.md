@@ -10,10 +10,10 @@
 
 ## What this is
 
-Kala and Solid Edge run on the **same Windows machine**. Kala is the
+Dawn CAD and Solid Edge run on the **same Windows machine**. Dawn CAD is the
 agent and workspace; Solid Edge is the licensed desktop CAD seat that
 performs the feature modelling. The integration is a local one: a small
-authenticated service on loopback, plus a client that compiles a Kala
+authenticated service on loopback, plus a client that compiles a Dawn CAD
 construction script into a bounded build request.
 
 Nothing here requires a second machine, a remote shell, or a port that is
@@ -24,8 +24,8 @@ and CI convenience, not a supported runtime path.
 
 The pieces:
 
-1. **A versioned wire contract** — the `kala-solidedge-bridge`
-   distribution's `kala_solidedge_bridge.protocol` module. It is pure
+1. **A versioned wire contract** — the `dawn-cad-solidedge-bridge`
+   distribution's `dawn_cad_solidedge_bridge.protocol` module. It is pure
    Pydantic v2, imports no Windows module, and can be installed and
    tested anywhere. It defines the only requests and results that cross
    the boundary.
@@ -33,18 +33,18 @@ The pieces:
    authenticated HTTP service, a probe, and one long-lived COM worker
    process. It runs in the logged-in Windows desktop session and owns
    one Solid Edge automation instance.
-3. **A local client** — distribution `kala-agent-solidedge`, command
-   `kala-solidedge`. It validates an existing Kala `ConstructionScript`,
+3. **A local client** — distribution `dawn-cad-agent-solidedge`, command
+   `dawn-cad-solidedge`. It validates an existing Dawn CAD `ConstructionScript`,
    compiles it into bridge operations, refuses anything unsupported
    *before* it opens a socket, submits the build, polls, and downloads
    artifacts into a caller-owned output directory.
 
 The dependency direction is deliberate: the bridge is a standalone
-service that does not need the Kala kernel to run. The client may import
+service that does not need the Dawn CAD kernel to run. The client may import
 the narrow core contracts it needs (the construction script and its
-errors). Kala core does not import either package, does not discover
+errors). Dawn CAD core does not import either package, does not discover
 them, and does not register a tool for them. Installing this
-integration does not change `kala-agent init`, the core HTTP API, or the
+integration does not change `dawn-cad-agent init`, the core HTTP API, or the
 core CLI.
 
 ## Architecture
@@ -52,18 +52,18 @@ core CLI.
 ```text
 Windows desktop session (one machine)
   |
-  |  Kala Studio / Kala core (local)
+  |  Dawn CAD / Dawn CAD core (local)
   |    - the agent and workspace
   |    - no Solid Edge COM in the core process
   |
-  |  kala-solidedge (local client)
+  |  dawn-cad-solidedge (local client)
   |    - validates ConstructionScript, rejects unsupported features
   |    - compiles to bridge protocol v1 operations
   |    - bearer-authenticated HTTP over loopback
   v
 127.0.0.1:8797
   |
-  |  kala-se-bridge serve
+  |  dawn-cad-se-bridge serve
   |    - stdlib HTTP server bound to loopback only
   |    - auth, request validation, job ledger, artifact manifests
   |    - no COM call ever runs on an HTTP thread
@@ -91,7 +91,7 @@ The properties that matter:
   threads never call COM directly; they enqueue work and read ledger
   state.
 - **The bridge stays kernel-free.** It is a small service with a small
-  dependency set. It does not import the Kala application, the Studio
+  dependency set. It does not import the Dawn CAD application, the Studio
   backend, or the core executor. That keeps the Windows service
   reviewable and independent of a kernel release.
 
@@ -132,13 +132,13 @@ opened:**
   drives real Solid Edge features has been live-verified.
 - Windows calibration and feature verification. Calibration is recorded
   only from an actual probe on the actual host; it is not a constant.
-- Kala Studio launcher integration and shared-CAD extraction. Both are
+- Dawn CAD launcher integration and shared-CAD extraction. Both are
   gated on deterministic real-native evidence, not on the existence of
   these packages.
 
 ## Wire contract
 
-`kala_solidedge_bridge.protocol` is the single source of truth. Its
+`dawn_cad_solidedge_bridge.protocol` is the single source of truth. Its
 docstring is the contract; this section is a summary.
 
 A request is a `BuildRequest` with `protocol_version = 1`, a bounded
@@ -200,20 +200,20 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # The bridge service and the local client. The bridge does not need
-# the Kala kernel; the client imports the narrow core contracts it uses.
+# the Dawn CAD kernel; the client imports the narrow core contracts it uses.
 pip install -e <path-to-repo>\adapters\solidedge-bridge
 pip install -e <path-to-repo>\adapters\solidedge
 
 # Confirm what this build actually exposes before trusting any flag.
-kala-se-bridge --help
-kala-solidedge --help
+dawn-cad-se-bridge --help
+dawn-cad-solidedge --help
 ```
 
-If the local client is delivered as part of a Kala Studio build rather
+If the local client is delivered as part of a Dawn CAD build rather
 than as a separate install, the commands and the contract are the same;
 only the packaging differs. The client package is present in this
 checkout under `adapters/solidedge`; if it is absent from a checkout,
-install the bridge only and expect `kala-solidedge` to be unavailable.
+install the bridge only and expect `dawn-cad-solidedge` to be unavailable.
 Do not assume a command exists because this document names it: run
 `--help` on the installed build.
 
@@ -229,23 +229,23 @@ host never loads `pythoncom`, `win32com`, or `pywintypes`.
 
 The public command names intended by this milestone are:
 
-**Bridge** (`kala-se-bridge`):
+**Bridge** (`dawn-cad-se-bridge`):
 
 ```text
-kala-se-bridge token  [--data-dir PATH]
-kala-se-bridge probe  [--launch] [--output PATH] [--data-dir PATH]
-kala-se-bridge serve  [--port 8797] [--data-dir PATH]
+dawn-cad-se-bridge token  [--data-dir PATH]
+dawn-cad-se-bridge probe  [--launch] [--output PATH] [--data-dir PATH]
+dawn-cad-se-bridge serve  [--port 8797] [--data-dir PATH]
 ```
 
-**Local client** (`kala-solidedge`):
+**Local client** (`dawn-cad-solidedge`):
 
 ```text
-kala-solidedge doctor  [--bridge-url URL] [--token-file PATH]
-kala-solidedge build --script FILE.json [--dry-run] [--yes]
+dawn-cad-solidedge doctor  [--bridge-url URL] [--token-file PATH]
+dawn-cad-solidedge build --script FILE.json [--dry-run] [--yes]
                      [--calibration-id ID] [--timeout SECONDS]
                      [--bridge-url URL] [--token-file PATH] [--output-dir PATH]
-kala-solidedge status BUILD_ID [connection flags]
-kala-solidedge cancel BUILD_ID [connection flags]
+dawn-cad-solidedge status BUILD_ID [connection flags]
+dawn-cad-solidedge cancel BUILD_ID [connection flags]
 ```
 
 `--dry-run` validates and prints the review summary without a token and
@@ -265,14 +265,14 @@ before it would create a data directory or token.
 
 Environment and defaults:
 
-- Bridge URL: `KALA_SOLIDEDGE_BRIDGE_URL`, default
+- Bridge URL: `DAWN_CAD_SOLIDEDGE_BRIDGE_URL`, default
   `http://127.0.0.1:8797`.
-- Token file: `KALA_SOLIDEDGE_TOKEN_FILE`. On Windows the default is
-  `%LOCALAPPDATA%\Kala\SolidEdgeBridge\bridge.token`; the installed
+- Token file: `DAWN_CAD_SOLIDEDGE_TOKEN_FILE`. On Windows the default is
+  `%LOCALAPPDATA%\DawnCAD\SolidEdgeBridge\bridge.token`; the installed
   client reports the path it actually used, and `--token-file` overrides
   it.
-- Data directory: `%LOCALAPPDATA%\Kala\SolidEdgeBridge`.
-- Output directory: `%LOCALAPPDATA%\Kala\SolidEdge\runs` on Windows, or
+- Data directory: `%LOCALAPPDATA%\DawnCAD\SolidEdgeBridge`.
+- Output directory: `%LOCALAPPDATA%\DawnCAD\SolidEdge\runs` on Windows, or
   an explicit `--output-dir`. Each build downloads into
   `<output-dir>\builds\<build-id>\`; the bridge never supplies a path.
 
@@ -281,26 +281,26 @@ A typical session, in order:
 1. Create or read the token, in the desktop session:
 
    ```powershell
-   kala-se-bridge token
+   dawn-cad-se-bridge token
    ```
 
    This is the one command that intentionally prints the token. It
    prints it to that terminal only; it does not log it elsewhere. The
    token file is private to the current user. Do not paste the token
    into chat, a ticket, a shell history line, or a committed file. If a
-   token is exposed, regenerate it with `kala-se-bridge token` and
+   token is exposed, regenerate it with `dawn-cad-se-bridge token` and
    restart `serve`.
 
 2. Start the bridge in the same desktop session:
 
    ```powershell
-   kala-se-bridge serve --port 8797
+   dawn-cad-se-bridge serve --port 8797
    ```
 
 3. Check the path honestly:
 
    ```powershell
-   kala-solidedge doctor
+   dawn-cad-solidedge doctor
    ```
 
    `doctor` distinguishes unreachable, authentication failure,
@@ -310,22 +310,22 @@ A typical session, in order:
 4. Compile and run a script:
 
    ```powershell
-   kala-solidedge build --script plate_with_hole.json
-   kala-solidedge status <build-id>
+   dawn-cad-solidedge build --script plate_with_hole.json
+   dawn-cad-solidedge status <build-id>
    ```
 
    The client preflights the script before opening a socket. A build
    that requires an unsupported feature fails locally with a message
    naming the feature; it never reaches the bridge.
 
-5. If a build hangs, `kala-solidedge cancel <build-id>` asks the bridge
+5. If a build hangs, `dawn-cad-solidedge cancel <build-id>` asks the bridge
    to stop between operations. It is cooperative. It is not evidence
    that a COM call already in progress has stopped; see "Lifecycle" in
    [ADR-0008](adr/0008-solid-edge-windows-bridge.md).
 
 ## Security posture
 
-The bridge runs outside Kala's sandbox. That is an explicit, recorded
+The bridge runs outside Dawn CAD's sandbox. That is an explicit, recorded
 exception, not an oversight: the kernel's sandbox profiles target
 short-lived Linux subprocesses and are not being ported to Windows. A
 COM client for a logged-in desktop application cannot be placed inside
@@ -370,7 +370,7 @@ and version details and must not contain the bearer token.
 ## Data, artifacts, and the ledger
 
 The data directory defaults to
-`%LOCALAPPDATA%\Kala\SolidEdgeBridge` and holds the token, the job
+`%LOCALAPPDATA%\DawnCAD\SolidEdgeBridge` and holds the token, the job
 ledger, calibration records, and per-build private run directories. The
 layout is owned by the bridge; operators should not edit it. A
 user-edited calibration file cannot make a host ready, because readiness
@@ -400,7 +400,7 @@ new identity and submits normally.
 
 ## Doctor and failure modes
 
-`kala-solidedge doctor` is expected to separate these conditions, and
+`dawn-cad-solidedge doctor` is expected to separate these conditions, and
 the bridge's typed error codes keep them separate on the wire:
 
 - **Unreachable** — the bridge is not running, or the port is wrong.
@@ -433,7 +433,7 @@ As of 2026-10-19, and stated without optimism:
 
 - **The contract package is complete and checked on a development host.**
   The protocol, units, and error modules are present under
-  `adapters/solidedge-bridge/src/kala_solidedge_bridge/`, with tests
+  `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/`, with tests
   covering valid part and assembly procedures, malformed ordering,
   unknown fields, bounds, digest determinism, and unit conversion. The
   suite passes without `pywin32` installed. The development host is
@@ -444,10 +444,10 @@ As of 2026-10-19, and stated without optimism:
   package. The full bridge suite passes (186 passed, 1 gated live test
   skipped) with `ruff check`, `ruff format --check`, and strict `mypy`
   clean. All of that ran on the Linux development host; the live test
-  only runs with `KALA_SOLIDEDGE_LIVE=1` on a real Windows desktop.
+  only runs with `DAWN_CAD_SOLIDEDGE_LIVE=1` on a real Windows desktop.
 - **The Windows-local client is implemented and checked.**
-  `kala-agent-solidedge` under `adapters/solidedge/` provides
-  `kala-solidedge doctor` / `build` / `status` / `cancel`, the compiler,
+  `dawn-cad-agent-solidedge` under `adapters/solidedge/` provides
+  `dawn-cad-solidedge doctor` / `build` / `status` / `cancel`, the compiler,
   the closed-form oracle, and the loopback client. Its suite passes (138
   passed) with clean lint/format/strict mypy. The compile, `--dry-run`,
   help, and platform-refusal paths were exercised on Linux by the CLI
@@ -470,7 +470,7 @@ As of 2026-10-19, and stated without optimism:
   Windows host was available. The Solid Edge edition (including whether
   a Student Edition exposes the automation surface) is unknown until an
   actual probe runs.
-- **Prompt/Studio wiring is deferred.** Kala Studio does not launch or
+- **Prompt/Studio wiring is deferred.** Dawn CAD does not launch or
   drive this integration, and no shared-CAD tool extraction exists yet.
   There is no UI affordance implying a working native build.
 - **Nothing in this document is a readiness claim.** The words
@@ -488,15 +488,15 @@ the `--dry-run` path, and the honest refusals.
 # Bridge (from adapters/solidedge-bridge)
 python -m pytest -q
 python -m mypy
-python -m kala_solidedge_bridge --help
-python -m kala_solidedge_bridge probe --launch --data-dir "$env:LOCALAPPDATA\Kala\SolidEdgeBridge"
-python -m kala_solidedge_bridge serve --port 8797
+python -m dawn_cad_solidedge_bridge --help
+python -m dawn_cad_solidedge_bridge probe --launch --data-dir "$env:LOCALAPPDATA\DawnCAD\SolidEdgeBridge"
+python -m dawn_cad_solidedge_bridge serve --port 8797
 
 # Client (from adapters/solidedge)
 python -m pytest -q
 python -m mypy
-python -m kala_agent_solidedge --help
-python -m kala_agent_solidedge build --script examples\plate_with_hole.json --dry-run
+python -m dawn_cad_agent_solidedge --help
+python -m dawn_cad_agent_solidedge build --script examples\plate_with_hole.json --dry-run
 ```
 
 `probe` is the meaningful Windows diagnostic: it reports the platform,
@@ -512,14 +512,14 @@ token.
 ## Troubleshooting
 
 - `Connection refused`: the bridge is not running in the desktop
-  session, or it is serving a different port. Start `kala-se-bridge
+  session, or it is serving a different port. Start `dawn-cad-se-bridge
   serve` from the interactive session first.
 - `401` from every route: the token file is stale. Re-run
-  `kala-se-bridge token`, replace the file, and restart `serve`.
+  `dawn-cad-se-bridge token`, replace the file, and restart `serve`.
 - `503` with an unsupported/unavailable detail: the host is not
   attached to an interactive Solid Edge session. Check that Solid Edge
   is installed, licensed, and running in the same desktop session, then
-  run `kala-se-bridge probe`.
+  run `dawn-cad-se-bridge probe`.
 - `calibration_required`: the probe has not been recorded for this exact
   host/version/template/binding. Run the probe; do not hand-edit a
   calibration file.
@@ -533,11 +533,11 @@ token.
 
 ## References
 
-- `adapters/solidedge-bridge/src/kala_solidedge_bridge/protocol.py` —
+- `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/protocol.py` —
   the versioned wire contract and its procedure invariants.
-- `adapters/solidedge-bridge/src/kala_solidedge_bridge/units.py` — the
+- `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/units.py` — the
   millimetre/metre/degree conversions used at the boundary.
-- `adapters/solidedge-bridge/src/kala_solidedge_bridge/errors.py` —
+- `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/errors.py` —
   typed failures mapped to stable wire codes.
 - `adapters/solidedge/` — the local client (compiler, oracle, HTTP
   client, CLI), when present.

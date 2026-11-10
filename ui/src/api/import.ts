@@ -12,7 +12,7 @@ export interface StepFile {
 
 /**
  * `POST /import`: view-only STEP bytes. The route has its own size ceiling
- * (`KALA_STEP_IMPORT_MAX_BYTES`, 64 MiB default); the client reads the file
+ * (`DAWN_CAD_STEP_IMPORT_MAX_BYTES`, 64 MiB default); the client reads the file
  * and sends the bytes unchanged.
  */
 export async function importStep(

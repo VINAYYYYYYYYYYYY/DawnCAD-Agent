@@ -16,9 +16,8 @@ from typing import Any, Final, cast
 
 import pytest
 
-from freecad_fakes import FakeFreeCAD
-from kala_agent_freecad.cad import runtime
-from kala_agent_freecad.cad.runtime import (
+from dawn_cad_agent_freecad.cad import runtime
+from dawn_cad_agent_freecad.cad.runtime import (
     LIB_ROOT_ENVIRONMENT_KEY,
     OPTIONAL_MODULE,
     freecad_session,
@@ -26,7 +25,8 @@ from kala_agent_freecad.cad.runtime import (
     is_import_root,
     native_output_to_stderr,
 )
-from kala_agent_freecad.errors import FreeCADDependencyError
+from dawn_cad_agent_freecad.errors import FreeCADDependencyError
+from freecad_fakes import FakeFreeCAD
 
 BROKEN_ROOT_TEXT: Final[str] = "not an import root"
 

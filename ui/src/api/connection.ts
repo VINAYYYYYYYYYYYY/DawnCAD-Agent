@@ -3,7 +3,7 @@
  * only (SPEC §1 rule 4, §10.2).
  *
  * Sources, in order:
- * 1. the desktop shell bridge `window.kala.getConnection()`, which exposes only
+ * 1. the desktop shell bridge `window.dawncad.getConnection()`, which exposes only
  *    `{ baseUrl, token }`;
  * 2. the same-origin page, where the user pastes the token into the boot card.
  *
@@ -33,7 +33,7 @@ export interface BackendLogSnapshot {
   maxBytes: number;
 }
 
-export interface KalaBridge {
+export interface DawnCadBridge {
   getConnection(): Connection | null | Promise<Connection | null>;
   /** Optional: a plain browser build has no backend log to read. */
   getBackendLog?(): Promise<BackendLogSnapshot>;
@@ -41,7 +41,7 @@ export interface KalaBridge {
 
 declare global {
   interface Window {
-    kala?: KalaBridge;
+    dawncad?: DawnCadBridge;
   }
 }
 
@@ -162,8 +162,8 @@ export function pageOrigin(): string | null {
  * which is the documented paste-the-token path.
  */
 export async function resolveBridgeConnection(): Promise<Connection | null> {
-  if (typeof window === 'undefined' || !window.kala) return null;
-  const bridge = window.kala;
+  if (typeof window === 'undefined' || !window.dawncad) return null;
+  const bridge = window.dawncad;
   try {
     const value = await bridge.getConnection();
     if (value === null || value === undefined) return null;

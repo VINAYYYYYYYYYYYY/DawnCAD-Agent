@@ -7,20 +7,20 @@ from collections.abc import Mapping, Sequence
 import pytest
 from pydantic import ValidationError
 
-from kala_agent.contracts.construction import (
+from dawn_cad_agent.contracts.construction import (
     AnalysisScript,
     ConstructionError,
     ConstructionScript,
     load_construction,
 )
-from kala_agent_solidedge.compile import (
+from dawn_cad_agent_solidedge.compile import (
     ASSEMBLY_NAME,
     build_request,
     compile_operations,
     new_request_id,
 )
-from kala_agent_solidedge.errors import CompileError
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_agent_solidedge.errors import CompileError
+from dawn_cad_solidedge_bridge.protocol import (
     MAX_OPERATIONS,
     AssemblyNew,
     AssemblyPlace,
@@ -455,8 +455,8 @@ def test_a_sketch_circle_keeps_its_plane_and_offset() -> None:
 
 def test_dimension_parity_between_the_core_ir_and_the_wire() -> None:
     """The core bounds and the wire bounds must agree, not merely overlap."""
-    from kala_agent.contracts.construction import MAX_DIMENSION_MM
-    from kala_solidedge_bridge.protocol import MAX_OFFSET_MM, MAX_SIZE_MM, MIN_SIZE_MM
+    from dawn_cad_agent.contracts.construction import MAX_DIMENSION_MM
+    from dawn_cad_solidedge_bridge.protocol import MAX_OFFSET_MM, MAX_SIZE_MM, MIN_SIZE_MM
 
     assert MAX_DIMENSION_MM == MAX_SIZE_MM == 5000.0
     assert MIN_SIZE_MM == 0.001

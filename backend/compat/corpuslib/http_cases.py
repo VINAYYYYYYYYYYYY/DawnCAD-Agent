@@ -500,13 +500,13 @@ def _dedupe_absent(case: dict[str, object]) -> None:
 def _core_cases(work_root: Path) -> list[dict[str, object]]:
     from fastapi.testclient import TestClient
 
-    from kala_agent.api import create_app
-    from kala_agent.application import KalaApplication
-    from kala_agent.config import Settings
+    from dawn_cad_agent.api import create_app
+    from dawn_cad_agent.application import DawnCadApplication
+    from dawn_cad_agent.config import Settings
 
     data_dir = work_root / "core-data"
     clock = FixedClock()
-    application = KalaApplication(Settings(data_dir=data_dir), clock=clock)
+    application = DawnCadApplication(Settings(data_dir=data_dir), clock=clock)
     app = create_app(application, api_token=CORE_TOKEN, max_body_bytes=16_384)
     cases: list[dict[str, object]] = []
     journal_clock = fixed_journal_clock(clock)
@@ -825,7 +825,7 @@ def _core_cases(work_root: Path) -> list[dict[str, object]]:
 def _studio_cases(work_root: Path) -> list[dict[str, object]]:
     from fastapi.testclient import TestClient
 
-    from kala_agent.studio.server import create_studio_app
+    from dawn_cad_agent.studio.server import create_studio_app
 
     data_dir = work_root / "studio-data"
     step_workdir = work_root / "step-work"
@@ -856,8 +856,8 @@ def _studio_cases(work_root: Path) -> list[dict[str, object]]:
         cases.append(case)
         return case, parsed
 
-    previous_workdir = os.environ.get("KALA_STUDIO_DATA_DIR")
-    os.environ["KALA_STUDIO_DATA_DIR"] = str(step_workdir)
+    previous_workdir = os.environ.get("DAWN_CAD_STUDIO_DATA_DIR")
+    os.environ["DAWN_CAD_STUDIO_DATA_DIR"] = str(step_workdir)
     studio_clock = FixedClock()
     try:
         with fixed_studio_journal_clock(studio_clock), TestClient(
@@ -1330,9 +1330,9 @@ def _studio_cases(work_root: Path) -> list[dict[str, object]]:
             cases.append(wrong_case)
     finally:
         if previous_workdir is None:
-            os.environ.pop("KALA_STUDIO_DATA_DIR", None)
+            os.environ.pop("DAWN_CAD_STUDIO_DATA_DIR", None)
         else:
-            os.environ["KALA_STUDIO_DATA_DIR"] = previous_workdir
+            os.environ["DAWN_CAD_STUDIO_DATA_DIR"] = previous_workdir
     return cases
 
 
@@ -1360,8 +1360,8 @@ def build(work_root: Path) -> dict[str, object]:
             "journal_timestamp_override": (
                 "EventJournal uses datetime.now(UTC) in production, and so does "
                 "StudioSessionJournal. The fixture harness substitutes a fixed "
-                "clock for kala_agent.persistence.journal.datetime and for "
-                "kala_agent.studio.session_journal.datetime so event timestamps "
+                "clock for dawn_cad_agent.persistence.journal.datetime and for "
+                "dawn_cad_agent.studio.session_journal.datetime so event timestamps "
                 "and event digests are reproducible. The hashing and serialization "
                 "code is unchanged."
             ),
@@ -1388,13 +1388,13 @@ def build(work_root: Path) -> dict[str, object]:
         },
         "studio": {
             "prefix": "/api/studio",
-            "app": "kala_agent.studio.server.create_studio_app",
+            "app": "dawn_cad_agent.studio.server.create_studio_app",
             "max_body_bytes": 16_384,
             "cases": studio,
         },
         "core": {
             "prefix": "/api/v1",
-            "app": "kala_agent.api.app.create_app",
+            "app": "dawn_cad_agent.api.app.create_app",
             "max_body_bytes": 16_384,
             "cases": core,
         },
@@ -1457,7 +1457,7 @@ def build(work_root: Path) -> dict[str, object]:
                 "field": "studio journal event occurred_at and dependent event digests",
                 "treatment": (
                     "deterministic fixed clock injected into "
-                    "kala_agent.studio.session_journal for fixture generation; "
+                    "dawn_cad_agent.studio.session_journal for fixture generation; "
                     "production uses the wall clock"
                 ),
             },

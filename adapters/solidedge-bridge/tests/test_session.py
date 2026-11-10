@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from kala_solidedge_bridge.session import (
+from dawn_cad_solidedge_bridge.session import (
     RPC_E_CALL_REJECTED,
     RPC_E_SERVERCALL_RETRYLATER,
     BindingProtocol,
@@ -186,7 +186,7 @@ def test_session_propagates_the_original_call_failure() -> None:
 def test_importing_session_never_imports_pywin32() -> None:
     source = Path(__file__).resolve().parents[1] / "src"
     code = (
-        "import sys; import kala_solidedge_bridge.session; "
+        "import sys; import dawn_cad_solidedge_bridge.session; "
         "assert 'pythoncom' not in sys.modules; "
         "assert 'win32com' not in sys.modules; "
         "assert 'pywintypes' not in sys.modules"

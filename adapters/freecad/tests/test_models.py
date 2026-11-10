@@ -9,9 +9,9 @@ from typing import Literal
 
 import pytest
 
-from kala_agent.contracts import load_construction
-from kala_agent_freecad.cad import models
-from kala_agent_freecad.errors import FreeCADDependencyError
+from dawn_cad_agent.contracts import load_construction
+from dawn_cad_agent_freecad.cad import models
+from dawn_cad_agent_freecad.errors import FreeCADDependencyError
 
 _PLATE = (
     '{"summary":"A plate.","components":[{"name":"plate","steps":['

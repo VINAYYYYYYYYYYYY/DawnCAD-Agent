@@ -18,9 +18,9 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from kala_agent.studio.design.service import design_available
-from kala_agent.studio.internal_api import INTERNAL_PREFIX, create_worker_app
-from kala_agent.studio.middleware import MAX_REQUEST_BODY_BYTES
+from dawn_cad_agent.studio.design.service import design_available
+from dawn_cad_agent.studio.internal_api import INTERNAL_PREFIX, create_worker_app
+from dawn_cad_agent.studio.middleware import MAX_REQUEST_BODY_BYTES
 
 WORKER_PORT = 51_235
 LAUNCH_TOKEN = "worker-import-token-0123456789abcdef"

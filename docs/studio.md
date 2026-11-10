@@ -1,13 +1,13 @@
-# Kala Studio
+# Dawn CAD
 
 > Status: **preview**. This document states what the Studio backend actually
 > builds and measures today, and the limits a client must understand before
 > trusting any number.
 >
 > **Current state (2026-11-03).** The desktop UI was removed. What remains
-> is the **Rust-only** `kala-studio` HTTP service (ADR-0010 phase 2) and its
+> is the **Rust-only** `dawn-cad-studio` HTTP service (ADR-0010 phase 2) and its
 > **development-only Python reference**; the geometry comes from the **real
-> OpenCascade 7.9.3** through the `kala-cad` adapter. The Python geometry
+> OpenCascade 7.9.3** through the `dawn-cad` adapter. The Python geometry
 > worker survives as a **development-only opt-in** and as the differential
 > oracle. The removed UI's look and feel is recorded in
 > [ui-design-dna.md](ui-design-dna.md).
@@ -16,9 +16,9 @@
 > providers), [cad-providers.md](cad-providers.md) (CAD providers) and
 > [studio-limitations.md](studio-limitations.md) (the honesty sheet).
 
-## What Kala Studio is
+## What Dawn CAD is
 
-Kala Studio is a **chat-first Mechanical Engineering Agent** exposed as a
+Dawn CAD is a **chat-first Mechanical Engineering Agent** exposed as a
 loopback HTTP API. The user describes a part in chat; the studio turns that
 description into a `ConstructionScript`, hands it to a **CAD provider** that
 builds and measures the model, and returns the result with a section cut,
@@ -35,28 +35,28 @@ language-model provider, and stores nothing outside its own data directory.
 
 The boundary between the HTTP surface and the geometry is deliberate:
 
-1. **The native Studio service** (`backend/crates/kala-studio/`) owns the
+1. **The native Studio service** (`backend/crates/dawn-cad-studio/`) owns the
    HTTP boundary (Host / Origin / bearer / body-limit gates), the settings
    and token stores, the chat providers, the CAD-provider routing **and the
    geometry**.
-2. **The Python reference server** (`python -m kala_agent.studio`) serves
+2. **The Python reference server** (`python -m dawn_cad_agent.studio`) serves
    the same public API for parity tests.
 
 The service computes its own geometry, through the **real OpenCascade
-7.9.3**. `kala-cad` owns one narrow C++ adapter (`src/ffi/adapter.cpp`) that
-**calls** the OCCT SDK and never rewrites it; `kala-cad-providers` owns the
+7.9.3**. `dawn-cad` owns one narrow C++ adapter (`src/ffi/adapter.cpp`) that
+**calls** the OCCT SDK and never rewrites it; `dawn-cad-providers` owns the
 CAD provider **connections** (`FreeCADCmd` out of process, the Solid Edge
-loopback bridge); `kala-design-intent` owns the intent contract and the
-strict prompt parser; and `kala-studio-journal` owns the hash-chained session
+loopback bridge); `dawn-cad-design-intent` owns the intent contract and the
+strict prompt parser; and `dawn-cad-studio-journal` owns the hash-chained session
 journal and the content-addressed artifact store. The geometry is never
 re-implemented in Rust.
 
-The **Python geometry worker** (`python -m kala_agent.studio --worker`)
+The **Python geometry worker** (`python -m dawn_cad_agent.studio --worker`)
 still exists in the tree, but it is **not a product layer any more**: it is a
 **development-only fallback** that the service starts **only** when
-`KALA_STUDIO_GEOMETRY_WORKER` names one.
+`DAWN_CAD_STUDIO_GEOMETRY_WORKER` names one.
 
-The **Python reference server** (`python -m kala_agent.studio`) is the parity
+The **Python reference server** (`python -m dawn_cad_agent.studio`) is the parity
 oracle: it serves the same public API without the Rust service in front. It
 is what the differential harnesses compare against. See [The native Studio
 service and the worker fallback](#the-native-studio-service-and-the-worker-fallback).
@@ -313,7 +313,7 @@ The response headers are:
 The **filename** is the design's label, slugged: ASCII alphanumerics are
 lowercased, every other run of characters becomes a single `-`, the result
 is bounded to **40 characters**, and a label with no usable character
-becomes `kala-studio`. The extension follows the kind — `json`, `step`,
+becomes `dawn-cad-studio`. The extension follows the kind — `json`, `step`,
 `stl`, and `FCStd` for the provider's own native document. A hostile label
 cannot escape the filename: the slug keeps it to a bounded, alphanumeric
 name.
@@ -382,10 +382,10 @@ shipped path**, and the cancellation described above is native-only.
 ## The journal, the ledger, and the two stamps
 
 The studio keeps its **own** SQLite journal and artifact store under the
-studio data directory. It shares no state with the core `KalaApplication`;
+studio data directory. It shares no state with the core `DawnCadApplication`;
 it reuses only the chain and artifact libraries. The journal is the single
 writer of its own file, so there are never two writers on one chain. The
-journal is **native** now (`kala-studio-journal`): the same hash-chained
+journal is **native** now (`dawn-cad-studio-journal`): the same hash-chained
 SQLite file, the same rows and the same chain digests as the Python
 journal, which can still open and extend it.
 
@@ -438,7 +438,7 @@ is handed to a Python worker and no Python process runs at all:
 | `GET /providers/{id}/models` | the provider model catalog (the live OpenRouter list, the static CLI alias lists) |
 | `GET /settings`, `POST /settings` | the settings and token stores |
 | `POST /chat` | the chat providers and the design turn |
-| `POST /preview`, `POST /export`, `POST /handoff` | the analytic primitives (`kala-geometry`, `kala-step`) |
+| `POST /preview`, `POST /export`, `POST /handoff` | the analytic primitives (`dawn-cad-geometry`, `dawn-cad-step`) |
 | `POST /design` | the native geometry backend |
 | `GET /design/{id}/drawing`, `GET /design/{id}/section` | the native geometry backend (the OCCT hidden-line drawing and the exact-area section) |
 | `GET /design/{id}/artifact/{kind}` | the native geometry backend (the stored script, STEP, native document or STL) |
@@ -491,7 +491,7 @@ design, journal and CAD-provider routes carry their own bearer gate too. The
 middleware order is the policy: security headers → loopback `Host` guard
 (421) → body-size cap (413) → same-origin guard (403) → bearer (401) →
 static → router. The STEP import route has its own, larger body cap (see
-`KALA_STEP_IMPORT_MAX_BYTES` below). The back door never raises the
+`DAWN_CAD_STEP_IMPORT_MAX_BYTES` below). The back door never raises the
 geometry backend's ceiling; a refusal is forwarded unchanged.
 
 ## The native Studio service and the worker fallback
@@ -500,16 +500,16 @@ geometry backend's ceiling; a refusal is forwarded unchanged.
 
 | Concern | Owner |
 |---|---|
-| The HTTP boundary, the Host/Origin/bearer/body gates | **Rust** (`kala-studio`) |
+| The HTTP boundary, the Host/Origin/bearer/body gates | **Rust** (`dawn-cad-studio`) |
 | `/health`, `/integrations`, `/providers`, `/settings`, `/chat` | **Rust** |
 | CAD provider routing and the "never default to opencascade" rule | **Rust** |
 | The settings and token stores | **Rust** |
-| The construction compiler, the measurement, the hidden-line drawing, the exact-area section, the view-only STEP import | **Rust** — `kala-cad`, one narrow C++ adapter over the real OCCT 7.9.3 |
-| The strict intent parser and the part templates | **Rust** — `kala-design-intent` |
-| The session journal and the artifact store | **Rust** — `kala-studio-journal` |
-| The CAD provider **connections** (`FreeCADCmd`, the Solid Edge bridge) | **Rust** — `kala-cad-providers` |
-| The analytic primitive meshes and the analytic STEP writer | **Rust** — `kala-geometry`, `kala-step` (on the default path) |
-| The **Python geometry worker** | **a development-only fallback** — it is not started unless `KALA_STUDIO_GEOMETRY_WORKER` names one |
+| The construction compiler, the measurement, the hidden-line drawing, the exact-area section, the view-only STEP import | **Rust** — `dawn-cad`, one narrow C++ adapter over the real OCCT 7.9.3 |
+| The strict intent parser and the part templates | **Rust** — `dawn-cad-design-intent` |
+| The session journal and the artifact store | **Rust** — `dawn-cad-studio-journal` |
+| The CAD provider **connections** (`FreeCADCmd`, the Solid Edge bridge) | **Rust** — `dawn-cad-providers` |
+| The analytic primitive meshes and the analytic STEP writer | **Rust** — `dawn-cad-geometry`, `dawn-cad-step` (on the default path) |
+| The **Python geometry worker** | **a development-only fallback** — it is not started unless `DAWN_CAD_STUDIO_GEOMETRY_WORKER` names one |
 
 ADR-0010 keeps the geometry in the CAD kernel on purpose, and phase 2
 reached it without rewriting the kernel: the measured numbers stay the ones
@@ -531,13 +531,13 @@ Build the service:
 
 ```bash
 cd backend
-cargo build --release -p kala-studio --locked
+cargo build --release -p dawn-cad-studio --locked
 
 cd ..
-export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef      # 16–128 characters
-backend/target/release/kala-studio \
+export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef      # 16–128 characters
+backend/target/release/dawn-cad-studio \
   --host 127.0.0.1 --port 8765 \
-  --data-dir /tmp/kala-studio-data
+  --data-dir /tmp/dawn-cad-studio-data
 ```
 
 ```bash
@@ -555,22 +555,22 @@ The Python reference server alone (no Rust in the path) is still a
 supported way to run the studio:
 
 ```bash
-export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
-PYTHONPATH=src .venv/bin/python -m kala_agent.studio \
-  --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data
+export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef
+PYTHONPATH=src .venv/bin/python -m dawn_cad_agent.studio \
+  --host 127.0.0.1 --port 8765 --data-dir /tmp/dawn-cad-studio-data
 ```
 
 ### The worker fallback
 
-`KALA_STUDIO_GEOMETRY_WORKER` names the development fallback. It is
+`DAWN_CAD_STUDIO_GEOMETRY_WORKER` names the development fallback. It is
 **either** a JSON argv array:
 
 ```json
-["/abs/path/python","-m","kala_agent.studio","--worker"]
+["/abs/path/python","-m","dawn_cad_agent.studio","--worker"]
 ```
 
 **or** a single executable path, in which case the fixed arguments
-`-m kala_agent.studio --worker` are appended. **Whitespace splitting is not
+`-m dawn_cad_agent.studio --worker` are appended. **Whitespace splitting is not
 performed**: a value that names an executable *and* arguments is refused
 with a clear message rather than silently re-parsed.
 
@@ -578,7 +578,7 @@ with a clear message rather than silently re-parsed.
 and there is **no development default** any more. An unset variable means
 the native backend answers everything.
 
-### `KALA_STEP_IMPORT_MAX_BYTES`
+### `DAWN_CAD_STEP_IMPORT_MAX_BYTES`
 
 The one STEP import ceiling, shared by the service and the worker.
 
@@ -599,18 +599,18 @@ These apply to the **development fallback** only.
 
 * The worker token is **32 fresh random bytes** rendered as 64 hexadecimal
   characters, minted per launch.
-* It is passed **only** through the `KALA_WORKER_TOKEN` environment
+* It is passed **only** through the `DAWN_CAD_WORKER_TOKEN` environment
   variable. It is never in `argv`, never in a URL, and never logged. The
   lifecycle test reads `/proc/<pid>/cmdline` and asserts that the token and
   the variable name are absent from it, and that the token is absent from
   the worker's stdout and stderr.
-* `KALA_WORKER_STDIN_LIFELINE=1` is set, so the worker stops when the front
+* `DAWN_CAD_WORKER_STDIN_LIFELINE=1` is set, so the worker stops when the front
   door closes its stdin: **a dead front door can never orphan a worker.**
 * The worker binds `127.0.0.1:0`, listens before it announces itself, and
   prints exactly one readiness line:
 
   ```
-  KALA_WORKER_READY {"design_available":true,"port":54321,"version":"0.1.0"}
+  DAWN_CAD_WORKER_READY {"design_available":true,"port":54321,"version":"0.1.0"}
   ```
 
   Keys are sorted and the JSON is compact. `design_available` is true only
@@ -662,7 +662,7 @@ Windows.
 - **No FEA, no CFD, no solver.** See
   [studio-limitations.md](studio-limitations.md).
 - **Tolerances are declared, not analysed.** A tolerance string is what the
-  operator said. Kala computes no fit, no limit, no stack-up and no GD&T.
+  operator said. Dawn CAD computes no fit, no limit, no stack-up and no GD&T.
 - **"B-Rep Verified" means exactly three things**: the provider's
   measurement agrees with the declared envelope, the model is a valid solid,
   and it has the expected solid count. It says nothing about strength,

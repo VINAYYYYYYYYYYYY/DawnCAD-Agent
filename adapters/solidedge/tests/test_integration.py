@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent_solidedge import cli
-from kala_agent_solidedge.compile import build_request as build_request_for
-from kala_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
-from kala_solidedge_bridge.protocol import BuildRequest
+from dawn_cad_agent_solidedge import cli
+from dawn_cad_agent_solidedge.compile import build_request as build_request_for
+from dawn_cad_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
+from dawn_cad_solidedge_bridge.protocol import BuildRequest
 
 TOKEN = "integration-token-0123456789"
 STEP_BYTES = b"ISO-10303-21;\nHEADER;\nENDSEC;\n"

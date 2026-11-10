@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Proposed**. Implementation authorized by the user ("continue the work") on 2026-10-19; the decision stays Proposed until a stakeholder accepts it. |
 | Date | 2026-10-19 |
-| Scope | Kala Studio (`src/kala_agent/studio/**`, `studio/**`): turn a chat request into a real, measured, journaled B-Rep part |
+| Scope | Dawn CAD (`src/dawn_cad_agent/studio/**`, `studio/**`): turn a chat request into a real, measured, journaled B-Rep part |
 | Related ADRs | ADR-0001 (local-first), ADR-0003 (bounded LLM planning, deterministic workflow), ADR-0004 (journal, content-addressed artifacts), ADR-0007 (FreeCAD adapter), ADR-0008 (Solid Edge bridge) |
 | Implementation status | Not implemented. Wave `.mece/waves/design-turns-20261019/`. |
 
@@ -14,13 +14,13 @@ The Studio UI (the Vellum drafting board) is designed around a mechanical part t
 
 - `POST /api/studio/chat` returns text only (`ChatResponse{text, provider, model, offline}`).
 - `POST /api/studio/preview` and `/export` know three analytic primitives (box, cylinder, sphere).
-- The Studio server deliberately never instantiates `KalaApplication` (`studio/server.py` docstring), so the core journal, revisions, and artifact store are unreachable from the UI.
+- The Studio server deliberately never instantiates `DawnCadApplication` (`studio/server.py` docstring), so the core journal, revisions, and artifact store are unreachable from the UI.
 
 Meanwhile the parts needed already exist:
 
-- `kala_agent.contracts.ConstructionScript`: the neutral, bounded construction language (sketch rectangle/circle on XY/XZ/YZ, extrude, revolve, pocket, place, fuse) that the FreeCAD adapter and the Solid Edge compiler both accept, with semantics pinned by `docs/construction-semantics.md` and an expectation oracle (`kala_agent_solidedge.oracle`).
+- `dawn_cad_agent.contracts.ConstructionScript`: the neutral, bounded construction language (sketch rectangle/circle on XY/XZ/YZ, extrude, revolve, pocket, place, fuse) that the FreeCAD adapter and the Solid Edge compiler both accept, with semantics pinned by `docs/construction-semantics.md` and an expectation oracle (`dawn_cad_agent_solidedge.oracle`).
 - OCP (`cadquery-ocp`) is installed and already used for STEP export. `BRepGProp`, `Bnd_Box`, `BRepCheck_Analyzer`, `HLRBRep_Algo`, and `BRepAlgoAPI_Section` are importable.
-- `kala_agent.persistence.chain` (length-prefixed SHA-256 event chain) and `ContentAddressedArtifactStore` are reusable libraries.
+- `dawn_cad_agent.persistence.chain` (length-prefixed SHA-256 event chain) and `ContentAddressedArtifactStore` are reusable libraries.
 
 ## Decision
 
@@ -43,7 +43,7 @@ chat prompt ──► DesignIntent (template call or raw ConstructionScript + de
              UI: inline result table, digest chips, real Section A–A, HLR pencil lines, HASH-CHAIN OK
 ```
 
-### 1. OCP construction compiler (`src/kala_agent/studio/design/compile_ocp.py`)
+### 1. OCP construction compiler (`src/dawn_cad_agent/studio/design/compile_ocp.py`)
 - Input: a `ConstructionScript`. Output: one `TopoDS_Shape` per component plus the placed or fused assembly shape.
 - v1 subset: `sketch` (rectangle or circle, plane XY/XZ/YZ, offset x/y), `extrude` (length, `reversed`), `pocket` (finite depth or through-all, same-plane circle/rectangle), `revolve` (rectangle about the plane axis, as specified in construction-semantics), `place` (translation), `fuse`.
 - Refuse `helix`, `fillet`, `move`, `resize`, `compound`, and all analysis ops with `ConstructionError("unsupported by the Studio OCP compiler v1: <op>")`. Never approximate (no thread-as-cylinder, no skipped fillet).
@@ -69,7 +69,7 @@ chat prompt ──► DesignIntent (template call or raw ConstructionScript + de
 - LLM providers: the system prompt carries the JSON Schema of `DesignIntent`. The reply is parsed and validated. If invalid, return one repair round-trip with the validation error, then fail the turn honestly.
 
 ### 5. Studio session journal and artifacts (`studio/session_journal.py`)
-- The Studio keeps its **own** SQLite journal and artifact store under the Studio data directory. This preserves the boundary that Studio shares no state with the core `KalaApplication`; it reuses only the `chain` and `artifacts` libraries.
+- The Studio keeps its **own** SQLite journal and artifact store under the Studio data directory. This preserves the boundary that Studio shares no state with the core `DawnCadApplication`; it reuses only the `chain` and `artifacts` libraries.
 - Events: `design.intent`, `design.compiled`, `design.measured`, `design.checked`, `artifact.stored` (STEP and script JSON, with sha256), `export.completed`, `chat.turn`. The payload is canonical JSON and the digest is `chain_digest`.
 - `verify()` recomputes the chain and returns `{ok, event_count, head_digest, first_bad_sequence?}`.
 
@@ -93,7 +93,7 @@ chat prompt ──► DesignIntent (template call or raw ConstructionScript + de
 - Journal: polls `/journal?after=` (1 s while a turn is running, 5 s idle, paused when the document is hidden) and merges with UI-local entries. The `HASH-CHAIN OK` stamp shows only if `/journal/verify` reports `ok: true`.
 
 ## Acceptance criteria (the tests are the spec)
-1. **Parity:** every `docs/construction-semantics.md` corpus case compiled by the OCP compiler matches the oracle's expected volume and bounds within 1e-6 relative / 0.001 mm. Core must never import the adapters (`tests/unit/test_solidedge_boundaries.py`). So the expectations are frozen once into `tests/fixtures/construction_parity.json` by a generator script run with `PYTHONPATH=adapters/solidedge/src:src`, which calls `kala_agent_solidedge.oracle.expectation`. The fixture records the generator command and the oracle source digest. The core test reads only the JSON and fails, never skips, if the fixture is missing. The fixture must also agree with every measured number printed in construction-semantics.md.
+1. **Parity:** every `docs/construction-semantics.md` corpus case compiled by the OCP compiler matches the oracle's expected volume and bounds within 1e-6 relative / 0.001 mm. Core must never import the adapters (`tests/unit/test_solidedge_boundaries.py`). So the expectations are frozen once into `tests/fixtures/construction_parity.json` by a generator script run with `PYTHONPATH=adapters/solidedge/src:src`, which calls `dawn_cad_agent_solidedge.oracle.expectation`. The fixture records the generator command and the oracle source digest. The core test reads only the JSON and fails, never skips, if the fixture is missing. The fixture must also agree with every measured number printed in construction-semantics.md.
 2. **L-bracket oracle:** `l_bracket(W=60, D=45, H=40, T=8, B=10, h=5.5, hole_count=4)` gives volume **35 571.416 047 mm³** (= W·D·T + W·T·(H−T) − π(B/2)²·T − 4·π(h/2)²·T) within 1e-6 relative, bounds exactly [−30,30]×[0,45]×[0,40], valid single solid, and `verified=true`.
 3. **Refusals:** each unsupported op raises `ConstructionError` naming the op. No partial artifact is stored and no `design.compiled` event is written.
 4. **Section:** the L-bracket from criterion 2 cut by the XZ plane at y = T/2 = 4 passes through the upright and the base (both span y = 4) and misses the base holes (at y = 16.25 and 36.75, since e = 8.25). It has exactly one outer loop, the 60 × 40 rectangle x∈[−30,30], z∈[0,40], and one inner circular loop of Ø10 centred at (x=0, z=24), within ±0.05 mm. Enclosed area (outer − inner) = 2400 − 25π = **2321.460 mm²** within 0.1 %.

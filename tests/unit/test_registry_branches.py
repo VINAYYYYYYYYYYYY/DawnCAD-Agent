@@ -5,9 +5,9 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import SideEffectLevel, ToolDescriptor, ToolRunStatus
-from kala_agent.tools import registry as registry_module
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.contracts import SideEffectLevel, ToolDescriptor, ToolRunStatus
+from dawn_cad_agent.tools import registry as registry_module
+from dawn_cad_agent.tools.protocol import (
     JSONValue,
     SchemaValidationError,
     SubprocessToolHandler,
@@ -17,7 +17,7 @@ from kala_agent.tools.protocol import (
     canonical_json_digest,
     canonical_json_dumps,
 )
-from kala_agent.tools.registry import (
+from dawn_cad_agent.tools.registry import (
     MAX_REGISTERED_TOOLS,
     DuplicateToolRegistrationError,
     RegisteredTool,
@@ -156,7 +156,7 @@ def test_first_party_detection_rejects_sources_outside_the_package() -> None:
     class _Elsewhere(_Evaluator):
         pass
 
-    _Elsewhere.__module__ = "kala_agent.fake_module"
+    _Elsewhere.__module__ = "dawn_cad_agent.fake_module"
     assert _is_first_party(_Elsewhere(_descriptor())) is False
 
 
@@ -699,7 +699,7 @@ class _FirstPartyEvaluator(_Evaluator):
     pass
 
 
-_FirstPartyEvaluator.__module__ = "kala_agent.tools.registry"
+_FirstPartyEvaluator.__module__ = "dawn_cad_agent.tools.registry"
 
 
 class _UntypedDescriptorHandler:

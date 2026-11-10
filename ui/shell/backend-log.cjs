@@ -1,4 +1,4 @@
-// Kala Studio — bounded, rotating, scrubbed backend log.
+// Dawn CAD — bounded, rotating, scrubbed backend log.
 //
 // The backend is a child process of the Electron main process. It writes its
 // diagnostics to stdout/stderr, so the shell is the only party that can keep a
@@ -50,11 +50,11 @@ function scrubSecrets(text, secrets = []) {
     scrubbed = scrubbed.split(secret).join(REDACTION);
   }
   scrubbed = scrubbed.replace(
-    /(KALA_STUDIO_TOKEN\s*[=:]\s*)(\S+)/gi,
+    /(DAWN_CAD_STUDIO_TOKEN\s*[=:]\s*)(\S+)/gi,
     (_match, prefix) => `${prefix}${REDACTION}`,
   );
   scrubbed = scrubbed.replace(
-    /(KALA_STUDIO_LAUNCH_NONCE\s*[=:]\s*)(\S+)/gi,
+    /(DAWN_CAD_STUDIO_LAUNCH_NONCE\s*[=:]\s*)(\S+)/gi,
     (_match, prefix) => `${prefix}${REDACTION}`,
   );
   scrubbed = scrubbed.replace(
@@ -281,7 +281,7 @@ function formatStartupFailure({
 } = {}) {
   const parts = [];
   const text = scrubSecrets(String(reason ?? '').trim(), secrets);
-  parts.push(text.length > 0 ? text : 'Kala Studio could not start.');
+  parts.push(text.length > 0 ? text : 'Dawn CAD could not start.');
   if (logPath) {
     parts.push('');
     parts.push(`Log file: ${logPath}`);
@@ -303,7 +303,7 @@ function formatStartupFailure({
 function reportStartupFailure({
   dialog,
   logger = null,
-  title = 'Kala Studio could not start',
+  title = 'Dawn CAD could not start',
   reason,
   tailLines = DIALOG_TAIL_LINES,
   console: consoleLike = console,
@@ -321,7 +321,7 @@ function reportStartupFailure({
   }
   try {
     if (consoleLike && typeof consoleLike.error === 'function') {
-      consoleLike.error(`[kala-studio] ${title}\n${body}`);
+      consoleLike.error(`[dawn-cad-studio] ${title}\n${body}`);
     }
   } catch {
     // ignore

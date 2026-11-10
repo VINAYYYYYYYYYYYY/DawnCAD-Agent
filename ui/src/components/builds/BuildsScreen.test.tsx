@@ -439,7 +439,7 @@ describe('BuildsScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(downloadText).toHaveBeenCalledTimes(1);
     const [content, filename] = vi.mocked(downloadText).mock.calls[0]!;
-    expect(filename).toBe('kala-studio-builds.csv');
+    expect(filename).toBe('dawn-cad-studio-builds.csv');
     expect(content).toContain('L-bracket 03');
     expect(content).not.toContain('Stepped shaft');
   });

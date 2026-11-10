@@ -543,7 +543,7 @@ export default function App() {
   const exportTranscript = (conversationId: string): void => {
     const target = items.find((item) => item.id === conversationId);
     if (!target) return;
-    const title = sanitizeFilename(target.title.trim() || 'kala-studio-transcript', 'transcript');
+    const title = sanitizeFilename(target.title.trim() || 'dawn-cad-studio-transcript', 'transcript');
     downloadText(transcriptMarkdown(target), `${title}.md`, 'text/markdown;charset=utf-8');
     toastSuccess('Saved transcript');
   };
@@ -564,7 +564,7 @@ export default function App() {
         ),
         label: `${kind} artifact`,
       });
-      const fallback = `kala-studio-${shortId(designId)}.${extensionForKind(kind)}`;
+      const fallback = `dawn-cad-studio-${shortId(designId)}.${extensionForKind(kind)}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,
@@ -593,7 +593,7 @@ export default function App() {
         expectedDigest: expectedExportDigest(designs[exportDesignId] ?? null, format),
         label: `${format} export`,
       });
-      const fallback = `kala-studio-${shortId(exportDesignId)}.${format}`;
+      const fallback = `dawn-cad-studio-${shortId(exportDesignId)}.${format}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,
@@ -635,7 +635,7 @@ export default function App() {
         expectedDigest: null,
         label: `primitive ${format} export`,
       });
-      const fallback = `kala-playground-${request.kind}.${format}`;
+      const fallback = `dawn-cad-playground-${request.kind}.${format}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,
@@ -676,7 +676,7 @@ export default function App() {
         expectedDigest: null,
         label: 'primitive hand-off',
       });
-      const fallback = `kala-handoff-${request.integration_id}.${request.format}`;
+      const fallback = `dawn-cad-handoff-${request.integration_id}.${request.format}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,
@@ -902,16 +902,16 @@ export default function App() {
     // must not export `—` where the visible table shows the design intent.
     downloadText(
       buildRowsToCsv(rows),
-      'kala-studio-builds.csv',
+      'dawn-cad-studio-builds.csv',
       'text/csv;charset=utf-8',
     );
-    toastSuccess(`Saved kala-studio-builds.csv · ${rows.length} rows`);
+    toastSuccess(`Saved dawn-cad-studio-builds.csv · ${rows.length} rows`);
   };
 
   const exportJsonl = (): void => {
     const text = journalEvents.map((event) => JSON.stringify(event)).join('\n');
-    downloadText(text, 'kala-studio-journal.jsonl', 'application/x-ndjson');
-    toastSuccess(`Saved kala-studio-journal.jsonl · ${journalEvents.length} events`);
+    downloadText(text, 'dawn-cad-studio-journal.jsonl', 'application/x-ndjson');
+    toastSuccess(`Saved dawn-cad-studio-journal.jsonl · ${journalEvents.length} events`);
   };
 
   const runPreview = async (
@@ -1142,7 +1142,7 @@ export default function App() {
       node: (
         <Banner
           tone="info"
-          message="Choose an AI provider to finish setting up Kala."
+          message="Choose an AI provider to finish setting up Dawn CAD."
           actionLabel="Finish setup"
           onAction={() => {
             setWelcomeStep(0);
@@ -1685,7 +1685,7 @@ export default function App() {
           const day = new Date().toISOString().slice(0, 10);
           downloadText(
             conversationArchive(items),
-            `kala-conversations-${day}.json`,
+            `dawn-cad-conversations-${day}.json`,
             'application/json',
           );
           toastSuccess(`Exported ${items.length} ${items.length === 1 ? 'conversation' : 'conversations'}`);

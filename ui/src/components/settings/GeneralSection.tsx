@@ -46,8 +46,8 @@ export function GeneralSection({
           value={theme}
           onChange={onThemeChange}
           options={[
-            { value: 'light', label: 'Light' },
-            { value: 'dark', label: 'Dark' },
+            { value: 'light', label: 'First Light' },
+            { value: 'dark', label: 'Last Light' },
             { value: 'system', label: 'System' },
           ]}
         />
@@ -94,7 +94,7 @@ export function GeneralSection({
       {startup !== undefined && onStartupChange ? (
         <SettingsGroup title="Start-up">
           <ChoiceGroup
-            label="When Kala opens"
+            label="When Dawn CAD opens"
             value={startup}
             onChange={onStartupChange}
             options={[

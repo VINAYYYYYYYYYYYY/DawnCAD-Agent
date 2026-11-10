@@ -1,6 +1,6 @@
 """CLI gating, dry-run compilation, and the non-TTY confirmation rule.
 
-These tests drive the public :func:`kala_agent_solidedge.cli.run` seam with
+These tests drive the public :func:`dawn_cad_agent_solidedge.cli.run` seam with
 injected streams and an explicit platform, so no test depends on the host
 interpreter's real platform.
 """
@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent_solidedge import cli
-from kala_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
+from dawn_cad_agent_solidedge import cli
+from dawn_cad_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -181,7 +181,7 @@ def test_doctor_distinguishes_an_authentication_failure(tmp_path: Path) -> None:
 def test_the_parser_help_states_the_current_behavior() -> None:
     text = " ".join(cli._parser().format_help().split())
 
-    assert "kala-solidedge" in text
+    assert "dawn-cad-solidedge" in text
     assert "--dry-run" in text
     assert "require Windows" in text
     assert "Prompt and Studio modes are not implemented" in text
@@ -323,7 +323,7 @@ def test_missing_arguments_are_a_usage_error(arguments: list[str]) -> None:
 
 
 def test_the_journal_records_the_normalized_script(tmp_path: Path) -> None:
-    from kala_agent_solidedge.cli import _load_script, _normalized_script, _script_digest
+    from dawn_cad_agent_solidedge.cli import _load_script, _normalized_script, _script_digest
 
     loaded = _load_script(EXAMPLES / "plate_with_hole.json")
     normalized = _normalized_script(loaded)

@@ -28,7 +28,7 @@ from OCP.STEPControl import (  # type: ignore[import-untyped]
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape  # type: ignore[import-untyped]
 from starlette.types import Message, Receive, Scope, Send
 
-from kala_agent.studio.design.importer import (
+from dawn_cad_agent.studio.design.importer import (
     COARSENED_WARNING,
     COARSER_MESH_DEFLECTION_MM,
     DEFAULT_MAX_STEP_BYTES,
@@ -38,22 +38,22 @@ from kala_agent.studio.design.importer import (
     resolve_step_import_max_bytes,
     validate_step_import_max_bytes,
 )
-from kala_agent.studio.design.mesh import (
+from dawn_cad_agent.studio.design.mesh import (
     DEFAULT_ANGULAR_DEFLECTION_RAD,
     DEFAULT_MESH_DEFLECTION_MM,
     MeshData,
     MeshError,
 )
-from kala_agent.studio.design.mesh import (
+from dawn_cad_agent.studio.design.mesh import (
     tessellate as real_tessellate,
 )
-from kala_agent.studio.geometry.limits import MAX_MESH_TRIANGLES, MAX_MESH_VERTICES
-from kala_agent.studio.internal_api import (
+from dawn_cad_agent.studio.geometry.limits import MAX_MESH_TRIANGLES, MAX_MESH_VERTICES
+from dawn_cad_agent.studio.internal_api import (
     INTERNAL_PREFIX,
     WorkerBodyLimitMiddleware,
     create_worker_app,
 )
-from kala_agent.studio.middleware import MAX_REQUEST_BODY_BYTES
+from dawn_cad_agent.studio.middleware import MAX_REQUEST_BODY_BYTES
 
 TOKEN = "worker-import-token-0123456789abcdef"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -220,7 +220,7 @@ async def test_the_import_body_is_read_in_bounded_chunks() -> None:
 def test_a_shape_over_the_mesh_budget_is_retried_once_with_a_coarser_deflection(
     large_step: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from kala_agent.studio.design import mesh as mesh_module
+    from dawn_cad_agent.studio.design import mesh as mesh_module
 
     calls: list[dict[str, object]] = []
 
@@ -261,7 +261,7 @@ def test_a_shape_over_the_mesh_budget_is_retried_once_with_a_coarser_deflection(
 def test_a_shape_over_the_mesh_budget_after_the_retry_is_refused(
     large_step: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from kala_agent.studio.design import mesh as mesh_module
+    from dawn_cad_agent.studio.design import mesh as mesh_module
 
     def fake_tessellate(
         shape: TopoDS_Shape,

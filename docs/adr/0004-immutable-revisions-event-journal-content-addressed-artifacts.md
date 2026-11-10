@@ -272,7 +272,7 @@ Status as of 2026-09-26:
    `mode=0o700` and then `os.chmod`s it, and `os.chmod`s the connection target to `0o600`. The explicit
    `chmod` is the part that matters: `mkdir`'s mode argument is masked by the umask, so `mode=0o700`
    alone would still yield `0o755` under umask `022`. Observed on the verification host for both a
-   `python -m` invocation and an installed `kala-agent` console-script launch on CPython 3.11.16:
+   `python -m` invocation and an installed `dawn-cad-agent` console-script launch on CPython 3.11.16:
    `700` for the directory, `600` for the database. (`tests/unit/test_persistence.py:190`.) The
    artifact store is `0o700`/`0o600` and the tool run directory is `0o700`
    (`tests/unit/test_artifacts_branches.py:298`, `tests/unit/test_executor_branches.py:1895`).
@@ -306,10 +306,10 @@ workflow_snapshots  sequence PK; snapshot_id UNIQUE; digest-verified canonical J
 
 | Decision | Implementation | Reference |
 |---|---|---|
-| D1 authoritative journal | The `events` table in `<data_dir>/kala.sqlite3`. Note `Settings.journal_path` (`journal.sqlite3`) is **vestigial and unused**; the product opens `database_path` and the journal is a table inside it. The containing directory is `0o700` and the file is `0o600`, both set with an explicit `os.chmod` after creation because `mkdir(mode=…)` is umask-masked. | `persistence/database.py:111,312,329` |
+| D1 authoritative journal | The `events` table in `<data_dir>/dawncad.sqlite3`. Note `Settings.journal_path` (`journal.sqlite3`) is **vestigial and unused**; the product opens `database_path` and the journal is a table inside it. The containing directory is `0o700` and the file is `0o600`, both set with an explicit `os.chmod` after creation because `mkdir(mode=…)` is umask-masked. | `persistence/database.py:111,312,329` |
 | D2 one writer per data directory | One shared connection with a per-database `RLock`; `_SerializedConnection` takes the same lock on every statement, so a caller holding only the connection cannot interleave with another thread's transaction. `BEGIN IMMEDIATE` at the top level, a savepoint when nested. | `persistence/database.py:59,285` |
 | D3 immutable, ordered, parented revisions | `commit_revision` re-reads the head inside the transaction and raises `HeadMovedError`; `UNIQUE(design_id, sequence)`; a commit must extend the head | `persistence/repositories.py:136` |
-| D4 versioned event envelope | The **chain** version is in the digest domain string `kala-agent.event-chain.v1.sha256`; there is no explicit event-`schema_version` column. | `persistence/chain.py:24` |
+| D4 versioned event envelope | The **chain** version is in the digest domain string `dawn-cad-agent.event-chain.v1.sha256`; there is no explicit event-`schema_version` column. | `persistence/chain.py:24` |
 | D5 logical atomicity | Two-phase commit: prepare writes `revision.prepared` and nothing to the design; commit appends `revision.commit_decided`, then writes under the CAS, then appends `revision.created`. A completed workflow cannot authorize another design's commit, and a completed workflow with no stored approval authorizes nothing. Durable kernel state is stored under the reserved `kernel-state:` namespace, which no user-supplied identifier can name. | `application.py`, `application.py:671,675,678` |
 | D6 immutable content-addressed artifacts | `objects/<ab>/<digest>`, directories `0o700`, objects `0o600`, digest verified on every read | `persistence/artifacts.py:159` |
 | D7 safe commit order | Bytes are written to a temporary file, fsynced, and published by a same-directory hard link; the directory is then fsynced and the final name re-checked | `persistence/artifacts.py:261` |

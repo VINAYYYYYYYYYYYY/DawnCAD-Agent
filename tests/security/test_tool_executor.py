@@ -12,7 +12,7 @@ from typing import cast
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ArtifactClassification,
     ArtifactRef,
     RunBudget,
@@ -22,9 +22,9 @@ from kala_agent.contracts import (
     ToolResult,
     ToolRunStatus,
 )
-from kala_agent.kernel.budget import BudgetLedger
-from kala_agent.kernel.policy import PolicyEngine
-from kala_agent.tools import (
+from dawn_cad_agent.kernel.budget import BudgetLedger
+from dawn_cad_agent.kernel.policy import PolicyEngine
+from dawn_cad_agent.tools import (
     EVALUATOR_TOOL_ID,
     EVALUATOR_TOOL_VERSION,
     INPUT_SCHEMA,
@@ -79,17 +79,17 @@ from kala_agent.tools import (
 )
 
 RECORDED_AT = datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)
-TOOLS_ROOT = Path(__file__).parents[2] / "src" / "kala_agent" / "tools"
+TOOLS_ROOT = Path(__file__).parents[2] / "src" / "dawn_cad_agent" / "tools"
 NETWORK_CAPABILITY = "network.egress"
-SLOW_ENTRY_POINT = "kala_agent.tools.simulator:hang_invoke"
-CRASH_ENTRY_POINT = "kala_agent.tools.simulator:crash_invoke"
-FLOOD_ENTRY_POINT = "kala_agent.tools.simulator:flood_invoke"
-LIAR_ENTRY_POINT = "kala_agent.tools.simulator:liar_invoke"
-ESCAPE_ENTRY_POINT = "kala_agent.tools.simulator:escape_invoke"
-STRAY_CHILD_ENTRY_POINT = "kala_agent.tools.simulator:stray_child_invoke"
-LINGERING_CHILD_ENTRY_POINT = "kala_agent.tools.simulator:lingering_child_invoke"
+SLOW_ENTRY_POINT = "dawn_cad_agent.tools.simulator:hang_invoke"
+CRASH_ENTRY_POINT = "dawn_cad_agent.tools.simulator:crash_invoke"
+FLOOD_ENTRY_POINT = "dawn_cad_agent.tools.simulator:flood_invoke"
+LIAR_ENTRY_POINT = "dawn_cad_agent.tools.simulator:liar_invoke"
+ESCAPE_ENTRY_POINT = "dawn_cad_agent.tools.simulator:escape_invoke"
+STRAY_CHILD_ENTRY_POINT = "dawn_cad_agent.tools.simulator:stray_child_invoke"
+LINGERING_CHILD_ENTRY_POINT = "dawn_cad_agent.tools.simulator:lingering_child_invoke"
 STRAY_CHILD_NAME = "stray-child-effect.txt"
-ECHO_ENTRY_POINT = "kala_agent.tools.simulator:invoke"
+ECHO_ENTRY_POINT = "dawn_cad_agent.tools.simulator:invoke"
 
 
 @pytest.fixture(autouse=True)
@@ -1335,7 +1335,7 @@ def test_an_unrecognised_tool_error_code_is_normalized(tmp_path: Path) -> None:
     executor = _subprocess_executor(
         tmp_path,
         tool_id="test.code",
-        entry_point="kala_agent.tools.simulator:unrecognized_code_invoke",
+        entry_point="dawn_cad_agent.tools.simulator:unrecognized_code_invoke",
     )
     result = executor.execute(_call_for("test.code", "call-code"))
     assert result.status is ToolRunStatus.FAILED
@@ -1376,7 +1376,7 @@ def test_child_stderr_is_surfaced_as_a_sanitized_diagnostic(tmp_path: Path) -> N
     registry.register(
         descriptor,
         SubprocessToolHandler(
-            descriptor=descriptor, entry_point="kala_agent.tools.simulator:absent_invoke"
+            descriptor=descriptor, entry_point="dawn_cad_agent.tools.simulator:absent_invoke"
         ),
         input_schema=_ECHO_INPUT,
         output_schema=_ECHO_OUTPUT,
@@ -1398,7 +1398,7 @@ def test_child_environments_are_minimal_and_workspace_scoped(tmp_path: Path) -> 
     )
     assert set(environment) == {
         "HOME",
-        "KALA_TOOL_PROTOCOL",
+        "DAWN_CAD_TOOL_PROTOCOL",
         "LANG",
         "PATH",
         "PYTHONDONTWRITEBYTECODE",
@@ -1414,11 +1414,11 @@ def test_child_environments_are_minimal_and_workspace_scoped(tmp_path: Path) -> 
     command = build_worker_command(
         SubprocessToolHandler(
             descriptor=register_simulator(ToolRegistry()),
-            entry_point="kala_agent.tools.simulator:invoke",
+            entry_point="dawn_cad_agent.tools.simulator:invoke",
         )
     )
     assert command[0] == sys.executable
-    assert command[-1] == "kala_agent.tools.simulator:invoke"
+    assert command[-1] == "dawn_cad_agent.tools.simulator:invoke"
     assert "-I" not in command
     assert "-c" in command
     assert os.path.isabs(command[0])
@@ -1434,7 +1434,7 @@ def test_child_environment_keys_owned_by_the_executor_cannot_be_overridden(tmp_p
         "PYTHONNOUSERSITE",
         "PYTHONSAFEPATH",
         "TMPDIR",
-        "KALA_TOOL_PROTOCOL",
+        "DAWN_CAD_TOOL_PROTOCOL",
     ):
         with pytest.raises(ToolEnvelopeError, match="protected"):
             build_child_environment(workspace=workspace, extra={key: "/etc"})

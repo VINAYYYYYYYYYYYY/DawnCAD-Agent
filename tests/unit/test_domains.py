@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ApprovalKind,
     DomainPackageManifest,
     EvaluationResult,
@@ -23,7 +23,7 @@ from kala_agent.contracts import (
     WorkflowStatus,
     WorkflowTransition,
 )
-from kala_agent.domains import (
+from dawn_cad_agent.domains import (
     NON_AUTHORITATIVE_FINDING,
     REFERENCE_EVALUATION_EPOCH,
     CapabilityRequest,
@@ -46,7 +46,7 @@ from kala_agent.domains import (
     require_name,
     run_reference_workflow,
 )
-from kala_agent.domains.building import (
+from dawn_cad_agent.domains.building import (
     AREA_STEP_ID,
     BUILDING_PACKAGE,
     BUILDING_SCHEMA_DIGEST,
@@ -60,16 +60,16 @@ from kala_agent.domains.building import (
     BuildingParameters,
     run_building_reference_workflow,
 )
-from kala_agent.domains.building import (
+from dawn_cad_agent.domains.building import (
     PARAMETER_SPECS as BUILDING_PARAMETER_SPECS,
 )
-from kala_agent.domains.building import (
+from dawn_cad_agent.domains.building import (
     ConstraintViolation as BuildingViolation,
 )
-from kala_agent.domains.building import (
+from dawn_cad_agent.domains.building import (
     violations_for as building_violations_for,
 )
-from kala_agent.domains.mechanical import (
+from dawn_cad_agent.domains.mechanical import (
     BRACKET_SCHEMA_DIGEST,
     GEOMETRY_STEP_ID,
     LOAD_STEP_ID,
@@ -88,16 +88,16 @@ from kala_agent.domains.mechanical import (
     run_bracket_reference_workflow,
     simulate_bracket,
 )
-from kala_agent.domains.mechanical import (
+from dawn_cad_agent.domains.mechanical import (
     PARAMETER_SPECS as MECHANICAL_PARAMETER_SPECS,
 )
-from kala_agent.domains.mechanical import (
+from dawn_cad_agent.domains.mechanical import (
     ConstraintViolation as MechanicalViolation,
 )
-from kala_agent.domains.mechanical import (
+from dawn_cad_agent.domains.mechanical import (
     violations_for as mechanical_violations_for,
 )
-from kala_agent.domains.wing import (
+from dawn_cad_agent.domains.wing import (
     AERODYNAMIC_STEP_ID,
     NON_CERTIFIED_FINDING,
     PLANFORM_STEP_ID,
@@ -109,26 +109,26 @@ from kala_agent.domains.wing import (
     run_wing_reference_workflow,
     simulate_wing,
 )
-from kala_agent.domains.wing import (
+from dawn_cad_agent.domains.wing import (
     LOAD_STEP_ID as WING_LOAD_STEP_ID,
 )
-from kala_agent.domains.wing import (
+from dawn_cad_agent.domains.wing import (
     PARAMETER_SPECS as WING_PARAMETER_SPECS,
 )
-from kala_agent.domains.wing import (
+from dawn_cad_agent.domains.wing import (
     ConstraintViolation as WingViolation,
 )
-from kala_agent.domains.wing import (
+from dawn_cad_agent.domains.wing import (
     violations_for as wing_violations_for,
 )
 
-DOMAINS_ROOT = Path(__file__).parents[2] / "src" / "kala_agent" / "domains"
+DOMAINS_ROOT = Path(__file__).parents[2] / "src" / "dawn_cad_agent" / "domains"
 DOMAIN_MODULE_COUNT = 16
 CONTEXT = reference_context("domain-test-subject")
 RECORDED_AT = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 SURROGATE_CAPABILITY = "mechanical.surrogate.read"
 PACKAGE_CAPABILITY = "mechanical.reference.run"
-MECHANICAL_EVALUATOR_MODULE = "kala_agent.domains.mechanical.evaluation"
+MECHANICAL_EVALUATOR_MODULE = "dawn_cad_agent.domains.mechanical.evaluation"
 MECHANICAL_EVALUATORS: Mapping[str, Any] = {
     evaluator.step_id: evaluator for evaluator in MECHANICAL_PACKAGE.evaluators
 }
@@ -270,7 +270,7 @@ def _source_digest(module_name: str) -> str:
 
 
 def _sourceless_module_name() -> str:
-    name = "kala_agent.domains.tests_sourceless_module"
+    name = "dawn_cad_agent.domains.tests_sourceless_module"
     sys.modules.setdefault(name, ModuleType(name))
     return name
 
@@ -290,7 +290,7 @@ def _hidden_evaluator(module_name: str) -> DomainEvaluator[Any]:
 
 
 def _unidentified_evaluator() -> DomainEvaluator[Any]:
-    return _hidden_evaluator("kala_agent.domains.tests_absent_module")
+    return _hidden_evaluator("dawn_cad_agent.domains.tests_absent_module")
 
 
 def _sourceless_evaluator() -> DomainEvaluator[Any]:
@@ -864,7 +864,7 @@ def test_evaluator_implementations_are_identified_and_digested() -> None:
     with pytest.raises(DomainPackageError):
         module_source_digest("")
     with pytest.raises(DomainPackageError):
-        module_source_digest("kala_agent.domains.not_imported")
+        module_source_digest("dawn_cad_agent.domains.not_imported")
     with pytest.raises(DomainPackageError):
         module_source_digest(_sourceless_module_name())
 
@@ -973,15 +973,15 @@ def test_capabilities_are_canonicalised_and_required_capability_grants_are_enfor
 
 
 def test_domain_code_imports_contracts_and_the_shared_domain_module_only() -> None:
-    allowed = ("kala_agent.contracts", "kala_agent.domains")
+    allowed = ("dawn_cad_agent.contracts", "dawn_cad_agent.domains")
     forbidden = (
-        "kala_agent.kernel",
-        "kala_agent.tools",
-        "kala_agent.persistence",
-        "kala_agent.runtime",
-        "kala_agent.api",
-        "kala_agent.cli",
-        "kala_agent.config",
+        "dawn_cad_agent.kernel",
+        "dawn_cad_agent.tools",
+        "dawn_cad_agent.persistence",
+        "dawn_cad_agent.runtime",
+        "dawn_cad_agent.api",
+        "dawn_cad_agent.cli",
+        "dawn_cad_agent.config",
     )
     checked = 0
     for path in sorted(DOMAINS_ROOT.rglob("*.py")):
@@ -996,6 +996,6 @@ def test_domain_code_imports_contracts_and_the_shared_domain_module_only() -> No
                 continue
             for module in modules:
                 assert not module.startswith(forbidden), (path, module)
-                if module.split(".")[0] == "kala_agent":
+                if module.split(".")[0] == "dawn_cad_agent":
                     assert module.startswith(allowed), (path, module)
     assert checked == DOMAIN_MODULE_COUNT

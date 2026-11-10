@@ -8,7 +8,7 @@ import { ONBOARDING_PROPS, makeCad, makeModel, makeProvider } from './chatTestFi
 
 const HEALTH: HealthResponse = {
   status: 'ok',
-  service: 'kala-studio',
+  service: 'dawn-cad-studio',
   version: '0.1.0',
   offline: false,
   step_available: true,
@@ -27,7 +27,7 @@ describe('WelcomeFlow', () => {
   it('opens at Connect, disables Continue without a health response and explains why', () => {
     render(<WelcomeFlow {...ONBOARDING_PROPS} health={null} settings={null} />);
 
-    const dialog = screen.getByRole('dialog', { name: 'Kala Studio' });
+    const dialog = screen.getByRole('dialog', { name: 'Dawn CAD' });
     expect(within(dialog).getByText('Connect')).toBeInTheDocument();
     expect(within(dialog).getByText('Model')).toBeInTheDocument();
     expect(within(dialog).getByText('CAD tool')).toBeInTheDocument();
@@ -223,7 +223,7 @@ describe('WelcomeFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Skip for now' }));
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByRole('heading', { name: 'Test the setup' })).toBeInTheDocument();
-    expect(screen.getByText('kala-studio v0.1.0 · design available · STEP available')).toBeInTheDocument();
+    expect(screen.getByText('dawn-cad-studio v0.1.0 · design available · STEP available')).toBeInTheDocument();
     expect(screen.getByText('Skipped')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -257,7 +257,7 @@ describe('WelcomeFlow', () => {
     render(<WelcomeFlow {...ONBOARDING_PROPS} onSkip={onSkip} />);
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.getByRole('dialog', { name: 'Kala Studio' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Dawn CAD' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Set up later' }));
     expect(onSkip).toHaveBeenCalledTimes(1);

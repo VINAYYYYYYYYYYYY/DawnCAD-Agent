@@ -13,16 +13,16 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.contracts.construction import ConstructionScript
-from kala_agent.studio.design.intent import DesignIntent
-from kala_agent.studio.design.service import (
+from dawn_cad_agent.contracts.construction import ConstructionScript
+from dawn_cad_agent.studio.design.intent import DesignIntent
+from dawn_cad_agent.studio.design.service import (
     DesignOutcome,
     DesignRejectedError,
     DesignService,
     canonical_script_json,
     design_id_for,
 )
-from kala_agent.studio.design.templates import l_bracket
+from dawn_cad_agent.studio.design.templates import l_bracket
 
 ADR_VOLUME_MM3 = 35_571.416047
 ADR_AREA_MM2 = 11_889.101731
@@ -46,7 +46,7 @@ def _intent() -> DesignIntent:
 
 @pytest.fixture
 def data_dir() -> Iterator[Path]:
-    with tempfile.TemporaryDirectory(prefix="kala-design-service-") as handle:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-design-service-") as handle:
         yield Path(handle)
 
 
@@ -171,7 +171,7 @@ def test_a_cold_reload_restores_the_surface_area_from_the_journal_bytes(
 
 
 def test_the_measured_reader_keeps_the_legacy_area_key_as_a_fallback() -> None:
-    from kala_agent.studio.design.service import _measured_from_payload
+    from dawn_cad_agent.studio.design.service import _measured_from_payload
 
     assert _measured_from_payload(
         {"volume_mm3": 1.0, "surface_area_mm2": 2.5}
@@ -307,7 +307,7 @@ def test_export_step_is_digested_and_stored(service: DesignService) -> None:
 def test_export_stl_starts_with_the_design_header(service: DesignService) -> None:
     outcome = service.design(_intent(), provider="opencascade")
     exported = service.export(outcome.design_id, "stl")
-    assert exported.data.startswith(b"kala-studio design mesh")
+    assert exported.data.startswith(b"dawn-cad-studio design mesh")
     assert exported.sha256 == hashlib.sha256(exported.data).hexdigest()
 
 
@@ -375,7 +375,7 @@ def test_journal_lives_in_the_supplied_studio_data_dir(
 
 
 def test_unknown_design_is_not_found(service: DesignService) -> None:
-    from kala_agent.studio.design.service import DesignNotFoundError
+    from dawn_cad_agent.studio.design.service import DesignNotFoundError
 
     with pytest.raises(DesignNotFoundError):
         service.load("0" * 64)

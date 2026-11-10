@@ -20,7 +20,7 @@
       "unified": false
     },
     "generated_identifiers": "Revision ids are rev-<design>-r<sequence>; commit request ids are derived from the state and action digests; workflow ids are supplied by the request. No generated identifier required normalization.",
-    "journal_timestamp_override": "EventJournal uses datetime.now(UTC) in production, and so does StudioSessionJournal. The fixture harness substitutes a fixed clock for kala_agent.persistence.journal.datetime and for kala_agent.studio.session_journal.datetime so event timestamps and event digests are reproducible. The hashing and serialization code is unchanged.",
+    "journal_timestamp_override": "EventJournal uses datetime.now(UTC) in production, and so does StudioSessionJournal. The fixture harness substitutes a fixed clock for dawn_cad_agent.persistence.journal.datetime and for dawn_cad_agent.studio.session_journal.datetime so event timestamps and event digests are reproducible. The hashing and serialization code is unchanged.",
     "json_body_serialization": "exact response bytes, with body_text for small bodies",
     "replay": "Each case records the exact method, path, explicit request headers (including the synthetic bearer token where used), and a tagged body. The Host used by the default client is 127.0.0.1.",
     "security_headers": [
@@ -54,7 +54,7 @@
     {
       "field": "studio journal event occurred_at and dependent event digests",
       "service": "studio",
-      "treatment": "deterministic fixed clock injected into kala_agent.studio.session_journal for fixture generation; production uses the wall clock"
+      "treatment": "deterministic fixed clock injected into dawn_cad_agent.studio.session_journal for fixture generation; production uses the wall clock"
     },
     {
       "field": "design result step digest, journal head and journal chain digests",
@@ -73,7 +73,7 @@
     }
   ],
   "service": {
-    "app": "kala_agent.studio.server.create_studio_app",
+    "app": "dawn_cad_agent.studio.server.create_studio_app",
     "cases": [
       {
         "expected": {
@@ -103,21 +103,21 @@
               "codex_cli",
               "opencode_cli"
             ],
-            "service": "kala-studio",
+            "service": "dawn-cad-studio",
             "status": "ok",
             "step_available": true,
             "version": "0.1.0"
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 408,
+          "body_length": 412,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "8e2abeb28d8958f5b2b6f4d2370a02c710aef3770c51db525606d2f2f428eff0",
+          "body_sha256": "b7b5188717f60132953b0bd7a2b4dc13e1390b466af1e1e71835969cfcac7828",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"status\":\"ok\",\"service\":\"kala-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
+          "body_text": "{\"status\":\"ok\",\"service\":\"dawn-cad-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "408",
+            "content-length": "412",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -131,7 +131,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "274175b029578475647d2ee5ecf30ee21376f2ebdf0a6a5aa9a2f4c43f018fe9",
+          "normalized_body_sha256": "2f27df38b0635677fcf99c683e69f2586488fd59b79195e75a8414791f12f376",
           "status": 200
         },
         "id": "studio.health",
@@ -389,8 +389,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -398,8 +398,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -407,8 +407,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -416,22 +416,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3455,
+          "body_length": 3487,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "394825b7722c75671ff3952d967ee2061a8e64b89f8d1307fc6609ae64474959",
+          "body_sha256": "2232c1a4d6a9e04b8800272b0dadd35e4f2e0c3de283e0508978f560bbded301",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}]}",
+          "body_text": "{\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3455",
+            "content-length": "3487",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -445,7 +445,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "8907076a72abf827f1b7a745b45ca787b976d322d8fa6cfb4329cdb8a4fe38b9",
+          "normalized_body_sha256": "df9227e56c52cf73d153d6889788e23b5c612d0942fdb7578d95f348b0844911",
           "status": 200
         },
         "id": "studio.providers",
@@ -533,8 +533,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -542,8 +542,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -551,8 +551,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -560,22 +560,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3987,
+          "body_length": 4019,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "f71336fe7e06cdc496897a7381d987ecbe14297ab111948d09808aaa0a308d29",
+          "body_sha256": "b4a7872908d5d79ad8101edec07a492d9fcebab6624b34662f26dae4f1657a70",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":true}",
+          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":true}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3987",
+            "content-length": "4019",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -589,7 +589,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "9f73c6bb806cc51af33a726c5488d6af7576ff3c56e842eef6abd8fcf9f9af86",
+          "normalized_body_sha256": "2b52eb5600ca6e76c6388a79534e5ec06042ad6238cab5dcdf1b8889c6226263",
           "status": 200
         },
         "id": "studio.settings.read",
@@ -677,8 +677,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -686,8 +686,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -695,8 +695,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -704,22 +704,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3988,
+          "body_length": 4020,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "04c7f265b5cda42d0b3edefa64878d46c713abb6eec458b9c265a0bf78f35bec",
+          "body_sha256": "f37a60148d4d33c63b30767e2459a7a86980e88bde1b5ea0c264b5095f62e996",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":true,\"source\":\"stored\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":false}",
+          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":true,\"source\":\"stored\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":false}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3988",
+            "content-length": "4020",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -733,7 +733,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "34f666b4c9aabd1f156897861c19a6ef7eaa84dc9aaad860667da8c5525f41f1",
+          "normalized_body_sha256": "234b5b1208a3e8af1e7eb02acbc8ea268d6735b7287ae61f49dae832f5e096dd",
           "status": 200
         },
         "id": "studio.settings.store_key",
@@ -829,8 +829,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -838,8 +838,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -847,8 +847,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -856,22 +856,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3988,
+          "body_length": 4020,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "04c7f265b5cda42d0b3edefa64878d46c713abb6eec458b9c265a0bf78f35bec",
+          "body_sha256": "f37a60148d4d33c63b30767e2459a7a86980e88bde1b5ea0c264b5095f62e996",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":true,\"source\":\"stored\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":false}",
+          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":true,\"source\":\"stored\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":false}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3988",
+            "content-length": "4020",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -885,7 +885,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "34f666b4c9aabd1f156897861c19a6ef7eaa84dc9aaad860667da8c5525f41f1",
+          "normalized_body_sha256": "234b5b1208a3e8af1e7eb02acbc8ea268d6735b7287ae61f49dae832f5e096dd",
           "status": 200
         },
         "id": "studio.settings.read_stored",
@@ -934,8 +934,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -943,8 +943,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -952,8 +952,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -961,22 +961,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3454,
+          "body_length": 3486,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "592347c125688bc716a553d11391d3ac17b7de51faef2a4ea591f87386951f8b",
+          "body_sha256": "d64b47ab5bfaab633d197e92e192f8f825954f20113c8e47a7e015b4b08fd522",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}]}",
+          "body_text": "{\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":true,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3454",
+            "content-length": "3486",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -990,7 +990,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "7b55a0846afbbb22d9ad51027fa88f91786d1cd3f1282bba8485646e8b8a6666",
+          "normalized_body_sha256": "f820c8e599dbe4220caf65b1440e3cede6a14ecde4cc06f1acaa04a9396e5b26",
           "status": 200
         },
         "id": "studio.providers.configured",
@@ -1031,21 +1031,21 @@
               "codex_cli",
               "opencode_cli"
             ],
-            "service": "kala-studio",
+            "service": "dawn-cad-studio",
             "status": "ok",
             "step_available": true,
             "version": "0.1.0"
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 409,
+          "body_length": 413,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "25d5cd1890068ffe8834f3ca04047ee43caa3a795532bc7d7ef8e12df32e112a",
+          "body_sha256": "0307fc428020988e43ad43efd54993d6ce0584396431e000e0f2c6c1a6ee28f0",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"status\":\"ok\",\"service\":\"kala-studio\",\"version\":\"0.1.0\",\"offline\":false,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
+          "body_text": "{\"status\":\"ok\",\"service\":\"dawn-cad-studio\",\"version\":\"0.1.0\",\"offline\":false,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "409",
+            "content-length": "413",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -1059,7 +1059,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "68d2fbcfa7468a1796da78dc716710cc8a29001f2f2c30d77d08c65a368ef0d8",
+          "normalized_body_sha256": "82abff1d096cc3e1d55978f1ebcd754d31ab8bd44811d37e45b7087a51681449",
           "status": 200
         },
         "id": "studio.health.online",
@@ -1147,8 +1147,8 @@
                 "configured": false,
                 "id": "codex",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -1156,8 +1156,8 @@
                 "configured": false,
                 "id": "claude_code",
                 "name": "Claude Code CLI (Anthropic subscription)",
-                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH",
+                "notes": "Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -1165,8 +1165,8 @@
                 "configured": false,
                 "id": "codex_cli",
                 "name": "Codex CLI (ChatGPT subscription)",
-                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+                "notes": "Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
                 "source": "subscription (CLI)"
               },
               {
@@ -1174,22 +1174,22 @@
                 "configured": false,
                 "id": "opencode_cli",
                 "name": "OpenCode CLI (subscription)",
-                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
-                "reason": "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH",
+                "notes": "OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.",
+                "reason": "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
                 "source": "subscription (CLI)"
               }
             ]
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 3987,
+          "body_length": 4019,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "f71336fe7e06cdc496897a7381d987ecbe14297ab111948d09808aaa0a308d29",
+          "body_sha256": "b4a7872908d5d79ad8101edec07a492d9fcebab6624b34662f26dae4f1657a70",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at KALA_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Kala never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":true}",
+          "body_text": "{\"credentials\":[{\"provider\":\"openai\",\"env_var\":\"OPENAI_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"openrouter\",\"env_var\":\"OPENROUTER_API_KEY\",\"configured\":false,\"source\":\"none\"},{\"provider\":\"codex\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"claude_code\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"codex_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"},{\"provider\":\"opencode_cli\",\"env_var\":\"\",\"configured\":false,\"source\":\"subscription\"}],\"providers\":[{\"id\":\"local\",\"name\":\"Local Deterministic Helper\",\"configured\":true,\"notes\":\"Offline deterministic mechanical-engineering helper. Extracts dimensions and returns nominal analytic volume/surface-area estimates, and documents the built-in OpenCascade (OCP) STEP/STL estimate, neutral CAD/CAE handoff, and standalone build workflow. Opens no network connection and runs no solver.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openai\",\"name\":\"OpenAI (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the standard Chat Completions endpoint at https://api.openai.com/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"openrouter\",\"name\":\"OpenRouter (Chat Completions)\",\"configured\":false,\"notes\":\"API-key route; uses the public OpenRouter endpoint at https://openrouter.ai/api/v1/chat/completions. Requires allow_remote=true at request time.\",\"available\":null,\"reason\":null,\"source\":null},{\"id\":\"codex\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"claude_code\",\"name\":\"Claude Code CLI (Anthropic subscription)\",\"configured\":false,\"notes\":\"Claude Code CLI (Anthropic subscription). Runs the operator's own `claude` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs with every built-in tool removed and with the operator's hooks, plugins, skills and MCP servers switched off. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Claude Code CLI was not found on PATH or at DAWN_CAD_STUDIO_CLAUDE_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"codex_cli\",\"name\":\"Codex CLI (ChatGPT subscription)\",\"configured\":false,\"notes\":\"Codex CLI (ChatGPT subscription). Runs the operator's own `codex` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs in a read-only sandbox with no session transcript and without the operator's own Codex configuration. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\",\"source\":\"subscription (CLI)\"},{\"id\":\"opencode_cli\",\"name\":\"OpenCode CLI (subscription)\",\"configured\":false,\"notes\":\"OpenCode CLI (subscription). Runs the operator's own `opencode` CLI as a sandboxed subprocess: no shell, no tools, a private working directory, a sanitized environment and a bounded run. The turn runs as an agent that may not call any tool, in a private working directory. Dawn CAD never sees or stores the CLI's credential. Requires allow_remote=true at request time.\",\"available\":false,\"reason\":\"the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH\",\"source\":\"subscription (CLI)\"}],\"offline\":true}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "3987",
+            "content-length": "4019",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -1203,7 +1203,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "9f73c6bb806cc51af33a726c5488d6af7576ff3c56e842eef6abd8fcf9f9af86",
+          "normalized_body_sha256": "2b52eb5600ca6e76c6388a79534e5ec06042ad6238cab5dcdf1b8889c6226263",
           "status": 200
         },
         "id": "studio.settings.clear_key",
@@ -1251,21 +1251,21 @@
               "codex_cli",
               "opencode_cli"
             ],
-            "service": "kala-studio",
+            "service": "dawn-cad-studio",
             "status": "ok",
             "step_available": true,
             "version": "0.1.0"
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 408,
+          "body_length": 412,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "8e2abeb28d8958f5b2b6f4d2370a02c710aef3770c51db525606d2f2f428eff0",
+          "body_sha256": "b7b5188717f60132953b0bd7a2b4dc13e1390b466af1e1e71835969cfcac7828",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"status\":\"ok\",\"service\":\"kala-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
+          "body_text": "{\"status\":\"ok\",\"service\":\"dawn-cad-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "408",
+            "content-length": "412",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -1279,7 +1279,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "274175b029578475647d2ee5ecf30ee21376f2ebdf0a6a5aa9a2f4c43f018fe9",
+          "normalized_body_sha256": "2f27df38b0635677fcf99c683e69f2586488fd59b79195e75a8414791f12f376",
           "status": 200
         },
         "id": "studio.health.offline_again",
@@ -2356,11 +2356,11 @@
           "body_contract": "binary",
           "body_deterministic": true,
           "body_length": 684,
-          "body_prefix_hex": "6b616c612d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f7274202020202020202020202020202020202020202020202020202020200c00000000000000000000000000803f",
-          "body_sha256": "e6c04f2a46a0897aaa157a63b3efc89f0632201728753ce82c7ca0e7d2c7dfd5",
+          "body_prefix_hex": "6461776e2d6361642d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f72742020202020202020202020202020202020202020202020200c00000000000000000000000000803f",
+          "body_sha256": "2ae837cce9a21f8c2da1a39256bd4a96f4cac70434e0a6f1b843eb0cf1996e74",
           "headers": {
             "cache-control": "no-store",
-            "content-disposition": "attachment; filename=\"kala-studio-box.stl\"",
+            "content-disposition": "attachment; filename=\"dawn-cad-studio-box.stl\"",
             "content-length": "684",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "model/stl",
@@ -2400,11 +2400,11 @@
           "body_contract": "binary",
           "body_deterministic": true,
           "body_length": 1216084,
-          "body_prefix_hex": "6b616c612d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f727420202020202020202020202020202020202020202020202020202020005f000026fb483dc1e19d3a03b17f3f",
-          "body_sha256": "b7b27e4721efe1f832eca21370e10406039305bec941baf4e0e463b8cc32ea61",
+          "body_prefix_hex": "6461776e2d6361642d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f7274202020202020202020202020202020202020202020202020005f000026fb483dc1e19d3a03b17f3f",
+          "body_sha256": "89ab446d6de42a728c02c68750b7874916b6698b3bee50af96838928f1da83c9",
           "headers": {
             "cache-control": "no-store",
-            "content-disposition": "attachment; filename=\"kala-studio-sphere.stl\"",
+            "content-disposition": "attachment; filename=\"dawn-cad-studio-sphere.stl\"",
             "content-length": "1216084",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "model/stl",
@@ -2490,7 +2490,7 @@
           },
           "headers": {
             "cache-control": "no-store",
-            "content-disposition": "attachment; filename=\"kala-studio-box.step\"",
+            "content-disposition": "attachment; filename=\"dawn-cad-studio-box.step\"",
             "content-length": "15440",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/step",
@@ -2531,8 +2531,8 @@
           "body_contract": "binary",
           "body_deterministic": true,
           "body_length": 684,
-          "body_prefix_hex": "6b616c612d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f7274202020202020202020202020202020202020202020202020202020200c00000000000000000000000000803f",
-          "body_sha256": "e6c04f2a46a0897aaa157a63b3efc89f0632201728753ce82c7ca0e7d2c7dfd5",
+          "body_prefix_hex": "6461776e2d6361642d73747564696f20616e616c797469632074657373656c6c6174696f6e2c2062696e6172792053544c206578706f72742020202020202020202020202020202020202020202020200c00000000000000000000000000803f",
+          "body_sha256": "2ae837cce9a21f8c2da1a39256bd4a96f4cac70434e0a6f1b843eb0cf1996e74",
           "headers": {
             "cache-control": "no-store",
             "content-disposition": "attachment; filename=\"freecad.stl\"",
@@ -2662,19 +2662,19 @@
             "model": "deterministic-paraphrase-v1",
             "offline": true,
             "provider": "local",
-            "text": "Local helper. Reasoning trace id 9dbbedb7. Deterministic offline mechanical-engineering helper; no network egress, no solver runs and no fabricated results. Nominal analytic estimate (box 10x20x30 mm): volume 6000 mm^3 (6 cm^3), surface area 2200 mm^2. OpenCascade (OCP) workbench is active by default for quick geometry/envelope estimates and neutral STEP/STL handoff to external CAD/CAE, and for complete standalone STEP/STL builds inside Kala Studio. One shared workflow for every user, without tiers; FEA, CFD, stress and thermal solver numbers are never fabricated. Neutral STEP/STL exports are ready to import into FreeCAD; the studio does not drive a native vendor API. A box 10x20x30 mm for FreeCAD. Show the envelope.",
+            "text": "Local helper. Reasoning trace id 9dbbedb7. Deterministic offline mechanical-engineering helper; no network egress, no solver runs and no fabricated results. Nominal analytic estimate (box 10x20x30 mm): volume 6000 mm^3 (6 cm^3), surface area 2200 mm^2. OpenCascade (OCP) workbench is active by default for quick geometry/envelope estimates and neutral STEP/STL handoff to external CAD/CAE, and for complete standalone STEP/STL builds inside Dawn CAD. One shared workflow for every user, without tiers; FEA, CFD, stress and thermal solver numbers are never fabricated. Neutral STEP/STL exports are ready to import into FreeCAD; the studio does not drive a native vendor API. A box 10x20x30 mm for FreeCAD. Show the envelope.",
             "usage": null
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 836,
+          "body_length": 833,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "9539a8761f2ee75acf0546b3dc14f78699ff3e4f33ffa9ecaa2b1fd72684f3c4",
+          "body_sha256": "a6922b525f751d470498c56c6d941f11f7caa1e11a0e081ad71d6c0e6a3f5da7",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"text\":\"Local helper. Reasoning trace id 9dbbedb7. Deterministic offline mechanical-engineering helper; no network egress, no solver runs and no fabricated results. Nominal analytic estimate (box 10x20x30 mm): volume 6000 mm^3 (6 cm^3), surface area 2200 mm^2. OpenCascade (OCP) workbench is active by default for quick geometry/envelope estimates and neutral STEP/STL handoff to external CAD/CAE, and for complete standalone STEP/STL builds inside Kala Studio. One shared workflow for every user, without tiers; FEA, CFD, stress and thermal solver numbers are never fabricated. Neutral STEP/STL exports are ready to import into FreeCAD; the studio does not drive a native vendor API. A box 10x20x30 mm for FreeCAD. Show the envelope.\",\"provider\":\"local\",\"model\":\"deterministic-paraphrase-v1\",\"offline\":true,\"design\":null,\"usage\":null}",
+          "body_text": "{\"text\":\"Local helper. Reasoning trace id 9dbbedb7. Deterministic offline mechanical-engineering helper; no network egress, no solver runs and no fabricated results. Nominal analytic estimate (box 10x20x30 mm): volume 6000 mm^3 (6 cm^3), surface area 2200 mm^2. OpenCascade (OCP) workbench is active by default for quick geometry/envelope estimates and neutral STEP/STL handoff to external CAD/CAE, and for complete standalone STEP/STL builds inside Dawn CAD. One shared workflow for every user, without tiers; FEA, CFD, stress and thermal solver numbers are never fabricated. Neutral STEP/STL exports are ready to import into FreeCAD; the studio does not drive a native vendor API. A box 10x20x30 mm for FreeCAD. Show the envelope.\",\"provider\":\"local\",\"model\":\"deterministic-paraphrase-v1\",\"offline\":true,\"design\":null,\"usage\":null}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "836",
+            "content-length": "833",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -2688,7 +2688,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "03228be086ca1471d7e0e9a3e5b0de73df78cfa6111177976462a3350a8d1bd5",
+          "normalized_body_sha256": "f804a1c00ef37d81d74f931277b4952ac2e862a135250e045e9e1405a2479722",
           "status": 200
         },
         "id": "studio.chat.local",
@@ -2872,20 +2872,20 @@
           "body": {
             "code": "provider_unavailable",
             "details": [
-              "the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH"
+              "the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH"
             ],
             "message": "the chat provider is not available in this studio build"
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 182,
+          "body_length": 186,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "78853165419804dd78827b62d3308be370b97a4cebdca4654bb5812494c05cbf",
+          "body_sha256": "bdb0f205a5bd2cd75e93585a40763c016c972577f2007cdd91b6db105b4d12bb",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"code\":\"provider_unavailable\",\"details\":[\"the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH\"],\"message\":\"the chat provider is not available in this studio build\"}",
+          "body_text": "{\"code\":\"provider_unavailable\",\"details\":[\"the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH\"],\"message\":\"the chat provider is not available in this studio build\"}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "182",
+            "content-length": "186",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -2899,7 +2899,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "78853165419804dd78827b62d3308be370b97a4cebdca4654bb5812494c05cbf",
+          "normalized_body_sha256": "bdb0f205a5bd2cd75e93585a40763c016c972577f2007cdd91b6db105b4d12bb",
           "status": 503
         },
         "id": "studio.chat.codex_unavailable",
@@ -3803,21 +3803,21 @@
               "codex_cli",
               "opencode_cli"
             ],
-            "service": "kala-studio",
+            "service": "dawn-cad-studio",
             "status": "ok",
             "step_available": true,
             "version": "0.1.0"
           },
           "body_comparison": "exact",
           "body_deterministic": true,
-          "body_length": 408,
+          "body_length": 412,
           "body_length_role": "length of the recorded body text; the recorded digest is the digest of the same text",
-          "body_sha256": "8e2abeb28d8958f5b2b6f4d2370a02c710aef3770c51db525606d2f2f428eff0",
+          "body_sha256": "b7b5188717f60132953b0bd7a2b4dc13e1390b466af1e1e71835969cfcac7828",
           "body_sha256_role": "exact response bytes",
-          "body_text": "{\"status\":\"ok\",\"service\":\"kala-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
+          "body_text": "{\"status\":\"ok\",\"service\":\"dawn-cad-studio\",\"version\":\"0.1.0\",\"offline\":true,\"design_turn_budget_seconds\":3960,\"step_available\":true,\"design_available\":true,\"integrations\":[\"solidworks\",\"solid_edge\",\"autocad\",\"fusion360\",\"freecad\",\"openscad\",\"ansys_mechanical\",\"abaqus\",\"comsol\",\"simcenter_nastran\",\"altair_optistruct\"],\"providers\":[\"local\",\"openai\",\"openrouter\",\"codex\",\"claude_code\",\"codex_cli\",\"opencode_cli\"]}",
           "headers": {
             "cache-control": "no-store",
-            "content-length": "408",
+            "content-length": "412",
             "content-security-policy": "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "content-type": "application/json",
             "cross-origin-opener-policy": "same-origin",
@@ -3831,7 +3831,7 @@
             "x-powered-by",
             "set-cookie"
           ],
-          "normalized_body_sha256": "274175b029578475647d2ee5ecf30ee21376f2ebdf0a6a5aa9a2f4c43f018fe9",
+          "normalized_body_sha256": "2f27df38b0635677fcf99c683e69f2586488fd59b79195e75a8414791f12f376",
           "status": 200
         },
         "id": "studio.valid.same_origin",
@@ -6814,7 +6814,7 @@
             "cross-origin-opener-policy": "same-origin",
             "cross-origin-resource-policy": "same-origin",
             "referrer-policy": "no-referrer",
-            "www-authenticate": "Bearer realm=\"kala-studio\"",
+            "www-authenticate": "Bearer realm=\"dawn-cad-studio\"",
             "x-content-type-options": "nosniff",
             "x-frame-options": "DENY"
           },
@@ -6863,7 +6863,7 @@
             "cross-origin-opener-policy": "same-origin",
             "cross-origin-resource-policy": "same-origin",
             "referrer-policy": "no-referrer",
-            "www-authenticate": "Bearer realm=\"kala-studio\"",
+            "www-authenticate": "Bearer realm=\"dawn-cad-studio\"",
             "x-content-type-options": "nosniff",
             "x-frame-options": "DENY"
           },

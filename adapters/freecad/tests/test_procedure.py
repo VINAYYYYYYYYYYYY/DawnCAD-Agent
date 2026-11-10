@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from kala_agent_freecad.cad.catalog import CATALOG
-from kala_agent_freecad.cad.procedure import CLASSIFIED_TOOLS, DesignCall, parse_calls
-from kala_agent_freecad.errors import FreeCADInputError
+from dawn_cad_agent_freecad.cad.catalog import CATALOG
+from dawn_cad_agent_freecad.cad.procedure import CLASSIFIED_TOOLS, DesignCall, parse_calls
+from dawn_cad_agent_freecad.errors import FreeCADInputError
 
 
 def test_every_catalog_tool_belongs_to_a_stage() -> None:

@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from kala_agent_freecad import availability
-from kala_agent_freecad.availability import (
+from dawn_cad_agent_freecad import availability
+from dawn_cad_agent_freecad.availability import (
     MAX_DETAIL_LENGTH,
     FreeCADAvailability,
     candidate_lib_roots,

@@ -1,6 +1,6 @@
 """Shared helpers for corpus generation.
 
-Only the standard library and the live ``kala_agent`` package are used. The
+Only the standard library and the live ``dawn_cad_agent`` package are used. The
 helpers here are deliberately mechanical: file digests, deterministic JSON
 writing, environment capture, and the fixed clock. No product rule lives here.
 """
@@ -24,7 +24,7 @@ from typing import Final, TypeAlias
 from corpuslib import FIXED_CLOCK_START_ISO
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
-SOURCE_ROOT: Final[Path] = REPO_ROOT / "src" / "kala_agent"
+SOURCE_ROOT: Final[Path] = REPO_ROOT / "src" / "dawn_cad_agent"
 
 Json: TypeAlias = "dict[str, object] | list[object] | str | int | float | bool | None"
 
@@ -121,7 +121,7 @@ def _cad_provider_facts() -> list[dict[str, object]]:
     reader can tell an unavailable provider from a missing fixture.
     """
     try:
-        from kala_agent.studio.design.providers import probe_providers
+        from dawn_cad_agent.studio.design.providers import probe_providers
     except Exception as error:  # pragma: no cover - the probe is defensive
         return [{"probe_error": type(error).__name__}]
     facts: list[dict[str, object]] = []
@@ -146,7 +146,7 @@ def environment_facts() -> dict[str, object]:
     import starlette
     import uvicorn
 
-    import kala_agent
+    import dawn_cad_agent
 
     return {
         "python_implementation": platform.python_implementation(),
@@ -158,13 +158,13 @@ def environment_facts() -> dict[str, object]:
         "packages": {
             "fastapi": fastapi.__version__,
             "httpx": httpx.__version__,
-            "kala-agent": _distribution_version("kala-agent"),
+            "dawn-cad-agent": _distribution_version("dawn-cad-agent"),
             "pydantic": pydantic.VERSION,
             "starlette": starlette.__version__,
             "uvicorn": uvicorn.__version__,
             "cadquery-ocp": _distribution_version("cadquery-ocp"),
         },
-        "kala_agent_module_version": getattr(kala_agent, "__version__", None),
+        "dawn_cad_agent_module_version": getattr(dawn_cad_agent, "__version__", None),
         "json_module": json.__name__,
         "decimal_context": _decimal_context(),
         "cad_providers": _cad_provider_facts(),
@@ -305,7 +305,7 @@ def fixed_journal_clock(clock: Callable[[], datetime]) -> Iterator[None]:
     ``datetime`` so event timestamps -- and therefore event digests -- are
     reproducible. The hashing code and every other byte remain the product's.
     """
-    from kala_agent.persistence import journal as journal_module
+    from dawn_cad_agent.persistence import journal as journal_module
 
     original = journal_module.datetime
     journal_module.datetime = _fixed_datetime_subclass(original, clock)
@@ -321,11 +321,11 @@ def fixed_studio_journal_clock(clock: Callable[[], datetime]) -> Iterator[None]:
 
     ``StudioSessionJournal.append`` calls ``datetime.now(UTC)`` directly, the
     same way the core journal does. The fixture harness substitutes a fixed
-    subclass for ``kala_agent.studio.session_journal.datetime`` so the Studio
+    subclass for ``dawn_cad_agent.studio.session_journal.datetime`` so the Studio
     journal timestamps -- and therefore the chain digests that bind them -- are
     reproducible. The chain code and every other byte remain the product's.
     """
-    from kala_agent.studio import session_journal as session_journal_module
+    from dawn_cad_agent.studio import session_journal as session_journal_module
 
     original = session_journal_module.datetime
     session_journal_module.datetime = _fixed_datetime_subclass(original, clock)

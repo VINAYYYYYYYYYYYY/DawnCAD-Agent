@@ -9,9 +9,9 @@ from typing import Any, Final, cast
 
 import pytest
 
-from kala_agent.contracts import SideEffectLevel, ToolDescriptor
-from kala_agent.tools.executor import MAX_DEFAULT_TIMEOUT_SECONDS
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.contracts import SideEffectLevel, ToolDescriptor
+from dawn_cad_agent.tools.executor import MAX_DEFAULT_TIMEOUT_SECONDS
+from dawn_cad_agent.tools.protocol import (
     PROTOCOL_VERSION,
     SchemaValidationError,
     SubprocessToolHandler,
@@ -22,8 +22,8 @@ from kala_agent.tools.protocol import (
     check_object_schema,
     validate_against_schema,
 )
-from kala_agent.tools.registry import ToolRegistrationError, ToolRegistry
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent.tools.registry import ToolRegistrationError, ToolRegistry
+from dawn_cad_agent_freecad.contracts import (
     DESIGN_CAPABILITIES,
     DESIGN_ENTRY_POINT,
     DESIGN_INPUT_DIGEST,
@@ -236,7 +236,7 @@ def _minimal_request() -> ToolRequestEnvelope:
     return ToolRequestEnvelope(
         protocol_version=PROTOCOL_VERSION,
         kind=ToolEnvelopeKind.REQUEST,
-        call_id="kala-contract-1",
+        call_id="dawn-cad-contract-1",
         tool_id=GEOMETRY_TOOL_ID,
         tool_version=GEOMETRY_TOOL_VERSION,
         arguments={},

@@ -1,7 +1,7 @@
 """Stand-ins for the native FreeCAD modules.
 
 The adapter only ever reaches FreeCAD through
-:func:`~kala_agent_freecad.cad.runtime.freecad_session`, so a test can drive
+:func:`~dawn_cad_agent_freecad.cad.runtime.freecad_session`, so a test can drive
 every build, export, and solver path by replacing that one context manager
 with these fakes. Nothing here imports FreeCAD, writes outside ``tmp_path``,
 or runs a process, which keeps the failure paths that a real installation
@@ -15,7 +15,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Final
 
-from kala_agent_freecad.cad.runtime import FreeCADModules
+from dawn_cad_agent_freecad.cad.runtime import FreeCADModules
 
 STEP_PAYLOAD: Final[bytes] = b"ISO-10303-21;\n"
 DOCUMENT_PAYLOAD: Final[bytes] = b"PK\x03\x04 freecad document\n"

@@ -1,6 +1,6 @@
 """Subprocess tests for the worker readiness line, signals, and lifeline.
 
-These tests start the real ``python -m kala_agent.studio --worker`` process,
+These tests start the real ``python -m dawn_cad_agent.studio --worker`` process,
 parse its single readiness line, and call the real loopback socket. They are
 the acceptance gate for the ADR-0010 process contract.
 """
@@ -22,7 +22,7 @@ from typing import IO, Any, cast
 
 import pytest
 
-READY_PREFIX = b"KALA_WORKER_READY "
+READY_PREFIX = b"DAWN_CAD_WORKER_READY "
 ADR_VOLUME_MM3 = 35_571.416047
 LAUNCH_TOKEN = "worker-subprocess-token-0123456789"
 READY_TIMEOUT_SECONDS = 30.0
@@ -42,18 +42,18 @@ def _worker_environ(
         for key, value in os.environ.items()
         if key
         not in {
-            "KALA_WORKER_TOKEN",
-            "KALA_WORKER_STDIN_LIFELINE",
-            "KALA_STUDIO_TOKEN",
-            "KALA_STUDIO_DATA_DIR",
+            "DAWN_CAD_WORKER_TOKEN",
+            "DAWN_CAD_WORKER_STDIN_LIFELINE",
+            "DAWN_CAD_STUDIO_TOKEN",
+            "DAWN_CAD_STUDIO_DATA_DIR",
         }
     }
     if token is not None:
-        env["KALA_WORKER_TOKEN"] = token
-    env["KALA_STUDIO_DATA_DIR"] = str(data_dir)
+        env["DAWN_CAD_WORKER_TOKEN"] = token
+    env["DAWN_CAD_STUDIO_DATA_DIR"] = str(data_dir)
     env["PYTHONUNBUFFERED"] = "1"
     if lifeline:
-        env["KALA_WORKER_STDIN_LIFELINE"] = "1"
+        env["DAWN_CAD_WORKER_STDIN_LIFELINE"] = "1"
     if home is not None:
         env["HOME"] = str(home)
     return env
@@ -67,7 +67,7 @@ def _spawn(
     home: Path | None = None,
 ) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
-        [sys.executable, "-m", "kala_agent.studio", "--worker"],
+        [sys.executable, "-m", "dawn_cad_agent.studio", "--worker"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -232,7 +232,7 @@ def test_readiness_line_and_design_call(tmp_path: Path) -> None:
 def test_worker_refuses_a_missing_or_short_token(tmp_path: Path) -> None:
     for token in (None, "a" * 31):
         result = subprocess.run(
-            [sys.executable, "-m", "kala_agent.studio", "--worker"],
+            [sys.executable, "-m", "dawn_cad_agent.studio", "--worker"],
             input=b"",
             capture_output=True,
             env=_worker_environ(tmp_path, token=token),
@@ -240,12 +240,12 @@ def test_worker_refuses_a_missing_or_short_token(tmp_path: Path) -> None:
         )
         assert result.returncode != 0, token
         assert result.stdout == b""
-        assert b"KALA_WORKER_TOKEN" in result.stderr
+        assert b"DAWN_CAD_WORKER_TOKEN" in result.stderr
 
 
 def test_worker_refuses_a_token_with_unsupported_characters(tmp_path: Path) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "kala_agent.studio", "--worker"],
+        [sys.executable, "-m", "dawn_cad_agent.studio", "--worker"],
         input=b"",
         capture_output=True,
         env=_worker_environ(tmp_path, token="a" * 31 + "!"),
@@ -253,7 +253,7 @@ def test_worker_refuses_a_token_with_unsupported_characters(tmp_path: Path) -> N
     )
     assert result.returncode != 0
     assert result.stdout == b""
-    assert b"KALA_WORKER_TOKEN" in result.stderr
+    assert b"DAWN_CAD_WORKER_TOKEN" in result.stderr
 
 
 def test_worker_refuses_startup_without_an_explicit_data_dir(tmp_path: Path) -> None:
@@ -265,21 +265,21 @@ def test_worker_refuses_startup_without_an_explicit_data_dir(tmp_path: Path) -> 
         for key, value in os.environ.items()
         if key
         not in {
-            "KALA_WORKER_TOKEN",
-            "KALA_WORKER_STDIN_LIFELINE",
-            "KALA_STUDIO_TOKEN",
-            "KALA_STUDIO_DATA_DIR",
+            "DAWN_CAD_WORKER_TOKEN",
+            "DAWN_CAD_WORKER_STDIN_LIFELINE",
+            "DAWN_CAD_STUDIO_TOKEN",
+            "DAWN_CAD_STUDIO_DATA_DIR",
         }
     }
-    base["KALA_WORKER_TOKEN"] = LAUNCH_TOKEN
+    base["DAWN_CAD_WORKER_TOKEN"] = LAUNCH_TOKEN
     base["HOME"] = str(home)
     base["PYTHONUNBUFFERED"] = "1"
     for blank in (None, "", "   "):
         environment = dict(base)
         if blank is not None:
-            environment["KALA_STUDIO_DATA_DIR"] = blank
+            environment["DAWN_CAD_STUDIO_DATA_DIR"] = blank
         result = subprocess.run(
-            [sys.executable, "-m", "kala_agent.studio", "--worker"],
+            [sys.executable, "-m", "dawn_cad_agent.studio", "--worker"],
             input=b"",
             capture_output=True,
             env=environment,
@@ -288,7 +288,7 @@ def test_worker_refuses_startup_without_an_explicit_data_dir(tmp_path: Path) -> 
         assert result.returncode == 2, (blank, result.stderr)
         assert result.stdout == b"", blank
         assert b"--data-dir" in result.stderr, blank
-        assert b"KALA_STUDIO_DATA_DIR" in result.stderr, blank
+        assert b"DAWN_CAD_STUDIO_DATA_DIR" in result.stderr, blank
         assert list(home.iterdir()) == [], "the worker wrote into HOME"
     assert list(home.iterdir()) == [], "the refusal must not create a home directory"
 

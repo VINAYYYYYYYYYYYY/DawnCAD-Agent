@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Headless subscription-integrity flow for Kala Studio.
+// Headless subscription-integrity flow for Dawn CAD.
 //
 // This is the reproducible integration check behind the 2026-11-03 wave:
 //
@@ -23,7 +23,7 @@
 //   node e2e/run-subscription-integration.mjs [options]
 //
 // Options:
-//   --backend <path>       native release binary (default backend/target/release/kala-studio)
+//   --backend <path>       native release binary (default backend/target/release/dawn-cad-studio)
 //   --static-dist <dir>    built UI (default ui/dist)
 //   --appimage <path>      extract this AppImage and test the packaged backend/UI
 //   --shots <dir>          screenshot directory
@@ -32,7 +32,7 @@
 //
 // Env:
 //   PLAYWRIGHT_CORE        playwright-core module path
-//   KALA_CHROMIUM          Chromium/Chrome executable (default /usr/bin/chromium)
+//   DAWN_CAD_CHROMIUM          Chromium/Chrome executable (default /usr/bin/chromium)
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -54,13 +54,13 @@ const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const PLAYWRIGHT_CORE =
   process.env.PLAYWRIGHT_CORE ||
   '/home/v9i/.hermes/hermes-agent/node_modules/playwright-core/index.mjs';
-const CHROMIUM = process.env.KALA_CHROMIUM || '/usr/bin/chromium';
+const CHROMIUM = process.env.DAWN_CAD_CHROMIUM || '/usr/bin/chromium';
 const DEFAULT_SHOTS = path.join(
   REPO_ROOT,
   '.mece/waves/subscription-chat-20261103/cells/verify/shots',
 );
 const FIRST_PROMPT =
-  'First turn: remember the project marker KALA-ALPHA-731. Reply with RECEIVED.';
+  'First turn: remember the project marker DAWN-CAD-ALPHA-731. Reply with RECEIVED.';
 const SECOND_PROMPT =
   'Second turn: confirm the same project marker in one short sentence.';
 const THIRD_PROMPT =
@@ -75,7 +75,7 @@ const FINAL_PROMPT =
   'Final turn: summarise this conversation and name the current provider.';
 
 const options = {
-  backend: process.env.KALA_STUDIO_BACKEND || path.join(REPO_ROOT, 'backend/target/release/kala-studio'),
+  backend: process.env.DAWN_CAD_STUDIO_BACKEND || path.join(REPO_ROOT, 'backend/target/release/dawn-cad-studio'),
   staticDist: path.join(UI_ROOT, 'dist'),
   appimage: null,
   shots: DEFAULT_SHOTS,
@@ -178,10 +178,10 @@ function startBackend({ binary, staticDist, dataRoot, fixtures, port, token }) {
     PATH: `${fixtures.poisonBin}:${fixtures.binDir}:/usr/bin:/bin`,
     HOME: home,
     XDG_DATA_HOME: xdg,
-    KALA_STUDIO_DATA_DIR: data,
-    KALA_AGENT_DATA_DIR: data,
-    KALA_STUDIO_TOKEN: token,
-    KALA_STUDIO_CODEX_CLI_PATH: fixtures.codexPath,
+    DAWN_CAD_STUDIO_DATA_DIR: data,
+    DAWN_CAD_AGENT_DATA_DIR: data,
+    DAWN_CAD_STUDIO_TOKEN: token,
+    DAWN_CAD_STUDIO_CODEX_CLI_PATH: fixtures.codexPath,
     CODEX_HOME: fixtures.codexHome,
     CLAUDE_CONFIG_DIR: fixtures.claudeConfig,
     TMPDIR: temp,
@@ -234,7 +234,7 @@ function extractAppImage(appimage, root) {
     throw new Error(`AppImage extraction failed (${result.status}):\n${result.stderr || result.stdout}`);
   }
   const backendRoot = path.join(root, 'squashfs-root', 'resources', 'backend');
-  const binary = path.join(backendRoot, 'kala-studio');
+  const binary = path.join(backendRoot, 'dawn-cad-studio');
   const staticDist = path.join(backendRoot, 'ui', 'dist');
   if (!fs.existsSync(binary)) throw new Error(`packaged backend missing: ${binary}`);
   if (!fs.existsSync(path.join(staticDist, 'index.html'))) {
@@ -279,18 +279,18 @@ async function chooseProvider(page, name, { consent = true } = {}) {
 }
 
 async function replyCount(page) {
-  return page.locator('article[aria-label="Kala reply"]').count();
+  return page.locator('article[aria-label="Dawn CAD reply"]').count();
 }
 
 async function lastReplyText(page) {
-  return page.locator('article[aria-label="Kala reply"] .chat-assistant__text').last().innerText();
+  return page.locator('article[aria-label="Dawn CAD reply"] .chat-assistant__text').last().innerText();
 }
 
 async function sendAndWait(page, prompt, expectedCount) {
-  await page.getByLabel('Message Kala').fill(prompt);
+  await page.getByLabel('Message Dawn CAD').fill(prompt);
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.waitForFunction(
-    (count) => document.querySelectorAll('article[aria-label="Kala reply"]').length >= count,
+    (count) => document.querySelectorAll('article[aria-label="Dawn CAD reply"]').length >= count,
     expectedCount,
     { timeout: 60_000 },
   );
@@ -341,7 +341,7 @@ function assertArrayEqual(actual, expected, label) {
 
 async function run() {
   fs.mkdirSync(options.shots, { recursive: true });
-  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kala-subscription-e2e-'));
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dawn-cad-subscription-e2e-'));
   const fixtures = createSubscriptionFixtures(path.join(temporaryRoot, 'fixtures'));
   let server = null;
   let browser = null;
@@ -397,7 +397,7 @@ async function run() {
 
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
     await connect(page, token);
-    const welcome = page.getByRole('dialog', { name: 'Kala Studio' });
+    const welcome = page.getByRole('dialog', { name: 'Dawn CAD' });
     await welcome.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
     if (await welcome.isVisible().catch(() => false)) {
       await page.getByRole('button', { name: 'Set up later' }).click();
@@ -460,7 +460,7 @@ async function run() {
 
     // ---- failed turn + Retry --------------------------------------------
     const beforeFailure = await replyCount(page);
-    await page.getByLabel('Message Kala').fill(FAIL_PROMPT);
+    await page.getByLabel('Message Dawn CAD').fill(FAIL_PROMPT);
     await page.getByRole('button', { name: 'Send message' }).click();
     const failureRow = page.locator('.chat-error').last();
     await failureRow.waitFor({ state: 'visible', timeout: 30_000 });
@@ -477,7 +477,7 @@ async function run() {
     await shot(page, '04-retry-failure.png');
     await failureRow.getByRole('button', { name: 'Retry', exact: true }).click();
     await page.waitForFunction(
-      (count) => document.querySelectorAll('article[aria-label="Kala reply"]').length >= count,
+      (count) => document.querySelectorAll('article[aria-label="Dawn CAD reply"]').length >= count,
       beforeFailure + 1,
       { timeout: 60_000 },
     );
@@ -505,7 +505,7 @@ async function run() {
       .click();
     await page.waitForTimeout(400);
     check(
-      (await page.locator('article[aria-label="Your message"]').filter({ hasText: 'KALA-ALPHA-731' }).count()) === 1,
+      (await page.locator('article[aria-label="Your message"]').filter({ hasText: 'DAWN-CAD-ALPHA-731' }).count()) === 1,
       'the first conversation is restored with its own transcript',
     );
     expected = await replyCount(page);
@@ -514,11 +514,11 @@ async function run() {
     check(/FIXTURE codex reply #6/.test(crossReply), 'the first conversation continued after the switch', crossReply);
 
     // ---- retry an older answer; the replacement keeps its user row ------
-    const firstReplyArticle = page.locator('article[aria-label="Kala reply"]').first();
+    const firstReplyArticle = page.locator('article[aria-label="Dawn CAD reply"]').first();
     await firstReplyArticle.getByRole('button', { name: 'Retry this turn' }).click();
     expected = await replyCount(page);
     await page.waitForFunction(
-      (count) => document.querySelectorAll('article[aria-label="Kala reply"]').length >= count,
+      (count) => document.querySelectorAll('article[aria-label="Dawn CAD reply"]').length >= count,
       expected + 1,
       { timeout: 60_000 },
     );
@@ -526,7 +526,7 @@ async function run() {
     const revisedFirst = await lastReplyText(page);
     check(/FIXTURE codex reply #7/.test(revisedFirst), 'the older answer was retried', revisedFirst);
     check(
-      (await page.locator('article[aria-label="Your message"]').filter({ hasText: 'KALA-ALPHA-731' }).count()) === 1,
+      (await page.locator('article[aria-label="Your message"]').filter({ hasText: 'DAWN-CAD-ALPHA-731' }).count()) === 1,
       'retrying an older answer did not duplicate its user row',
     );
 
@@ -540,7 +540,7 @@ async function run() {
     // ---- Stop a slow turn, then prove it contributes no history ---------
     await page.locator('.sidebar__new-chat').click();
     await page.waitForTimeout(300);
-    await page.getByLabel('Message Kala').fill('SLOW_TURN: wait before answering this one.');
+    await page.getByLabel('Message Dawn CAD').fill('SLOW_TURN: wait before answering this one.');
     await page.getByRole('button', { name: 'Send message' }).click();
     await page.getByRole('button', { name: 'Stop' }).waitFor({ timeout: 5_000 });
     await page.getByRole('button', { name: 'Stop' }).click();
@@ -550,7 +550,7 @@ async function run() {
       'a user Stop is a cancellation, not a failure row',
     );
     check(
-      (await page.locator('article[aria-label="Kala reply"] .chat-assistant__text').last().innerText()).trim() === '—',
+      (await page.locator('article[aria-label="Dawn CAD reply"] .chat-assistant__text').last().innerText()).trim() === '—',
       'the cancelled turn invents no assistant text',
     );
     const afterStopCount = await replyCount(page);
@@ -677,7 +677,7 @@ async function run() {
     check(journal.status === 200, 'the journal can be read after the turns');
     const journalText = journal.text;
     check(
-      !journalText.includes('KALA-ALPHA-731') &&
+      !journalText.includes('DAWN-CAD-ALPHA-731') &&
         !journalText.includes('OTHER-SECRET-999') &&
         !journalText.includes('FIXTURE codex reply'),
       'the journal never stores chat history or reply text',
@@ -696,7 +696,7 @@ async function run() {
       check(
         !call.argv.some(
           (argument) =>
-            argument.includes('KALA-ALPHA-731') ||
+            argument.includes('DAWN-CAD-ALPHA-731') ||
             argument.includes('OTHER-SECRET-999') ||
             argument.includes('FAIL_ONCE') ||
             argument.includes('Final turn:') ||
@@ -710,12 +710,12 @@ async function run() {
         call.cwd,
       );
       check(
-        call.env.hasKalaToken === false &&
+        call.env.hasDawnCadToken === false &&
           call.env.hasOpenAiKey === false &&
           call.env.hasOpenRouterKey === false &&
           call.env.hasDataDir === false &&
           call.env.hasCliOverride === false,
-        'the CLI child environment carries no Kala token, key, data directory or override',
+        'the CLI child environment carries no Dawn CAD token, key, data directory or override',
       );
     }
     for (const call of codexCalls) {

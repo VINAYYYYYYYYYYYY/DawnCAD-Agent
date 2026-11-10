@@ -11,10 +11,10 @@ from typing import Any, cast
 
 import pytest
 
-from kala_solidedge_bridge.errors import UnavailableError
-from kala_solidedge_bridge.jobs import BackendEvent, ChildProcessBackend, JobContext
-from kala_solidedge_bridge.protocol import ErrorCode
-from kala_solidedge_bridge.worker import Worker
+from dawn_cad_solidedge_bridge.errors import UnavailableError
+from dawn_cad_solidedge_bridge.jobs import BackendEvent, ChildProcessBackend, JobContext
+from dawn_cad_solidedge_bridge.protocol import ErrorCode
+from dawn_cad_solidedge_bridge.worker import Worker
 from support import build_request
 
 

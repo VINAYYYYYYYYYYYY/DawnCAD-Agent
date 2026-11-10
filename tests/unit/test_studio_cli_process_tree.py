@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.studio.providers import cli_runtime
-from kala_agent.studio.providers.base import ProviderSubprocessError, ProviderTimeoutError
-from kala_agent.studio.providers.claude_cli import SPEC as CLAUDE_SPEC
+from dawn_cad_agent.studio.providers import cli_runtime
+from dawn_cad_agent.studio.providers.base import ProviderSubprocessError, ProviderTimeoutError
+from dawn_cad_agent.studio.providers.claude_cli import SPEC as CLAUDE_SPEC
 
 
 def _fake(directory: Path, name: str, body: str) -> Path:
@@ -111,7 +111,7 @@ def test_a_windows_search_prefers_the_cmd_shim_over_the_bare_file(tmp_path: Path
         id="probe_test",
         name="Probe Test CLI",
         binary="probe-test",
-        path_override_env="KALA_PROBE_TEST_PATH",
+        path_override_env="DAWN_CAD_PROBE_TEST_PATH",
         version_args=("--version",),
         auth_args=(),
     )
@@ -131,7 +131,7 @@ def test_a_unix_search_accepts_a_bare_program(tmp_path: Path) -> None:
         id="probe_test",
         name="Probe Test CLI",
         binary="probe-test",
-        path_override_env="KALA_PROBE_TEST_PATH",
+        path_override_env="DAWN_CAD_PROBE_TEST_PATH",
         version_args=("--version",),
         auth_args=(),
     )

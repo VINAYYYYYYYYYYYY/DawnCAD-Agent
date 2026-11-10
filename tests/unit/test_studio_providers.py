@@ -24,25 +24,25 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.studio.providers.base import (
+from dawn_cad_agent.studio.providers.base import (
     ChatOutcome,
     ProviderConfigurationError,
     ProviderMissingCredentialError,
     ProviderProtocolError,
     ProviderUnavailableError,
 )
-from kala_agent.studio.providers.cli_runtime import CliProbe
-from kala_agent.studio.providers.dispatch import (
+from dawn_cad_agent.studio.providers.cli_runtime import CliProbe
+from dawn_cad_agent.studio.providers.dispatch import (
     fixed_endpoints,
     list_provider_records,
 )
-from kala_agent.studio.providers.local import (
+from dawn_cad_agent.studio.providers.local import (
     DEFAULT_LOCAL_MODEL,
     MAX_PROMPT_LENGTH,
     MAX_RESPONSE_LENGTH,
     local_chat,
 )
-from kala_agent.studio.providers.openai_compat import (
+from dawn_cad_agent.studio.providers.openai_compat import (
     MAX_HTTP_RESPONSE_BYTES,
     OPENAI_DEFAULT_ENDPOINT,
     OPENROUTER_DEFAULT_ENDPOINT,
@@ -235,7 +235,7 @@ def test_openrouter_provider_refuses_when_key_missing() -> None:
 def test_dispatch_local_does_not_require_remote_consent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from kala_agent.studio.providers.dispatch import chat
+    from dawn_cad_agent.studio.providers.dispatch import chat
 
     outcome = chat(
         provider="local",
@@ -248,7 +248,7 @@ def test_dispatch_local_does_not_require_remote_consent(
 
 
 def test_dispatch_openai_without_remote_returns_error(tmp_path: Path) -> None:
-    from kala_agent.studio.providers.dispatch import chat
+    from dawn_cad_agent.studio.providers.dispatch import chat
 
     with pytest.raises(ProviderConfigurationError):
         chat(
@@ -261,7 +261,7 @@ def test_dispatch_openai_without_remote_returns_error(tmp_path: Path) -> None:
 
 
 def test_dispatch_unknown_provider_raises() -> None:
-    from kala_agent.studio.providers.dispatch import chat
+    from dawn_cad_agent.studio.providers.dispatch import chat
 
     with pytest.raises(ProviderConfigurationError):
         chat(
@@ -291,7 +291,7 @@ def test_list_provider_records_never_includes_credentials(
 
 
 def test_codex_dispatch_requires_allow_remote(monkeypatch: pytest.MonkeyPatch) -> None:
-    from kala_agent.studio.providers.dispatch import chat as dispatch_chat
+    from dawn_cad_agent.studio.providers.dispatch import chat as dispatch_chat
 
     with pytest.raises(ProviderConfigurationError, match="allow_remote"):
         dispatch_chat(
@@ -305,7 +305,7 @@ def test_codex_dispatch_requires_allow_remote(monkeypatch: pytest.MonkeyPatch) -
 
 def test_codex_dispatch_with_consent_reports_the_missing_cli() -> None:
     """With the consent but no CLI, the route reports the honest reason."""
-    from kala_agent.studio.providers.dispatch import chat as dispatch_chat
+    from dawn_cad_agent.studio.providers.dispatch import chat as dispatch_chat
 
     with pytest.raises(ProviderUnavailableError) as failure:
         dispatch_chat(
@@ -349,7 +349,7 @@ def test_the_subscription_rows_hide_the_cli_path() -> None:
             id="codex_cli",
             installed=False,
             authenticated=False,
-            reason="the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH",
+            reason="the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH",
         ),
     )
     records = list_provider_records(environ={}, clis=probes)
@@ -365,8 +365,8 @@ def test_the_subscription_rows_hide_the_cli_path() -> None:
 def test_remote_turn_prepends_exact_history_and_keeps_the_latest_prompt() -> None:
     import json
 
-    from kala_agent.studio.providers.dispatch import _remote_turn
-    from kala_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
+    from dawn_cad_agent.studio.providers.dispatch import _remote_turn
+    from dawn_cad_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
 
     history = (
         ChatHistoryMessage(role=ChatHistoryRole.USER, content="the first request"),
@@ -418,8 +418,8 @@ def test_remote_turn_prepends_exact_history_and_keeps_the_latest_prompt() -> Non
 def test_design_and_repair_calls_carry_the_same_history() -> None:
     import json
 
-    from kala_agent.studio.providers.dispatch import _remote_turn, build_repair_turn
-    from kala_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
+    from dawn_cad_agent.studio.providers.dispatch import _remote_turn, build_repair_turn
+    from dawn_cad_agent.studio.schemas import ChatHistoryMessage, ChatHistoryRole
 
     history = (
         ChatHistoryMessage(role=ChatHistoryRole.USER, content="an earlier request"),

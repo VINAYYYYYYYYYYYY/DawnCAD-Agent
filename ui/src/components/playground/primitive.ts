@@ -2,7 +2,7 @@
  * Primitive field definitions for the playground (SPEC §5.9).
  *
  * The ranges, steps, integer-only counts and defaults mirror the backend's
- * `kala_geometry` limits, so an invalid value is refused here before it ever
+ * `dawn_cad_geometry` limits, so an invalid value is refused here before it ever
  * reaches `POST /preview` and the last good mesh stays on screen.
  */
 

@@ -7,8 +7,8 @@ from typing import Final
 
 import pytest
 
-from kala_agent.contracts import SideEffectLevel, ToolDescriptor
-from kala_agent.tools import (
+from dawn_cad_agent.contracts import SideEffectLevel, ToolDescriptor
+from dawn_cad_agent.tools import (
     MAX_PATTERN_INPUT_LENGTH,
     MAX_PATTERN_LENGTH,
     SchemaValidationError,
@@ -217,7 +217,7 @@ def test_a_registry_refuses_a_tool_whose_schema_pattern_is_ambiguous() -> None:
     )
     handler = SubprocessToolHandler(
         descriptor=descriptor,
-        entry_point="kala_agent.tools.simulator:invoke",
+        entry_point="dawn_cad_agent.tools.simulator:invoke",
     )
     with pytest.raises(ToolRegistrationError, match="alternatives"):
         registry.register(

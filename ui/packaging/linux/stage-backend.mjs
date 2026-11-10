@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Build and stage the native Kala Studio backend for the Electron package.
+// Build and stage the native Dawn CAD backend for the Electron package.
 //
 // Output (default `ui/packaging/stage/backend/`):
 //
-//   kala-studio[.exe]        release binary built with `native-geometry`
+//   dawn-cad-studio[.exe]        release binary built with `native-geometry`
 //   ui/dist/                 the Vite bundle the backend serves
 //   lib/                     the exact OpenCascade shared libraries the binary
 //                            links, relocated to `$ORIGIN/lib`
-//   adapters/freecad/        the FreeCAD adapter, its `kala_agent` imports and
+//   adapters/freecad/        the FreeCAD adapter, its `dawn_cad_agent` imports and
 //                            the vendored pydantic dependencies
 //   native-build.json        digests and staging metadata
 //
@@ -18,7 +18,7 @@
 //   node packaging/linux/stage-backend.mjs [options]
 //
 // Options:
-//   --skip-build                     reuse backend/target/release/kala-studio
+//   --skip-build                     reuse backend/target/release/dawn-cad-studio
 //   --out <dir>                      stage directory (default packaging/stage/backend)
 //   --ui-dist <dir>                  built UI (default ui/dist)
 //   --occt-lib-dir <dir>             copy libTK*.so* from this directory
@@ -43,7 +43,7 @@ const DEFAULT_OUT = path.join(UI_ROOT, 'packaging', 'stage', 'backend');
 const DEFAULT_DIST = path.join(UI_ROOT, 'dist');
 const ORIGIN_LIB_RPATH = '$ORIGIN/lib';
 const ORIGIN_RPATH = '$ORIGIN';
-const BINARY_STEM = 'kala-studio';
+const BINARY_STEM = 'dawn-cad-studio';
 const PYTHON_ABIS = ['cp311', 'cp312', 'cp313', 'cp314'];
 const EXCLUDED_NAMES = new Set([
   '__pycache__',
@@ -57,13 +57,13 @@ const EXCLUDED_SUFFIXES = ['.pyc', '.pyo', '.pyd'];
 
 function usage() {
   return [
-    'Build and stage the native Kala Studio backend for the Electron package.',
+    'Build and stage the native Dawn CAD backend for the Electron package.',
     '',
     'Usage (from ui/):',
     '  node packaging/linux/stage-backend.mjs [options]',
     '',
     'Options:',
-    '  --skip-build                     reuse backend/target/release/kala-studio',
+    '  --skip-build                     reuse backend/target/release/dawn-cad-studio',
     '  --out <dir>                      stage directory (default packaging/stage/backend)',
     '  --ui-dist <dir>                  built UI (default ui/dist)',
     '  --occt-lib-dir <dir>             copy libTK*.so* from this directory',
@@ -191,7 +191,7 @@ function listFiles(root) {
 
 function treeSha256(root) {
   const hash = crypto.createHash('sha256');
-  hash.update('kala-studio-native-tree\n');
+  hash.update('dawn-cad-studio-native-tree\n');
   const files = listFiles(root)
     .map((relative) => relative.split(path.sep).join('/'))
     .sort();
@@ -286,7 +286,7 @@ function collectOcctLibraries(binaryPath, explicitDirectory = null) {
       selected.set(entry.name, {
         name: entry.name,
         sourcePath: fs.realpathSync(entry.path),
-        requiredBy: 'kala-studio',
+        requiredBy: 'dawn-cad-studio',
       });
     }
     for (const name of parsed.missing) missing.add(name);
@@ -401,10 +401,10 @@ function stageFreeCadAdapter(stageDir, options) {
   const source = path.join(REPO_ROOT, 'adapters', 'freecad');
   copyTree(path.join(source, 'src'), path.join(adapterDir, 'src'));
   copyTree(path.join(source, 'mod'), path.join(adapterDir, 'mod'));
-  copyTree(path.join(REPO_ROOT, 'src', 'kala_agent'), path.join(adapterDir, 'src', 'kala_agent'));
+  copyTree(path.join(REPO_ROOT, 'src', 'dawn_cad_agent'), path.join(adapterDir, 'src', 'dawn_cad_agent'));
 
   const detected = detectFreeCad();
-  const abi = options.freecadAbi || process.env.KALA_FREECAD_ABI || (detected ? detected.abi : null);
+  const abi = options.freecadAbi || process.env.DAWN_CAD_FREECAD_ABI || (detected ? detected.abi : null);
   if (abi && !PYTHON_ABIS.includes(abi)) {
     throw new Error(`unsupported FreeCAD Python ABI ${abi}; expected ${PYTHON_ABIS.join(', ')}`);
   }
@@ -413,7 +413,7 @@ function stageFreeCadAdapter(stageDir, options) {
   if (abi) {
     const sitePackages = sitePackagesForAbi(
       abi,
-      options.freecadSitePackages || process.env.KALA_FREECAD_SITE_PACKAGES || null,
+      options.freecadSitePackages || process.env.DAWN_CAD_FREECAD_SITE_PACKAGES || null,
     );
     if (!sitePackages || !fs.existsSync(sitePackages)) {
       if (options.requireFreecad) {
@@ -487,12 +487,12 @@ function stageFreeCadAdapter(stageDir, options) {
 }
 
 function buildBackend(binaryName) {
-  console.log('[stage-backend] building kala-studio with native-geometry…');
+  console.log('[stage-backend] building dawn-cad-studio with native-geometry…');
   const result = spawnSync(
     'cargo',
     [
       'build', '--release',
-      '-p', 'kala-studio',
+      '-p', 'dawn-cad-studio',
       '--features', 'native-geometry',
       '--manifest-path', path.join(BACKEND_ROOT, 'Cargo.toml'),
     ],
@@ -528,7 +528,7 @@ function main(argv) {
     return 0;
   }
 
-  const binaryName = process.platform === 'win32' ? 'kala-studio.exe' : 'kala-studio';
+  const binaryName = process.platform === 'win32' ? 'dawn-cad-studio.exe' : 'dawn-cad-studio';
   if (!fs.existsSync(path.join(options.uiDist, 'index.html'))) {
     throw new Error(`the UI bundle is missing at ${options.uiDist}; run \`npm run build\` in ui/ first.`);
   }

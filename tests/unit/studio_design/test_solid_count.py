@@ -13,15 +13,15 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
-from kala_agent.contracts.construction import ConstructionScript
-from kala_agent.studio.design.measure import SOLID_COUNT_TOLERANCE
-from kala_agent.studio.design.providers.base import MeasuredProperties
-from kala_agent.studio.design.service import (
+from dawn_cad_agent.contracts.construction import ConstructionScript
+from dawn_cad_agent.studio.design.measure import SOLID_COUNT_TOLERANCE
+from dawn_cad_agent.studio.design.providers.base import MeasuredProperties
+from dawn_cad_agent.studio.design.service import (
     build_provider_checks,
     expected_pocket_count,
     expected_solid_count,
 )
-from kala_agent.studio.design.templates import l_bracket
+from dawn_cad_agent.studio.design.templates import l_bracket
 
 PARITY_FIXTURE = Path(__file__).parents[2] / "fixtures" / "construction_parity.json"
 
@@ -224,7 +224,7 @@ def test_unrelated_warnings_do_not_add_the_cut_row() -> None:
 
 
 def test_five_hundred_ineffective_cuts_are_counted_exactly() -> None:
-    from kala_agent.studio.design.providers.base import (
+    from dawn_cad_agent.studio.design.providers.base import (
         ProviderBuild,
         bound_warnings,
         ineffective_cut_count,
@@ -260,7 +260,7 @@ def test_five_hundred_ineffective_cuts_are_counted_exactly() -> None:
 
 
 def test_a_cut_summary_and_an_other_summary_both_fit_the_display() -> None:
-    from kala_agent.studio.design.providers.base import (
+    from dawn_cad_agent.studio.design.providers.base import (
         MAX_WARNINGS,
         bound_warnings,
         ineffective_cut_count,
@@ -281,7 +281,7 @@ def test_a_cut_summary_and_an_other_summary_both_fit_the_display() -> None:
 
 
 def test_a_single_suppressed_cut_uses_the_singular_summary() -> None:
-    from kala_agent.studio.design.providers.base import bound_warnings, ineffective_cut_count
+    from dawn_cad_agent.studio.design.providers.base import bound_warnings, ineffective_cut_count
 
     warnings = [
         f"component 'plate': pocket at step index {index} on XY removed no material"

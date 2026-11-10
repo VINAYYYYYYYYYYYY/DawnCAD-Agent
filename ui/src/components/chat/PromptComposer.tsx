@@ -297,19 +297,19 @@ export function PromptComposer({
         ) : null}
 
         <label className="visually-hidden" htmlFor="composer-input">
-          Message Kala
+          Message Dawn CAD
         </label>
         <textarea
           ref={textAreaRef}
           id="composer-input"
           data-composer-input="true"
           className="chat-composer__textarea"
-          placeholder="Ask Kala to design or explain…"
+          placeholder="Ask Dawn CAD to design or explain…"
           value={draft}
           rows={3}
           maxLength={MAX_PROMPT_LENGTH * 2}
           disabled={sending}
-          aria-label="Message Kala"
+          aria-label="Message Dawn CAD"
           aria-describedby={`${helpId} ${counterId}`}
           aria-invalid={overLimit ? true : undefined}
           onChange={(event) => onDraftChange(event.currentTarget.value)}

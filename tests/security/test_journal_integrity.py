@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.persistence import (
+from dawn_cad_agent.persistence import (
     GENESIS_PREVIOUS_DIGEST,
     Database,
     EventChainFields,
@@ -26,7 +26,7 @@ from kala_agent.persistence import (
     JournalIntegrityError,
     chain_digest,
 )
-from kala_agent.persistence.database import _STATE_MIGRATION, _timestamp_to_iso
+from dawn_cad_agent.persistence.database import _STATE_MIGRATION, _timestamp_to_iso
 
 RECORDED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 TAMPERED_PAYLOAD = '{"a":1,"b":2}'

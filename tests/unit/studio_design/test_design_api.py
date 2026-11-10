@@ -15,21 +15,21 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.studio.design.intent import DESIGN_INTENT_INSTRUCTION
-from kala_agent.studio.providers.base import ChatOutcome, ProviderTimeoutError
-from kala_agent.studio.providers.dispatch import (
+from dawn_cad_agent.studio.design.intent import DESIGN_INTENT_INSTRUCTION
+from dawn_cad_agent.studio.providers.base import ChatOutcome, ProviderTimeoutError
+from dawn_cad_agent.studio.providers.dispatch import (
     MAX_REPAIR_PREVIOUS_CHARS,
     StudioChatTurn,
     _extract_design_json_block,
     _repair_prompt,
 )
-from kala_agent.studio.providers.dispatch import chat as dispatch_chat
-from kala_agent.studio.providers.openai_compat import (
+from dawn_cad_agent.studio.providers.dispatch import chat as dispatch_chat
+from dawn_cad_agent.studio.providers.openai_compat import (
     STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS,
     STUDIO_REQUEST_TIMEOUT_SECONDS,
     openai_compat_chat,
 )
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.studio.server import create_studio_app
 
 LOOPBACK_BASE_URL = "http://127.0.0.1"
 LAUNCH_TOKEN = "studio-test-token-0123456789abcdef"
@@ -613,7 +613,7 @@ def test_export_design_stl_is_binary(client: TestClient) -> None:
     )
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("model/stl")
-    assert response.content.startswith(b"kala-studio design mesh")
+    assert response.content.startswith(b"dawn-cad-studio design mesh")
 
 
 def test_export_request_needs_exactly_one_source(client: TestClient) -> None:
@@ -665,7 +665,7 @@ def test_compile_refusal_is_journalled_without_an_artifact(client: TestClient) -
 def test_design_routes_return_503_when_ocp_is_missing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("kala_agent.studio.server.design_available", lambda: False)
+    monkeypatch.setattr("dawn_cad_agent.studio.server.design_available", lambda: False)
     response = client.post("/api/studio/design", json=_lbracket_body())
     assert response.status_code == 503
     assert response.json()["code"] == "design_unavailable"
@@ -695,11 +695,11 @@ def test_journal_page_is_bounded_and_paginates(client: TestClient) -> None:
     assert empty.json()["next_after"] == 500
 
 
-def test_create_app_honours_kala_studio_data_dir(tmp_path: Path) -> None:
+def test_create_app_honours_dawn_cad_studio_data_dir(tmp_path: Path) -> None:
     studio_dir = tmp_path / "explicit-studio-dir"
     env = {
-        "KALA_STUDIO_DATA_DIR": str(studio_dir),
-        "KALA_STUDIO_TOKEN": LAUNCH_TOKEN,
+        "DAWN_CAD_STUDIO_DATA_DIR": str(studio_dir),
+        "DAWN_CAD_STUDIO_TOKEN": LAUNCH_TOKEN,
     }
     app = create_studio_app(environ=env)
     assert app.state.studio_data_dir == studio_dir
@@ -720,8 +720,8 @@ def test_create_app_honours_kala_studio_data_dir(tmp_path: Path) -> None:
 def test_provider_control_plane_does_not_import_the_kernel() -> None:
     import ast
 
-    import kala_agent.studio.providers.dispatch as dispatch_module
-    import kala_agent.studio.providers.local as local_module
+    import dawn_cad_agent.studio.providers.dispatch as dispatch_module
+    import dawn_cad_agent.studio.providers.local as local_module
 
     for module in (local_module, dispatch_module):
         assert module.__file__ is not None
@@ -733,10 +733,10 @@ def test_provider_control_plane_does_not_import_the_kernel() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module)
         assert not any(name == "OCP" or name.startswith("OCP.") for name in imported)
-        assert "kala_agent.studio.design.templates" not in imported
-        assert "kala_agent.studio.design.measure" not in imported
-        assert "kala_agent.studio.design.mesh" not in imported
-        assert "kala_agent.studio.design.compile_ocp" not in imported
+        assert "dawn_cad_agent.studio.design.templates" not in imported
+        assert "dawn_cad_agent.studio.design.measure" not in imported
+        assert "dawn_cad_agent.studio.design.mesh" not in imported
+        assert "dawn_cad_agent.studio.design.compile_ocp" not in imported
 
 
 def _valid_reply() -> str:
@@ -797,7 +797,7 @@ def test_a_reply_longer_than_the_display_bound_is_not_truncated_before_parsing(
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -816,7 +816,7 @@ def test_a_reply_longer_than_the_display_bound_is_not_truncated_before_parsing(
 
 
 def test_the_provider_reader_keeps_the_full_reply() -> None:
-    from kala_agent.studio.providers import openai_compat
+    from dawn_cad_agent.studio.providers import openai_compat
 
     content = "x" * 5_000 + '```json\n{"a":1}\n```'
     data = json.dumps({"choices": [{"message": {"content": content}}]}).encode("utf-8")
@@ -841,7 +841,7 @@ def test_remote_design_hook_parses_schema_json(monkeypatch: pytest.MonkeyPatch) 
         prompts.append(prompt)
         return ChatOutcome(text=_valid_reply(), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -880,7 +880,7 @@ def test_remote_design_hook_allows_one_repair_round_trip(
         prompts.append(prompt)
         return ChatOutcome(text=next(responses), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -924,7 +924,7 @@ def test_the_validation_repair_prompt_carries_the_instruction_the_schema_and_the
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -997,7 +997,7 @@ def test_the_validation_repair_text_names_both_errors(
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1039,7 +1039,7 @@ def test_remote_design_hook_fails_honestly_after_one_repair(
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1077,7 +1077,7 @@ def test_remote_missing_values_is_a_question_without_a_repair(
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1116,7 +1116,7 @@ def test_remote_repair_that_asks_for_values_is_a_question(
         prompts.append(prompt)
         return ChatOutcome(text=next(responses), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1185,7 +1185,7 @@ def test_remote_script_is_authored_from_a_non_template_prompt_with_a_cad_provide
             offline=False,
         )
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1219,7 +1219,7 @@ def test_remote_non_design_prompt_is_left_alone(monkeypatch: pytest.MonkeyPatch)
         timeouts.append(timeout)
         return ChatOutcome(text="plain reply", provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1251,7 +1251,7 @@ def test_design_turn_uses_the_longer_remote_timeout(
         timeouts.append(timeout)
         return ChatOutcome(text=next(replies), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     outcome = dispatch_chat(
         provider="openai",
         model="gpt-4o-mini",
@@ -1281,7 +1281,7 @@ def test_a_timed_out_design_turn_is_journalled_once(
     def timeout_chat(*_args: object, **_kwargs: object) -> ChatOutcome:
         raise ProviderTimeoutError("the provider request exceeded its bounded timeout")
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", timeout_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", timeout_chat)
     response = client.post(
         "/api/studio/chat",
         json={
@@ -1322,9 +1322,9 @@ def test_a_broken_journal_does_not_mask_the_provider_error(
     def broken_append(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("the journal is broken")
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", timeout_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", timeout_chat)
     monkeypatch.setattr(
-        "kala_agent.studio.session_journal.StudioSessionJournal.append", broken_append
+        "dawn_cad_agent.studio.session_journal.StudioSessionJournal.append", broken_append
     )
     response = client.post(
         "/api/studio/chat",
@@ -1444,7 +1444,7 @@ def test_an_unverified_build_is_repaired_with_the_build_feedback(
         prompts.append(prompt)
         return ChatOutcome(text=next(replies), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     response = client.post(
         "/api/studio/chat",
         json={
@@ -1498,7 +1498,7 @@ def test_a_spent_validation_repair_buys_no_build_repair(
         prompts.append(prompt)
         return ChatOutcome(text=next(replies), provider=provider, model=model, offline=False)
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     response = client.post(
         "/api/studio/chat",
         json={
@@ -1547,7 +1547,7 @@ def test_a_failed_repair_call_keeps_the_first_build(
             return ChatOutcome(text=next(replies), provider=provider, model=model, offline=False)
         raise ProviderTimeoutError("the provider request exceeded its bounded timeout")
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     response = client.post(
         "/api/studio/chat",
         json={
@@ -1617,7 +1617,7 @@ def test_a_failed_repair_call_after_a_refusal_says_no_part_was_built(
             )
         raise ProviderTimeoutError("the provider request exceeded its bounded timeout")
 
-    monkeypatch.setattr("kala_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
+    monkeypatch.setattr("dawn_cad_agent.studio.providers.dispatch.openai_compat_chat", fake_chat)
     response = client.post(
         "/api/studio/chat",
         json={

@@ -1,6 +1,6 @@
 """Regression tests for the statuses the local API error handler answers.
 
-``kala_agent.api.errors.handle_http_exception`` used to compare the status of
+``dawn_cad_agent.api.errors.handle_http_exception`` used to compare the status of
 an ``HTTPException`` against ``status.HTTP_500_BAD_REQUEST``, a name Starlette
 does not define. Every status of 400 or more that is not 404, 405 or 413
 therefore raised an ``AttributeError`` inside the handler, the server error
@@ -21,7 +21,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from kala_agent.api.errors import (
+from dawn_cad_agent.api.errors import (
     INTERNAL_ERROR_MESSAGE,
     METHOD_NOT_ALLOWED_MESSAGE,
     UNKNOWN_ROUTE_MESSAGE,

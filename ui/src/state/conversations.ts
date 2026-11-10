@@ -489,7 +489,7 @@ export function transcriptMarkdown(item: ConversationRecord): string {
   const lines: string[] = [];
   const title = item.title.trim() || 'Untitled conversation';
   lines.push(`# ${title}`, '');
-  lines.push(`_Kala Studio transcript · exported ${new Date().toISOString()}_`, '');
+  lines.push(`_Dawn CAD transcript · exported ${new Date().toISOString()}_`, '');
   if (item.latestDesign) {
     lines.push(
       `Design: ${item.latestDesign.label} · ${item.latestDesign.id}`,
@@ -498,7 +498,7 @@ export function transcriptMarkdown(item: ConversationRecord): string {
   }
   for (const message of item.messages) {
     const who =
-      message.role === 'user' ? 'You' : message.role === 'assistant' ? 'Kala' : 'Notice';
+      message.role === 'user' ? 'You' : message.role === 'assistant' ? 'Dawn CAD' : 'Notice';
     const facts = [
       formatTimestamp(message.createdAt),
       message.provider,

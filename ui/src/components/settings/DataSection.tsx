@@ -98,7 +98,7 @@ export function DataSection({
       <details className="settings-disclosure"><summary>Storage details</summary>
       <SettingsGroup title="What is stored where">
         <div className="settings-table-scroll">
-          <table className="data-table settings-storage" aria-label="Where Kala Studio stores data">
+          <table className="data-table settings-storage" aria-label="Where Dawn CAD stores data">
             <thead>
               <tr>
                 <th scope="col">Data</th>

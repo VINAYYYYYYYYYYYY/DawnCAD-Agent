@@ -1,6 +1,6 @@
 """Geometry and STL oracle cases.
 
-Meshes are built by ``kala_agent.studio.geometry`` exactly as the studio
+Meshes are built by ``dawn_cad_agent.studio.geometry`` exactly as the studio
 builds them. Default STL files are stored byte-for-byte because they are
 small. Maximum-tessellation STL files are represented by length and SHA-256
 only; the self-check regenerates the mesh and recomputes the digest rather
@@ -50,7 +50,7 @@ def _array_record(values: tuple[float, ...] | tuple[int, ...]) -> dict[str, obje
 
 
 def _mesh_record(kind: str, parameters: dict[str, object]) -> tuple[dict[str, object], bytes]:
-    from kala_agent.studio.geometry import (
+    from dawn_cad_agent.studio.geometry import (
         ANALYTIC_WARNING,
         MESH_ENGINE,
         build_primitive,
@@ -103,8 +103,8 @@ def _mesh_record(kind: str, parameters: dict[str, object]) -> tuple[dict[str, ob
 
 
 def _step_record(workdir: Path) -> dict[str, object]:
-    from kala_agent.studio.geometry import probe_step_capability
-    from kala_agent.studio.geometry.step import export_step_primitive
+    from dawn_cad_agent.studio.geometry import probe_step_capability
+    from dawn_cad_agent.studio.geometry.step import export_step_primitive
 
     capability = probe_step_capability()
     if not capability.available:
@@ -167,7 +167,7 @@ def _step_record(workdir: Path) -> dict[str, object]:
 
 
 def build(stl_dir: Path, step_workdir: Path) -> dict[str, object]:
-    from kala_agent.studio.geometry.limits import (
+    from dawn_cad_agent.studio.geometry.limits import (
         DEFAULT_BOX_EDGE_SUBDIVISIONS,
         DEFAULT_CYLINDER_HEIGHT_SEGMENTS,
         DEFAULT_CYLINDER_RADIAL_SEGMENTS,
@@ -181,7 +181,7 @@ def build(stl_dir: Path, step_workdir: Path) -> dict[str, object]:
         MAX_SPHERE_RINGS,
         MAX_SPHERE_SECTORS,
     )
-    from kala_agent.studio.geometry.primitives import (
+    from dawn_cad_agent.studio.geometry.primitives import (
         DEFAULT_BOX_SIZE_MM,
         DEFAULT_CYLINDER_HEIGHT_MM,
         DEFAULT_CYLINDER_RADIUS_MM,
@@ -229,9 +229,9 @@ def build(stl_dir: Path, step_workdir: Path) -> dict[str, object]:
         "corpus_schema_version": 1,
         "kind": "geometry_stl",
         "oracle_modules": (
-            "kala_agent.studio.geometry.meshes",
-            "kala_agent.studio.geometry.stl",
-            "kala_agent.studio.geometry.step",
+            "dawn_cad_agent.studio.geometry.meshes",
+            "dawn_cad_agent.studio.geometry.stl",
+            "dawn_cad_agent.studio.geometry.step",
         ),
         "defaults": {
             "box_size_mm": DEFAULT_BOX_SIZE_MM,
@@ -258,7 +258,7 @@ def build(stl_dir: Path, step_workdir: Path) -> dict[str, object]:
             "triangle_record_bytes": 50,
             "triangle_record_format": "<12fH",
             "attribute_byte_count": 0,
-            "header_fill": "kala-studio analytic tessellation, binary STL export",
+            "header_fill": "dawn-cad-studio analytic tessellation, binary STL export",
             "normal_source": "per-triangle geometric normal, not the smooth vertex normals",
         },
         "meshes": meshes,

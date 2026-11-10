@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "dawn-cad-design-intent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Dawn CAD design templates, DesignIntent validation and the strict local design-prompt parser"
+
+[dependencies]
+# Accepted crates consumed read-only through path dependencies. This cell keeps
+# its own workspace and lockfile so the parent workspace stays untouched.
+dawn-cad-contracts = { path = "../dawn-cad-contracts" }
+dawn-cad-json = { path = "../dawn-cad-json" }
+num-bigint = "0.4"
+num-traits = "0.2"
+regex = "1"
+
+[profile.release]
+strip = "symbols"

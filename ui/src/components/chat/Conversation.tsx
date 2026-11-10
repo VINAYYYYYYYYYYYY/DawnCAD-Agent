@@ -23,6 +23,7 @@ import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
 import { Input } from '../shared/Input';
 import type { ChatMessage, ConversationRecord } from '../../state/conversations';
+import { CadMark } from '../shared/BrandMarks';
 
 export interface ConversationProps {
   conversation: ConversationRecord | null;
@@ -81,9 +82,9 @@ function MessageRow({
       <div className="message-assistant">
         <div className="message-assistant__header">
           <span className="app-mark" aria-hidden="true">
-            K
+            <CadMark size={18} />
           </span>
-          <span className="message-assistant__name">Kala</span>
+          <span className="message-assistant__name">Dawn CAD</span>
           {facts.length > 0 ? (
             <span className="mono-small">{facts.join(' · ')}</span>
           ) : null}
@@ -144,7 +145,7 @@ export function Conversation({
         <div className="screen__body">
           <EmptyState
             title="No conversation selected"
-            description="Create a conversation to ask Kala for a part or an explanation."
+            description="Create a conversation to ask Dawn CAD for a part or an explanation."
             action={
               <Button variant="primary" leadingIcon={<Plus size={16} strokeWidth={1.5} />} onClick={onNewChat}>
                 New chat
@@ -256,7 +257,7 @@ export function Conversation({
             <EmptyState
               icon={MessageSquare}
               title="Nothing said yet"
-              description="Ask Kala to size a part, explain a drawing, or revise a design. Recent completed turns stay with this chat."
+              description="Ask Dawn CAD to size a part, explain a drawing, or revise a design. Recent completed turns stay with this chat."
             />
           ) : (
             <div className="thread-frame">

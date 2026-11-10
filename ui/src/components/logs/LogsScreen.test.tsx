@@ -306,7 +306,7 @@ describe('LogsScreen copy, export and clear', () => {
     await user.click(screen.getByRole('button', { name: 'Export JSONL' }));
     expect(downloadText).toHaveBeenCalledTimes(1);
     const [content, filename] = vi.mocked(downloadText).mock.calls[0]!;
-    expect(filename).toBe('kala-studio-journal.jsonl');
+    expect(filename).toBe('dawn-cad-studio-journal.jsonl');
     expect(content).toContain('design.checked');
     expect(content).not.toContain('chat.turn');
 
@@ -386,7 +386,7 @@ describe('LogsScreen backend log tab', () => {
 
   it('renders the captured tail with follow, copy and export', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
-    const tail = ['kala-studio listening on 127.0.0.1:8791', 'worker ready'];
+    const tail = ['dawn-cad-studio listening on 127.0.0.1:8791', 'worker ready'];
     render(
       <LogsScreen
         {...defaultProps}
@@ -406,7 +406,7 @@ describe('LogsScreen backend log tab', () => {
     await user.click(within(panel).getByRole('button', { name: 'Export' }));
     expect(downloadText).toHaveBeenCalledWith(
       tail.join('\n'),
-      'kala-studio-backend.log',
+      'dawn-cad-studio-backend.log',
       'text/plain;charset=utf-8',
     );
   });

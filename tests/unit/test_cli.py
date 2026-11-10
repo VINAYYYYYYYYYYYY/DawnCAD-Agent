@@ -1,4 +1,4 @@
-"""Unit tests for the local Kala command line adapter.
+"""Unit tests for the local Dawn CAD command line adapter.
 
 Every test runs offline against a temporary local data directory and reads only
 the JSON the adapter prints. No socket is opened and no credential is printed.
@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.api.boundary import API_TOKEN_FILE_NAME, issue_api_token, read_api_token
-from kala_agent.application import ApplicationError, KalaApplication
-from kala_agent.cli import (
+from dawn_cad_agent.api.boundary import API_TOKEN_FILE_NAME, issue_api_token, read_api_token
+from dawn_cad_agent.application import ApplicationError, DawnCadApplication
+from dawn_cad_agent.cli import (
     EXIT_ERROR,
     EXIT_FAILED_OUTCOME,
     EXIT_OK,
@@ -34,9 +34,9 @@ from kala_agent.cli import (
     load_uvicorn,
     main,
 )
-from kala_agent.config import Settings
+from dawn_cad_agent.config import Settings
 
-CLI_MODULE: ModuleType = importlib.import_module("kala_agent.cli.main")
+CLI_MODULE: ModuleType = importlib.import_module("dawn_cad_agent.cli.main")
 SECRET = "sk-cli-secret-value-must-not-be-printed-9876543210"
 COMMANDS = (
     "init",
@@ -79,9 +79,9 @@ def data_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def environ(data_dir: Path) -> dict[str, str]:
     return {
-        "KALA_AGENT_DATA_DIR": str(data_dir),
-        "KALA_AGENT_MODEL_PROVIDER": "local",
-        "KALA_AGENT_MODEL_ID": "local",
+        "DAWN_CAD_AGENT_DATA_DIR": str(data_dir),
+        "DAWN_CAD_AGENT_MODEL_PROVIDER": "local",
+        "DAWN_CAD_AGENT_MODEL_ID": "local",
     }
 
 
@@ -123,7 +123,7 @@ def test_serve_reports_a_missing_server_with_a_clear_message(
     with pytest.raises(ApplicationError) as excinfo:
         load_uvicorn()
     assert "uvicorn" in excinfo.value.message
-    assert "kala-agent[serve]" in excinfo.value.message
+    assert "dawn-cad-agent[serve]" in excinfo.value.message
     assert excinfo.value.code == "application_error"
 
 
@@ -177,7 +177,7 @@ def test_the_served_health_reports_local_facts_without_a_socket(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(CLI_MODULE, "load_uvicorn", _RecordingServer)
-    application = KalaApplication(Settings(data_dir=data_dir))
+    application = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         plan = build_serve_plan(application, port=8_777)
         assert (plan.target.host, plan.target.port) == ("127.0.0.1", 8_777)
@@ -621,9 +621,9 @@ def test_secrets_in_the_environment_are_never_printed(
     environ: dict[str, str],
 ) -> None:
     hostile = dict(environ)
-    hostile["KALA_AGENT_API_KEY"] = SECRET
+    hostile["DAWN_CAD_AGENT_API_KEY"] = SECRET
     hostile["OPENAI_API_KEY"] = SECRET
-    hostile["KALA_AGENT_MODEL_ENDPOINT"] = "http://127.0.0.1:11434/v1"
+    hostile["DAWN_CAD_AGENT_MODEL_ENDPOINT"] = "http://127.0.0.1:11434/v1"
     for argv in (
         ["init"],
         ["domains"],
@@ -643,7 +643,7 @@ def test_secrets_in_the_environment_are_never_printed(
 
 
 def test_invalid_configuration_is_reported_without_values(tmp_path: Path) -> None:
-    broken = {"KALA_AGENT_DATA_DIR": "relative/path", "KALA_AGENT_WORKER_COUNT": "0"}
+    broken = {"DAWN_CAD_AGENT_DATA_DIR": "relative/path", "DAWN_CAD_AGENT_WORKER_COUNT": "0"}
     out = io.StringIO()
     err = io.StringIO()
     code = main(["init"], environ=broken, stdout=out, stderr=err)
@@ -668,7 +668,7 @@ def test_injected_application_is_never_closed(
     data_dir: Path,
     environ: dict[str, str],
 ) -> None:
-    application = KalaApplication(Settings(data_dir=data_dir))
+    application = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         out = io.StringIO()
         assert main(["domains"], application=application, environ=environ, stdout=out) == 0

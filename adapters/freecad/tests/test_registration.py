@@ -8,18 +8,18 @@ from typing import Any, cast
 
 import pytest
 
-import kala_agent_freecad
-from kala_agent.contracts import SideEffectLevel, ToolCall, ToolDescriptor, ToolRunStatus
-from kala_agent.tools.executor import IsolationMode, ToolExecutor
-from kala_agent.tools.protocol import (
+import dawn_cad_agent_freecad
+from dawn_cad_agent.contracts import SideEffectLevel, ToolCall, ToolDescriptor, ToolRunStatus
+from dawn_cad_agent.tools.executor import IsolationMode, ToolExecutor
+from dawn_cad_agent.tools.protocol import (
     SubprocessToolHandler,
     ToolErrorCode,
     canonical_json_digest,
     canonical_json_dumps,
 )
-from kala_agent.tools.registry import ToolRegistrationError, ToolRegistry
-from kala_agent_freecad.availability import FreeCADAvailability, unavailable
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent.tools.registry import ToolRegistrationError, ToolRegistry
+from dawn_cad_agent_freecad.availability import FreeCADAvailability, unavailable
+from dawn_cad_agent_freecad.contracts import (
     DESIGN_INPUT_SCHEMA,
     DESIGN_OUTPUT_SCHEMA,
     DESIGN_TOOL_ID,
@@ -37,7 +37,7 @@ from kala_agent_freecad.contracts import (
     fem_handler,
     geometry_handler,
 )
-from kala_agent_freecad.registration import (
+from dawn_cad_agent_freecad.registration import (
     freecad_import_roots,
     register,
     register_if_available,
@@ -166,14 +166,16 @@ def test_registration_does_not_mutate_kernel_state() -> None:
     before = set(registry.tool_ids())
     register(registry, AVAILABLE)
     assert set(ToolRegistry().tool_ids()) == before == set()
-    assert not any(isinstance(value, ToolRegistry) for value in vars(kala_agent_freecad).values())
+    assert not any(
+        isinstance(value, ToolRegistry) for value in vars(dawn_cad_agent_freecad).values()
+    )
 
 
 def test_import_roots_are_empty_without_freecad() -> None:
     absent = unavailable("no freecadcmd here")
     assert freecad_import_roots(absent) == ()
     assert worker_import_roots(absent) == (
-        Path(kala_agent_freecad.__file__).resolve().parent.parent,
+        Path(dawn_cad_agent_freecad.__file__).resolve().parent.parent,
     )
 
 
@@ -186,7 +188,7 @@ def test_worker_import_roots_include_the_adapter(tmp_path: Path) -> None:
     available = _available_with_root(tmp_path)
     roots = worker_import_roots(available)
     assert available.import_root_paths[0] in roots
-    package_parent = Path(kala_agent_freecad.__file__).resolve().parent.parent
+    package_parent = Path(dawn_cad_agent_freecad.__file__).resolve().parent.parent
     assert package_parent in roots
     assert len(roots) == len(set(roots))
     assert all(root.is_dir() for root in roots)
@@ -216,9 +218,9 @@ def test_tool_identifiers_are_closed() -> None:
 
 
 def test_handlers_declare_the_entry_points_of_the_worker() -> None:
-    assert geometry_handler().entry_point == "kala_agent_freecad.worker:invoke_geometry"
-    assert fem_handler().entry_point == "kala_agent_freecad.worker:invoke_fem"
-    assert design_handler().entry_point == "kala_agent_freecad.worker:invoke_design"
+    assert geometry_handler().entry_point == "dawn_cad_agent_freecad.worker:invoke_geometry"
+    assert fem_handler().entry_point == "dawn_cad_agent_freecad.worker:invoke_fem"
+    assert design_handler().entry_point == "dawn_cad_agent_freecad.worker:invoke_design"
     assert geometry_handler().descriptor.tool_id == GEOMETRY_TOOL_ID
     assert fem_handler().descriptor.tool_id == FEM_TOOL_ID
 

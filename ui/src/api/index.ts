@@ -24,7 +24,7 @@ export {
   validateConnection,
   validateToken,
 } from './connection';
-export type { Connection, KalaBridge } from './connection';
+export type { Connection, DawnCadBridge } from './connection';
 export { getHealth, probeHealth } from './health';
 export { listIntegrations } from './integrations';
 export { foldProviderRecords, listCadProviders, listModels, listProviders } from './providers';

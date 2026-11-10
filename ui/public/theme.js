@@ -3,7 +3,7 @@
  * non-secret appearance preferences and never touches a token. */
 (function () {
   'use strict';
-  var STORAGE_KEY = 'kala-studio.preferences.v1';
+  var STORAGE_KEY = 'dawn-cad-studio.preferences.v1';
   var root = document.documentElement;
   var preference = {
     theme: 'system',

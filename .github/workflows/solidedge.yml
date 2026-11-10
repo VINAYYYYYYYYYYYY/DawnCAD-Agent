@@ -7,12 +7,12 @@ name: solidedge
 # What this workflow proves, and what it does not:
 # - It never provisions Windows silently: the bridge-only job runs on both
 #   Ubuntu and Windows; the Windows-local package job runs on Windows only.
-# - On the bridge-only Windows job, Kala core is never installed or imported.
+# - On the bridge-only Windows job, Dawn CAD core is never installed or imported.
 # - The Windows-local job installs root + bridge + client and runs the
 #   portable-import regression tests; those tests assert that importing on
 #   Windows does not pull the Linux application/tool plane. The strict Linux
 #   sandbox is explicitly NOT ported and no job claims it is.
-# - Live Solid Edge tests are skipped by default (`KALA_SOLIDEDGE_LIVE` is not
+# - Live Solid Edge tests are skipped by default (`DAWN_CAD_SOLIDEDGE_LIVE` is not
 #   set), so no hosted run claims native Solid Edge evidence.
 # - Hosted workflow definition only: this repository's development host ran
 #   the same commands locally; the remote runs are not claimed as executed.
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          # The bridge declares pywin32 for win32 only. Kala core is NOT
+          # The bridge declares pywin32 for win32 only. Dawn CAD core is NOT
           # installed here: these tests must pass without it.
           python -m pip install -e "adapters/solidedge-bridge[dev]"
 

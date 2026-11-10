@@ -3,6 +3,7 @@ import { ArrowRight, Settings2 } from 'lucide-react';
 import type { HealthResponse, ProviderRecord, SettingsResponse } from '../../api/types';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface OnboardingProps {
   health: HealthResponse | null;
@@ -33,14 +34,12 @@ export function Onboarding({
     <div className="onboarding-frame">
       <div className="onboarding-card">
         <div className="row">
-          <span className="app-mark app-mark--lg" aria-hidden="true">
-            K
-          </span>
+          <SunMark size={56} animation="rise" />
           <div>
-            <h1 className="onboarding-title">Kala Studio</h1>
+            <h1 className="onboarding-title">Dawn CAD</h1>
             <p className="onboarding-text">
               A local-first mechanical-design agent. Describe a part; an external CAD tool measures
-              it, and Kala names the tool that did.
+              it, and Dawn CAD names the tool that did.
             </p>
           </div>
         </div>

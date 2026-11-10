@@ -25,10 +25,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.studio.providers import cli_runtime
-from kala_agent.studio.providers.codex_cli import SPEC as CODEX_SPEC
-from kala_agent.studio.providers.opencode_cli import SPEC as OPENCODE_SPEC
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.studio.providers import cli_runtime
+from dawn_cad_agent.studio.providers.codex_cli import SPEC as CODEX_SPEC
+from dawn_cad_agent.studio.providers.opencode_cli import SPEC as OPENCODE_SPEC
+from dawn_cad_agent.studio.server import create_studio_app
 
 TOKEN = "probe-latency-token-0123456789abcdef"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -72,9 +72,9 @@ def _hermetic_environment(tmp_path: Path, **values: str) -> dict[str, str]:
     environment = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(home),
-        "KALA_STUDIO_CODEX_CLI_PATH": "/nonexistent/kala/codex",
-        "KALA_STUDIO_OPENCODE_CLI_PATH": "/nonexistent/kala/opencode",
-        "KALA_STUDIO_CLAUDE_CLI_PATH": "/nonexistent/kala/claude",
+        "DAWN_CAD_STUDIO_CODEX_CLI_PATH": "/nonexistent/dawncad/codex",
+        "DAWN_CAD_STUDIO_OPENCODE_CLI_PATH": "/nonexistent/dawncad/opencode",
+        "DAWN_CAD_STUDIO_CLAUDE_CLI_PATH": "/nonexistent/dawncad/claude",
     }
     environment.update(values)
     return environment
@@ -82,7 +82,7 @@ def _hermetic_environment(tmp_path: Path, **values: str) -> dict[str, str]:
 
 def test_a_hanging_cli_never_blocks_the_provider_routes(tmp_path: Path) -> None:
     fake = _fake_cli(tmp_path, "claude", "sleep 300")
-    environ = _hermetic_environment(tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake))
+    environ = _hermetic_environment(tmp_path, DAWN_CAD_STUDIO_CLAUDE_CLI_PATH=str(fake))
     with _app(tmp_path / "data", environ) as client:
         started = time.monotonic()
         response = client.get("/api/studio/providers")
@@ -136,7 +136,7 @@ def test_a_signed_in_cli_makes_the_studio_online(tmp_path: Path) -> None:
         "claude",
         'if [ "${1:-}" = "--version" ]; then echo "2.1.303 (Claude Code)"; exit 0; fi\nexit 0',
     )
-    environ = _hermetic_environment(tmp_path, KALA_STUDIO_CLAUDE_CLI_PATH=str(fake))
+    environ = _hermetic_environment(tmp_path, DAWN_CAD_STUDIO_CLAUDE_CLI_PATH=str(fake))
     environ.pop("OPENAI_API_KEY", None)
     environ.pop("OPENROUTER_API_KEY", None)
     with _app(tmp_path / "data", environ) as client:

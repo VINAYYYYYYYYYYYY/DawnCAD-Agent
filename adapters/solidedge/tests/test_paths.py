@@ -7,19 +7,21 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent_solidedge import paths
+from dawn_cad_agent_solidedge import paths
 
 
 def test_windows_defaults_use_local_app_data() -> None:
-    environment = {"LOCALAPPDATA": r"C:\Users\kala\AppData\Local"}
+    environment = {"LOCALAPPDATA": r"C:\Users\dawncad\AppData\Local"}
 
     token = paths.default_token_file(environment=environment, platform="win32")
     runs = paths.default_output_dir(environment=environment, platform="win32")
 
     assert token is not None
     assert runs is not None
-    assert str(token).replace("\\", "/").endswith("AppData/Local/Kala/SolidEdgeBridge/bridge.token")
-    assert str(runs).replace("\\", "/").endswith("AppData/Local/Kala/SolidEdge/runs")
+    assert (
+        str(token).replace("\\", "/").endswith("AppData/Local/DawnCAD/SolidEdgeBridge/bridge.token")
+    )
+    assert str(runs).replace("\\", "/").endswith("AppData/Local/DawnCAD/SolidEdge/runs")
 
 
 def test_no_linux_token_or_run_default_exists() -> None:
@@ -28,7 +30,9 @@ def test_no_linux_token_or_run_default_exists() -> None:
 
 
 def test_a_linux_home_is_never_used_as_a_runtime_default() -> None:
-    resolved = paths.resolve_token_file(None, environment={"HOME": "/home/kala"}, platform="linux")
+    resolved = paths.resolve_token_file(
+        None, environment={"HOME": "/home/dawncad"}, platform="linux"
+    )
     assert resolved is None
     assert paths.resolve_output_dir(None, environment={}, platform="linux") is None
 
@@ -54,15 +58,15 @@ def test_the_default_bridge_url_is_loopback() -> None:
 
 
 def test_the_token_filename_matches_the_bridge_contract() -> None:
-    # The bridge writes ``bridge.token`` under %LOCALAPPDATA%/Kala/SolidEdgeBridge.
+    # The bridge writes ``bridge.token`` under %LOCALAPPDATA%/DawnCAD/SolidEdgeBridge.
     assert paths.TOKEN_FILENAME == "bridge.token"
-    assert paths.DATA_DIR_PARTS == ("Kala", "SolidEdgeBridge")
+    assert paths.DATA_DIR_PARTS == ("DawnCAD", "SolidEdgeBridge")
 
 
 def test_windows_without_local_app_data_falls_back_to_the_user_profile() -> None:
     token = paths.default_token_file(environment={}, platform="win32")
     assert token is not None
-    assert token.parts[-3:] == ("Kala", "SolidEdgeBridge", "bridge.token")
+    assert token.parts[-3:] == ("DawnCAD", "SolidEdgeBridge", "bridge.token")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission check")

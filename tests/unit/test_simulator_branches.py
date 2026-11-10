@@ -13,9 +13,9 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import ToolRunStatus
-from kala_agent.tools import simulator as simulator_module
-from kala_agent.tools.protocol import (
+from dawn_cad_agent.contracts import ToolRunStatus
+from dawn_cad_agent.tools import simulator as simulator_module
+from dawn_cad_agent.tools.protocol import (
     PROTOCOL_VERSION,
     JSONValue,
     ToolEnvelopeKind,
@@ -25,7 +25,7 @@ from kala_agent.tools.protocol import (
     ToolWorkspaceError,
     resolve_workspace_path,
 )
-from kala_agent.tools.simulator import (
+from dawn_cad_agent.tools.simulator import (
     _MAX_REPORTED_MASS_KG,
     _MAX_REPORTED_SLENDERNESS,
     _MAX_REPORTED_VOLUME_MM3,
@@ -553,7 +553,7 @@ def test_register_reference_evaluator_requires_a_registry() -> None:
 
 
 def test_registration_uses_the_shared_schema_digests() -> None:
-    from kala_agent.tools.registry import ToolRegistry
+    from dawn_cad_agent.tools.registry import ToolRegistry
 
     registry = ToolRegistry()
     descriptor = register_simulator(registry)
@@ -565,7 +565,7 @@ def test_registration_uses_the_shared_schema_digests() -> None:
 
 
 def test_registration_honours_custom_identity() -> None:
-    from kala_agent.tools.registry import ToolRegistry
+    from dawn_cad_agent.tools.registry import ToolRegistry
 
     registry = ToolRegistry()
     assert register_simulator(registry, tool_id="a.tool", version="1.2.3").version == "1.2.3"

@@ -218,7 +218,7 @@ Status as of 2026-09-26:
    **Partially met.** Two hand-written AST tests replace an import-linter contract:
    `tests/unit/test_kernel.py:268` rejects `domains`, `runtime`, and `tools` imports from every
    `kernel/*.py`; `tests/unit/test_domains.py:975` rejects anything outside
-   `kala_agent.contracts` and `kala_agent.domains` from every `domains/**/*.py`, and asserts the
+   `dawn_cad_agent.contracts` and `dawn_cad_agent.domains` from every `domains/**/*.py`, and asserts the
    module count so a new file cannot be added unnoticed. Neither walks the **transitive** closure, and
    no `import-linter` contract is configured.
 2. The domain-vocabulary deny-list test passes. **Not met.** No deny-list test exists. Field
@@ -227,7 +227,7 @@ Status as of 2026-09-26:
 3. `wing` and `building` packages load and complete a workflow each on the unmodified kernel.
    **Met for the declarative surface.** All three packages run through the same `DomainEvaluator`
    interface (`tests/unit/test_domains.py:729`) and all three evaluate through
-   `kala-agent evaluate --domain <name>` and `POST /api/v1/domains/{domain}/evaluations`. Only the
+   `dawn-cad-agent evaluate --domain <name>` and `POST /api/v1/domains/{domain}/evaluations`. Only the
    mechanical package has a runnable committed-revision workflow; wing and building reach an
    evaluation and its report, not a `PRE_COMMIT` commit.
 4. A domain package can be added by writing only data files, with no kernel or tool source change, and

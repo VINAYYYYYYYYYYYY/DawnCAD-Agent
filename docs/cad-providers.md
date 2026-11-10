@@ -1,6 +1,6 @@
-# Kala Studio CAD providers
+# Dawn CAD providers
 
-> Scope: the CAD **provider** model of ADR-0011 — who builds a Kala design,
+> Scope: the CAD **provider** model of ADR-0011 — who builds a Dawn CAD design,
 > who measures it, how each provider is discovered on the host, what it
 > delivers, and what is *not* proven yet.
 >
@@ -12,10 +12,10 @@
 
 ## The one-paragraph version
 
-Kala is the **orchestrator, not the modeller**. A chat turn is turned into a
+Dawn CAD is the **orchestrator, not the modeller**. A chat turn is turned into a
 `ConstructionScript` plus a *declared* intent (label, material, declared
 tolerances), and a **CAD provider builds the model**. The provider reports
-**its own** measured properties; Kala never substitutes a number the provider
+**its own** measured properties; Dawn CAD never substitutes a number the provider
 did not report. The provider's exported `STEP` is then imported by
 OpenCascade **for display only** — the model is never modified, re-measured
 or re-exported by the viewer.
@@ -25,9 +25,9 @@ it starts empty. A design turn with no chosen provider asks which one to use
 and builds nothing.
 
 **Since the cutover (ADR-0010 phase 2, 2026-10-20) the whole model is
-native.** The `opencascade` provider is the Rust `kala-cad` adapter over the
+native.** The `opencascade` provider is the Rust `dawn-cad` adapter over the
 **real OpenCascade 7.9.3** (one narrow C++ shim that calls OCCT and never
-rewrites it), and the `freecad` provider is the Rust `kala-cad-providers`
+rewrites it), and the `freecad` provider is the Rust `dawn-cad-providers`
 connection that drives the user's own `FreeCADCmd`. The Python provider
 implementations are still in the tree as the differential oracle, but they are
 **not** on the product path any more.
@@ -38,7 +38,7 @@ implementations are still in the tree as the differential oracle, but they are
 |---|---|---|---|
 | `solidedge` | Windows with Solid Edge, via the ADR-0008 bridge. **Live proof pending.** | Solid Edge | Native part, STEP export, Solid Edge mass properties |
 | `freecad` | Any OS with FreeCAD (1.1.4 on the dev host), via the ADR-0007 adapter. **Detected on the system; FreeCAD is never bundled.** | FreeCAD | FCStd, STEP export, FreeCAD-measured properties |
-| `opencascade` | Built-in. **Only when the user explicitly selects it** | Kala's native `kala-cad` adapter over the real **OpenCascade 7.9.3** | STEP, OCCT-measured properties |
+| `opencascade` | Built-in. **Only when the user explicitly selects it** | Dawn CAD's native `dawn-cad` adapter over the real **OpenCascade 7.9.3** | STEP, OCCT-measured properties |
 
 **Read the "Delivers" column as the model's contract, not as a record.**
 `freecad` and `opencascade` have been exercised on this host and their
@@ -75,7 +75,7 @@ This is the rule the whole model turns on:
 
 ## `opencascade` — the opt-in builder
 
-The built-in OpenCascade path is the Rust `kala-cad` crate: a bounded
+The built-in OpenCascade path is the Rust `dawn-cad` crate: a bounded
 `ConstructionScript` subset (`sketch`, `extrude`, `pocket`, `revolve`,
 `place`, `fuse`) compiled to a `TopoDS_Shape` by the **real OCCT 7.9.3 SDK**,
 measured with `BRepGProp`, drawn with `HLRBRep_Algo` and sectioned with
@@ -120,12 +120,12 @@ adapter** (`src/ffi/adapter.cpp`); it does not re-implement the kernel.
 
 ### The installed app: FreeCAD is detected, not bundled
 
-Since the cutover the connection is the Rust `kala-cad-providers` crate, and
+Since the cutover the connection is the Rust `dawn-cad-providers` crate, and
 the **installed app carries the adapter with it**:
 
-* The package stages `adapters/freecad/src/kala_agent_freecad/` (the adapter
-  modules), `adapters/freecad/src/kala_agent/` (the shared pure-Python
-  dependency the adapter imports) and `adapters/freecad/mod/Kala` (the
+* The package stages `adapters/freecad/src/dawn_cad_agent_freecad/` (the adapter
+  modules), `adapters/freecad/src/dawn_cad_agent/` (the shared pure-Python
+  dependency the adapter imports) and `adapters/freecad/mod/DawnCAD` (the
   workbench addon). **FreeCAD itself is not bundled**; the provider finds
   the adapter by walking the executable's ancestors, so no repository
   checkout and **no virtualenv** are needed on the target.
@@ -142,7 +142,7 @@ the **installed app carries the adapter with it**:
   support cp311, cp312, cp313, cp314 only. Install a FreeCAD build with a
   supported Python.` (The exact wording names the detected version and the
   supported set.)
-* The `mod/Kala` addon is **staged, not installed**: the service never
+* The `mod/DawnCAD` addon is **staged, not installed**: the service never
   writes into FreeCAD's directories. The supported install method is to copy
   the add-on from the repository's `adapters/freecad` tree into FreeCAD's
   user `Mod` directory, with the Python dependencies for the matching ABI:
@@ -152,14 +152,14 @@ the **installed app carries the adapter with it**:
   ABI=$(FreeCADCmd -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
   MOD="${XDG_DATA_HOME:-$HOME/.local/share}/FreeCAD"
   [ -d "$MOD/v1-1" ] && MOD="$MOD/v1-1"
-  mkdir -p "$MOD/Mod/Kala"
-  cp -r "$ADAPTER/mod/Kala/." "$MOD/Mod/Kala/"
-  cp -r "$ADAPTER/src" "$MOD/Mod/Kala/src"
-  cp -r "$ADAPTER/site-packages-$ABI" "$MOD/Mod/Kala/site-packages-$ABI"
+  mkdir -p "$MOD/Mod/DawnCAD"
+  cp -r "$ADAPTER/mod/DawnCAD/." "$MOD/Mod/DawnCAD/"
+  cp -r "$ADAPTER/src" "$MOD/Mod/DawnCAD/src"
+  cp -r "$ADAPTER/site-packages-$ABI" "$MOD/Mod/DawnCAD/site-packages-$ABI"
   ```
 
   The add-on finds its payload next to itself or through
-  `KALA_FREECAD_SYS_PATH`; it never uses a virtualenv. When the payload is
+  `DAWN_CAD_FREECAD_SYS_PATH`; it never uses a virtualenv. When the payload is
   missing, the design response says so in its status field instead of
   failing with a traceback.
 
@@ -180,7 +180,7 @@ directory and runs:
 ```
 
 The driver imports the adapter distribution's documented entry point
-(`kala_agent_freecad.cad.design.run`), lowers the shared
+(`dawn_cad_agent_freecad.cad.design.run`), lowers the shared
 `ConstructionScript`, builds the model in a FreeCAD document, exports **STEP
 and FCStd**, reopens the FCStd to measure FreeCAD's own bounding box and
 solid count, and writes a JSON result file. The provider re-reads that file,
@@ -262,7 +262,7 @@ place-only script expects `solid_count = 2` and the check row is
 
 `centroid_mm` and `mass_g` are `null`. The adapter's measurement block has
 volume, area and bounding box; the provider reopens the FCStd for the exact
-min/max and the solid count. **Kala never fills those two in.**
+min/max and the solid count. **Dawn CAD never fills those two in.**
 
 ## Cuts: the plane rule, the check and the per-pocket warnings
 
@@ -373,10 +373,10 @@ recompute.
 
 * `probe()` refuses a non-Windows host immediately with a reason. On Linux
   the route is a `503`, never a fabricated build.
-* On Windows it resolves the bridge URL from `KALA_SOLIDEDGE_BRIDGE_URL`
+* On Windows it resolves the bridge URL from `DAWN_CAD_SOLIDEDGE_BRIDGE_URL`
   (default `http://127.0.0.1:8797`) and the token file from
-  `KALA_SOLIDEDGE_TOKEN_FILE` (default
-  `%LOCALAPPDATA%\Kala\SolidEdgeBridge\bridge.token`). It requires a
+  `DAWN_CAD_SOLIDEDGE_TOKEN_FILE` (default
+  `%LOCALAPPDATA%\DawnCAD\SolidEdgeBridge\bridge.token`). It requires a
   loopback HTTP URL, reads the token **without logging it**, disables proxy
   handling, refuses redirects, and asks the authenticated `/v1/health`
   route. `available` is true only when the bridge itself says `available`
@@ -525,7 +525,7 @@ The download filename is `<label-slug>-<digest8>.<ext>` — for FreeCAD, the
 | 422 | `design_rejected` | the provider refused or failed, or its STEP could not be imported |
 | 422 | `invalid_step` / `step_too_complex` | the uploaded STEP is unreadable / still too complex after one coarser retry |
 | 404 | `design_not_found` | no completed provider build under that id |
-| 413 | `payload_too_large` | the STEP import is over `KALA_STEP_IMPORT_MAX_BYTES`; every other route is over 262 144 bytes |
+| 413 | `payload_too_large` | the STEP import is over `DAWN_CAD_STEP_IMPORT_MAX_BYTES`; every other route is over 262 144 bytes |
 | 499 | `design_cancelled` | the client closed the request; the turn stopped and nothing after it was journalled |
 | 503 | `provider_unavailable` | the probe says unavailable; the detail carries the reason and the available ids |
 | 503 | `design_unavailable` | the OpenCascade kernel cannot execute, so the view importer cannot run (a portable build links no kernel) |
@@ -535,7 +535,7 @@ The download filename is `<label-slug>-<digest8>.<ext>` — for FreeCAD, the
 The view-only import has its **own** limit, separate from the shared 256 KiB
 Studio body limit:
 
-| Value of `KALA_STEP_IMPORT_MAX_BYTES` | Result |
+| Value of `DAWN_CAD_STEP_IMPORT_MAX_BYTES` | Result |
 |---|---|
 | absent or blank | the 64 MiB default |
 | an integer in `1 … 536 870 912` (1 B … 512 MiB) | that value |
@@ -567,7 +567,7 @@ after it**: no build completion, no `artifact.stored`, no measurement, no
 check. The half-built design is discarded and is never journaled as a
 design.
 
-The journal itself is now **native** (`kala-studio-journal`): the same
+The journal itself is now **native** (`dawn-cad-studio-journal`): the same
 hash-chained SQLite file, the same rows and the same chain digests as the
 Python journal, which can still open and extend it.
 
@@ -619,8 +619,8 @@ The composer's **CAD-target selector** is the only way to choose a provider.
    The contract allows it and the 1 800 s deadline covers it, but it is not
    a pleasant chat turn, and the margin shrinks on a loaded host.
 2. **The providers are native now, and the identity difference is declared.**
-   The front door computes the geometry itself (through `kala-cad`) and owns
-   the provider connections (through `kala-cad-providers`). The two
+   The front door computes the geometry itself (through `dawn-cad`) and owns
+   the provider connections (through `dawn-cad-providers`). The two
    **declared** differences against the Python oracle are the OpenCascade
    binding identity and the display-mesh vertex order; the geometry, the
    measurements, the checks, the drawing and the section are identical.
@@ -636,7 +636,7 @@ The composer's **CAD-target selector** is the only way to choose a provider.
 6. **A compound's volume is the sum of its solids.** Correct for the
    disjoint corpus; an overlapping assembly would be double-counted.
 7. **The construction subset is bounded.** `helix`, `fillet`, `move`,
-   `resize` and `compound` are refused by name; Kala never approximates a
+   `resize` and `compound` are refused by name; Dawn CAD never approximates a
    thread as a cylinder or skips a fillet.
 8. **A design with no `provider.build.completed` event is not loadable.**
    Pre-provider designs in an old session journal return `404`; the journal
@@ -664,11 +664,11 @@ The composer's **CAD-target selector** is the only way to choose a provider.
 - `docs/construction-semantics.md` pins the construction semantics that the
   provider corpus is measured against.
 - The **native** provider implementation:
-  `backend/crates/kala-cad/` (the OpenCascade adapter),
-  `backend/crates/kala-cad-providers/` (the FreeCAD and Solid Edge
-  connections) and `backend/crates/kala-studio/src/native_geometry/`
+  `backend/crates/dawn-cad/` (the OpenCascade adapter),
+  `backend/crates/dawn-cad-providers/` (the FreeCAD and Solid Edge
+  connections) and `backend/crates/dawn-cad-studio/src/native_geometry/`
   (the design service).
 - The **Python** provider implementation, kept as the differential oracle:
-  `src/kala_agent/studio/design/providers/` (`base.py`, `opencascade.py`,
-  `freecad.py`, `solidedge.py`) and `src/kala_agent/studio/design/service.py`.
+  `src/dawn_cad_agent/studio/design/providers/` (`base.py`, `opencascade.py`,
+  `freecad.py`, `solidedge.py`) and `src/dawn_cad_agent/studio/design/service.py`.
 - The adapter source and its install notes: `adapters/freecad/README.md`.

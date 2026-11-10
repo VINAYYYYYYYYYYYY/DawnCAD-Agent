@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     PlanStep,
     RunBudget,
     SideEffectLevel,
@@ -16,9 +16,9 @@ from kala_agent.contracts import (
     ToolResult,
     ToolRunStatus,
 )
-from kala_agent.kernel.budget import BudgetExhaustedError, BudgetLedger
-from kala_agent.runtime import agent as agent_module
-from kala_agent.runtime.agent import (
+from dawn_cad_agent.kernel.budget import BudgetExhaustedError, BudgetLedger
+from dawn_cad_agent.runtime import agent as agent_module
+from dawn_cad_agent.runtime.agent import (
     MAX_AGENT_TASKS,
     MAX_PARALLEL_TASKS,
     NEVER_DEGRADED_ERRORS,
@@ -50,7 +50,7 @@ from kala_agent.runtime.agent import (
     _thaw_object,
     _validate_task_graph,
 )
-from kala_agent.runtime.model_gateway import (
+from dawn_cad_agent.runtime.model_gateway import (
     EgressDeniedError,
     ModelCapability,
     ModelCapabilityError,
@@ -60,10 +60,10 @@ from kala_agent.runtime.model_gateway import (
     ProviderDegradedError,
     StructuredOutputError,
 )
-from kala_agent.tools.executor import IsolationMode, ToolExecutor
-from kala_agent.tools.protocol import JSONValue, canonical_json_dumps
-from kala_agent.tools.registry import ToolRegistry
-from kala_agent.tools.simulator import register_reference_evaluator
+from dawn_cad_agent.tools.executor import IsolationMode, ToolExecutor
+from dawn_cad_agent.tools.protocol import JSONValue, canonical_json_dumps
+from dawn_cad_agent.tools.registry import ToolRegistry
+from dawn_cad_agent.tools.simulator import register_reference_evaluator
 
 ISSUED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
@@ -985,7 +985,7 @@ def test_coordinator_denies_undeclared_capabilities(tmp_path: Path) -> None:
 
 
 def test_coordinator_requires_a_policy_for_side_effecting_tools(tmp_path: Path) -> None:
-    from kala_agent.tools.simulator import (
+    from dawn_cad_agent.tools.simulator import (
         INPUT_SCHEMA,
         OUTPUT_SCHEMA,
         register_simulator,
@@ -1142,7 +1142,7 @@ def test_model_planner_exposes_its_response_schema() -> None:
     assert planner.gateway is gateway
     assert planner.catalog is catalog
     schema = planner.response_schema()
-    assert schema["title"] == "kala.plan"
+    assert schema["title"] == "dawncad.plan"
     assert schema["required"] == ["steps"]
     items = cast("dict[str, Any]", cast("Mapping[str, Any]", schema["properties"])["steps"])[
         "items"

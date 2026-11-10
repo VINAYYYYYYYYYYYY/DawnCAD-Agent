@@ -16,15 +16,15 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.studio.geometry.meshes import build_primitive, signed_volume
-from kala_agent.studio.geometry.primitives import (
+from dawn_cad_agent.studio.geometry.meshes import build_primitive, signed_volume
+from dawn_cad_agent.studio.geometry.primitives import (
     DEFAULT_BOX_SIZE_MM,
     DEFAULT_CYLINDER_HEIGHT_MM,
     DEFAULT_CYLINDER_RADIUS_MM,
     DEFAULT_SPHERE_RADIUS_MM,
     resolve_dimension_parameters,
 )
-from kala_agent.studio.geometry.step import (
+from dawn_cad_agent.studio.geometry.step import (
     StepCapability,
     StepUnavailableError,
     export_step_primitive,
@@ -34,7 +34,7 @@ from kala_agent.studio.geometry.step import (
 
 @pytest.fixture
 def workdir() -> Iterator[Path]:
-    with tempfile.TemporaryDirectory(prefix="kala-studio-step-test-") as handle:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-studio-step-test-") as handle:
         yield Path(handle)
 
 
@@ -88,7 +88,7 @@ def test_default_export_matches_default_preview_volume() -> None:
 
 def test_absent_ocp_raises_step_unavailable(monkeypatch: pytest.MonkeyPatch, workdir: Path) -> None:
     monkeypatch.setattr(
-        "kala_agent.studio.geometry.step.probe_step_capability",
+        "dawn_cad_agent.studio.geometry.step.probe_step_capability",
         lambda: StepCapability(available=False, module_name=None),
     )
     with pytest.raises(StepUnavailableError):

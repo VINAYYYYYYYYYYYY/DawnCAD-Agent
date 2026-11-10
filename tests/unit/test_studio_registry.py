@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from kala_agent.studio.integrations.registry import (
+from dawn_cad_agent.studio.integrations.registry import (
     build_registry,
     integration_by_id,
     list_capabilities,

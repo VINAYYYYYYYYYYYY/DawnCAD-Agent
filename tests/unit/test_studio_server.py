@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.studio.geometry.step import probe_step_capability
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.studio.geometry.step import probe_step_capability
+from dawn_cad_agent.studio.server import create_studio_app
 
 LOOPBACK_BASE_URL = "http://127.0.0.1"
 LAUNCH_TOKEN = "studio-test-token-0123456789abcdef"
@@ -55,7 +55,7 @@ def _forbid_external(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture
 def data_dir() -> Path:
-    with tempfile.TemporaryDirectory(prefix="kala-studio-test-") as handle:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-studio-test-") as handle:
         yield Path(handle)
 
 
@@ -101,15 +101,15 @@ def test_health_reflects_step_capability(client: TestClient) -> None:
 
 def test_health_publishes_the_real_design_turn_budget(client: TestClient) -> None:
     """The published budget is the backend's own worst case, not a guess."""
-    from kala_agent.studio.design.providers.freecad import (
+    from dawn_cad_agent.studio.design.providers.freecad import (
         DEFAULT_TIMEOUT_SECONDS as FREECAD_BUILD_SECONDS,
     )
-    from kala_agent.studio.providers.dispatch import (
+    from dawn_cad_agent.studio.providers.dispatch import (
         DESIGN_BUILD_TIMEOUT_SECONDS,
         DESIGN_TURN_BUILD_ATTEMPTS,
         design_turn_budget_seconds,
     )
-    from kala_agent.studio.providers.openai_compat import (
+    from dawn_cad_agent.studio.providers.openai_compat import (
         STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS,
     )
 
@@ -277,7 +277,7 @@ def test_export_box_as_stl_returns_binary(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("model/stl")
     assert response.headers["content-disposition"].startswith("attachment")
-    assert response.content.startswith(b"kala-studio ")
+    assert response.content.startswith(b"dawn-cad-studio ")
 
 
 def test_export_box_as_step_returns_iso_text(client: TestClient) -> None:
@@ -305,7 +305,7 @@ def test_export_box_with_default_parameters_as_stl(client: TestClient) -> None:
         json={"kind": "box", "format": "stl"},
     )
     assert response.status_code == 200
-    assert response.content.startswith(b"kala-studio ")
+    assert response.content.startswith(b"dawn-cad-studio ")
 
 
 def test_export_box_with_default_parameters_as_step(client: TestClient) -> None:
@@ -545,7 +545,7 @@ def test_chat_refuses_invalid_history_before_dispatch(
         calls.append(kwargs)
         raise AssertionError("an invalid history must never reach the provider")
 
-    monkeypatch.setattr("kala_agent.studio.server.chat", fail)
+    monkeypatch.setattr("dawn_cad_agent.studio.server.chat", fail)
     too_long = "x" * 32_769
     for history in (
         "not-an-array",

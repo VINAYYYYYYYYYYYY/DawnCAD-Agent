@@ -237,7 +237,7 @@ beforeEach(() => {
     bridgeAvailable: false,
     health: {
       status: 'ok',
-      service: 'kala-studio',
+      service: 'dawn-cad-studio',
       version: '0.1.0',
       offline: false,
       step_available: true,
@@ -264,7 +264,7 @@ describe('App integration', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const composer = screen.getByPlaceholderText(/Ask Kala/);
+    const composer = screen.getByPlaceholderText(/Ask Dawn CAD/);
     await user.type(composer, 'Explain fillets vs chamfers');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
 
@@ -290,7 +290,7 @@ describe('App integration', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.type(screen.getByPlaceholderText(/Ask Kala/), 'Design an L-bracket');
+    await user.type(screen.getByPlaceholderText(/Ask Dawn CAD/), 'Design an L-bracket');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
 
     expect(await screen.findByText('Here is the bracket.')).toBeInTheDocument();
@@ -383,7 +383,7 @@ describe('App integration', () => {
 
     expect(screen.getByText(/Revising/)).toBeInTheDocument();
     expect(screen.getByDisplayValue('the upright junction')).toBeInTheDocument();
-    await user.type(screen.getByPlaceholderText(/Ask Kala/), 'Make the upright 60 mm tall');
+    await user.type(screen.getByPlaceholderText(/Ask Dawn CAD/), 'Make the upright 60 mm tall');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
 
     await waitFor(() => expect(chatApi.sendChat).toHaveBeenCalledTimes(1));

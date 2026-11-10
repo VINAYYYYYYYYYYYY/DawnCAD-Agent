@@ -1,4 +1,4 @@
-# Understanding and building Kala Agent
+# Understanding and building Dawn CAD Agent
 
 ## A guide for a mechanical engineering student learning computer science
 
@@ -6,7 +6,7 @@ Written from the working tree on 15 October 2026. This includes the current, unc
 
 ## 1. What you are actually building
 
-Kala is an engineering design system with several distinct jobs:
+Dawn CAD is an engineering design system with several distinct jobs:
 
 1. Represent a design and its requirements in structured records.
 2. Evaluate parameters using engineering domain logic.
@@ -18,13 +18,13 @@ Kala is an engineering design system with several distinct jobs:
 
 The most useful initial distinction is between **the engineering calculation** and **the system that makes the calculation reproducible, controllable, and traceable**. A stress formula may occupy ten lines. Validating its inputs, tracking its version, preserving its outputs, handling failures, and preventing an invalid commit take far more code.
 
-Think of a controlled engineering workshop. Domain logic is the engineering calculation sheet. Contracts are the drawing and inspection formats. The kernel is the production procedure and interlocks. Persistence is the controlled document archive. The tool executor is the interface to machinery. A model is a design assistant whose proposals still need inspection. `KalaApplication` assembles these systems into a usable process.
+Think of a controlled engineering workshop. Domain logic is the engineering calculation sheet. Contracts are the drawing and inspection formats. The kernel is the production procedure and interlocks. Persistence is the controlled document archive. The tool executor is the interface to machinery. A model is a design assistant whose proposals still need inspection. `DawnCadApplication` assembles these systems into a usable process.
 
 These analogies explain responsibilities, but have limits: software validation cannot establish physical correctness, and recording a result does not make it a correct result.
 
 ### Two paths you must keep separate
 
-**Core reference path:** the CLI or HTTP API calls `KalaApplication`, which runs deterministic arithmetic evaluators, manages checkpoints, and writes revisions. The default model client is offline and deterministic. The mechanical reference workflow does not send its evaluation through the subprocess tool executor.
+**Core reference path:** the CLI or HTTP API calls `DawnCadApplication`, which runs deterministic arithmetic evaluators, manages checkpoints, and writes revisions. The default model client is offline and deterministic. The mechanical reference workflow does not send its evaluation through the subprocess tool executor.
 
 **FreeCAD design path:** the FreeCAD dock accepts a prompt, the adapter calls remote models, parses a construction script, compiles that script into tool calls, checks their procedure, and executes CAD operations. This path has its own GUI, orchestration, and run logging. The core composition root does not automatically register this package.
 
@@ -36,23 +36,23 @@ The mechanical, wing, and building domain simulations are closed-form surrogates
 
 ## 2. A map of the repository
 
-Start from the project root, `/home/v9i/Projects/Kala-Agent`.
+Start from the project root, `/home/v9i/Projects/DawnCAD-Agent`.
 
 - `pyproject.toml`: package metadata, dependencies, executable entry point, and lint/test/type-check configuration.
-- `src/kala_agent/contracts/`: shared data records and construction-script vocabulary.
-- `src/kala_agent/domains/`: mechanical, wing, and building parameters, calculations, evaluations, and workflow declarations.
-- `src/kala_agent/kernel/`: workflow execution, plan validation, policy, resource accounting, and memory support.
-- `src/kala_agent/persistence/`: SQLite records, event history, revision repositories, snapshots, and artifact bytes.
-- `src/kala_agent/tools/`: registry, wire protocol, executor, sandbox support, and reference simulator tool.
-- `src/kala_agent/runtime/`: planners, agent coordination, and model clients/gateway.
-- `src/kala_agent/application.py`: construction and coordination of the core services.
-- `src/kala_agent/api/`: HTTP presentation and request protection.
-- `src/kala_agent/cli/`: terminal commands and JSON output.
+- `src/dawn_cad_agent/contracts/`: shared data records and construction-script vocabulary.
+- `src/dawn_cad_agent/domains/`: mechanical, wing, and building parameters, calculations, evaluations, and workflow declarations.
+- `src/dawn_cad_agent/kernel/`: workflow execution, plan validation, policy, resource accounting, and memory support.
+- `src/dawn_cad_agent/persistence/`: SQLite records, event history, revision repositories, snapshots, and artifact bytes.
+- `src/dawn_cad_agent/tools/`: registry, wire protocol, executor, sandbox support, and reference simulator tool.
+- `src/dawn_cad_agent/runtime/`: planners, agent coordination, and model clients/gateway.
+- `src/dawn_cad_agent/application.py`: construction and coordination of the core services.
+- `src/dawn_cad_agent/api/`: HTTP presentation and request protection.
+- `src/dawn_cad_agent/cli/`: terminal commands and JSON output.
 - `tests/unit/`: component behavior.
 - `tests/integration/`: behavior across multiple components and presentation layers.
 - `tests/security/`: adversarial inputs and security properties.
 - `adapters/freecad/`: independently packaged FreeCAD integration and its tests.
-- `adapters/freecad/mod/Kala/`: FreeCAD startup and dock UI code.
+- `adapters/freecad/mod/DawnCAD/`: FreeCAD startup and dock UI code.
 - `docs/adr/`: architectural decision records explaining intended choices. Their status matters; proposed decisions are not automatically implemented guarantees.
 
 Ignore caches, `.coverage`, and generated `__pycache__` directories when learning. `.venv` is the local Python environment, not project source.
@@ -103,11 +103,11 @@ The colon describes the expected input type; the arrow describes the return type
 
 An exception reports that normal execution cannot continue. Catch it at a layer that can meaningfully translate or handle it. A failed parameter validation should not be silently converted into a valid-looking calculation.
 
-A `with` block controls a resource's lifetime. `with KalaApplication(...) as app:` ensures application cleanup. Database transaction context managers group operations so a failure can roll back the database changes.
+A `with` block controls a resource's lifetime. `with DawnCadApplication(...) as app:` ensures application cleanup. Database transaction context managers group operations so a failure can roll back the database changes.
 
 ### Imports and packages
 
-A module is usually one `.py` file. A package organizes modules under an import namespace. `src/` contains the package source; it is not normally part of the import name. Import `kala_agent.domains.mechanical`, not `src.kala_agent.domains.mechanical`.
+A module is usually one `.py` file. A package organizes modules under an import namespace. `src/` contains the package source; it is not normally part of the import name. Import `dawn_cad_agent.domains.mechanical`, not `src.dawn_cad_agent.domains.mechanical`.
 
 The core and adapter are separate distributions with separate `pyproject.toml` files. Installing core Python dependencies does not install the native FreeCAD runtime.
 
@@ -115,10 +115,10 @@ The core and adapter are separate distributions with separate `pyproject.toml` f
 
 Open these in order:
 
-1. `src/kala_agent/domains/mechanical/parameters.py`
-2. `src/kala_agent/domains/mechanical/simulation.py`
-3. `src/kala_agent/domains/mechanical/evaluation.py`
-4. `src/kala_agent/domains/mechanical/workflow.py`
+1. `src/dawn_cad_agent/domains/mechanical/parameters.py`
+2. `src/dawn_cad_agent/domains/mechanical/simulation.py`
+3. `src/dawn_cad_agent/domains/mechanical/evaluation.py`
+4. `src/dawn_cad_agent/domains/mechanical/workflow.py`
 
 The default plate is 120 × 80 × 8 mm with two 6 mm holes, a 1 kN load, and two load introduction points. The illustrative aluminium density is 2700 kg/m³ and yield strength is 276 MPa.
 
@@ -212,7 +212,7 @@ A finite state machine consists of states, permitted transitions, and rules for 
 
 `kernel/workflow.py` implements the shared machinery. The domain declares its own workflow without importing that engine. This lets mechanical, wing, and building packages describe different processes without teaching the engine their formulas.
 
-Read `KalaApplication.run_mechanical_reference_workflow` after understanding the small domain files. It starts or restores workflow state, obtains the next step, evaluates it, records the result, advances or records failure, saves snapshots, and registers a pending checkpoint. It bounds the step loop. It returns at the checkpoint rather than quietly committing a revision.
+Read `DawnCadApplication.run_mechanical_reference_workflow` after understanding the small domain files. It starts or restores workflow state, obtains the next step, evaluates it, records the result, advances or records failure, saves snapshots, and registers a pending checkpoint. It bounds the step loop. It returns at the checkpoint rather than quietly committing a revision.
 
 ### Plans are dependency graphs
 
@@ -292,11 +292,11 @@ Read `runtime/model_gateway.py` and `runtime/agent.py`.
 
 A language model generates proposed text or structured data. It can produce malformed, inconsistent, or unsuitable output. A planner converts a request into steps; a validator checks those steps; a coordinator drives the process. A model is one possible implementation behind these interfaces.
 
-The core's `LocalModelClient` is a deterministic offline client. Its existence does not imply a local neural-network inference engine is running. The default `KalaApplication` also constructs an `OfflinePlanner`.
+The core's `LocalModelClient` is a deterministic offline client. Its existence does not imply a local neural-network inference engine is running. The default `DawnCadApplication` also constructs an `OfflinePlanner`.
 
 The core gateway's remote-client path includes explicit egress controls and request manifests. Study the protocol/interface between a client and gateway: callers should depend on the behavior they need, rather than a particular provider implementation. This is dependency inversion.
 
-Dependency injection means supplying collaborators such as a clock, model client, or database when constructing an object. `KalaApplication.__init__` exposes many such seams. Tests can inject a fixed clock or fake collaborator to reproduce behavior without relying on live services.
+Dependency injection means supplying collaborators such as a clock, model client, or database when constructing an object. `DawnCadApplication.__init__` exposes many such seams. Tests can inject a fixed clock or fake collaborator to reproduce behavior without relying on live services.
 
 An agent loop needs stopping conditions: step bounds, retry bounds, replanning bounds, time limits, and budgets. Repeatedly asking a model to fix its own output without these limits is not a reliable workflow.
 
@@ -304,13 +304,13 @@ An agent loop needs stopping conditions: step bounds, retry bounds, replanning b
 
 Read the adapter in this order:
 
-1. `src/kala_agent/contracts/construction.py`
-2. `adapters/freecad/src/kala_agent_freecad/cad/compile.py`
+1. `src/dawn_cad_agent/contracts/construction.py`
+2. `adapters/freecad/src/dawn_cad_agent_freecad/cad/compile.py`
 3. `cad/procedure.py`
 4. `cad/design.py`
 5. `cad/accept.py`
 6. `cad/compose.py` and `cad/models.py`
-7. `adapters/freecad/mod/Kala/kala_gui.py`
+7. `adapters/freecad/mod/DawnCAD/dawn_cad_gui.py`
 
 ### From intention to executable operations
 
@@ -351,7 +351,7 @@ Passing an earlier stage does not imply passing later ones.
 
 ### GUI concurrency
 
-`kala_gui.py` defines a `QThread` planner and Qt signals for logs, ready results, and failures. Network planning can take time; performing it directly in the UI event loop would freeze interaction. Signals communicate the result back to the UI.
+`dawn_cad_gui.py` defines a `QThread` planner and Qt signals for logs, ready results, and failures. Network planning can take time; performing it directly in the UI event loop would freeze interaction. Signals communicate the result back to the UI.
 
 This teaches event-driven programming: the program responds to button presses, thread completion, and timers. CAD document and UI access must respect the host application's threading requirements. Putting an operation on a background thread is not automatically safe.
 
@@ -376,11 +376,11 @@ Read `api/app.py` for routes, then `boundary.py`, `middleware.py`, and `errors.p
 These commands use the existing environment and a separate temporary data directory. Run them from the repository root. They do not need provider credentials.
 
 ```bash
-.venv/bin/python -m kala_agent.cli --help
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab init
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab domains
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab evaluate --domain mechanical
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab evaluate --domain mechanical --param thickness_mm=4.0
+.venv/bin/python -m dawn_cad_agent.cli --help
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab init
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab domains
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab evaluate --domain mechanical
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab evaluate --domain mechanical --param thickness_mm=4.0
 ```
 
 Predict the thinner plate's effect before reading the output. In this surrogate, halving thickness reduces section modulus by a factor of four and increases bending stress by a factor of four. At 4 mm the stress exceeds the default 150 MPa limit. The CLI distinguishes an evaluation with a failed outcome from a command that could not execute.
@@ -388,16 +388,16 @@ Predict the thinner plate's effect before reading the output. In this surrogate,
 Next, run a workflow with fresh identifiers:
 
 ```bash
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab run-mechanical --design-id student-bracket --workflow-id student-workflow
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab workflow-status --workflow-id student-workflow
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab run-mechanical --design-id student-bracket --workflow-id student-workflow
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab workflow-status --workflow-id student-workflow
 ```
 
 Read the checkpoint and evaluation output. To exercise the explicit approval path for this lab:
 
 ```bash
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab approve --workflow-id student-workflow
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab workflow-status --workflow-id student-workflow
-.venv/bin/python -m kala_agent.cli --data-dir /tmp/kala-student-lab events
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab approve --workflow-id student-workflow
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab workflow-status --workflow-id student-workflow
+.venv/bin/python -m dawn_cad_agent.cli --data-dir /tmp/dawn-cad-student-lab events
 ```
 
 After completion, use a new workflow ID for another run; terminal workflows are not silently restarted. Approval here commits the reference result, not a certified engineering design. Parameter overrides belong to the evaluation and revision-preparation interfaces; the reference workflow command does not accept arbitrary parameter overrides.
@@ -406,8 +406,8 @@ To inspect the pure calculation independently:
 
 ```bash
 .venv/bin/python - <<'PY'
-from kala_agent.domains.mechanical.parameters import BracketParameters
-from kala_agent.domains.mechanical.simulation import simulate_bracket
+from dawn_cad_agent.domains.mechanical.parameters import BracketParameters
+from dawn_cad_agent.domains.mechanical.simulation import simulate_bracket
 
 parameters = BracketParameters()
 result = simulate_bracket(parameters)
@@ -468,7 +468,7 @@ Learn type annotations, Pydantic validation, enums, JSON, immutability, and cros
 
 ### Stage 3: Architecture and interfaces
 
-Learn modules, dependency direction, protocols, composition, and dependency injection. Trace one CLI evaluation into `KalaApplication` and then into the domain package. Draw the imports separately from the sequence of calls; they are different diagrams.
+Learn modules, dependency direction, protocols, composition, and dependency injection. Trace one CLI evaluation into `DawnCadApplication` and then into the domain package. Draw the imports separately from the sequence of calls; they are different diagrams.
 
 **Ready to advance when:** you can explain where a new calculation belongs and why it should not import the API or database.
 

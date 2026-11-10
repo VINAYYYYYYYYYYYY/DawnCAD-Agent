@@ -1,9 +1,9 @@
 """The add-on has to find the adapter and its dependencies by itself.
 
-The Kala design box is installed in three shapes: copied into FreeCAD's
+The Dawn CAD design box is installed in three shapes: copied into FreeCAD's
 ``Mod`` directory, linked into it (the developer flow), and
-pointed at an explicit ``KALA_FREECAD_SYS_PATH``. All three are resolved by
-``mod/Kala/kala_paths.py``, and none of them may fall back to a guessed
+pointed at an explicit ``DAWN_CAD_FREECAD_SYS_PATH``. All three are resolved by
+``mod/DawnCAD/dawn_cad_paths.py``, and none of them may fall back to a guessed
 repository root or to a virtualenv.
 
 These tests exercise the resolver without FreeCAD: the module only needs
@@ -21,19 +21,19 @@ from types import ModuleType
 
 import pytest
 
-ADDON_DIR = Path(__file__).resolve().parents[1] / "mod" / "Kala"
-ADDON_MODULE = ADDON_DIR / "kala_paths.py"
+ADDON_DIR = Path(__file__).resolve().parents[1] / "mod" / "DawnCAD"
+ADDON_MODULE = ADDON_DIR / "dawn_cad_paths.py"
 
 
 def _load_addon_paths() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("kala_addon_paths", ADDON_MODULE)
+    spec = importlib.util.spec_from_file_location("dawn_cad_addon_paths", ADDON_MODULE)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-kala_paths = _load_addon_paths()
+dawn_cad_paths = _load_addon_paths()
 
 
 def _make_package(root: Path, name: str) -> Path:
@@ -47,7 +47,7 @@ def _make_package(root: Path, name: str) -> Path:
 def clean_import_path(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Restore ``sys.path`` and the environment after every test."""
     original = list(sys.path)
-    monkeypatch.delenv("KALA_FREECAD_SYS_PATH", raising=False)
+    monkeypatch.delenv("DAWN_CAD_FREECAD_SYS_PATH", raising=False)
     yield
     sys.path[:] = original
 
@@ -61,7 +61,7 @@ def test_the_addon_module_has_no_repository_or_virtualenv_guess() -> None:
 
 
 def test_abi_tag_follows_the_running_interpreter() -> None:
-    tag = kala_paths.abi_tag()
+    tag = dawn_cad_paths.abi_tag()
     cache_tag = sys.implementation.cache_tag
     if cache_tag.startswith("cpython"):
         assert tag == f"cp{cache_tag[len('cpython-'):]}"
@@ -77,18 +77,18 @@ def test_the_explicit_adapter_path_is_used(
 ) -> None:
     root = tmp_path / "adapter"
     sources = root / "src"
-    _make_package(sources, "kala_agent_freecad")
-    _make_package(sources, "kala_agent")
-    packages = root / f"site-packages-{kala_paths.abi_tag()}"
+    _make_package(sources, "dawn_cad_agent_freecad")
+    _make_package(sources, "dawn_cad_agent")
+    packages = root / f"site-packages-{dawn_cad_paths.abi_tag()}"
     packages.mkdir(parents=True)
 
-    monkeypatch.setenv("KALA_FREECAD_SYS_PATH", str(sources))
-    state = kala_paths.prepare()
+    monkeypatch.setenv("DAWN_CAD_FREECAD_SYS_PATH", str(sources))
+    state = dawn_cad_paths.prepare()
 
     assert state["adapter"] == str(sources)
     assert state["shared"] == str(sources)
     assert state["sitePackages"] == str(packages)
-    assert kala_paths.problems() == []
+    assert dawn_cad_paths.problems() == []
     assert str(sources) in sys.path
     assert str(packages) in sys.path
 
@@ -101,14 +101,14 @@ def test_the_vendored_dependencies_are_matched_to_the_interpreter(
     """Only the directory for the running ABI is used."""
     root = tmp_path / "adapter"
     sources = root / "src"
-    _make_package(sources, "kala_agent_freecad")
+    _make_package(sources, "dawn_cad_agent_freecad")
     for abi in ("cp311", "cp312", "cp313", "cp314"):
         (root / f"site-packages-{abi}").mkdir(parents=True)
 
-    monkeypatch.setenv("KALA_FREECAD_SYS_PATH", str(sources))
-    state = kala_paths.prepare()
+    monkeypatch.setenv("DAWN_CAD_FREECAD_SYS_PATH", str(sources))
+    state = dawn_cad_paths.prepare()
 
-    abi = kala_paths.abi_tag()
+    abi = dawn_cad_paths.abi_tag()
     if abi is None:
         assert state["sitePackages"] is None
         return
@@ -130,19 +130,19 @@ def test_a_missing_payload_is_reported_honestly(
     """The add-on says what is missing instead of failing with a traceback."""
     root = tmp_path / "empty"
     root.mkdir()
-    monkeypatch.setenv("KALA_FREECAD_SYS_PATH", str(root))
-    kala_paths.prepare()
-    problems = kala_paths.problems()
+    monkeypatch.setenv("DAWN_CAD_FREECAD_SYS_PATH", str(root))
+    dawn_cad_paths.prepare()
+    problems = dawn_cad_paths.problems()
 
-    abi = kala_paths.abi_tag()
+    abi = dawn_cad_paths.abi_tag()
     if abi is None:
         assert problems
     else:
         # The vendored dependencies for this interpreter are not next to the
         # add-on in this fixture, so the add-on has to say so.
         assert any(abi in problem for problem in problems)
-    summary = kala_paths.describe()
-    assert "KALA_FREECAD_SYS_PATH" in summary or abi in summary
+    summary = dawn_cad_paths.describe()
+    assert "DAWN_CAD_FREECAD_SYS_PATH" in summary or abi in summary
 
 
 def test_the_summary_names_the_adapter_and_the_dependencies(
@@ -152,13 +152,13 @@ def test_the_summary_names_the_adapter_and_the_dependencies(
 ) -> None:
     root = tmp_path / "adapter"
     sources = root / "src"
-    _make_package(sources, "kala_agent_freecad")
-    _make_package(sources, "kala_agent")
-    packages = root / f"site-packages-{kala_paths.abi_tag()}"
+    _make_package(sources, "dawn_cad_agent_freecad")
+    _make_package(sources, "dawn_cad_agent")
+    packages = root / f"site-packages-{dawn_cad_paths.abi_tag()}"
     packages.mkdir(parents=True)
 
-    monkeypatch.setenv("KALA_FREECAD_SYS_PATH", str(sources))
-    kala_paths.prepare()
-    summary = kala_paths.describe()
+    monkeypatch.setenv("DAWN_CAD_FREECAD_SYS_PATH", str(sources))
+    dawn_cad_paths.prepare()
+    summary = dawn_cad_paths.describe()
     assert str(sources) in summary
     assert "cp" in summary

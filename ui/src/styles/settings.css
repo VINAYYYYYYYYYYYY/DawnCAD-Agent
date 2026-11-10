@@ -1794,3 +1794,8 @@
     width: auto;
   }
 }
+
+.settings-preview__mark {
+  border: 1px solid var(--hairline);
+  background: var(--card);
+}

@@ -197,7 +197,7 @@ export const CONVERSATION_PROPS: ConversationProps = {
 export const ONBOARDING_PROPS: OnboardingProps = {
   health: {
     status: 'ok',
-    service: 'kala-studio',
+    service: 'dawn-cad-studio',
     version: '0.1.0',
     offline: false,
     step_available: true,

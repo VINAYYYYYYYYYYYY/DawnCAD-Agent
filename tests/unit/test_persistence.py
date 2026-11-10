@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from kala_agent import Settings
-from kala_agent.contracts import (
+from dawn_cad_agent import Settings
+from dawn_cad_agent.contracts import (
     ApprovalKind,
     ApprovalRequest,
     ApprovalStatus,
@@ -22,7 +22,7 @@ from kala_agent.contracts import (
     ToolResult,
     ToolRunStatus,
 )
-from kala_agent.persistence import (
+from dawn_cad_agent.persistence import (
     GENESIS_PREVIOUS_DIGEST,
     ApprovalRequestRepository,
     ContentAddressedArtifactStore,
@@ -36,7 +36,7 @@ from kala_agent.persistence import (
     ToolCallRepository,
     ToolResultRepository,
 )
-from kala_agent.persistence.repositories import HeadMovedError
+from dawn_cad_agent.persistence.repositories import HeadMovedError
 
 RECORDED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 DIGEST_A = "a" * 64
@@ -188,7 +188,7 @@ def test_database_initializes_schema_pragmas_and_reopens(tmp_path: Path) -> None
 
 
 def test_database_uses_private_directory_and_file_modes(tmp_path: Path) -> None:
-    database_path = tmp_path / "private" / "kala.sqlite3"
+    database_path = tmp_path / "private" / "dawncad.sqlite3"
     with Database(database_path):
         assert (tmp_path / "private").stat().st_mode & 0o777 == 0o700
         assert database_path.stat().st_mode & 0o777 == 0o600

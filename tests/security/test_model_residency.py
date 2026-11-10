@@ -9,10 +9,10 @@ from typing import cast
 import httpx
 import pytest
 
-from kala_agent.contracts import ArtifactClassification
-from kala_agent.kernel.budget import BudgetDimension, BudgetExhaustedError
-from kala_agent.kernel.policy import PolicyDecision, PolicyEngine, PolicyError, PolicyRequest
-from kala_agent.runtime.agent import (
+from dawn_cad_agent.contracts import ArtifactClassification
+from dawn_cad_agent.kernel.budget import BudgetDimension, BudgetExhaustedError
+from dawn_cad_agent.kernel.policy import PolicyDecision, PolicyEngine, PolicyError, PolicyRequest
+from dawn_cad_agent.runtime.agent import (
     NEVER_DEGRADED_ERRORS,
     AgentPolicyError,
     AgentTask,
@@ -22,7 +22,7 @@ from kala_agent.runtime.agent import (
     PlannerFailure,
     StepCatalog,
 )
-from kala_agent.runtime.model_gateway import (
+from dawn_cad_agent.runtime.model_gateway import (
     EGRESS_CAPABILITIES,
     MAX_TRANSCRIPT_BODY_BYTES,
     EgressDeniedError,
@@ -42,7 +42,7 @@ from kala_agent.runtime.model_gateway import (
     redact_secrets,
     truncate_encoded,
 )
-from kala_agent.tools import SIMULATOR_CAPABILITIES, SIMULATOR_TOOL_ID, JSONValue
+from dawn_cad_agent.tools import SIMULATOR_CAPABILITIES, SIMULATOR_TOOL_ID, JSONValue
 
 RECORDED_AT = datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)
 LOOPBACK_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"

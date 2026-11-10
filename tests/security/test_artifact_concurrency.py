@@ -28,7 +28,7 @@ from typing import Final, TypeAlias
 
 import pytest
 
-from kala_agent.persistence import ContentAddressedArtifactStore, Database
+from dawn_cad_agent.persistence import ContentAddressedArtifactStore, Database
 
 _THREAD_WORKER_COUNT: Final[int] = 12
 _PROCESS_WORKER_COUNT: Final[int] = 6

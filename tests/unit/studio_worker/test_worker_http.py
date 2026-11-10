@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.studio.internal_api import (
+from dawn_cad_agent.studio.internal_api import (
     ALLOWED_APPEND_EVENT_TYPES,
     BUILDER_PROVIDER,
     BUILDER_PROVIDER_MODE,
@@ -142,14 +142,14 @@ def test_builder_routes_are_labelled_as_the_opt_in_opencascade_provider() -> Non
         assert BUILDER_PROVIDER in description, path
         assert BUILDER_PROVIDER_MODE in description, path
         assert getattr(route, "openapi_extra", None) == {
-            "x-kala-provider": BUILDER_PROVIDER,
-            "x-kala-provider-mode": BUILDER_PROVIDER_MODE,
+            "x-dawn-cad-provider": BUILDER_PROVIDER,
+            "x-dawn-cad-provider-mode": BUILDER_PROVIDER_MODE,
         }, path
 
     imported = routes[f"{INTERNAL_PREFIX}/import"]
     assert getattr(imported, "openapi_extra", None) == {
-        "x-kala-provider": BUILDER_PROVIDER,
-        "x-kala-role": "view-only",
+        "x-dawn-cad-provider": BUILDER_PROVIDER,
+        "x-dawn-cad-role": "view-only",
     }
 
 
@@ -467,7 +467,7 @@ def test_the_cad_route_reuses_the_public_probe_handler() -> None:
     """One implementation: the worker's route is the public server's handler."""
     from fastapi.routing import APIRoute
 
-    from kala_agent.studio import server
+    from dawn_cad_agent.studio import server
 
     routes = {getattr(route, "path", ""): route for route in router.routes}
     route = routes[f"{INTERNAL_PREFIX}/providers/cad"]
@@ -535,7 +535,7 @@ def test_cad_providers_route_matches_the_public_server(data_dir: Path) -> None:
     provider registries are the same registry and the two documents must be
     equal. This is the parity the Rust front door's differential needs.
     """
-    from kala_agent.studio.server import create_studio_app
+    from dawn_cad_agent.studio.server import create_studio_app
 
     environ = dict(os.environ)
     worker = create_worker_app(

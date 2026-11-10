@@ -5,7 +5,7 @@
 | Status | **Accepted** |
 | Date | 2026-10-21 |
 | Amends | ADR-0009 (Studio design turns): a turn may revise a stored design instead of drafting from nothing. ADR-0010 (Rust control plane): the front door loads the base design from the store. |
-| Scope | `POST /api/studio/chat` in the Rust `kala-studio` service; the Python reference mirrors only the response field. |
+| Scope | `POST /api/studio/chat` in the Rust `dawn-cad-studio` service; the Python reference mirrors only the response field. |
 
 ## Context
 

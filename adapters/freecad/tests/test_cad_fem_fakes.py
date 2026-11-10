@@ -14,6 +14,16 @@ from typing import Any, Final, cast
 
 import pytest
 
+from dawn_cad_agent.tools.protocol import sha256_hex
+from dawn_cad_agent_freecad.cad import fem
+from dawn_cad_agent_freecad.cad.fem import FemOutcome, FemRequest, mesh_counts, result_summary
+from dawn_cad_agent_freecad.cad.runtime import FreeCADModules
+from dawn_cad_agent_freecad.errors import (
+    FreeCADArtifactError,
+    FreeCADInputError,
+    FreeCADOperationError,
+    FreeCADWorkspaceError,
+)
 from freecad_fakes import (
     RESULT_PAYLOAD,
     STEP_PAYLOAD,
@@ -30,28 +40,18 @@ from freecad_fakes import (
     raising_shape,
     session_factory,
 )
-from kala_agent.tools.protocol import sha256_hex
-from kala_agent_freecad.cad import fem
-from kala_agent_freecad.cad.fem import FemOutcome, FemRequest, mesh_counts, result_summary
-from kala_agent_freecad.cad.runtime import FreeCADModules
-from kala_agent_freecad.errors import (
-    FreeCADArtifactError,
-    FreeCADInputError,
-    FreeCADOperationError,
-    FreeCADWorkspaceError,
-)
 
 BUDGET: Final[int] = 8_388_608
-CALL_ID: Final[str] = "kala-fem-call-1"
+CALL_ID: Final[str] = "dawn-cad-fem-call-1"
 UNSAFE_SOLVER: Final[str] = "/usr/local/bin/ccx; rm -rf /"
 
 
 def _request(**overrides: object) -> FemRequest:
     values: dict[str, Any] = {
         "shape": "box",
-        "document_name": "kala-freecad",
-        "analysis_name": "KalaAnalysis",
-        "artifact_stem": "kala-model",
+        "document_name": "dawn-cad-freecad",
+        "analysis_name": "DawnCadAnalysis",
+        "artifact_stem": "dawn-cad-model",
         "material_name": "StructuralSteel",
         "length_mm": 120.0,
         "width_mm": 40.0,
@@ -151,7 +151,7 @@ def test_an_analysis_is_built_and_reported_without_a_solve(
         "node_count": 0,
     }
     assert outcome.result["objects"] == {
-        "analysis": "KalaAnalysis",
+        "analysis": "DawnCadAnalysis",
         "constraint": "Fixed",
         "material": "Material",
         "mesh": "Mesh",
@@ -169,8 +169,8 @@ def test_an_analysis_is_built_and_reported_without_a_solve(
     assert material["poisson_ratio"] == 0.3
     assert material["density_kg_m3"] == 7_850.0
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
     ]
     document = freecad.opened[0]
     assert document.type_ids == [
@@ -182,7 +182,7 @@ def test_an_analysis_is_built_and_reported_without_a_solve(
         "Fem::FemSolverCalculiXCcxToolsPython",
     ]
     assert document.recomputes == 3
-    assert freecad.closed == ["kala-freecad"]
+    assert freecad.closed == ["dawn-cad-freecad"]
 
 
 def test_only_the_document_is_exported_when_the_solid_is_not_wanted(
@@ -194,7 +194,7 @@ def test_only_the_document_is_exported_when_the_solid_is_not_wanted(
         _request(export_solid=False),
         _modules(),
     )
-    assert [artifact.artifact_id for artifact in outcome.artifacts] == ["kala-fem-call-1-fcstd"]
+    assert [artifact.artifact_id for artifact in outcome.artifacts] == ["dawn-cad-fem-call-1-fcstd"]
 
 
 def test_an_unsafe_solver_path_is_never_trusted(
@@ -306,11 +306,11 @@ def test_a_completed_solve_publishes_the_result_file_it_left(
     assert _solver(outcome)["message"] == "the CalculiX solve completed"
     assert tools.ran == 1
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
-        "kala-fem-call-1-frd",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
+        "dawn-cad-fem-call-1-frd",
     ]
-    published = tmp_path / "artifacts" / "kala-model.frd"
+    published = tmp_path / "artifacts" / "dawn-cad-model.frd"
     assert published.read_bytes() == RESULT_PAYLOAD
     assert outcome.artifacts[-1].digest == sha256_hex(RESULT_PAYLOAD)
     assert outcome.artifacts[-1].media_type == "text/plain"
@@ -326,7 +326,7 @@ def test_a_completed_solve_publishes_the_result_file_it_left(
 def test_a_result_already_at_the_published_path_is_not_copied_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tools = FakeFemToolsCcx(result_name="kala-model.frd")
+    tools = FakeFemToolsCcx(result_name="dawn-cad-model.frd")
     outcome = _run(
         monkeypatch,
         tmp_path,
@@ -335,7 +335,7 @@ def test_a_result_already_at_the_published_path_is_not_copied_again(
         calculix_path=calculator(tmp_path).as_posix(),
     )
     assert _solver(outcome)["status"] == "completed"
-    assert (tmp_path / "artifacts" / "kala-model.frd").read_bytes() == RESULT_PAYLOAD
+    assert (tmp_path / "artifacts" / "dawn-cad-model.frd").read_bytes() == RESULT_PAYLOAD
     assert outcome.artifacts[-1].size_bytes == len(RESULT_PAYLOAD)
 
 
@@ -352,10 +352,10 @@ def test_a_solve_that_writes_no_result_publishes_nothing_extra(
     )
     assert _solver(outcome)["status"] == "completed"
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [
-        "kala-fem-call-1-fcstd",
-        "kala-fem-call-1-step",
+        "dawn-cad-fem-call-1-fcstd",
+        "dawn-cad-fem-call-1-step",
     ]
-    assert not (tmp_path / "artifacts" / "kala-model.frd").exists()
+    assert not (tmp_path / "artifacts" / "dawn-cad-model.frd").exists()
     assert _results(outcome)["available"] is False
 
 
@@ -375,7 +375,7 @@ def test_a_directory_or_link_in_the_artifact_directory_is_never_published(
         calculix_path=calculator(tmp_path).as_posix(),
     )
     published = outcome.artifacts[-1]
-    assert published.artifact_id == "kala-fem-call-1-frd"
+    assert published.artifact_id == "dawn-cad-fem-call-1-frd"
     assert published.digest == sha256_hex(RESULT_PAYLOAD)
     assert (artifacts / "a-directory.frd").is_dir()
     assert (artifacts / "b-link.frd").is_symlink()
@@ -384,7 +384,7 @@ def test_a_directory_or_link_in_the_artifact_directory_is_never_published(
 def test_a_result_the_publisher_cannot_copy_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "artifacts" / "kala-model.frd").mkdir(parents=True)
+    (tmp_path / "artifacts" / "dawn-cad-model.frd").mkdir(parents=True)
     tools = FakeFemToolsCcx()
     with pytest.raises(FreeCADArtifactError, match="could not be published") as failure:
         _run(
@@ -515,8 +515,8 @@ def test_an_exporter_that_fails_leaves_nothing_behind(
             _request(),
             _modules(part=FakePart(export_fails=True)),
         )
-    assert not (tmp_path / "artifacts" / "kala-model.step").exists()
-    assert (tmp_path / "artifacts" / "kala-model.fcstd").is_file()
+    assert not (tmp_path / "artifacts" / "dawn-cad-model.step").exists()
+    assert (tmp_path / "artifacts" / "dawn-cad-model.fcstd").is_file()
 
 
 def test_a_document_that_will_not_save_leaves_nothing_behind(
@@ -543,7 +543,7 @@ def test_a_document_the_module_cannot_name_is_left_to_the_session(
         _modules(freecad=FakeFreeCAD(unnamed=True)),
         noted=noted,
     )
-    assert noted == [["kala-freecad"]]
+    assert noted == [["dawn-cad-freecad"]]
     assert len(outcome.artifacts) == 2
 
 
@@ -602,5 +602,5 @@ def test_the_exported_solid_is_the_analysed_feature(
 ) -> None:
     part = FakePart()
     _run(monkeypatch, tmp_path, _request(), _modules(part=part))
-    assert part.exports == [(tmp_path / "artifacts" / "kala-model.step").as_posix()]
-    assert (tmp_path / "artifacts" / "kala-model.step").read_bytes() == STEP_PAYLOAD
+    assert part.exports == [(tmp_path / "artifacts" / "dawn-cad-model.step").as_posix()]
+    assert (tmp_path / "artifacts" / "dawn-cad-model.step").read_bytes() == STEP_PAYLOAD

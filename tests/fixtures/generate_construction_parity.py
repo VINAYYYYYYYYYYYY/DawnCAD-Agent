@@ -30,18 +30,18 @@ for _path in (CORE_SRC, CLIENT_SRC, BRIDGE_SRC):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from kala_agent_solidedge.oracle import (  # type: ignore[import-not-found]  # noqa: E402
+from dawn_cad_agent_solidedge.oracle import (  # type: ignore[import-not-found]  # noqa: E402
     OracleExpectation,
     expectation,
 )
 
-from kala_agent.contracts.construction import (  # noqa: E402
+from dawn_cad_agent.contracts.construction import (  # noqa: E402
     ConstructionScript,
     load_construction,
 )
 
 FIXTURE_PATH = Path(__file__).with_name("construction_parity.json")
-ORACLE_SOURCE = CLIENT_SRC / "kala_agent_solidedge" / "oracle.py"
+ORACLE_SOURCE = CLIENT_SRC / "dawn_cad_agent_solidedge" / "oracle.py"
 GENERATOR_COMMAND = (
     "PYTHONPATH=adapters/solidedge/src:src .venv/bin/python "
     "tests/fixtures/generate_construction_parity.py"
@@ -52,7 +52,7 @@ _DECIMALS = 6
 
 
 class _RangeBox(Protocol):
-    """The subset of ``kala_solidedge_bridge.protocol.RangeBox`` this script reads."""
+    """The subset of ``dawn_cad_solidedge_bridge.protocol.RangeBox`` this script reads."""
 
     min_mm: tuple[float, float, float]
     max_mm: tuple[float, float, float]
@@ -65,7 +65,7 @@ def main() -> None:
         "schema_version": 1,
         "generator": {
             "command": GENERATOR_COMMAND,
-            "oracle_module": "kala_agent_solidedge.oracle",
+            "oracle_module": "dawn_cad_agent_solidedge.oracle",
             "oracle_source": str(ORACLE_SOURCE.relative_to(REPO_ROOT)),
             "oracle_sha256": hashlib.sha256(ORACLE_SOURCE.read_bytes()).hexdigest(),
             "comparison": {

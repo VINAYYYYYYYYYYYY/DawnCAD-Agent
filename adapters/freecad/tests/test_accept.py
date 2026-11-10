@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from kala_agent.contracts import load_construction
-from kala_agent_freecad.cad.accept import accept_design
+from dawn_cad_agent.contracts import load_construction
+from dawn_cad_agent_freecad.cad.accept import accept_design
 
 
 def _jack(

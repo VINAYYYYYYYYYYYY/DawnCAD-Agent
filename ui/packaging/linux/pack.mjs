@@ -57,7 +57,7 @@ function main(argv) {
     throw new Error(`the electron-builder config is missing: ${CONFIG}`);
   }
   const stage = path.join(UI_ROOT, 'packaging', 'stage', 'backend');
-  if (!fs.existsSync(path.join(stage, 'kala-studio')) && !fs.existsSync(path.join(stage, 'kala-studio.exe'))) {
+  if (!fs.existsSync(path.join(stage, 'dawn-cad-studio')) && !fs.existsSync(path.join(stage, 'dawn-cad-studio.exe'))) {
     throw new Error(
       `the native backend stage is missing at ${stage}; ` +
       'run `node packaging/linux/stage-backend.mjs` first.',

@@ -298,7 +298,7 @@ Status as of 2026-09-26:
    deviation: evaluators are trusted first-party Python classes imported by the composition root and
    run in the kernel process. There is no data-only format and no loader. What exists instead is an
    import boundary — `tests/unit/test_domains.py:975` proves a package can reach only
-   `kala_agent.contracts` and `kala_agent.domains` — plus, new in this review, **evaluator identity**:
+   `dawn_cad_agent.contracts` and `dawn_cad_agent.domains` — plus, new in this review, **evaluator identity**:
    every evaluator is identified by `evaluator_implementation` and given a digest committing to its
    qualified name, the SHA-256 of its defining module's source file on disk, its step id, and its
    declared capabilities, published in the manifest through `manifest_schema_digests` and therefore
@@ -363,7 +363,7 @@ Status as of 2026-09-26:
 9. A test asserts that the composition root reports whether a hosted egress path is actually wired,
    rather than whether one is configured. **Met.** `egress_configured` is derived from the client the
    application actually holds, and `provider_endpoint_declared` is reported alongside it, so `/health`
-   and `kala-agent init` cannot overstate what the process can reach.
+   and `dawn-cad-agent init` cannot overstate what the process can reach.
    (`tests/unit/test_api.py:76,97,113,125,133,142`.)
 
 ## Implementation notes (2026-09-26)
@@ -397,7 +397,7 @@ which exists. Residual risk RR-5.
 asked for: a same-source contradiction raises `MemoryConflictError` rather than overwriting, expired
 entries are evicted before the bound is enforced, and `require_provenance_on_promotion` can refuse a
 durable write without provenance. It is exported from `kernel/__init__.py` and covered by tests, and
-`KalaApplication` never constructs it. There is no embedding and no retrieval of any kind. Residual
+`DawnCadApplication` never constructs it. There is no embedding and no retrieval of any kind. Residual
 risk RR-10.
 
 ## References

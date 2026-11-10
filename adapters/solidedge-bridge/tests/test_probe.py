@@ -17,14 +17,14 @@ from typing import Any, ClassVar, cast
 
 import pytest
 
-from kala_solidedge_bridge.auth import ensure_token
-from kala_solidedge_bridge.calibration import CalibrationStore
-from kala_solidedge_bridge.probe import (
+from dawn_cad_solidedge_bridge.auth import ensure_token
+from dawn_cad_solidedge_bridge.calibration import CalibrationStore
+from dawn_cad_solidedge_bridge.probe import (
     ProbeOutcome,
     ProbeSession,
     run_probe,
 )
-from kala_solidedge_bridge.session import (
+from dawn_cad_solidedge_bridge.session import (
     E_INVALIDARG,
     MK_E_UNAVAILABLE,
     ConstantResolution,

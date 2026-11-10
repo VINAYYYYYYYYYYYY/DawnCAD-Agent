@@ -28,7 +28,7 @@ from OCP.gp import (  # type: ignore[import-untyped]
 )
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape  # type: ignore[import-untyped]
 
-from kala_agent.studio.design.measure import (
+from dawn_cad_agent.studio.design.measure import (
     Bounds,
     MeasurementError,
     build_checks,

@@ -4,17 +4,17 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parents[2]
-CORE_ROOT = PROJECT_ROOT / "src" / "kala_agent"
-ADAPTER_ROOT = PROJECT_ROOT / "adapters" / "freecad" / "src" / "kala_agent_freecad"
-FORBIDDEN_CORE_IMPORTS = ("FreeCAD", "femtools", "kala_agent_freecad")
+CORE_ROOT = PROJECT_ROOT / "src" / "dawn_cad_agent"
+ADAPTER_ROOT = PROJECT_ROOT / "adapters" / "freecad" / "src" / "dawn_cad_agent_freecad"
+FORBIDDEN_CORE_IMPORTS = ("FreeCAD", "femtools", "dawn_cad_agent_freecad")
 FORBIDDEN_ADAPTER_IMPORTS = (
-    "kala_agent.application",
-    "kala_agent.api",
-    "kala_agent.cli",
-    "kala_agent.domains",
-    "kala_agent.kernel",
-    "kala_agent.persistence",
-    "kala_agent.runtime",
+    "dawn_cad_agent.application",
+    "dawn_cad_agent.api",
+    "dawn_cad_agent.cli",
+    "dawn_cad_agent.domains",
+    "dawn_cad_agent.kernel",
+    "dawn_cad_agent.persistence",
+    "dawn_cad_agent.runtime",
 )
 
 

@@ -1,3 +1,5 @@
+import { SunMark } from '../shared/BrandMarks';
+
 export interface StarterPrompt {
   title: string;
   detail: string;
@@ -36,16 +38,14 @@ export interface EmptyThreadProps {
 }
 
 /**
- * The empty conversation: what Kala can do and four prompt starters that only
+ * The empty conversation: what Dawn CAD can do and four prompt starters that only
  * fill the composer (SPEC §5.3). A missing CAD tool is shown once, on the
  * composer's CAD chip, not repeated here.
  */
 export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
   return (
     <div className="chat-empty">
-      <span className="chat-empty__mark" aria-hidden="true">
-        K
-      </span>
+      <SunMark size={88} animation="rise" className="chat-empty__sun" />
       <h2 className="chat-empty__title">How can I help?</h2>
       <p className="chat-empty__text">
         Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has

@@ -172,7 +172,7 @@ export function BuildDetailDrawer({
         expectedDigest: expectedArtifactDigest(design ?? null, row.events, artifact.kind),
         label: `${artifact.kind} artifact`,
       });
-      const fallback = `kala-studio-${shortId(row.designId)}.${extensionForKind(artifact.kind)}`;
+      const fallback = `dawn-cad-studio-${shortId(row.designId)}.${extensionForKind(artifact.kind)}`;
       const filename = response.filename || fallback;
       downloadBytes(
         response.bytes,

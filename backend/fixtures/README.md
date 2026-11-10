@@ -35,7 +35,7 @@ the manifest's own file list and refuses a mismatch. The current corpus
 digest is
 
 ```
-c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd
+ec68cb643860ec9498142878e9a85a6791a75406f0f7747b66d1602fdd66e49f
 ```
 
 The corpus was regenerated on 2026-10-20 by the `compat-drift` cell. That
@@ -52,7 +52,7 @@ difference**.
 
 The `polish` cell regenerated it again on 2026-10-20 after the design
 instruction grew a sketch-coordinate/pocket/step-limit paragraph in
-`src/kala_agent/studio/design/intent.py` and the OCCT compiler began naming
+`src/dawn_cad_agent/studio/design/intent.py` and the OCCT compiler began naming
 the pocket step index in its no-material warning (both product-source
 changes move the source pin). The same run absorbed the concurrent
 `python-parity` cell's provider-list rows and Codex wording, which had
@@ -63,6 +63,12 @@ The UI-removal change regenerated it on 2026-11-03: the three static-file
 cases were removed from `studio_http.json` (the API-prefix 404 case remains),
 the Studio CLI lost `--static-dist`, and the digest moved to
 `c6b4b2fc…`; the Studio corpus is now 56 cases over 16 routes.
+
+The Kala → Dawn CAD rename regenerated it on 2026-11-10. Every hunk is the
+rename: package, module and binary names (`dawn_cad_agent`, `dawn-cad-studio`),
+the STL header text, schema titles, the data-file name `dawncad.sqlite3` and the
+source pin. The route table and case counts did not change. The digest moved
+to `ec68cb64…`.
 
 The `corpus-hermetic` cell regenerated it on 2026-10-21 without a product
 change: `studio_http.json` is byte-identical and the source pin did not move.
@@ -128,7 +134,7 @@ routes and the core corpus 49 cases over 17 routes.
    them as Rust source identity.
 10. **CLI contract is command/exit-code first.** `cli_launch.json` records 12
     core commands, option contracts, exit codes 0/1/2/3, representative
-    output, Studio `--host`/`--port`/`KALA_STUDIO_TOKEN` promises, and launch
+    output, Studio `--host`/`--port`/`DAWN_CAD_STUDIO_TOKEN` promises, and launch
     target validation. The serve command is not started.
 11. **The Studio corpus covers 16 routes and 56 cases; the core corpus 17
     routes and 49 cases.** A Studio case is a **record of a run**, not
@@ -161,7 +167,7 @@ routes and the core corpus 49 cases over 17 routes.
   inject a fixed clock into the journal module so event timestamps and digests
   are reproducible. This is a fixture override, recorded in the files.
 - **The Studio session journal gets the same fixed clock.** The Studio
-  fixture harness injects it into `kala_agent.studio.session_journal.datetime`,
+  fixture harness injects it into `dawn_cad_agent.studio.session_journal.datetime`,
   exactly like the core-journal override, so the Studio events and their
   digests are reproducible. This is a fixture-only override; the product
   code is untouched.
@@ -199,7 +205,7 @@ routes and the core corpus 49 cases over 17 routes.
 `self_check.py` regenerates the whole corpus **in a temporary directory** and
 compares it with the checked-in files, so it never writes into
 `backend/fixtures/`. Observed on 2026-11-03: **exit 0, `self-check OK`**, with
-`corpus_sha256 c6b4b2fc…` (after the UI-removal regeneration; previously
+`corpus_sha256 ec68cb64…` (after the Dawn CAD rename; before that `c6b4b2fc…`, after the UI-removal regeneration; previously
 `39e0c0a9…`), 56 Studio cases / 16 Studio routes
 and 49 core cases / 17 core routes. `generate_corpus.py --check` passed with
 `TMPDIR=/tmp` and with an 82-character `TMPDIR` (a 126-character generator
@@ -218,7 +224,7 @@ See `manifest.json` `known_gaps`. The headline ones:
   because OCP is installed.
 - HTTP uses Starlette `TestClient`, not a live uvicorn socket.
 - Static traversal/symlink edge cases remain in the Python security tests.
-- `KALA_STUDIO_MESH_LIMIT` is documented but not implemented.
+- `DAWN_CAD_STUDIO_MESH_LIMIT` is documented but not implemented.
 - **The CAD-provider probe is host evidence.** `studio.cad_providers` records
   the probe result of the machine that generated the corpus, including the
   FreeCAD refusal reason, which changes with the host's FreeCAD
@@ -227,7 +233,7 @@ See `manifest.json` `known_gaps`. The headline ones:
   fact from a fixture value. The corpus still marks the case
   `body_deterministic: true`, which is **wrong** — a replay on a host where
   FreeCAD works answers differently (542 bytes instead of the recorded 783),
-  and `crates/kala-studio/tests/replay_binary_corpus.py` reports that as a
+  and `crates/dawn-cad-studio/tests/replay_binary_corpus.py` reports that as a
   mismatch.
 - **The six routes the design-turn wave added are frozen by the corpus, not
   by the 268-case live differential.** The Rust front door implements nine

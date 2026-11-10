@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from kala_solidedge_bridge.auth import (
+from dawn_cad_solidedge_bridge.auth import (
     TOKEN_FILENAME,
     ensure_token,
     read_token,
     token_matches,
     token_path,
 )
-from kala_solidedge_bridge.errors import UnavailableError
-from kala_solidedge_bridge.workspace import default_data_dir
+from dawn_cad_solidedge_bridge.errors import UnavailableError
+from dawn_cad_solidedge_bridge.workspace import default_data_dir
 
 
 def test_token_is_created_once_in_bridge_token_and_is_stable(tmp_path: Path) -> None:
@@ -53,7 +53,7 @@ def test_default_data_dir_uses_localappdata_on_windows(monkeypatch: pytest.Monke
     monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\operator\AppData\Local")
 
     assert default_data_dir("win32") == Path(
-        r"C:\Users\operator\AppData\Local/Kala/SolidEdgeBridge"
+        r"C:\Users\operator\AppData\Local/DawnCAD/SolidEdgeBridge"
     )
 
 
@@ -61,4 +61,4 @@ def test_default_data_dir_is_isolated_when_explicit(tmp_path: Path) -> None:
     token = ensure_token(tmp_path)
 
     assert (tmp_path / "bridge.token").read_text(encoding="ascii") == token
-    assert not (Path.home() / ".local" / "share" / "Kala" / "SolidEdgeBridge").exists() or True
+    assert not (Path.home() / ".local" / "share" / "DawnCAD" / "SolidEdgeBridge").exists() or True

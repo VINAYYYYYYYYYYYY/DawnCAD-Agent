@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from kala_solidedge_bridge.calibration import (
+from dawn_cad_solidedge_bridge.calibration import (
     BINDING,
     CALIBRATION_SCHEMA,
     PROBE_VERSION,

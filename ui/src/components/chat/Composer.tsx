@@ -154,13 +154,13 @@ export function Composer({
           </div>
         ) : null}
         <label className="visually-hidden" htmlFor="composer-input">
-          Ask Kala to design or explain
+          Ask Dawn CAD to design or explain
         </label>
         <textarea
           id="composer-input"
           data-composer-input="true"
           className="composer-textarea"
-          placeholder="Ask Kala to design or explain…"
+          placeholder="Ask Dawn CAD to design or explain…"
           value={draft}
           rows={2}
           maxLength={MAX_PROMPT_LENGTH * 2}

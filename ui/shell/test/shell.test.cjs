@@ -53,7 +53,7 @@ const TOKEN = 'unit-test-token-0123456789abcdef';
 const NONCE = 'unit-test-nonce-0123456789abcdef';
 
 function temporaryDirectory(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kala-shell-test-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dawn-cad-shell-test-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -83,37 +83,37 @@ test('mintToken returns a 24-byte base64url bearer token', () => {
 
 test('buildBackendInvocation keeps secrets out of argv and appends the CLI flags', () => {
   const invocation = buildBackendInvocation({
-    command: '/opt/kala/kala-studio',
-    args: ['--data-dir', '/tmp/kala data'],
-    cwd: '/opt/kala',
-    env: { PATH: '/usr/bin', KALA_STUDIO_TOKEN: 'stale-token-stale-token' },
+    command: '/opt/dawncad/dawn-cad-studio',
+    args: ['--data-dir', '/tmp/dawncad data'],
+    cwd: '/opt/dawncad',
+    env: { PATH: '/usr/bin', DAWN_CAD_STUDIO_TOKEN: 'stale-token-stale-token' },
     port: 43123,
     token: TOKEN,
     nonce: NONCE,
-    staticDist: '/opt/kala/ui/dist',
+    staticDist: '/opt/dawncad/ui/dist',
   });
-  assert.equal(invocation.command, '/opt/kala/kala-studio');
+  assert.equal(invocation.command, '/opt/dawncad/dawn-cad-studio');
   assert.deepEqual(invocation.args, [
-    '--data-dir', '/tmp/kala data',
+    '--data-dir', '/tmp/dawncad data',
     '--host', '127.0.0.1',
     '--port', '43123',
-    '--static-dist', '/opt/kala/ui/dist',
+    '--static-dist', '/opt/dawncad/ui/dist',
   ]);
   assert.ok(!invocation.args.join(' ').includes(TOKEN));
   assert.ok(!invocation.args.join(' ').includes(NONCE));
-  assert.equal(invocation.env.KALA_STUDIO_TOKEN, TOKEN);
-  assert.equal(invocation.env.KALA_STUDIO_LAUNCH_NONCE, NONCE);
+  assert.equal(invocation.env.DAWN_CAD_STUDIO_TOKEN, TOKEN);
+  assert.equal(invocation.env.DAWN_CAD_STUDIO_LAUNCH_NONCE, NONCE);
   assert.equal(invocation.env.PATH, '/usr/bin');
 });
 
 test('buildBackendInvocation drops a stale launch nonce when this launch has none', () => {
   const invocation = buildBackendInvocation({
-    command: '/opt/kala/kala-studio',
+    command: '/opt/dawncad/dawn-cad-studio',
     port: 4321,
     token: TOKEN,
-    env: { KALA_STUDIO_LAUNCH_NONCE: 'stale-nonce-stale-nonce' },
+    env: { DAWN_CAD_STUDIO_LAUNCH_NONCE: 'stale-nonce-stale-nonce' },
   });
-  assert.equal(invocation.env.KALA_STUDIO_LAUNCH_NONCE, undefined);
+  assert.equal(invocation.env.DAWN_CAD_STUDIO_LAUNCH_NONCE, undefined);
 });
 
 test('buildBackendInvocation rejects a missing command, bad port and short token', () => {
@@ -132,9 +132,9 @@ test('resolveBackendCommand resolves the packaged bundle and strips dev override
   const root = temporaryDirectory(t);
   const resources = path.join(root, 'resources');
   const backendDir = path.join(resources, 'backend');
-  makeExecutable(path.join(backendDir, 'kala-studio'));
+  makeExecutable(path.join(backendDir, 'dawn-cad-studio'));
   writeFile(path.join(backendDir, 'ui', 'dist', 'index.html'), '<!doctype html><html></html>');
-  makeExecutable(path.join(backendDir, 'adapters', 'freecad', 'src', 'kala_agent_freecad', '__init__.py'));
+  makeExecutable(path.join(backendDir, 'adapters', 'freecad', 'src', 'dawn_cad_agent_freecad', '__init__.py'));
   fs.mkdirSync(path.join(backendDir, 'lib'), { recursive: true });
 
   const resolved = resolveBackendCommand({
@@ -145,24 +145,24 @@ test('resolveBackendCommand resolves the packaged bundle and strips dev override
     environ: {
       PATH: '/usr/bin',
       LD_LIBRARY_PATH: '/host/lib',
-      KALA_STUDIO_GEOMETRY_WORKER: 'python',
-      KALA_STUDIO_DIST: '/host/dist',
+      DAWN_CAD_STUDIO_GEOMETRY_WORKER: 'python',
+      DAWN_CAD_STUDIO_DIST: '/host/dist',
       PYTHONPATH: '/host/python',
     },
   });
   assert.equal(resolved.exists, true);
   assert.equal(resolved.mode, 'packaged');
-  assert.equal(resolved.command, path.join(backendDir, 'kala-studio'));
+  assert.equal(resolved.command, path.join(backendDir, 'dawn-cad-studio'));
   assert.equal(resolved.staticDist, path.join(backendDir, 'ui', 'dist'));
-  assert.equal(resolved.env.KALA_STUDIO_GEOMETRY_WORKER, undefined);
-  assert.equal(resolved.env.KALA_STUDIO_DIST, undefined);
+  assert.equal(resolved.env.DAWN_CAD_STUDIO_GEOMETRY_WORKER, undefined);
+  assert.equal(resolved.env.DAWN_CAD_STUDIO_DIST, undefined);
   assert.equal(resolved.env.PYTHONPATH, undefined);
   assert.equal(
     resolved.env.LD_LIBRARY_PATH,
     path.join(backendDir, 'lib') + path.delimiter + '/host/lib',
   );
   assert.equal(
-    resolved.env.KALA_FREECAD_SYS_PATH,
+    resolved.env.DAWN_CAD_FREECAD_SYS_PATH,
     path.join(backendDir, 'adapters', 'freecad', 'src'),
   );
 });
@@ -170,8 +170,8 @@ test('resolveBackendCommand resolves the packaged bundle and strips dev override
 test('resolveBackendCommand prefers the development release binary and ui/dist', (t) => {
   const root = temporaryDirectory(t);
   const repo = path.join(root, 'repo');
-  makeExecutable(path.join(repo, 'backend', 'target', 'release', 'kala-studio'));
-  makeExecutable(path.join(repo, 'backend', 'target', 'debug', 'kala-studio'));
+  makeExecutable(path.join(repo, 'backend', 'target', 'release', 'dawn-cad-studio'));
+  makeExecutable(path.join(repo, 'backend', 'target', 'debug', 'dawn-cad-studio'));
   writeFile(path.join(repo, 'ui', 'dist', 'index.html'), '<!doctype html><html></html>');
 
   const resolved = resolveBackendCommand({
@@ -183,17 +183,17 @@ test('resolveBackendCommand prefers the development release binary and ui/dist',
   });
   assert.equal(resolved.exists, true);
   assert.equal(resolved.mode, 'development-release');
-  assert.equal(resolved.command, path.join(repo, 'backend', 'target', 'release', 'kala-studio'));
+  assert.equal(resolved.command, path.join(repo, 'backend', 'target', 'release', 'dawn-cad-studio'));
   assert.equal(resolved.staticDist, path.join(repo, 'ui', 'dist'));
 });
 
-test('a relative KALA_STUDIO_BACKEND resolves against the repository root everywhere', (t) => {
+test('a relative DAWN_CAD_STUDIO_BACKEND resolves against the repository root everywhere', (t) => {
   const root = temporaryDirectory(t);
   const repo = path.join(root, 'repo');
-  const binary = path.join(repo, 'backend', 'target', 'release', 'kala-studio');
+  const binary = path.join(repo, 'backend', 'target', 'release', 'dawn-cad-studio');
   makeExecutable(binary);
   writeFile(path.join(repo, 'ui', 'dist', 'index.html'), '<!doctype html><html></html>');
-  const environ = { KALA_STUDIO_BACKEND: '../backend/target/release/kala-studio' };
+  const environ = { DAWN_CAD_STUDIO_BACKEND: '../backend/target/release/dawn-cad-studio' };
 
   // The dev preflight and the Electron launcher must agree even though the
   // dev launcher runs with cwd=ui/.
@@ -265,7 +265,7 @@ test('the packaged backend environment keeps the desktop PATH and auth homes', (
   const root = temporaryDirectory(t);
   const resources = path.join(root, 'resources');
   const backendDir = path.join(resources, 'backend');
-  makeExecutable(path.join(backendDir, 'kala-studio'));
+  makeExecutable(path.join(backendDir, 'dawn-cad-studio'));
   writeFile(path.join(backendDir, 'ui', 'dist', 'index.html'), '<!doctype html><html></html>');
   const resolved = resolveBackendCommand({
     isPackaged: true,
@@ -404,7 +404,7 @@ test('attachSecurityPolicy denies off-origin navigation, popups and webviews', (
   assert.deepEqual(webContents.windowOpenHandler(), { action: 'deny' });
 });
 
-test('the preload exposes only the validated kala bridge', async () => {
+test('the preload exposes only the validated dawncad bridge', async () => {
   const calls = [];
   const exposed = {};
   const source = fs.readFileSync(PRELOAD_PATH, 'utf8');
@@ -420,7 +420,7 @@ test('the preload exposes only the validated kala bridge', async () => {
         ipcRenderer: {
           async invoke(channel) {
             calls.push(channel);
-            if (channel === 'kala:get-connection') {
+            if (channel === 'dawncad:get-connection') {
               return { baseUrl: 'http://127.0.0.1:43210', token: TOKEN };
             }
             return { text: 'backend line\n', bytes: 13, truncated: false, maxBytes: 262144 };
@@ -438,17 +438,17 @@ test('the preload exposes only the validated kala bridge', async () => {
   };
   vm.runInNewContext(source, context, { filename: PRELOAD_PATH });
 
-  assert.deepEqual(Object.keys(exposed), ['kala']);
-  assert.deepEqual(Object.keys(exposed.kala).sort(), ['getBackendLog', 'getConnection']);
-  const connection = await exposed.kala.getConnection();
+  assert.deepEqual(Object.keys(exposed), ['dawncad']);
+  assert.deepEqual(Object.keys(exposed.dawncad).sort(), ['getBackendLog', 'getConnection']);
+  const connection = await exposed.dawncad.getConnection();
   assert.equal(connection.baseUrl, 'http://127.0.0.1:43210');
   assert.equal(connection.token, TOKEN);
-  const snapshot = await exposed.kala.getBackendLog();
+  const snapshot = await exposed.dawncad.getBackendLog();
   assert.equal(snapshot.text, 'backend line\n');
   assert.equal(snapshot.bytes, 13);
   assert.equal(snapshot.truncated, false);
   assert.equal(snapshot.maxBytes, 262144);
-  assert.deepEqual(calls, ['kala:get-connection', 'kala:get-backend-log']);
+  assert.deepEqual(calls, ['dawncad:get-connection', 'dawncad:get-backend-log']);
 });
 
 test('the preload rejects a non-loopback connection and a malformed log', async () => {
@@ -460,7 +460,7 @@ test('the preload rejects a non-loopback connection and a malformed log', async 
       return {
         contextBridge: {
           exposeInMainWorld(_name, value) {
-            exposed.kala = value;
+            exposed.dawncad = value;
           },
         },
         ipcRenderer: {
@@ -483,9 +483,9 @@ test('the preload rejects a non-loopback connection and a malformed log', async 
   };
   vm.runInNewContext(source, context, { filename: PRELOAD_PATH });
 
-  await assert.rejects(() => exposed.kala.getConnection(), /non-loopback/);
+  await assert.rejects(() => exposed.dawncad.getConnection(), /non-loopback/);
   mode = 'log';
-  await assert.rejects(() => exposed.kala.getBackendLog(), /malformed/);
+  await assert.rejects(() => exposed.dawncad.getBackendLog(), /malformed/);
 });
 
 test('scrubSecrets removes literals, environment assignments and bearer headers', () => {
@@ -493,8 +493,8 @@ test('scrubSecrets removes literals, environment assignments and bearer headers'
   const nonce = 'nonce-value-0123456789';
   const output = scrubSecrets(
     `token=${secret}\n` +
-    `KALA_STUDIO_TOKEN=${secret}\n` +
-    `KALA_STUDIO_LAUNCH_NONCE=${nonce}\n` +
+    `DAWN_CAD_STUDIO_TOKEN=${secret}\n` +
+    `DAWN_CAD_STUDIO_LAUNCH_NONCE=${nonce}\n` +
     `Authorization: Bearer ${secret}\n` +
     `plain ${secret} and ${nonce}\n`,
     [secret, nonce],
@@ -527,7 +527,7 @@ test('RotatingLog scrubs the token before writing and in the dialog tail', (t) =
   const directory = temporaryDirectory(t);
   const log = new RotatingLog({ dir: directory, maxBytes: 4096, maxFiles: 2, secrets: [TOKEN, NONCE] });
   log.write(`backend says ${TOKEN} and ${NONCE}\n`);
-  log.write(`KALA_STUDIO_TOKEN=${TOKEN}\n`);
+  log.write(`DAWN_CAD_STUDIO_TOKEN=${TOKEN}\n`);
   log.write(`Authorization: Bearer ${TOKEN}\n`);
   log.write('\u001b[32;1mstats\u001b[0m\n');
   const contents = fs.readFileSync(log.filePath, 'utf8');
@@ -562,7 +562,7 @@ test('a missing log reads as an empty snapshot rather than an exception', (t) =>
 test('formatStartupFailure names the log and the last lines without a token', () => {
   const body = formatStartupFailure({
     reason: 'The backend did not become ready.',
-    logPath: '/home/user/.config/kala-studio/logs/backend.log',
+    logPath: '/home/user/.config/dawn-cad-studio/logs/backend.log',
     lines: ['first', `Authorization: Bearer ${TOKEN}`, 'last'],
     tailLines: 2,
     secrets: [TOKEN],
@@ -591,7 +591,7 @@ async function startHealthServer({ nonce = null, status = 'ok' } = {}) {
     const headers = { 'content-type': 'application/json' };
     if (nonce) headers[LAUNCH_NONCE_HEADER] = nonce;
     response.writeHead(200, headers);
-    response.end(JSON.stringify({ status, service: 'kala-studio' }));
+    response.end(JSON.stringify({ status, service: 'dawn-cad-studio' }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -786,17 +786,17 @@ test('the main process creates the specified window and wires the bridge', () =>
   assert.deepEqual(win.webContents.windowOpenHandler(), { action: 'deny' });
   assert.equal(state.window, win);
 
-  assert.ok(ipcHandlers.has('kala:get-connection'));
-  assert.ok(ipcHandlers.has('kala:get-backend-log'));
+  assert.ok(ipcHandlers.has('dawncad:get-connection'));
+  assert.ok(ipcHandlers.has('dawncad:get-backend-log'));
   win.webContents.mainFrame.url = `${origin}/`;
-  const connection = ipcHandlers.get('kala:get-connection')({
+  const connection = ipcHandlers.get('dawncad:get-connection')({
     sender: win.webContents,
     senderFrame: win.webContents.mainFrame,
   });
   assert.equal(connection.baseUrl, origin);
   assert.equal(connection.token, TOKEN);
   assert.throws(
-    () => ipcHandlers.get('kala:get-connection')({
+    () => ipcHandlers.get('dawncad:get-connection')({
       sender: win.webContents,
       senderFrame: { url: 'http://evil.example/' },
     }),
@@ -822,8 +822,8 @@ test('the main process creates the specified window and wires the bridge', () =>
 
 test('the electron-builder config pins the app id, product name and icon', () => {
   const config = require('../../electron-builder.cjs');
-  assert.equal(config.appId, 'dev.kala.studio');
-  assert.equal(config.productName, 'Kala Studio');
+  assert.equal(config.appId, 'dev.dawncad.studio');
+  assert.equal(config.productName, 'Dawn CAD');
   assert.deepEqual(config.linux.target, ['AppImage']);
   assert.equal(config.extraResources[0].to, 'backend');
   const icon = path.join(UI_ROOT, config.directories.buildResources, config.linux.icon);

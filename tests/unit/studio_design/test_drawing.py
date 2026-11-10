@@ -44,7 +44,7 @@ from OCP.gp import (  # type: ignore[import-untyped]
 )
 from OCP.TopoDS import TopoDS_Shape  # type: ignore[import-untyped]
 
-from kala_agent.studio.design.drawing import (
+from dawn_cad_agent.studio.design.drawing import (
     DEFAULT_CHORD_TOLERANCE_MM,
     DEFAULT_SECTION_CHORD_TOLERANCE_MM,
     Drawing,

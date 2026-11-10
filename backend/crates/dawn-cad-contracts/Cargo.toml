@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "dawn-cad-contracts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Typed Rust models for the Dawn CAD Agent design, workflow, tool and construction contracts"
+
+[dependencies]
+# Reviewed dependency crates. These are path dependencies only so this cell
+# keeps its own workspace and lockfile; the parent workspace stays untouched.
+dawn-cad-budget = { path = "../dawn-cad-budget" }
+dawn-cad-json = { path = "../dawn-cad-json" }
+idna = "1.1"
+num-bigint = "0.4"
+num-traits = "0.2"
+thiserror = "2.0"
+unicode-casefold = "0.2"
+
+[profile.release]
+strip = "symbols"

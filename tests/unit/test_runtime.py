@@ -12,7 +12,7 @@ from typing import cast
 import httpx
 import pytest
 
-from kala_agent.contracts import (
+from dawn_cad_agent.contracts import (
     ArtifactClassification,
     PlanStep,
     RunBudget,
@@ -20,14 +20,14 @@ from kala_agent.contracts import (
     ToolCall,
     ToolRunStatus,
 )
-from kala_agent.kernel.budget import (
+from dawn_cad_agent.kernel.budget import (
     BudgetExhaustedError,
     BudgetLedger,
     ModelCallBudgetExhaustedError,
     TokenBudgetExhaustedError,
 )
-from kala_agent.kernel.policy import PolicyEngine, PolicyRequest
-from kala_agent.runtime import (
+from dawn_cad_agent.kernel.policy import PolicyEngine, PolicyRequest
+from dawn_cad_agent.runtime import (
     EGRESS_CAPABILITIES,
     AgentCoordinator,
     AgentPlanError,
@@ -62,8 +62,8 @@ from kala_agent.runtime import (
     normalize_endpoint,
     redact_secrets,
 )
-from kala_agent.runtime.model_gateway import ModelEgressManifest
-from kala_agent.tools import (
+from dawn_cad_agent.runtime.model_gateway import ModelEgressManifest
+from dawn_cad_agent.tools import (
     SIMULATOR_CAPABILITIES,
     SIMULATOR_TOOL_ID,
     SIMULATOR_TOOL_VERSION,
@@ -82,7 +82,7 @@ DECIMAL_SCHEMA: Mapping[str, object] = {
     "title": "test.response",
     "type": "object",
 }
-RUNTIME_ROOT = Path(__file__).parents[2] / "src" / "kala_agent" / "runtime"
+RUNTIME_ROOT = Path(__file__).parents[2] / "src" / "dawn_cad_agent" / "runtime"
 LOOPBACK_ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions"
 
 
@@ -655,7 +655,7 @@ def test_runtime_modules_do_not_import_provider_sdks_or_domains() -> None:
             for name in names:
                 root = name.split(".")[0]
                 assert root not in forbidden_roots, f"{path.name} imports {name}"
-                assert not name.startswith("kala_agent.domains"), f"{path.name} imports {name}"
+                assert not name.startswith("dawn_cad_agent.domains"), f"{path.name} imports {name}"
                 if root == "httpx":
                     assert path.name == "model_gateway.py", f"{path.name} imports httpx"
 

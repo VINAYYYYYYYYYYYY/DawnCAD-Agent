@@ -15,7 +15,7 @@ describe('StatusBar', () => {
         status="connected"
         health={{
           status: 'ok',
-          service: 'kala-studio',
+          service: 'dawn-cad-studio',
           version: '0.1.0',
           offline: true,
           step_available: true,
@@ -38,7 +38,7 @@ describe('StatusBar', () => {
     const details = screen.getByLabelText('Backend details. CAD ready');
     await userEvent.hover(details);
     const tooltip = await screen.findByRole('tooltip');
-    expect(tooltip).toHaveTextContent('Kala Studio 0.1.0');
+    expect(tooltip).toHaveTextContent('Dawn CAD 0.1.0');
     expect(tooltip).toHaveTextContent('Backend 0.1.0');
     expect(tooltip).toHaveTextContent('CAD engine ready 7.9.3');
     expect(tooltip).toHaveTextContent('STEP export available');

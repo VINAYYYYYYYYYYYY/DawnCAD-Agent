@@ -27,6 +27,7 @@ import type { RenderMode, ViewerHandle } from '../../viewer/scene';
 import { createViewerScene } from '../../viewer/scene';
 import { distanceBetween, formatMeasurement, midpoint } from '../../viewer/measure';
 import type { Point3 } from '../../viewer/measure';
+import { SunMark } from '../shared/BrandMarks';
 
 export interface View3DSection {
   plane: SectionPlane;
@@ -321,7 +322,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
         />
         {status === 'loading' ? (
           <div className="view3d__loading" role="status">
-            <div className="app-mark app-mark--lg">K</div>
+            <SunMark size={48} animation="cycle" />
             <p>Loading view…</p>
           </div>
         ) : null}

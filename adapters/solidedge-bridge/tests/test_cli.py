@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import kala_solidedge_bridge.__main__ as cli
-from kala_solidedge_bridge.auth import read_token, token_path
+import dawn_cad_solidedge_bridge.__main__ as cli
+from dawn_cad_solidedge_bridge.auth import read_token, token_path
 
 
 def test_help_is_available(capsys: pytest.CaptureFixture[str]) -> None:
@@ -71,7 +71,7 @@ def test_serve_refuses_non_windows_before_resolving_the_default_data_dir(
     assert cli.main(["serve", "--port", "8797"]) == 2
 
     assert "requires Windows" in capsys.readouterr().err
-    assert not (tmp_path / "Kala" / "SolidEdgeBridge").exists()
+    assert not (tmp_path / "DawnCAD" / "SolidEdgeBridge").exists()
 
 
 def test_module_entrypoint_exists() -> None:
@@ -80,7 +80,7 @@ def test_module_entrypoint_exists() -> None:
     existing = environment.get("PYTHONPATH")
     environment["PYTHONPATH"] = f"{source}{os.pathsep}{existing}" if existing else str(source)
     completed = subprocess.run(
-        [sys.executable, "-m", "kala_solidedge_bridge", "--help"],
+        [sys.executable, "-m", "dawn_cad_solidedge_bridge", "--help"],
         check=False,
         capture_output=True,
         text=True,

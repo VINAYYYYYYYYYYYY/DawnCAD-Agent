@@ -902,9 +902,9 @@
     }
   ],
   "oracle_modules": [
-    "kala_agent.kernel.budget",
-    "kala_agent.contracts.models.RunBudget",
-    "kala_agent.domains.clamp_unit_interval"
+    "dawn_cad_agent.kernel.budget",
+    "dawn_cad_agent.contracts.models.RunBudget",
+    "dawn_cad_agent.domains.clamp_unit_interval"
   ],
   "run_budget_cases": [
     {

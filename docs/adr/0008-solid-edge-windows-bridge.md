@@ -8,15 +8,15 @@
 | Scope | A Windows-local agent driving a Windows-only commercial CAD application through a separate, authenticated, out-of-process loopback bridge |
 | Requirements addressed | A new optional integration requirement (basic parts and positioned assemblies in Solid Edge) and the honesty, authority, and provenance obligations that come with it. It satisfies no existing MVP acceptance criterion on its own. |
 | Related ADRs | ADR-0001 (local-first, no egress), ADR-0004 (immutable revisions, journaled artifacts), ADR-0005 (capability-based tool contracts, isolated processes), ADR-0006 (package trust, sandboxing, provenance), ADR-0007 (optional FreeCAD adapter, separate distribution) |
-| Implementation status | **First milestone implemented and locally checked; no native capability.** The contract distribution `kala-solidedge-bridge` exists; the bridge runtime (`serve`, `probe`, `token`, the STA worker, the job ledger, the HTTP surface) and the Windows-local client `kala-agent-solidedge` (compiler, oracle, client, CLI) are implemented under `adapters/solidedge-bridge` and `adapters/solidedge` and pass their local checks. **Not implemented: a production native geometry executor, any Windows calibration, and any live feature verification.** No Windows host was available. No Solid Edge edition was probed. |
+| Implementation status | **First milestone implemented and locally checked; no native capability.** The contract distribution `dawn-cad-solidedge-bridge` exists; the bridge runtime (`serve`, `probe`, `token`, the STA worker, the job ledger, the HTTP surface) and the Windows-local client `dawn-cad-agent-solidedge` (compiler, oracle, client, CLI) are implemented under `adapters/solidedge-bridge` and `adapters/solidedge` and pass their local checks. **Not implemented: a production native geometry executor, any Windows calibration, and any live feature verification.** No Windows host was available. No Solid Edge edition was probed. |
 | Verification | Contract+bridge package: 186 passed, 1 gated live Windows test skipped; `ruff check`, `ruff format --check`, and strict `mypy` clean. Client package: 138 passed; `ruff`/format/strict `mypy` clean. Root boundary and portable-import tests: 16 passed, and the two Linux-core identity tests are declared Linux-only because the core executor is unported. That is a statement about a pure-Python foundation, not about Solid Edge. The hosted Windows workflow is defined but was not executed remotely. **There is no native verification to report.** See "Verification" below for the exact limits. |
 
 ## Context
 
-Kala and Solid Edge both run on Windows, on the same machine. Solid
+Dawn CAD and Solid Edge both run on Windows, on the same machine. Solid
 Edge is a licensed desktop application whose automation surface is COM.
-Kala is the agent and workspace. A user who owns a Solid Edge seat has a
-real workflow: describe a part in Kala, get a real Solid Edge part and
+Dawn CAD is the agent and workspace. A user who owns a Solid Edge seat has a
+real workflow: describe a part in Dawn CAD, get a real Solid Edge part and
 STEP file, keep working in Solid Edge.
 
 The integration is worth doing, and it is not the same problem as the
@@ -32,7 +32,7 @@ FreeCAD adapter (ADR-0007). The differences that drive this decision:
    has open. The bridge can own a *document*, but it cannot own the
    application, and it must never close, save over, or quit anything the
    user owns.
-3. **Kala's sandbox does not fit.** ADR-0005's isolation model is a
+3. **Dawn CAD's sandbox does not fit.** ADR-0005's isolation model is a
    short-lived Linux subprocess with a probed jail. There is no way to
    put a COM client for a logged-in desktop application inside that
    jail, and this milestone does not port the strict sandbox to Windows.
@@ -51,19 +51,19 @@ authority live, and what compensates for the sandbox it cannot use?"**
 
 ## Decision
 
-**D1 — The integration ships as two separate distributions, and Kala core
+**D1 — The integration ships as two separate distributions, and Dawn CAD core
 imports neither.**
 
-- `kala-solidedge-bridge` (package `kala_solidedge_bridge`) owns the
+- `dawn-cad-solidedge-bridge` (package `dawn_cad_solidedge_bridge`) owns the
   wire contract and the bridge runtime. It does not depend on
-  `kala-agent`. Its dependencies are `pydantic` and a Windows-marked
+  `dawn-cad-agent`. Its dependencies are `pydantic` and a Windows-marked
   `pywin32`.
-- `kala-agent-solidedge` (package `kala_agent_solidedge`, command
-  `kala-solidedge`) owns the Windows-local client: the
+- `dawn-cad-agent-solidedge` (package `dawn_cad_agent_solidedge`, command
+  `dawn-cad-solidedge`) owns the Windows-local client: the
   `ConstructionScript` compiler, the closed-form oracle, the HTTP client,
   and the CLI.
-- Kala core's dependency list, tool catalog, HTTP routes, and CLI are
-  unchanged. `KalaApplication` does not discover, register, or dispatch
+- Dawn CAD core's dependency list, tool catalog, HTTP routes, and CLI are
+  unchanged. `DawnCadApplication` does not discover, register, or dispatch
   this integration.
 
 The bridge is the only place `pywin32` is imported, and it is imported
@@ -74,7 +74,7 @@ direction, as ADR-0007's AST test enforces the FreeCAD direction.
 **D2 — Everything is local. The bridge binds loopback only and requires
 authentication on every route.**
 
-`kala-se-bridge serve` binds `127.0.0.1`. Every route, including
+`dawn-cad-se-bridge serve` binds `127.0.0.1`. Every route, including
 `GET /v1/health`, requires a bearer token. The server validates the Host
 authority and port, rejects `Origin` headers (this is not a browser
 API), rejects forwarded headers as authority, and rejects chunked or
@@ -135,7 +135,7 @@ health, and what makes the single-worker busy state meaningful.
 
 **D5 — Authority is compensated, not silently widened.**
 
-The bridge runs outside Kala's sandbox. ADR-0005's strict profile is
+The bridge runs outside Dawn CAD's sandbox. ADR-0005's strict profile is
 unavailable for a COM client of a desktop application, and this ADR
 records that as an explicit exception rather than reusing a profile that
 would not be enforced. The strict sandbox is **not** being ported to
@@ -204,7 +204,7 @@ The contract and the client are testable on a development host, and the
 suite runs there in CI. That is a convenience for development and does
 not make a non-Windows runtime supported. Any command that would perform
 a native operation must fail usefully off Windows rather than pretend to
-succeed. The public `kala-se-bridge serve` command refuses a non-Windows
+succeed. The public `dawn-cad-se-bridge serve` command refuses a non-Windows
 host with exit code `2` **before** it would resolve a default data
 directory or create a token file; the test seam
 (`create_server` with an injected backend) remains usable in tests on
@@ -212,7 +212,7 @@ any host and is not a supported runtime path.
 
 **D9 — Studio and shared-loop integration are deferred.**
 
-A Kala Studio launcher and a shared CAD extraction are a plausible next
+A Dawn CAD launcher and a shared CAD extraction are a plausible next
 step, but they are gated on deterministic real-native evidence. They are
 not part of this milestone, and nothing here should be read as
 authorizing a UI that implies a working native integration before that
@@ -224,7 +224,7 @@ a core adapter import.
 
 ### Positive
 
-- Kala gains a path to a real commercial CAD seat without gaining a
+- Dawn CAD gains a path to a real commercial CAD seat without gaining a
   dependency on the core, a core import, or a core tool registration.
 - The contract is testable without a Windows host, which means most of
   the boundary logic is verified before native work begins. That is the
@@ -270,7 +270,7 @@ a core adapter import.
 - `pywin32` is a Windows-marked dependency. It is never installed on a
   non-Windows development host, and importing the contract never loads
   it.
-- The data directory is `%LOCALAPPDATA%\Kala\SolidEdgeBridge` on
+- The data directory is `%LOCALAPPDATA%\DawnCAD\SolidEdgeBridge` on
   Windows. Probe and diagnostic JSON are private operator files and
   contain no bearer tokens.
 - The oracle is closed-form and intentionally limited. An unchecked case
@@ -323,7 +323,7 @@ bridge.**
   recording the exception. The compensating controls above are the
   interim position, and a Windows sandbox is a Revisit Trigger.
 
-**Expose the bridge as a Kala tool in the core registry.**
+**Expose the bridge as a Dawn CAD tool in the core registry.**
 
 - Rejected for this milestone. It would put a Windows-only integration
   on the product's tool path and change the approval surface for every
@@ -425,7 +425,7 @@ almost nothing about Solid Edge itself is verified.
 - Root boundary tests (`tests/unit/test_solidedge_boundaries.py`) and the
   portable-import regression tests pass on the Linux development host.
   Importing the bridge protocol loads no `pywin32` module and no
-  `kala_agent` module; importing the client compiler loads no `pywin32`
+  `dawn_cad_agent` module; importing the client compiler loads no `pywin32`
   module and does not import the Linux application/tool plane.
 - Probe behavior is verified against an in-process fake COM seam only:
   the fake reports measurements, and the probe's tolerance, hash, and
@@ -474,14 +474,14 @@ than assuming.
 
 | Decision | Implementation | Reference |
 |---|---|---|
-| D1 separate distributions | `adapters/solidedge-bridge/pyproject.toml` declares `kala-solidedge-bridge` with `pydantic>=2.10,<3` and `pywin32>=306; sys_platform == 'win32'`, no `kala-agent` dependency. `adapters/solidedge/pyproject.toml` declares `kala-agent-solidedge` with console script `kala-solidedge`. | both `pyproject.toml` files |
-| D1 host-safe contract | `kala_solidedge_bridge/__init__.py` imports only `.protocol`; `units.py` and `errors.py` are pure Python and import no Windows module. | `src/kala_solidedge_bridge/` |
-| D2 loopback + bearer | `server.py` (bridge worker): stdlib `ThreadingHTTPServer`, bind `127.0.0.1`, bearer on every route, `Origin` rejected, Host/port validated, body caps before read. | `src/kala_solidedge_bridge/server.py` |
-| D3 explicit STA | `session.py` (bridge worker): lazy `pywin32` import, `CoInitializeEx(..., COINIT_APARTMENTTHREADED)` with the explicit value `2`, matched `CoUninitialize`, idle message pump. | `src/kala_solidedge_bridge/session.py` |
-| D4 lifecycle | `jobs.py` (bridge worker): durable ledger, request-ID/payload-digest idempotency, one active job, cooperative cancel, `indeterminate` on deadline / lost acknowledgement / crash, `interrupted` on restart only for a never-submitted queued job (a running job becomes blocked `indeterminate`), no replay, no `Application.Quit`. | `src/kala_solidedge_bridge/jobs.py` |
-| D5 compensation | `auth.py` / `workspace.py` / `calibration.py` (bridge worker): private token file, constant-time compare, bounded artifact resolution, calibration keyed to host version/template/binding/probe version. | `src/kala_solidedge_bridge/` |
+| D1 separate distributions | `adapters/solidedge-bridge/pyproject.toml` declares `dawn-cad-solidedge-bridge` with `pydantic>=2.10,<3` and `pywin32>=306; sys_platform == 'win32'`, no `dawn-cad-agent` dependency. `adapters/solidedge/pyproject.toml` declares `dawn-cad-agent-solidedge` with console script `dawn-cad-solidedge`. | both `pyproject.toml` files |
+| D1 host-safe contract | `dawn_cad_solidedge_bridge/__init__.py` imports only `.protocol`; `units.py` and `errors.py` are pure Python and import no Windows module. | `src/dawn_cad_solidedge_bridge/` |
+| D2 loopback + bearer | `server.py` (bridge worker): stdlib `ThreadingHTTPServer`, bind `127.0.0.1`, bearer on every route, `Origin` rejected, Host/port validated, body caps before read. | `src/dawn_cad_solidedge_bridge/server.py` |
+| D3 explicit STA | `session.py` (bridge worker): lazy `pywin32` import, `CoInitializeEx(..., COINIT_APARTMENTTHREADED)` with the explicit value `2`, matched `CoUninitialize`, idle message pump. | `src/dawn_cad_solidedge_bridge/session.py` |
+| D4 lifecycle | `jobs.py` (bridge worker): durable ledger, request-ID/payload-digest idempotency, one active job, cooperative cancel, `indeterminate` on deadline / lost acknowledgement / crash, `interrupted` on restart only for a never-submitted queued job (a running job becomes blocked `indeterminate`), no replay, no `Application.Quit`. | `src/dawn_cad_solidedge_bridge/jobs.py` |
+| D5 compensation | `auth.py` / `workspace.py` / `calibration.py` (bridge worker): private token file, constant-time compare, bounded artifact resolution, calibration keyed to host version/template/binding/probe version. | `src/dawn_cad_solidedge_bridge/` |
 | D6 measured semantics | [construction-semantics.md](../construction-semantics.md) pins planes, offsets, cut direction, revolve lowering, and local/world bounds to measured FreeCAD 1.1.4 values. | `docs/construction-semantics.md` |
-| D7 evidence-gated readiness | `Health` carries `supported`, `available`, `busy`, `calibration_id`, and bounded `capabilities`; `calibration_required` and `unavailable` are distinct typed errors. | `src/kala_solidedge_bridge/protocol.py` |
+| D7 evidence-gated readiness | `Health` carries `supported`, `available`, `busy`, `calibration_id`, and bounded `capabilities`; `calibration_required` and `unavailable` are distinct typed errors. | `src/dawn_cad_solidedge_bridge/protocol.py` |
 | D8 Windows target | Native operations require Windows; a non-Windows run fails usefully. Development and CI may run elsewhere. | `__main__.py`, client CLI |
 | D9 deferred Studio work | No launcher, no shared-CAD extraction, no Studio import in either package. | — |
 
@@ -505,9 +505,9 @@ through-all      volume 3968.584073 mm3
 
 ## References
 
-- `adapters/solidedge-bridge/src/kala_solidedge_bridge/protocol.py` —
+- `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/protocol.py` —
   the versioned wire contract, procedure invariants, and digest.
-- `adapters/solidedge-bridge/src/kala_solidedge_bridge/units.py`,
+- `adapters/solidedge-bridge/src/dawn_cad_solidedge_bridge/units.py`,
   `errors.py` — conversions and typed wire failures.
 - `adapters/solidedge-bridge/pyproject.toml` — the bridge distribution.
 - `adapters/solidedge/` — the local client, when present.
@@ -518,7 +518,7 @@ through-all      volume 3968.584073 mm3
 - ADR-0001, ADR-0004, ADR-0005, ADR-0006, ADR-0007 — the local-first,
   journaling, isolation, trust, and adapter precedents this decision
   builds on.
-- `src/kala_agent/contracts/construction.py` — the shared construction
+- `src/dawn_cad_agent/contracts/construction.py` — the shared construction
   script the client compiles.
 - Siemens Solid Edge automation entry point (older SDK; architectural
   evidence only, not compatibility evidence for a current edition):

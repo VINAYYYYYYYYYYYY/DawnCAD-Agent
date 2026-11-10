@@ -3,7 +3,7 @@ import type { ConversationRecord } from '../state/conversations';
 /** Export only conversation content, never session or provider credentials. */
 export function conversationArchive(conversations: readonly ConversationRecord[], exportedAt = new Date().toISOString()): string {
   return JSON.stringify({
-    format: 'kala-conversations', version: 1, exported_at: exportedAt,
+    format: 'dawn-cad-conversations', version: 1, exported_at: exportedAt,
     conversations: conversations.map((conversation) => ({
       id: conversation.id, title: conversation.title,
       created_at: conversation.createdAt, updated_at: conversation.updatedAt,

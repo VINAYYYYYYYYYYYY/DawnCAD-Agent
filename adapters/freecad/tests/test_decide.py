@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from kala_agent_freecad.cad.decide import decide
-from kala_agent_freecad.cad.design import _HANDLERS
-from kala_agent_freecad.errors import FreeCADInputError
+from dawn_cad_agent_freecad.cad.decide import decide
+from dawn_cad_agent_freecad.cad.design import _HANDLERS
+from dawn_cad_agent_freecad.errors import FreeCADInputError
 
 
 def _tools(prompt: str) -> list[str]:

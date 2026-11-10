@@ -1,4 +1,4 @@
-# Kala Studio limitations, engineering safety, testing
+# Dawn CAD limitations, engineering safety, testing
 
 > Scope: what this project explicitly does **not** ship, the scope of the
 > chat-first agent, the CAD-provider model and the OpenCascade
@@ -9,7 +9,7 @@
 > links to it; the studio backend must continue to honour every claim here.
 >
 > **Current state (2026-11-03).** The desktop UI was removed. The studio is
-> the **Rust-only** `kala-studio` HTTP service (ADR-0010 phase 2) plus its
+> the **Rust-only** `dawn-cad-studio` HTTP service (ADR-0010 phase 2) plus its
 > Python reference. **Solid Edge needs a Windows host** and has never built
 > a part; **FreeCAD is detected on the system, never bundled**. The Python
 > geometry worker is a **development-only opt-in**, not a product layer.
@@ -76,7 +76,7 @@ never substitutes a stand-in computation for a real one.
 ### Open-source tools
 
 - **FreeCAD** is now a real **CAD provider**, reached through the native
-  `kala-cad-providers` connection. The studio does not import FreeCAD into
+  `dawn-cad-providers` connection. The studio does not import FreeCAD into
   its own process: it runs `FreeCADCmd` as a subprocess with a scrubbed
   environment and drives the `adapters/freecad` distribution through its
   documented entry point. The probe finds `FreeCADCmd` / `freecadcmd` on
@@ -108,7 +108,7 @@ never substitutes a stand-in computation for a real one.
   selected automatically.
 - **The provider that built the model is the only measuring authority.**
   A provider that reports no property is shown as `—` with the check
-  status `not_reported`; Kala never substitutes a number from another
+  status `not_reported`; Dawn CAD never substitutes a number from another
   engine. FreeCAD reports no centroid and no mass, and both stay `—`.
 - **Solid Edge has no live proof.** The Windows bridge, the protocol-v1
   client and the `ConstructionScript` lowering are tested against
@@ -187,8 +187,8 @@ measured or configured, not estimated.
 - **The artifact download cap is 64 MiB, and it is independent of the
   STEP-import ceiling.** The download route refuses anything larger than
   **64 MiB** with `413 artifact_too_large`, while the journal's own
-  per-artifact ceiling is `max(64 MiB, KALA_STEP_IMPORT_MAX_BYTES)`. So a
-  host that raises `KALA_STEP_IMPORT_MAX_BYTES` above 64 MiB can *store*
+  per-artifact ceiling is `max(64 MiB, DAWN_CAD_STEP_IMPORT_MAX_BYTES)`. So a
+  host that raises `DAWN_CAD_STEP_IMPORT_MAX_BYTES` above 64 MiB can *store*
   a bigger STEP and still cannot *download* it. The cap is the download
   contract, not an accident.
 - **A cancel cannot interrupt the in-process OpenCascade build.** The
@@ -208,21 +208,21 @@ measured or configured, not estimated.
 - The preview is a **triangle mesh**, not exact B-rep. A client that
   renders the preview shows a tessellation, not a parametric solid.
 - STEP export requires the **native kernel**. The default build links
-  OpenCascade 7.9.3 through `kala-cad`, and the analytic primitives are
-  written by `kala-step`. A **portable** build
-  (`cargo build -p kala-studio --no-default-features`) links no kernel and
+  OpenCascade 7.9.3 through `dawn-cad`, and the analytic primitives are
+  written by `dawn-cad-step`. A **portable** build
+  (`cargo build -p dawn-cad-studio --no-default-features`) links no kernel and
   reports `design_available: false`; the export route then answers `503`
   with an actionable message. The studio never ships a placeholder STEP.
 - The preview mesh generators are covered by regression tests
   (`tests/unit/test_studio_geometry.py` for the Python reference, the
-  `kala-geometry` crate for the native path). An independent check this
+  `dawn-cad-geometry` crate for the native path). An independent check this
   wave computed positive (outward) signed volumes for a box, a
   cylinder, and a sphere, so triangles now wind consistently outward
   and the earlier winding-defect warning has been removed.
 - Primitive counts are bounded. The studio backend rejects requests
   whose parameters would produce more triangles than the
   configuration allows; the limit is operator-tunable through
-  `KALA_STUDIO_MESH_LIMIT`.
+  `DAWN_CAD_STUDIO_MESH_LIMIT`.
 
 ### Nominal geometry estimates
 
@@ -248,7 +248,7 @@ primitive. Their exact scope:
   the server result.
 - **Exact B-rep confirmation needs the kernel.** Exact B-rep volume and
   area mass properties are confirmed with OpenCascade's `BRepGProp` by the
-  native `kala-cad` adapter (the default build links the **system OCCT
+  native `dawn-cad` adapter (the default build links the **system OCCT
   7.9.3**; the Python reference uses the `cadquery-ocp` binding
   **8.0.1.1**). The exported STEP shape round-trips to within `1e-7`
   relative of the closed-form volume. Without a linked kernel (a portable
@@ -295,7 +295,7 @@ primitive. Their exact scope:
 
 ## Engineering safety
 
-Kala Studio is a chat-first Mechanical Engineering Agent with an
+Dawn CAD is a chat-first Mechanical Engineering Agent with an
 integrated OpenCascade geometry, estimation, and neutral-file handoff
 workbench. It captures intent in chat, builds parametric geometry,
 reports nominal estimates, and exports a neutral file. It is **not** an
@@ -316,7 +316,7 @@ evidence:
   measured `35571.416047 mm³` is a geometric fact about a shape; it says
   nothing about whether the part will carry a load.
 - **Tolerances are declared, not analysed.** A tolerance string
-  (`"Ø10 H7"`, `"ISO 2768-m"`) is **what the operator said**. Kala Studio
+  (`"Ø10 H7"`, `"ISO 2768-m"`) is **what the operator said**. Dawn CAD
   computes no fit class, no limit, no deviation, no stack-up and no GD&T
   call, and it never resolves a fit. The UI labels the list
   *"declared — not analysed"* and the empty state says plainly that the
@@ -353,7 +353,7 @@ evidence:
   digests and its measurements can be audited afterwards. That journal is
   **not** the kernel's revisioned, content-addressed store: the studio
   saves no revisions, marks no approvals and shares no state with the
-  core `KalaApplication`, which remains the system of record. The
+  core `DawnCadApplication`, which remains the system of record. The
   journal's chain verifies its own integrity; it certifies nothing about
   the engineering.
 
@@ -362,17 +362,17 @@ evidence:
 The studio has **one** back end on the product path, and the split that used
 to exist is deliberately gone (ADR-0010 phase 2):
 
-- The **native Studio service** (`backend/crates/kala-studio/`) owns the
+- The **native Studio service** (`backend/crates/dawn-cad-studio/`) owns the
   HTTP boundary, the settings and token stores, the chat providers, the
   CAD-provider routing **and the geometry**. The geometry
-  comes from the **real OpenCascade 7.9.3** through `kala-cad`, one narrow
+  comes from the **real OpenCascade 7.9.3** through `dawn-cad`, one narrow
   C++ adapter (`src/ffi/adapter.cpp`) that calls OCCT and never rewrites
-  it. `kala-cad-providers` owns the provider connections,
-  `kala-design-intent` owns the strict intent parser, and
-  `kala-studio-journal` owns the hash-chained session journal and the
+  it. `dawn-cad-providers` owns the provider connections,
+  `dawn-cad-design-intent` owns the strict intent parser, and
+  `dawn-cad-studio-journal` owns the hash-chained session journal and the
   artifact store.
 - The **Python geometry worker** is a **development-only opt-in**. It is
-  started **only** when `KALA_STUDIO_GEOMETRY_WORKER` names one, and there
+  started **only** when `DAWN_CAD_STUDIO_GEOMETRY_WORKER` names one, and there
   is **no development default** any more. It is not started by the
   service unless the operator asks for it, so a default launch starts no
   Python process at all.
@@ -400,7 +400,7 @@ Consequences a user must understand:
 - The **Python reference server** still exists and is still the parity
   oracle. Nothing was deleted; the Python tree survives as the oracle every
   differential compares against.
-- The **native primitive geometry** crates (`kala-geometry`, `kala-step`)
+- The **native primitive geometry** crates (`dawn-cad-geometry`, `dawn-cad-step`)
   are **on the default path**: the `native-geometry` feature enables
   `native-primitives`, and the analytic meshes and the analytic STEP writer
   answer the primitive `preview` / `export` / `handoff` routes. The explicit
@@ -418,7 +418,7 @@ Consequences a user must understand:
 
 ## The core API status bug (fixed)
 
-A latent defect in `src/kala_agent/api/errors.py` was found and fixed in
+A latent defect in `src/dawn_cad_agent/api/errors.py` was found and fixed in
 this wave. The handler compared an `HTTPException`'s status against
 `status.HTTP_500_BAD_REQUEST`, a name Starlette does not define. Reading
 the missing name raised an `AttributeError` **inside** the handler, so for
@@ -486,15 +486,15 @@ the same data directory, the FreeCAD design came back `cached: true` with
 ## Test hygiene: the user's data directory
 
 > **USER DATA IS OFF LIMITS.** The user's real data directory
-> `/home/v9i/.local/share/kala-agent/**` is the user's own work: their
+> `/home/v9i/.local/share/dawn-cad-agent/**` is the user's own work: their
 > designs, their revisions, their approvals and their journal. No test, no
 > differential, no probe and no manual command of this project may open it.
 > Since 2026-10-20 every shell session must first run
 >
 > ```bash
 > export RUSTUP_HOME=/home/v9i/.rustup CARGO_HOME=/home/v9i/.cargo
-> export HOME=$(mktemp -d) KALA_AGENT_DATA_DIR=$(mktemp -d) \
->        KALA_STUDIO_DATA_DIR=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
+> export HOME=$(mktemp -d) DAWN_CAD_AGENT_DATA_DIR=$(mktemp -d) \
+>        DAWN_CAD_STUDIO_DATA_DIR=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d)
 > ```
 >
 > and pass explicit temporary `--data-dir` values. The path is never typed
@@ -503,9 +503,9 @@ the same data directory, the FreeCAD design came back `cached: true` with
 ### The one incident, and its assessment
 
 On **2026-10-20 at 05:35:30 +0530**, a worker of the `cli-r1` cell made a
-shell quoting mistake and ran the native `kala-agent` binary **once with the
+shell quoting mistake and ran the native `dawn-cad-agent` binary **once with the
 process HOME**. That invocation ran `init`, so the application opened and
-closed the existing user data directory and **rewrote `kala.sqlite3`** — the
+closed the existing user data directory and **rewrote `dawncad.sqlite3`** — the
 kernel-state snapshot write that `close()` performs.
 
 What it did **not** do:
@@ -527,7 +527,7 @@ Two honest caveats:
 
 - The incident report states that **no other file** in the directory changed
   its modification time. It does **not** state whether the size, modification
-  time and inode of `kala.sqlite3` **itself** were compared before and
+  time and inode of `dawncad.sqlite3` **itself** were compared before and
   after. That check was added later, by the isolation work described below,
   and it could not be applied retroactively to this incident.
 - **No repair was attempted**, and none should be attempted without the
@@ -548,18 +548,18 @@ property of the test suite instead of a habit:
 
 | File | Change |
 |---|---|
-| `tests/conftest.py` | New. An autouse, function-scoped `isolate_user_data_dirs` fixture plus the `isolated_home`, `isolated_xdg_data_home`, `isolated_kala_data_dir` and `isolated_studio_data_dir` helpers. |
+| `tests/conftest.py` | New. An autouse, function-scoped `isolate_user_data_dirs` fixture plus the `isolated_home`, `isolated_xdg_data_home`, `isolated_dawn_cad_data_dir` and `isolated_studio_data_dir` helpers. |
 | `tests/unit/test_data_dir_isolation.py` | New. Pins the fixture contract and proves the default resolution lands under the temporary `HOME`. |
 | `tests/unit/test_studio_server.py` | `test_token_is_never_echoed_in_any_response` no longer builds the application with `data_dir=None` (which resolved to the **real** default store); it uses the test's temporary `data_dir`. |
 
 For every test, before the body runs, the fixture redirects `HOME`,
-`XDG_DATA_HOME`, `KALA_AGENT_DATA_DIR` and `KALA_STUDIO_DATA_DIR` into the
+`XDG_DATA_HOME`, `DAWN_CAD_AGENT_DATA_DIR` and `DAWN_CAD_STUDIO_DATA_DIR` into the
 test's `tmp_path`, and then **asserts** that `Path.home()` is the isolated
 one — so a platform that ignored the override would fail loudly instead of
 silently falling back to the real home. The fixture mirrors the production
 layout (the studio directory inside the core data directory) and covers all
-three resolution orders the suite can reach: `KALA_STUDIO_DATA_DIR`,
-`KALA_AGENT_DATA_DIR`, and `Path.home() / ".local/share/kala-agent"`.
+three resolution orders the suite can reach: `DAWN_CAD_STUDIO_DATA_DIR`,
+`DAWN_CAD_AGENT_DATA_DIR`, and `Path.home() / ".local/share/dawn-cad-agent"`.
 
 ### The proof
 
@@ -569,7 +569,7 @@ read, modified or deleted.
 | File | Baseline (size, mtime epoch, inode) | Final |
 |---|---|---|
 | `studio/studio-journal.sqlite3` | `237568, 1792449777, 3714183` | **identical** |
-| `kala.sqlite3` | `131072, 1792402275, 3457516` | **identical** |
+| `dawncad.sqlite3` | `131072, 1792402275, 3457516` | **identical** |
 
 A background watcher polled both directories every 0.5 s across the full test
 run: **357 polls**, the watcher log contains exactly two distinct `stat`
@@ -583,37 +583,37 @@ Solid Edge test, which needs Windows).
 
 - The **normal** Studio CLI resolves its data directory from the
   environment when `--data-dir` is absent. The precedence is now the
-  documented one — `--data-dir` > `KALA_STUDIO_DATA_DIR` >
-  `KALA_AGENT_DATA_DIR/studio` > `$XDG_DATA_HOME/kala-agent/studio` >
-  `$HOME/.local/share/kala-agent/studio` > `$TMPDIR/kala-studio` — and it
+  documented one — `--data-dir` > `DAWN_CAD_STUDIO_DATA_DIR` >
+  `DAWN_CAD_AGENT_DATA_DIR/studio` > `$XDG_DATA_HOME/dawn-cad-agent/studio` >
+  `$HOME/.local/share/dawn-cad-agent/studio` > `$TMPDIR/dawn-cad-studio` — and it
   is implemented identically in the native service and in the Python
-  reference. `KALA_STUDIO_DATA_DIR` is no longer ignored: it is the studio
+  reference. `DAWN_CAD_STUDIO_DATA_DIR` is no longer ignored: it is the studio
   directory itself and it wins over every lower row.
-- The **launch tests** (`backend/crates/kala-studio/tests/cli_launch.rs`)
+- The **launch tests** (`backend/crates/dawn-cad-studio/tests/cli_launch.rs`)
   start the backend with an explicit temporary `--data-dir` **and** a
   temporary `HOME`, and they assert that the launch banner names that
-  temporary directory and never `.local/share/kala-agent`.
+  temporary directory and never `.local/share/dawn-cad-agent`.
 - The adapter suites (`adapters/freecad`, `adapters/solidedge`,
   `adapters/solidedge-bridge`) have their own roots and do not load the
-  repository's `conftest.py`. They do not reference the Kala data directory
+  repository's `conftest.py`. They do not reference the Dawn CAD data directory
   at all, and the watcher confirms they never touched it — but their
   isolation is a property of their own code, not of a shared fixture.
 
 ## Testing procedure
 
-The product is the **native `kala-studio` HTTP service**. The honest test
+The product is the **native `dawn-cad-studio` HTTP service**. The honest test
 procedure:
 
 1. **Build and start the service.**
 
    ```bash
    cd backend
-   cargo build --release -p kala-studio --locked
+   cargo build --release -p dawn-cad-studio --locked
    cd ..
-   export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
-   backend/target/release/kala-studio \
+   export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef
+   backend/target/release/dawn-cad-studio \
      --host 127.0.0.1 --port 8765 \
-     --data-dir /tmp/kala-studio-data
+     --data-dir /tmp/dawn-cad-studio-data
    curl -fsS http://127.0.0.1:8765/api/studio/health
    ```
 
@@ -625,9 +625,9 @@ procedure:
    public API without the Rust service in front:
 
    ```bash
-   export KALA_STUDIO_TOKEN=devtoken-0123456789abcdef
-   PYTHONPATH=src .venv/bin/python -m kala_agent.studio \
-     --host 127.0.0.1 --port 8765 --data-dir /tmp/kala-studio-data
+   export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef
+   PYTHONPATH=src .venv/bin/python -m dawn_cad_agent.studio \
+     --host 127.0.0.1 --port 8765 --data-dir /tmp/dawn-cad-studio-data
    curl -fsS http://127.0.0.1:8765/api/studio/health
    ```
 
@@ -638,10 +638,10 @@ procedure:
    comparing the native backend against the Python worker:
 
    ```bash
-   export KALA_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"kala_agent.studio\",\"--worker\"]"
-   backend/target/release/kala-studio \
+   export DAWN_CAD_STUDIO_GEOMETRY_WORKER="[\"$PWD/.venv/bin/python\",\"-m\",\"dawn_cad_agent.studio\",\"--worker\"]"
+   backend/target/release/dawn-cad-studio \
      --host 127.0.0.1 --port 8765 \
-     --data-dir /tmp/kala-studio-data
+     --data-dir /tmp/dawn-cad-studio-data
    ```
 
    The health document then carries a `geometry_worker` block with
@@ -658,7 +658,7 @@ procedure:
    backend refuses. Attempt a request with `allow_remote: false` and
    `provider: "openai"`; the backend confirms the consent field is required.
    Kill the development worker mid-session (only reachable when
-   `KALA_STUDIO_GEOMETRY_WORKER` named one) and confirm that the geometry
+   `DAWN_CAD_STUDIO_GEOMETRY_WORKER` named one) and confirm that the geometry
    routes answer `503 geometry_worker_unavailable`, that the chat and
    settings routes keep working, and that **no** measurement or mesh is
    served while it is down.
@@ -677,14 +677,14 @@ Run from the repository root:
 | `cd adapters/solidedge-bridge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge bridge |
 | `cd adapters/solidedge && <repo>/.venv/bin/python -m pytest tests -q` | the Solid Edge adapter |
 | `cd backend && cargo test --workspace --locked --release` | the accepted root-workspace crates |
-| `cd backend && cargo test -p kala-studio --no-fail-fast` | the native Studio service |
-| `cd backend/crates/kala-cad && cargo test --locked --release` | the native OpenCascade adapter |
-| `cd backend/crates/kala-studio-journal && cargo test --locked --release` | the native session journal |
-| `cd backend/crates/kala-cad-providers && cargo test --locked --release` | the CAD provider connections |
-| `cd backend && ../.venv/bin/python crates/kala-studio/tests/worker_differential.py` | the native service against the live Python reference |
-| `crates/kala-studio/tests/python_differential.py` | the native service against the live Python server |
-| `crates/kala-studio/tests/python_provider_dto_oracle.py` | the provider DTOs |
-| `crates/kala-studio/tests/replay_binary_corpus.py` | the frozen corpus against the release binary |
+| `cd backend && cargo test -p dawn-cad-studio --no-fail-fast` | the native Studio service |
+| `cd backend/crates/dawn-cad && cargo test --locked --release` | the native OpenCascade adapter |
+| `cd backend/crates/dawn-cad-studio-journal && cargo test --locked --release` | the native session journal |
+| `cd backend/crates/dawn-cad-providers && cargo test --locked --release` | the CAD provider connections |
+| `cd backend && ../.venv/bin/python crates/dawn-cad-studio/tests/worker_differential.py` | the native service against the live Python reference |
+| `crates/dawn-cad-studio/tests/python_differential.py` | the native service against the live Python server |
+| `crates/dawn-cad-studio/tests/python_provider_dto_oracle.py` | the provider DTOs |
+| `crates/dawn-cad-studio/tests/replay_binary_corpus.py` | the frozen corpus against the release binary |
 | `.venv/bin/python backend/compat/self_check.py` | the corpus is reproducible and matches the checked-in files |
 
 ### The frozen corpus is not all contract
@@ -702,7 +702,7 @@ metadata:
 | `studio.journal.page` | `body_deterministic: false`. The page is a **session** record: it contains the events the earlier cases of the same generation run produced. |
 | `studio.journal.verify` | `body_deterministic: false`. The chain head binds the STEP artifact digest. |
 
-`crates/kala-studio/tests/replay_binary_corpus.py` therefore normalises the
+`crates/dawn-cad-studio/tests/replay_binary_corpus.py` therefore normalises the
 corpus' **own declared volatile paths** and the native identity, and
 reports **56 cases with 0 mismatches**: `exact: 50`, `fields: 4` (the
 declared volatile paths, of which one — `studio.cad_providers` — is host
@@ -711,7 +711,7 @@ evidence compared against the current host's probe), `step structural: 2`
 `skipped: 2` (the two cases that need the 16 384-byte library body-limit
 configuration and are covered by `corpus_fixture`). That replay ran against
 The corpus was regenerated on 2026-11-03 for the UI removal to
-`c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`, the value `backend/crates/kala-studio/tests/corpus_fixture.rs` pins
+`c6b4b2fcb71226d5ea7ec9f6af23bfd2af75de86d51c693c82a9feef0b370dbd`, the value `backend/crates/dawn-cad-studio/tests/corpus_fixture.rs` pins
 now: the three static-file cases were removed and the remaining cases kept
 their bytes.
 
@@ -726,7 +726,7 @@ not turn the record into a portable expectation. The analysis is in
 
 - The wave did **not** cut over the whole product. The agent runtime is
   ported and accepted in its own right, but it is not composed into the
-  Studio service, and `kala-agent serve` still refuses with the gap
+  Studio service, and `dawn-cad-agent serve` still refuses with the gap
   message. The full per-module status is in
   [rust-migration-status.md](rust-migration-status.md).
 - The wave did **not** build with Solid Edge on any host. The bridge,
@@ -762,7 +762,7 @@ not turn the record into a portable expectation. The analysis is in
 - The wave ran **no benchmark**, so no speed, memory or readiness number
   is claimed anywhere in these documents.
 - The wave did **not** execute the **Windows** FreeCAD kill. The cancelled
-  build is terminated through `kala_process`'s supervisor; the Windows
+  build is terminated through `dawn_cad_process`'s supervisor; the Windows
   path is type-checked against the `x86_64-pc-windows-msvc` target by the
   runtime-fixes cell, and **no Windows host ran it**.
 - The wave did **not** rebuild a **500-step** FreeCAD design after the

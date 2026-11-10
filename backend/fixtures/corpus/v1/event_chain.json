@@ -12,7 +12,7 @@
       "previous_event_digest"
     ],
     "covers_domain": true,
-    "domain": "kala-agent.event-chain.v1.sha256",
+    "domain": "dawn-cad-agent.event-chain.v1.sha256",
     "genesis_previous_digest": "0000000000000000000000000000000000000000000000000000000000000000",
     "length_prefix_byte_order": "big",
     "length_prefix_bytes": 8,
@@ -21,14 +21,14 @@
   "corpus_schema_version": 1,
   "database": {
     "database_file": "schema_v2.sqlite3",
-    "database_sha256": "9d8b6556c99006ce287a52c65e2590ef5d2b485ec73bdd4079fb648191025832",
+    "database_sha256": "d86c4be565c464495e4ef1915cee0f5adcef530ee2d879f3da65695218b776a0",
     "database_sha256_role": "informational: SQLite file bytes are not asserted stable across SQLite library versions; logical rows and digests below are the contract",
     "database_size_bytes": 131072,
     "events": [
       {
         "aggregate_id": "design-corpus",
         "digest": "b3ff35520a0a255a37fb5d2d578acc6581ccfb3ff50e61dfe93666064c237f49",
-        "event_digest": "322fc590f6ce00f91e53af719a16d5fe3b385b07c6b4a334dbfa257e40073208",
+        "event_digest": "9e8a4e04d17aae9959e045b0189c1e97569cdc9a7ffab8ce0a160da3b7fe94f4",
         "event_type": "design.created",
         "occurred_at": "2026-01-01T00:00:00.000000Z",
         "payload_json": "{\"big_integer\":1180591620717411303424,\"name\":\"Corpus design\",\"negative_zero\":-0.0,\"ratio\":1e-05,\"unicode\":\"\\u03ba \\ud83d\\ude00\"}",
@@ -40,11 +40,11 @@
       {
         "aggregate_id": "design-corpus",
         "digest": "d5428e79b36f8741ae092a0f1608ed0491668337728f0241425520cc382858c1",
-        "event_digest": "d0b7e3f7f2ec253a7efa8afe931dc6e97f1b29207707225d66bf1dbdab660fd3",
+        "event_digest": "8d4407a5e1609a243f9b28f399f0e060502b76f25a0fa4d7835d7ea0f57224dc",
         "event_type": "domain.evaluated",
         "occurred_at": "2026-01-01T00:00:01.000000Z",
         "payload_json": "{\"blocked_step_id\":null,\"completed_step_ids\":[\"step.one\",\"step.two\"],\"evaluation_count\":2,\"passed\":true,\"score\":0.910823}",
-        "previous_event_digest": "322fc590f6ce00f91e53af719a16d5fe3b385b07c6b4a334dbfa257e40073208",
+        "previous_event_digest": "9e8a4e04d17aae9959e045b0189c1e97569cdc9a7ffab8ce0a160da3b7fe94f4",
         "run_id": null,
         "sequence": 2,
         "workflow_id": null
@@ -52,11 +52,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "db7a2bb48288ad6f8d0c4b84f3b9fa9def2a4572f3cecf2c5308ba347d01ae49",
-        "event_digest": "a52e851b951ce95454a8b5012e6e51a16943e71bf0ea1b7d2824ba6f66c676e4",
+        "event_digest": "86527a9d8b8bd91d28610605743b932c5374bed74f307699021c4e12fc316f5a",
         "event_type": "workflow.started",
         "occurred_at": "2026-01-01T00:00:02.000000Z",
         "payload_json": "{\"definition_id\":\"mechanical.reference\",\"definition_version\":\"0.1.0\",\"offline\":true,\"provider\":\"local\",\"step_ids\":[\"step.one\",\"step.two\"]}",
-        "previous_event_digest": "d0b7e3f7f2ec253a7efa8afe931dc6e97f1b29207707225d66bf1dbdab660fd3",
+        "previous_event_digest": "8d4407a5e1609a243f9b28f399f0e060502b76f25a0fa4d7835d7ea0f57224dc",
         "run_id": null,
         "sequence": 3,
         "workflow_id": "flow-corpus"
@@ -64,11 +64,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "557506b73d39b67b0533023e0cfbf20595bbc5ac4107db34472b9ec1a90ac238",
-        "event_digest": "9566070efbc56e1e9645551b4d1dea15376f39e8e5c095f75912e97e062363f7",
+        "event_digest": "faa021ea1f61cb423b750c2617ea3b90432002c8c1ef3cc7c8eee217ec8daaf4",
         "event_type": "tool.called",
         "occurred_at": "2026-01-01T00:00:03.000000Z",
         "payload_json": "{\"artifact_bytes\":0,\"call_id\":\"call-corpus-1\",\"nested\":{\"a\":[1,2.0,null],\"b\":false},\"tool_id\":\"reference.simulator\"}",
-        "previous_event_digest": "a52e851b951ce95454a8b5012e6e51a16943e71bf0ea1b7d2824ba6f66c676e4",
+        "previous_event_digest": "86527a9d8b8bd91d28610605743b932c5374bed74f307699021c4e12fc316f5a",
         "run_id": "run-1",
         "sequence": 4,
         "workflow_id": "flow-corpus"
@@ -76,11 +76,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "7674b0de3b35541b3bd1ac7d2143f106c84b0aba463249d13627d44605babfaa",
-        "event_digest": "143fed75e63b8fb67c9449b0fe353cf4d20fc1cb4223b20e5d70e95028999fc7",
+        "event_digest": "9ddf5b3fa85691df0e897a9322fd411515c5ef172777e3202e7d45631647eb19",
         "event_type": "workflow.completed",
         "occurred_at": "2026-01-01T00:00:04.000000Z",
         "payload_json": "{\"revision_id\":\"rev-corpus-design-r0\",\"status\":\"completed\"}",
-        "previous_event_digest": "9566070efbc56e1e9645551b4d1dea15376f39e8e5c095f75912e97e062363f7",
+        "previous_event_digest": "faa021ea1f61cb423b750c2617ea3b90432002c8c1ef3cc7c8eee217ec8daaf4",
         "run_id": "run-1",
         "sequence": 5,
         "workflow_id": "flow-corpus"
@@ -366,7 +366,7 @@
       {
         "aggregate_id": "design-corpus",
         "digest": "b3ff35520a0a255a37fb5d2d578acc6581ccfb3ff50e61dfe93666064c237f49",
-        "event_digest": "322fc590f6ce00f91e53af719a16d5fe3b385b07c6b4a334dbfa257e40073208",
+        "event_digest": "9e8a4e04d17aae9959e045b0189c1e97569cdc9a7ffab8ce0a160da3b7fe94f4",
         "event_type": "design.created",
         "occurred_at": "2026-01-01T00:00:00.000000Z",
         "payload_json": "{\"big_integer\":1180591620717411303424,\"name\":\"Corpus design\",\"negative_zero\":-0.0,\"ratio\":1e-05,\"unicode\":\"\\u03ba \\ud83d\\ude00\"}",
@@ -378,11 +378,11 @@
       {
         "aggregate_id": "design-corpus",
         "digest": "d5428e79b36f8741ae092a0f1608ed0491668337728f0241425520cc382858c1",
-        "event_digest": "d0b7e3f7f2ec253a7efa8afe931dc6e97f1b29207707225d66bf1dbdab660fd3",
+        "event_digest": "8d4407a5e1609a243f9b28f399f0e060502b76f25a0fa4d7835d7ea0f57224dc",
         "event_type": "domain.evaluated",
         "occurred_at": "2026-01-01T00:00:01.000000Z",
         "payload_json": "{\"blocked_step_id\":null,\"completed_step_ids\":[\"step.one\",\"step.two\"],\"evaluation_count\":2,\"passed\":true,\"score\":0.910823}",
-        "previous_event_digest": "322fc590f6ce00f91e53af719a16d5fe3b385b07c6b4a334dbfa257e40073208",
+        "previous_event_digest": "9e8a4e04d17aae9959e045b0189c1e97569cdc9a7ffab8ce0a160da3b7fe94f4",
         "run_id": null,
         "sequence": 2,
         "workflow_id": null
@@ -390,11 +390,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "db7a2bb48288ad6f8d0c4b84f3b9fa9def2a4572f3cecf2c5308ba347d01ae49",
-        "event_digest": "a52e851b951ce95454a8b5012e6e51a16943e71bf0ea1b7d2824ba6f66c676e4",
+        "event_digest": "86527a9d8b8bd91d28610605743b932c5374bed74f307699021c4e12fc316f5a",
         "event_type": "workflow.started",
         "occurred_at": "2026-01-01T00:00:02.000000Z",
         "payload_json": "{\"definition_id\":\"mechanical.reference\",\"definition_version\":\"0.1.0\",\"offline\":true,\"provider\":\"local\",\"step_ids\":[\"step.one\",\"step.two\"]}",
-        "previous_event_digest": "d0b7e3f7f2ec253a7efa8afe931dc6e97f1b29207707225d66bf1dbdab660fd3",
+        "previous_event_digest": "8d4407a5e1609a243f9b28f399f0e060502b76f25a0fa4d7835d7ea0f57224dc",
         "run_id": null,
         "sequence": 3,
         "workflow_id": "flow-corpus"
@@ -402,11 +402,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "557506b73d39b67b0533023e0cfbf20595bbc5ac4107db34472b9ec1a90ac238",
-        "event_digest": "9566070efbc56e1e9645551b4d1dea15376f39e8e5c095f75912e97e062363f7",
+        "event_digest": "faa021ea1f61cb423b750c2617ea3b90432002c8c1ef3cc7c8eee217ec8daaf4",
         "event_type": "tool.called",
         "occurred_at": "2026-01-01T00:00:03.000000Z",
         "payload_json": "{\"artifact_bytes\":0,\"call_id\":\"call-corpus-1\",\"nested\":{\"a\":[1,2.0,null],\"b\":false},\"tool_id\":\"reference.simulator\"}",
-        "previous_event_digest": "a52e851b951ce95454a8b5012e6e51a16943e71bf0ea1b7d2824ba6f66c676e4",
+        "previous_event_digest": "86527a9d8b8bd91d28610605743b932c5374bed74f307699021c4e12fc316f5a",
         "run_id": "run-1",
         "sequence": 4,
         "workflow_id": "flow-corpus"
@@ -414,11 +414,11 @@
       {
         "aggregate_id": "flow-corpus",
         "digest": "7674b0de3b35541b3bd1ac7d2143f106c84b0aba463249d13627d44605babfaa",
-        "event_digest": "143fed75e63b8fb67c9449b0fe353cf4d20fc1cb4223b20e5d70e95028999fc7",
+        "event_digest": "9ddf5b3fa85691df0e897a9322fd411515c5ef172777e3202e7d45631647eb19",
         "event_type": "workflow.completed",
         "occurred_at": "2026-01-01T00:00:04.000000Z",
         "payload_json": "{\"revision_id\":\"rev-corpus-design-r0\",\"status\":\"completed\"}",
-        "previous_event_digest": "9566070efbc56e1e9645551b4d1dea15376f39e8e5c095f75912e97e062363f7",
+        "previous_event_digest": "faa021ea1f61cb423b750c2617ea3b90432002c8c1ef3cc7c8eee217ec8daaf4",
         "run_id": "run-1",
         "sequence": 5,
         "workflow_id": "flow-corpus"
@@ -461,7 +461,7 @@
       }
     ],
     "verified_event_count": 5,
-    "verified_head_event_digest": "143fed75e63b8fb67c9449b0fe353cf4d20fc1cb4223b20e5d70e95028999fc7",
+    "verified_head_event_digest": "9ddf5b3fa85691df0e897a9322fd411515c5ef172777e3202e7d45631647eb19",
     "verified_head_sequence": 5
   },
   "kind": "event_chain",
@@ -477,7 +477,7 @@
         "0000000000000000000000000000000000000000000000000000000000000000",
         "0000000000000000000000000000000000000000000000000000000000000000"
       ],
-      "chain_digest": "f73047cb6c83dc870b23a391b623de115de9ec20d1c2beb4f8e44cb90fd02d31",
+      "chain_digest": "6ad6e70b28061b24853502f017166627bea73dafc351c35f6c3fea6813e56d08",
       "fields": {
         "aggregate_id": "design-corpus",
         "event_type": "design.created",
@@ -501,7 +501,7 @@
         "0000000000000000000000000000000000000000000000000000000000000000",
         "0000000000000000000000000000000000000000000000000000000000000000"
       ],
-      "chain_digest": "f73047cb6c83dc870b23a391b623de115de9ec20d1c2beb4f8e44cb90fd02d31",
+      "chain_digest": "6ad6e70b28061b24853502f017166627bea73dafc351c35f6c3fea6813e56d08",
       "fields": {
         "aggregate_id": "design-corpus",
         "event_type": "design.created",
@@ -525,7 +525,7 @@
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       ],
-      "chain_digest": "4eff1e1a16a696ce71f66685671fb6727a4537e65d94c1b5f61b6a16d3199c89",
+      "chain_digest": "185a41744e617456aab23768d91e745a7d14047b626a00991d07b91c2fbf178d",
       "fields": {
         "aggregate_id": "flow-corpus",
         "event_type": "workflow.started",
@@ -549,7 +549,7 @@
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       ],
-      "chain_digest": "d54e4f1ea5d0500afeee86c190c599421428e2442461acb7b57afdca8db0df31",
+      "chain_digest": "519715099897c71339bfa0fc8ccdf4dfb5a61d1640a91a508cc6f23b623e160d",
       "fields": {
         "aggregate_id": "\u8bbe\u8ba1-\ud83d\ude00",
         "event_type": "\u4e8b\u4ef6.\u8bb0\u5f55",
@@ -573,7 +573,7 @@
         "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
       ],
-      "chain_digest": "57d776c35268d9ae3583e95c365d7dc63a6a9dddff32c052661975b01ef0c84d",
+      "chain_digest": "9c4da5b683f6c2f08da7400ca1de4de390d01bb34663c61469dbb5a1aa4fae5c",
       "fields": {
         "aggregate_id": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
         "event_type": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",

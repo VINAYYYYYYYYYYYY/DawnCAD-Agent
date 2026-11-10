@@ -6,65 +6,88 @@
  * Motion: §8.2. Every other stylesheet composes these tokens.
  */
 
+/*
+ * Dawn identity (docs/brand.md). Brand constants are the same in both themes:
+ * Sun Gold, Ember, Sunset Red and Water Blue. The sun gradient is for the
+ * mark only; it is never a surface fill.
+ */
+:root {
+  --dawn-sun-gold: #ffc15c;
+  --dawn-ember: #f47b32;
+  --dawn-sunset-red: #c9402a;
+  --dawn-water-blue: #68a9bc;
+  --dawn-amoled: #000000;
+  --dawn-paper: #faf7f1;
+  --dawn-sun-glint: #fff1cf;
+}
+
+/* First Light — the light theme (Paper ground). */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --sheet: #f6f3eb;
-  --margin: #efece4;
-  --panel: #efece4;
-  --card: #faf8f2;
-  --ink: #23211e;
-  --construction: #645f55;
-  --hairline: #c8c2b6;
-  --grid-major: #dfdbd0;
-  --grid-minor: #eae6dc;
-  --redline: #c84b31;
-  --redline-ink: #b8432b;
-  --prussian: #2b5b84;
+  --sheet: #faf7f1;
+  --margin: #f3efe6;
+  --panel: #f3efe6;
+  --card: #ffffff;
+  --ink: #1c2a2e;
+  --construction: #5c6b70;
+  --hairline: #e3ddd1;
+  --grid-major: #e8e2d6;
+  --grid-minor: #f0ebe1;
+  --redline: #c9402a;
+  --redline-ink: #b23a26;
+  --prussian: #276c81;
   --stamp: #2a6b4c;
-  --boxwood: #e8e1ce;
-  --boxwood-border: #bdaf95;
+  --boxwood: #f1ece2;
+  --boxwood-border: #dcd4c4;
   --error: #ba1a1a;
-  --backdrop: rgba(35, 33, 30, 0.38);
+  --backdrop: rgba(28, 42, 46, 0.32);
   --focus-ring: var(--prussian);
 
-  --drafting-pencil-face: #f1ead9;
-  --drafting-pencil-shade: #e4dcc7;
-  --drafting-clay-face: #c98f6b;
-  --drafting-clay-shade: #a96b4b;
-  --drafting-hatch: #23211e;
+  --drafting-pencil-face: #f3eee4;
+  --drafting-pencil-shade: #e6dfd1;
+  --drafting-clay-face: #e98a52;
+  --drafting-clay-shade: #c9663a;
+  --drafting-hatch: #1c2a2e;
+
+  --mark-horizon: #3f8aa3;
+  --mark-horizon-low: #7fb6c6;
 
   --row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
+/* Last Light — the dark theme (AMOLED ground). */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --sheet: #0a0a0b;
-  --margin: #121214;
-  --panel: #121214;
-  --card: #161619;
-  --ink: #f5f5f7;
-  --construction: #8e8d94;
-  --hairline: #26262a;
-  --grid-major: #232326;
-  --grid-minor: #1a1a1e;
-  --redline: #dd5a3e;
-  --redline-ink: #dd5a3e;
-  --prussian: #9ecbfa;
+  --sheet: #000000;
+  --margin: #05090a;
+  --panel: #070b0c;
+  --card: #0a0f10;
+  --ink: #f5f1e8;
+  --construction: #8d9a9e;
+  --hairline: #1a2326;
+  --grid-major: #141c1e;
+  --grid-minor: #0d1314;
+  --redline: #e2553d;
+  --redline-ink: #f47b32;
+  --prussian: #68a9bc;
   --stamp: #10b981;
-  --boxwood: #1a1a1e;
-  --boxwood-border: #323238;
+  --boxwood: #0d1416;
+  --boxwood-border: #22302f;
   --error: #ff8f8f;
-  --backdrop: rgba(0, 0, 0, 0.64);
-  --focus-ring: #9ecbfa;
+  --backdrop: rgba(0, 0, 0, 0.7);
+  --focus-ring: #68a9bc;
 
-  --drafting-pencil-face: #1a1a1e;
-  --drafting-pencil-shade: #232328;
-  --drafting-clay-face: #7d4d36;
-  --drafting-clay-shade: #613a29;
-  --drafting-hatch: #f5f5f7;
+  --drafting-pencil-face: #10181a;
+  --drafting-pencil-shade: #172124;
+  --drafting-clay-face: #b8572a;
+  --drafting-clay-shade: #8e3f1d;
+  --drafting-hatch: #f5f1e8;
+
+  --mark-horizon: #68a9bc;
+  --mark-horizon-low: #33697a;
 
   --row-hover: color-mix(in srgb, var(--ink) 6%, transparent);
 }

@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent_freecad.availability import FreeCADAvailability
-from kala_agent_freecad.cad import design
-from kala_agent_freecad.cad.decide import decide
-from kala_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, FreeCADModules
-from kala_agent_freecad.errors import FreeCADInputError
+from dawn_cad_agent_freecad.availability import FreeCADAvailability
+from dawn_cad_agent_freecad.cad import design
+from dawn_cad_agent_freecad.cad.decide import decide
+from dawn_cad_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, FreeCADModules
+from dawn_cad_agent_freecad.errors import FreeCADInputError
 
 
 class _Wire:
@@ -186,7 +186,7 @@ class _Sketcher:
 
 @contextmanager
 def _open(_roots: Sequence[Path]) -> Iterator[FreeCADModules]:
-    document = _Document("Kala")
+    document = _Document("DawnCAD")
     yield FreeCADModules(
         freecad=_FreeCAD(document),
         part=_Part(),
@@ -234,7 +234,7 @@ class _NumberedBody:
 
 class _NumberedDocument(_Document):
     def __init__(self) -> None:
-        super().__init__("Kala")
+        super().__init__("DawnCAD")
         self.bodies: list[_NumberedBody] = []
 
     def addObject(self, type_id: str, name: str) -> _NumberedBody:
@@ -246,7 +246,7 @@ class _NumberedDocument(_Document):
 
 
 def test_a_later_part_uses_its_own_origin(monkeypatch: pytest.MonkeyPatch) -> None:
-    from kala_agent_freecad.cad.compose import realize
+    from dawn_cad_agent_freecad.cad.compose import realize
 
     document = _NumberedDocument()
     monkeypatch.setattr(design, "load_sketcher", lambda: _Sketcher())
@@ -287,7 +287,7 @@ def test_a_later_part_uses_its_own_origin(monkeypatch: pytest.MonkeyPatch) -> No
         lambda _state, options: next(key for key in options if key != "stop"),
     )
     design.run_open(
-        design.parse_request({"calls_json": json.dumps(plan.as_json()), "document_name": "Kala"}),
+        design.parse_request({"calls_json": json.dumps(plan.as_json()), "document_name": "DawnCAD"}),
         FreeCADModules(
             freecad=_FreeCAD(document),
             part=_Part(),
@@ -318,7 +318,7 @@ def test_a_circle_may_sit_on_the_negative_side() -> None:
     sketch = _Sketch("Sketch")
     session = design._Session(
         FreeCADModules(
-            freecad=_FreeCAD(_Document("Kala")),
+            freecad=_FreeCAD(_Document("DawnCAD")),
             part=_Part(),
             objects_fem=_Fem(),
             ccx_tools=None,
@@ -328,7 +328,7 @@ def test_a_circle_may_sit_on_the_negative_side() -> None:
             solver_bridge_detail="",
         ),
         _Sketcher(),
-        _Document("Kala"),
+        _Document("DawnCAD"),
         "",
     )
     session.sketch = sketch
@@ -433,7 +433,7 @@ class _PocketBody(_Body):
 
 
 def _pocket_session(cut_volume: float) -> design._Session:
-    document = _Document("Kala")
+    document = _Document("DawnCAD")
     session = design._Session(
         FreeCADModules(
             freecad=_FreeCAD(document),

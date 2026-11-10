@@ -55,19 +55,19 @@ const CLI_HINTS: Readonly<Record<string, CliHint>> = {
   codex_cli: {
     name: 'Codex CLI',
     binary: 'codex',
-    envVar: 'KALA_STUDIO_CODEX_CLI_PATH',
+    envVar: 'DAWN_CAD_STUDIO_CODEX_CLI_PATH',
     loginCommand: 'codex login',
   },
   claude_code: {
     name: 'Claude Code CLI',
     binary: 'claude',
-    envVar: 'KALA_STUDIO_CLAUDE_CLI_PATH',
+    envVar: 'DAWN_CAD_STUDIO_CLAUDE_CLI_PATH',
     loginCommand: 'claude auth login',
   },
   opencode_cli: {
     name: 'OpenCode CLI',
     binary: 'opencode',
-    envVar: 'KALA_STUDIO_OPENCODE_CLI_PATH',
+    envVar: 'DAWN_CAD_STUDIO_OPENCODE_CLI_PATH',
     loginCommand: 'opencode auth login',
   },
 };
@@ -207,7 +207,7 @@ function unavailableReadiness(provider: ProviderRecord, reason: string): Provide
       badgeLabel: 'Sign-in state unclear',
       tone: 'warning',
       reason: reason || null,
-      guidance: `Run the ${hint.name}'s own sign-in status command in a terminal, then choose Check again. Kala could not tell whether it is signed in and does not guess.`,
+      guidance: `Run the ${hint.name}'s own sign-in status command in a terminal, then choose Check again. Dawn CAD could not tell whether it is signed in and does not guess.`,
       pending: false,
       blocked: true,
     };
@@ -219,7 +219,7 @@ function unavailableReadiness(provider: ProviderRecord, reason: string): Provide
       badgeLabel: 'Sign-in required',
       tone: 'warning',
       reason: reason || null,
-      guidance: `Sign in with the ${hint.name} in a terminal (\`${hint.loginCommand}\`), then choose Check again. Kala never sees or stores the CLI sign-in.`,
+      guidance: `Sign in with the ${hint.name} in a terminal (\`${hint.loginCommand}\`), then choose Check again. Dawn CAD never sees or stores the CLI sign-in.`,
       pending: false,
       blocked: true,
     };

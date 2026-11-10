@@ -88,7 +88,7 @@ export function ExportDialog({
             </Button>
           </div>
           <p className="mono-small">
-            The archive is written by the CAD provider, not rebuilt by Kala.
+            The archive is written by the CAD provider, not rebuilt by Dawn CAD.
           </p>
         </div>
       )}

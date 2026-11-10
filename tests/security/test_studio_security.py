@@ -10,7 +10,7 @@ The boundary under test has four controls:
   the limit.
 
 The tests construct a real FastAPI app through
-:func:`kala_agent.studio.server.create_studio_app` so the middleware stack
+:func:`dawn_cad_agent.studio.server.create_studio_app` so the middleware stack
 is the production stack, not a stub. They never open a socket; the FastAPI
 ``TestClient`` is used for all requests.
 """
@@ -26,13 +26,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from kala_agent.studio.middleware import (
+from dawn_cad_agent.studio.middleware import (
     SECURITY_HEADERS,
     is_loopback_authority,
     origin_matches_host,
     origins_match,
 )
-from kala_agent.studio.server import create_studio_app
+from dawn_cad_agent.studio.server import create_studio_app
 
 LOOPBACK_BASE_URL = "http://127.0.0.1"
 LAUNCH_TOKEN = "studio-test-launch-token-1234567890ab"
@@ -73,7 +73,7 @@ def _forbid_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture
 def data_dir() -> Path:
-    with tempfile.TemporaryDirectory(prefix="kala-studio-test-") as handle:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-studio-test-") as handle:
         yield Path(handle)
 
 

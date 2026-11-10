@@ -1,0 +1,41 @@
+# The Dawn CAD composition root is deliberately a standalone workspace with its own
+# lockfile. The parent `backend/Cargo.toml` is owned by another cell and is not
+# touched. Every accepted sibling crate below is consumed READ-ONLY by path.
+[workspace]
+members = []
+resolver = "3"
+
+[package]
+name = "dawn-cad-application"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The Dawn CAD local composition root: kernel, persistence, tool plane, model gateway and domain packages, wired together"
+
+[dependencies]
+dawn-cad-api = { path = "../dawn-cad-api" }
+dawn-cad-artifacts = { path = "../dawn-cad-artifacts" }
+dawn-cad-budget = { path = "../dawn-cad-budget" }
+dawn-cad-contracts = { path = "../dawn-cad-contracts" }
+dawn-cad-domains = { path = "../dawn-cad-domains" }
+dawn-cad-json = { path = "../dawn-cad-json" }
+dawn-cad-kernel = { path = "../dawn-cad-kernel" }
+dawn-cad-persistence = { path = "../dawn-cad-persistence" }
+dawn-cad-repositories = { path = "../dawn-cad-repositories" }
+dawn-cad-runtime = { path = "../dawn-cad-runtime" }
+dawn-cad-tools = { path = "../dawn-cad-tools" }
+
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
+getrandom = "0.3"
+num-bigint = "0.4"
+serde_json = { version = "1.0", features = ["arbitrary_precision"] }
+
+[dev-dependencies]
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+tempfile = "3.20"
+
+[profile.release]
+strip = "symbols"

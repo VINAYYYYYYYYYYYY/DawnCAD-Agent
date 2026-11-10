@@ -10,7 +10,7 @@ import { defineConfig } from 'vitest/config';
  * authority. Vite on :5173 therefore proxies `/api` and rewrites `Origin` to
  * the backend origin. This proxy is never part of a production build.
  */
-const backend = process.env.KALA_STUDIO_DEV_BACKEND ?? 'http://127.0.0.1:8765';
+const backend = process.env.DAWN_CAD_STUDIO_DEV_BACKEND ?? 'http://127.0.0.1:8765';
 const backendOrigin = new URL(backend).origin;
 
 export default defineConfig({

@@ -20,11 +20,11 @@ from typing import Final
 
 import pytest
 
-from kala_agent_solidedge import cli
-from kala_agent_solidedge.compile import build_request as build_request_for
-from kala_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
-from kala_agent_solidedge.paths import build_output_dir, safe_build_id
-from kala_solidedge_bridge.protocol import BuildRequest
+from dawn_cad_agent_solidedge import cli
+from dawn_cad_agent_solidedge.compile import build_request as build_request_for
+from dawn_cad_agent_solidedge.journal import JOURNAL_FILENAME, Journal, JournalEntry
+from dawn_cad_agent_solidedge.paths import build_output_dir, safe_build_id
+from dawn_cad_solidedge_bridge.protocol import BuildRequest
 
 TOKEN: Final[str] = "preflight-token-0123456789"
 STEP_BYTES: Final[bytes] = b"ISO-10303-21;\nHEADER;\nENDSEC;\n"

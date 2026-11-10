@@ -60,12 +60,12 @@ describe('provider readiness', () => {
       provider({
         configured: false,
         available: false,
-        reason: 'the Codex CLI was not found on PATH or at KALA_STUDIO_CODEX_CLI_PATH',
+        reason: 'the Codex CLI was not found on PATH or at DAWN_CAD_STUDIO_CODEX_CLI_PATH',
       }),
     );
     expect(readiness.kind).toBe('missing-binary');
     expect(readiness.blocked).toBe(true);
-    expect(readiness.guidance).toMatch(/KALA_STUDIO_CODEX_CLI_PATH/);
+    expect(readiness.guidance).toMatch(/DAWN_CAD_STUDIO_CODEX_CLI_PATH/);
     expect(readiness.guidance).toMatch(/Check again/);
   });
 

@@ -177,9 +177,9 @@ export function BuildsScreen(props: BuildsScreenProps) {
       props.onExportCsv();
       return;
     }
-    downloadText(buildRowsToCsv(filteredRows), 'kala-studio-builds.csv', 'text/csv;charset=utf-8');
+    downloadText(buildRowsToCsv(filteredRows), 'dawn-cad-studio-builds.csv', 'text/csv;charset=utf-8');
     toastSuccess(
-      `Saved kala-studio-builds.csv · ${formatCount(filteredRows.length)} ${pluralize(
+      `Saved dawn-cad-studio-builds.csv · ${formatCount(filteredRows.length)} ${pluralize(
         filteredRows.length,
         'row',
         'rows',

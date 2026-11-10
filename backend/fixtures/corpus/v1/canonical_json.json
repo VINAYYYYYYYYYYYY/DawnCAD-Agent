@@ -990,5 +990,5 @@
     "MAX_KEY_LENGTH": 256,
     "MAX_STRING_LENGTH": 524288
   },
-  "oracle_module": "kala_agent.tools.protocol"
+  "oracle_module": "dawn_cad_agent.tools.protocol"
 }

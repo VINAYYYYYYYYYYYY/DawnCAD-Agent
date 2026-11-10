@@ -1,4 +1,4 @@
-"""Security tests for the request boundary of the local Kala HTTP adapter.
+"""Security tests for the request boundary of the local Dawn CAD HTTP adapter.
 
 These tests attack the boundary only: a rebound Host header, a missing or wrong
 bearer token, a body that exceeds the limit on a method that carries none, a
@@ -23,8 +23,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
 
-from kala_agent.api import create_app
-from kala_agent.api.boundary import (
+from dawn_cad_agent.api import create_app
+from dawn_cad_agent.api.boundary import (
     API_TOKEN_FILE_MODE,
     API_TOKEN_FILE_NAME,
     MUTATING_METHODS,
@@ -33,12 +33,12 @@ from kala_agent.api.boundary import (
     read_api_token,
     validate_api_token,
 )
-from kala_agent.api.middleware import SECURITY_HEADERS
-from kala_agent.application import KalaApplication
-from kala_agent.cli import main
-from kala_agent.config import Settings
+from dawn_cad_agent.api.middleware import SECURITY_HEADERS
+from dawn_cad_agent.application import DawnCadApplication
+from dawn_cad_agent.cli import main
+from dawn_cad_agent.config import Settings
 
-CLI_MODULE: ModuleType = importlib.import_module("kala_agent.cli.main")
+CLI_MODULE: ModuleType = importlib.import_module("dawn_cad_agent.cli.main")
 
 API = "/api/v1"
 LOOPBACK_BASE_URL = "http://127.0.0.1"
@@ -70,8 +70,8 @@ def _client(app: FastAPI, *, token: str | None = INJECTED_TOKEN) -> TestClient:
 
 
 @pytest.fixture
-def application(tmp_path: Path) -> Iterator[KalaApplication]:
-    resolved = KalaApplication(Settings(data_dir=tmp_path / "data"))
+def application(tmp_path: Path) -> Iterator[DawnCadApplication]:
+    resolved = DawnCadApplication(Settings(data_dir=tmp_path / "data"))
     try:
         yield resolved
     finally:
@@ -90,7 +90,7 @@ def _assert_sanitized_refusal(response: Response, code: str) -> None:
     assert "x-powered-by" not in response.headers
 
 
-def test_a_rebound_host_header_never_reaches_a_route(application: KalaApplication) -> None:
+def test_a_rebound_host_header_never_reaches_a_route(application: DawnCadApplication) -> None:
     app = create_app(application, api_token=INJECTED_TOKEN)
     with _client(app) as client:
         for host in (
@@ -125,7 +125,7 @@ def test_a_rebound_host_header_never_reaches_a_route(application: KalaApplicatio
     assert application.list_events(limit=200).count == 0
 
 
-def test_duplicate_host_headers_are_refused(application: KalaApplication) -> None:
+def test_duplicate_host_headers_are_refused(application: DawnCadApplication) -> None:
     app = create_app(application, api_token=INJECTED_TOKEN)
     with _client(app) as client:
         duplicated = client.get(
@@ -136,7 +136,7 @@ def test_duplicate_host_headers_are_refused(application: KalaApplication) -> Non
     assert duplicated.status_code == 421
 
 
-def test_a_request_without_a_host_header_is_refused(application: KalaApplication) -> None:
+def test_a_request_without_a_host_header_is_refused(application: DawnCadApplication) -> None:
     app = create_app(application, api_token=INJECTED_TOKEN)
     with _client(app) as client:
         response = client.get("/health", headers={"Host": ""})
@@ -144,7 +144,7 @@ def test_a_request_without_a_host_header_is_refused(application: KalaApplication
     assert response.status_code == 421
 
 
-def test_mutating_methods_require_the_launch_token(application: KalaApplication) -> None:
+def test_mutating_methods_require_the_launch_token(application: DawnCadApplication) -> None:
     app = create_app(application, api_token=INJECTED_TOKEN)
     with _client(app, token=None) as client:
         assert client.get(f"{API}/domains").status_code == 200
@@ -165,7 +165,7 @@ def test_mutating_methods_require_the_launch_token(application: KalaApplication)
             response = client.post(f"{API}/revisions", json=REVISION, headers=headers)
             _assert_sanitized_refusal(response, "unauthorized")
             assert response.status_code == 401
-            assert response.headers["www-authenticate"] == 'Bearer realm="kala-agent"'
+            assert response.headers["www-authenticate"] == 'Bearer realm="dawn-cad-agent"'
             assert INJECTED_TOKEN not in response.text
             assert SECRET_SHAPED not in response.text
         wrong = client.post(
@@ -191,7 +191,7 @@ def test_mutating_methods_require_the_launch_token(application: KalaApplication)
     assert len(application.list_design_revisions("authorized")) == 5
 
 
-def test_a_valid_token_authorizes_every_mutating_endpoint(application: KalaApplication) -> None:
+def test_a_valid_token_authorizes_every_mutating_endpoint(application: DawnCadApplication) -> None:
     with _client(create_app(application, api_token=INJECTED_TOKEN)) as client:
         created = client.post(f"{API}/revisions", json=REVISION)
         assert created.status_code == 201
@@ -209,7 +209,7 @@ def test_a_valid_token_authorizes_every_mutating_endpoint(application: KalaAppli
 
 
 def test_a_route_added_after_launch_is_covered_by_the_boundary(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     def mutate() -> dict[str, bool]:
         return {"mutated": True}
@@ -221,7 +221,7 @@ def test_a_route_added_after_launch_is_covered_by_the_boundary(
         assert client.post("/late", json={}, headers={"Authorization": ""}).status_code == 401
 
 
-def test_every_mutating_method_is_judged(application: KalaApplication) -> None:
+def test_every_mutating_method_is_judged(application: DawnCadApplication) -> None:
     def any_method() -> dict[str, bool]:
         return {"ok": True}
 
@@ -240,7 +240,7 @@ def test_every_mutating_method_is_judged(application: KalaApplication) -> None:
     assert MUTATING_METHODS == {"DELETE", "PATCH", "POST", "PUT"}
 
 
-def test_the_body_size_limit_answers_every_method(application: KalaApplication) -> None:
+def test_the_body_size_limit_answers_every_method(application: DawnCadApplication) -> None:
     app = create_app(application, api_token=INJECTED_TOKEN, max_body_bytes=1024)
     with _client(app) as client:
         oversized = b"x" * 4096
@@ -307,7 +307,7 @@ def test_the_wildcard_address_is_never_loopback() -> None:
     assert not is_loopback_host("1" * 300)
 
 
-def test_cross_origin_requests_are_refused_with_no_grant(application: KalaApplication) -> None:
+def test_cross_origin_requests_are_refused_with_no_grant(application: DawnCadApplication) -> None:
     with _client(create_app(application, api_token=INJECTED_TOKEN)) as client:
         for origin in (
             "http://evil.example",
@@ -338,7 +338,7 @@ def test_cross_origin_requests_are_refused_with_no_grant(application: KalaApplic
 
 
 def test_the_launch_token_is_stored_never_returned_and_rotated(
-    application: KalaApplication,
+    application: DawnCadApplication,
 ) -> None:
     first = create_app(application)
     stored = read_api_token(application.settings.data_dir)
@@ -394,10 +394,10 @@ def test_a_missing_or_corrupt_token_store_reads_as_absent(tmp_path: Path) -> Non
 
 
 def test_the_token_and_the_store_are_never_logged(
-    application: KalaApplication,
+    application: DawnCadApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    with caplog.at_level(logging.DEBUG, logger="kala_agent"):
+    with caplog.at_level(logging.DEBUG, logger="dawn_cad_agent"):
         app = create_app(application)
         stored = read_api_token(application.settings.data_dir)
         assert stored is not None
@@ -422,7 +422,7 @@ def test_a_token_that_cannot_be_stored_still_guards_the_process(tmp_path: Path) 
     data_dir.mkdir()
     (data_dir / API_TOKEN_FILE_NAME).mkdir()
     settings = Settings(data_dir=data_dir)
-    unresolved = KalaApplication(settings)
+    unresolved = DawnCadApplication(settings)
     try:
         app = create_app(unresolved)
         assert read_api_token(data_dir) is None
@@ -445,12 +445,12 @@ def test_the_served_launch_keeps_the_host_and_token_boundary(
             recorded.append({"app": app, **kwargs})
 
     monkeypatch.setattr(CLI_MODULE, "load_uvicorn", _Server)
-    application = KalaApplication(Settings(data_dir=data_dir))
+    application = DawnCadApplication(Settings(data_dir=data_dir))
     try:
         exit_code = main(
             ["serve", "--port", "8123"],
             application=application,
-            environ={"KALA_AGENT_DATA_DIR": str(data_dir)},
+            environ={"DAWN_CAD_AGENT_DATA_DIR": str(data_dir)},
             stdout=io.StringIO(),
             stderr=io.StringIO(),
         )

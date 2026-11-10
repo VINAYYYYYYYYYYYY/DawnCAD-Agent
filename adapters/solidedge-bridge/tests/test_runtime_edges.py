@@ -11,23 +11,23 @@ from typing import Any
 
 import pytest
 
-import kala_solidedge_bridge.__main__ as cli
-from kala_solidedge_bridge.auth import (
+import dawn_cad_solidedge_bridge.__main__ as cli
+from dawn_cad_solidedge_bridge.auth import (
     resolve_data_dir,
     secret_mode,
     token_matches,
     write_secret,
 )
-from kala_solidedge_bridge.calibration import (
+from dawn_cad_solidedge_bridge.calibration import (
     CalibrationStore,
     canonical_json,
 )
-from kala_solidedge_bridge.errors import (
+from dawn_cad_solidedge_bridge.errors import (
     BridgeError,
     InputError,
     UnavailableError,
 )
-from kala_solidedge_bridge.jobs import (
+from dawn_cad_solidedge_bridge.jobs import (
     ArtifactSpec,
     BackendEvent,
     BackendHealth,
@@ -37,20 +37,20 @@ from kala_solidedge_bridge.jobs import (
     Readiness,
     _event_from_wire,
 )
-from kala_solidedge_bridge.probe import (
+from dawn_cad_solidedge_bridge.probe import (
     _cube_measurement_valid,
     _short,
     _step_header_valid,
     _vector,
 )
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     ArtifactFormat,
     ErrorCode,
     ErrorResponse,
     JobState,
 )
-from kala_solidedge_bridge.worker import Worker
-from kala_solidedge_bridge.workspace import (
+from dawn_cad_solidedge_bridge.worker import Worker
+from dawn_cad_solidedge_bridge.workspace import (
     ArtifactStore,
     DocumentLedger,
     atomic_write_json,
@@ -76,7 +76,7 @@ def test_auth_helpers_cover_the_small_surface(tmp_path: Path) -> None:
 
 
 def test_malformed_token_file_is_refused(tmp_path: Path) -> None:
-    from kala_solidedge_bridge.auth import read_token
+    from dawn_cad_solidedge_bridge.auth import read_token
 
     (tmp_path / "bridge.token").write_text("short", encoding="ascii")
     with pytest.raises(UnavailableError):
@@ -88,7 +88,7 @@ def test_malformed_token_file_is_refused(tmp_path: Path) -> None:
 
 def test_default_data_dir_honors_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    assert default_data_dir("linux") == tmp_path / "Kala" / "SolidEdgeBridge"
+    assert default_data_dir("linux") == tmp_path / "DawnCAD" / "SolidEdgeBridge"
 
 
 def test_workspace_rejects_unsafe_and_missing_artifacts(tmp_path: Path) -> None:
@@ -315,7 +315,7 @@ def test_public_serve_never_calls_same_thread_shutdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A KeyboardInterrupt inside the serving loop must return, not deadlock."""
-    from kala_solidedge_bridge import server as server_module
+    from dawn_cad_solidedge_bridge import server as server_module
 
     monkeypatch.setattr(sys, "platform", "win32")
     closed: list[bool] = []
@@ -484,8 +484,8 @@ def test_worker_health_on_emulated_windows_paths(
     assert worker.health()["available"] is True
     assert worker.health()["se_version"] == "2024.0"
 
-    from kala_solidedge_bridge.session import ComUnavailable
-    from kala_solidedge_bridge.session import Session as RealSession
+    from dawn_cad_solidedge_bridge.session import ComUnavailable
+    from dawn_cad_solidedge_bridge.session import Session as RealSession
 
     not_running = Worker(
         tmp_path,

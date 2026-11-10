@@ -148,7 +148,7 @@ describe('Conversation stub', () => {
     );
     expect(screen.getByRole('heading', { name: 'L-bracket · 200 N' })).toBeInTheDocument();
     expect(screen.getByText('Nothing said yet')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Ask Kala to design or explain…')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ask Dawn CAD to design or explain…')).toBeInTheDocument();
   });
 
   it('renders a null conversation as a new-chat empty state', () => {
@@ -195,7 +195,7 @@ describe('Onboarding stub', () => {
       <Onboarding
         health={{
           status: 'ok',
-          service: 'kala-studio',
+          service: 'dawn-cad-studio',
           version: '0.1.0',
           offline: true,
           step_available: true,
@@ -220,8 +220,8 @@ describe('Onboarding stub', () => {
         onOpenSettings={() => undefined}
       />,
     );
-    expect(screen.getByRole('heading', { name: 'Kala Studio' })).toBeInTheDocument();
-    expect(screen.getByText('Connected · backend v0.1.0 · kala-studio')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Dawn CAD' })).toBeInTheDocument();
+    expect(screen.getByText('Connected · backend v0.1.0 · dawn-cad-studio')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Local helper' })).toBeInTheDocument();
   });
 });

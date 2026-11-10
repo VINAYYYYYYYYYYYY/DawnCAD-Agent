@@ -1,4 +1,4 @@
-# Kala Studio providers
+# Dawn CAD providers
 
 > Scope: which language model providers the chat-first studio agent
 > exposes, how each is configured, the consent and isolation rules,
@@ -9,7 +9,7 @@
 > thing and are documented in [cad-providers.md](cad-providers.md).
 >
 > **Current state (2026-10-21).** The studio is **Rust-only** (ADR-0010
-> phase 2): the product runs the native `kala-studio` service, and the
+> phase 2): the product runs the native `dawn-cad-studio` service, and the
 > provider set, the consent gate, the credential handling and the
 > refusals are the same there as in the Python reference server, which
 > survives as the differential oracle. Nothing in this document depends on
@@ -25,7 +25,7 @@ local, openai, openrouter, codex, claude_code, codex_cli, opencode_cli
 ```
 
 The native service defines them in
-`backend/crates/kala-studio/src/providers/mod.rs` (`PROVIDER_IDS`); the
+`backend/crates/dawn-cad-studio/src/providers/mod.rs` (`PROVIDER_IDS`); the
 Python reference server publishes the same seven ids.
 
 | id | what it is | credential | model id |
@@ -33,7 +33,7 @@ Python reference server publishes the same seven ids.
 | `local` | deterministic offline helper. No network, no prompt context beyond the request body itself. | none | optional, ignored |
 | `openai` | direct HTTPS request to a fixed OpenAI endpoint. | `OPENAI_API_KEY` (Studio settings or the backend environment) | **required** |
 | `openrouter` | direct HTTPS request to a fixed OpenRouter endpoint. | `OPENROUTER_API_KEY` (Studio settings or the backend environment) | **required** |
-| `claude_code` | the operator's own **Claude Code** CLI, run as a sandboxed subprocess. | the operator's own CLI login — Kala never sees it | optional |
+| `claude_code` | the operator's own **Claude Code** CLI, run as a sandboxed subprocess. | the operator's own CLI login — Dawn CAD never sees it | optional |
 | `codex_cli` | the operator's own **Codex** CLI, run as a sandboxed subprocess. | the operator's own CLI login | optional |
 | `opencode_cli` | the operator's own **OpenCode** CLI, run as a sandboxed subprocess. | the operator's own CLI login | optional |
 | `codex` | the **historical id** of the Codex CLI route. It still resolves and still runs the same CLI; it is the same route as `codex_cli` under an older name. | the operator's own CLI login | optional |
@@ -60,7 +60,7 @@ design. The `design` is `null` whenever nothing was built.
 
 The three subscription routes run the operator's **own, already
 authenticated** command-line tool as a subprocess and let that tool talk
-to its vendor. Kala never sees, stores or forwards the CLI's credential;
+to its vendor. Dawn CAD never sees, stores or forwards the CLI's credential;
 the CLI reads its own login from its own configuration directory.
 
 ### What they run
@@ -73,7 +73,7 @@ leak through the process table and cannot overflow the argument limit.
 |---|---|
 | `claude_code` | `claude --print --output-format json --safe-mode --tools "" --strict-mcp-config --permission-mode dontAsk --no-session-persistence [--model <model>]` |
 | `codex_cli` (and the `codex` alias) | `codex exec --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --json [--model <model>]` |
-| `opencode_cli` | `opencode run --standalone --format json --agent kala-chat [--model <provider/model>]` |
+| `opencode_cli` | `opencode run --standalone --format json --agent dawn-cad-chat [--model <provider/model>]` |
 
 What each flag is for:
 
@@ -95,7 +95,7 @@ What each flag is for:
 | `opencode run` | OpenCode's non-interactive mode; with no message argument it reads the message from standard input |
 | `opencode --standalone` | a private server for the turn instead of the operator's background service |
 | `opencode --format json` | the turn's events as JSON lines |
-| `opencode --agent kala-chat` | the agent the turn runs as; that agent **denies every action on every resource** and every tool is switched off in the configuration the child receives |
+| `opencode --agent dawn-cad-chat` | the agent the turn runs as; that agent **denies every action on every resource** and every tool is switched off in the configuration the child receives |
 
 **Honest limit (Codex).** The Codex CLI has no flag that removes its shell
 tool. `--sandbox read-only` plus `--ignore-user-config` is the strongest
@@ -111,9 +111,9 @@ the model chooses to run can still read a file it can see.
 | no tool use | `claude --tools ""`; OpenCode's deny-all agent; the Codex CLI's read-only sandbox (see the honest limit above) |
 | a private working directory | every run gets a fresh temporary directory that is deleted when the turn ends, so the CLI cannot read or write the project the Studio happens to run in |
 | a sanitized environment | the child starts from an **empty** environment and receives only `PATH`, `HOME`, the `XDG_*` names, `TMPDIR`/`TMP`/`TEMP`, `LANG`/`LC_ALL`/`LC_CTYPE` and `TERM` — plus `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME` (Codex), the two names a CLI needs to find its own login |
-| no Kala secret reaches the CLI | no `OPENAI_API_KEY`, no `OPENROUTER_API_KEY`, no studio token, no data directory |
+| no Dawn CAD secret reaches the CLI | no `OPENAI_API_KEY`, no `OPENROUTER_API_KEY`, no studio token, no data directory |
 | bounded output | standard output ≤ 1 000 000 bytes, standard error ≤ 65 536 bytes; a larger output kills the child and fails the turn |
-| no operator credential is read by Kala | the availability probe parses only a bounded signed-in verdict from the CLI's status command; account details and credentials never leave the probe |
+| no operator credential is read by Dawn CAD | the availability probe parses only a bounded signed-in verdict from the CLI's status command; account details and credentials never leave the probe |
 
 **Honest limit (environment-var logins).** Because the child receives only
 the allowlist, a CLI that the operator authenticated through an
@@ -155,7 +155,7 @@ report which model they picked (checked live on 2026-10-21).
 ### The 180 s budget, and killing the whole process tree
 
 One CLI turn is bounded by **180 s** by default
-(`KALA_STUDIO_CLI_TIMEOUT_SECONDS`, clamped to 1…3600 s).
+(`DAWN_CAD_STUDIO_CLI_TIMEOUT_SECONDS`, clamped to 1…3600 s).
 
 Every turn is started in its **own process group** (`process_group(0)` on
 Unix, `CREATE_NEW_PROCESS_GROUP` on Windows). A guard kills the **whole
@@ -187,8 +187,8 @@ Studio resolves the executable the way Windows does:
   message instead of `Exec format error`.
 
 The executable may also be pinned explicitly with
-`KALA_STUDIO_CLAUDE_CLI_PATH`, `KALA_STUDIO_CODEX_CLI_PATH` or
-`KALA_STUDIO_OPENCODE_CLI_PATH`; an override gets the platform's
+`DAWN_CAD_STUDIO_CLAUDE_CLI_PATH`, `DAWN_CAD_STUDIO_CODEX_CLI_PATH` or
+`DAWN_CAD_STUDIO_OPENCODE_CLI_PATH`; an override gets the platform's
 extension appended.
 
 ### Desktop executable discovery
@@ -199,7 +199,7 @@ CLI directories without loading shell startup files. Known mise shims and small
 `mise x` wrappers resolve to the installed native binary behind the manager's
 `latest`/`global` pointer, so a private working directory does not trigger a slow
 manager-resolution step. Version directories are never ranked to guess a version.
-The CLI still reads its own login from the preserved authentication home; Kala
+The CLI still reads its own login from the preserved authentication home; Dawn CAD
 does not copy credentials into the app.
 
 ### The fast availability probe
@@ -239,8 +239,8 @@ for offline drafting and unit-test scenarios.
 
 For a **design** prompt the local helper does one extra thing: it runs
 the **strict intent parser**. In the native build that parser is
-`kala-design-intent` (Rust); the Python reference server runs the same
-contract from `src/kala_agent/studio/design/intent.py`. Either returns a
+`dawn-cad-design-intent` (Rust); the Python reference server runs the same
+contract from `src/dawn_cad_agent/studio/design/intent.py`. Either returns a
 complete intent, or it returns the exact list of values it still needs:
 
 ```
@@ -295,7 +295,7 @@ verbatim and reports any error from the aggregator.
 |---|---|---|
 | plain chat | **30 s** | every OpenAI-compatible chat request (`openai`, `openrouter`) |
 | design turn | **180 s** | the first design call **and** the one repair call of that turn |
-| subscription CLI turn | **180 s** | `claude_code`, `codex_cli`, `opencode_cli` (own budget, `KALA_STUDIO_CLI_TIMEOUT_SECONDS`, 1…3600 s) |
+| subscription CLI turn | **180 s** | `claude_code`, `codex_cli`, `opencode_cli` (own budget, `DAWN_CAD_STUDIO_CLI_TIMEOUT_SECONDS`, 1…3600 s) |
 | model catalog fetch | 15 s | one `GET …/models` request |
 | CLI model listing | 10 s | `opencode models` or local `codex debug models --bundled` |
 | provider availability probe | 2 s per command, 5 s total | the cached background probe |
@@ -427,7 +427,7 @@ are met.
 
 - Sends a credential back to the client. The client is told only
   the boolean `configured: true | false` and `source: "stored" | "environment" | "none"`.
-- Reads a CLI's credential store. The CLI reads its own login; Kala only
+- Reads a CLI's credential store. The CLI reads its own login; Dawn CAD only
   interprets the bounded signed-in verdict. Account details never reach a
   response, so the studio reports *that* a CLI is signed in, never *as whom*.
 - Auto-selects a **language-model** provider. The client's default is
@@ -471,8 +471,8 @@ eligibility is the provider's decision, not the studio's.
 
 ## Trust model recap
 
-- The hardened core (`src/kala_agent/`) does not import
-  `kala_agent.studio`. The studio service is the only place a
+- The hardened core (`src/dawn_cad_agent/`) does not import
+  `dawn_cad_agent.studio`. The studio service is the only place a
   provider call exists.
 - Every route that leaves the machine — the two API-key routes and the
   three subscription CLI routes — requires `allow_remote=true`. The

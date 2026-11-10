@@ -1,9 +1,9 @@
-"""Shared fixtures for the Kala Agent Python suite.
+"""Shared fixtures for the Dawn CAD Agent Python suite.
 
 Every test runs with ``HOME``, ``USERPROFILE`` (on Windows), ``XDG_DATA_HOME``,
-``KALA_AGENT_DATA_DIR`` and ``KALA_STUDIO_DATA_DIR`` pointed at per-test
+``DAWN_CAD_AGENT_DATA_DIR`` and ``DAWN_CAD_STUDIO_DATA_DIR`` pointed at per-test
 temporary directories. The suite therefore cannot resolve, create, or open the
-developer's real data directory (``$HOME/.local/share/kala-agent`` or
+developer's real data directory (``$HOME/.local/share/dawn-cad-agent`` or
 ``%USERPROFILE%\\AppData\\Local``). That leak existed in
 ``tests/unit/test_studio_server.py``, whose default-resolved studio app opened
 the real ``studio/studio-journal.sqlite3`` and briefly created its ``-shm`` /
@@ -41,21 +41,21 @@ def isolated_xdg_data_home(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def isolated_kala_data_dir(isolated_xdg_data_home: Path) -> Path:
-    """Return the temporary core Kala data directory for the current test."""
-    data_dir = isolated_xdg_data_home / "kala-agent"
+def isolated_dawn_cad_data_dir(isolated_xdg_data_home: Path) -> Path:
+    """Return the temporary core Dawn CAD data directory for the current test."""
+    data_dir = isolated_xdg_data_home / "dawn-cad-agent"
     data_dir.mkdir()
     return data_dir
 
 
 @pytest.fixture
-def isolated_studio_data_dir(isolated_kala_data_dir: Path) -> Path:
+def isolated_studio_data_dir(isolated_dawn_cad_data_dir: Path) -> Path:
     """Return the temporary studio data directory for the current test.
 
     The location mirrors production layout: the studio keeps its own
     directory inside the core data directory, never in the user's real home.
     """
-    studio_dir = isolated_kala_data_dir / "studio"
+    studio_dir = isolated_dawn_cad_data_dir / "studio"
     studio_dir.mkdir()
     return studio_dir
 
@@ -64,14 +64,14 @@ def isolated_studio_data_dir(isolated_kala_data_dir: Path) -> Path:
 def isolate_user_data_dirs(
     isolated_home: Path,
     isolated_xdg_data_home: Path,
-    isolated_kala_data_dir: Path,
+    isolated_dawn_cad_data_dir: Path,
     isolated_studio_data_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Redirect every supported data-directory source at the test temp tree.
 
     ``Path.home()`` reads ``HOME`` on POSIX, ``Settings`` reads
-    ``KALA_AGENT_DATA_DIR``, and the studio prefers ``KALA_STUDIO_DATA_DIR``
+    ``DAWN_CAD_AGENT_DATA_DIR``, and the studio prefers ``DAWN_CAD_STUDIO_DATA_DIR``
     before falling back to the core settings. Pointing all four at the temp
     tree closes every resolution order a test can exercise, including
     ``create_studio_app(data_dir=None)`` and ``Settings.from_env({})``.
@@ -83,8 +83,8 @@ def isolate_user_data_dirs(
         # test that resolves the default data directory would leak into it.
         monkeypatch.setenv("USERPROFILE", str(isolated_home))
     monkeypatch.setenv("XDG_DATA_HOME", str(isolated_xdg_data_home))
-    monkeypatch.setenv("KALA_AGENT_DATA_DIR", str(isolated_kala_data_dir))
-    monkeypatch.setenv("KALA_STUDIO_DATA_DIR", str(isolated_studio_data_dir))
+    monkeypatch.setenv("DAWN_CAD_AGENT_DATA_DIR", str(isolated_dawn_cad_data_dir))
+    monkeypatch.setenv("DAWN_CAD_STUDIO_DATA_DIR", str(isolated_studio_data_dir))
 
     assert Path.home() == isolated_home, (
         "the isolation fixture failed to redirect Path.home(); a test could "

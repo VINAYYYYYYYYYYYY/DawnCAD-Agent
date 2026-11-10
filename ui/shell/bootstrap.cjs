@@ -1,4 +1,4 @@
-// Kala Studio — Electron browser-process entry point.
+// Dawn CAD — Electron browser-process entry point.
 //
 // `package.json#main` points here. Electron loads this file only when it is
 // running the application, so startup must proceed immediately; the window and
@@ -9,7 +9,7 @@
 const { bootstrap } = require('./main.cjs');
 
 bootstrap().catch((cause) => {
-  console.error('[kala-studio] bootstrap failed:', cause);
+  console.error('[dawn-cad-studio] bootstrap failed:', cause);
   try {
     const { app } = require('electron');
     app.exit(1);

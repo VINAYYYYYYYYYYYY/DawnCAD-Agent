@@ -17,10 +17,10 @@ from typing import Any, Final, cast
 
 import pytest
 
-from kala_agent.contracts.construction import ConstructionScript, load_construction
-from kala_agent_freecad.cad import design
-from kala_agent_freecad.cad.compile import compile_construction
-from kala_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, FreeCADModules
+from dawn_cad_agent.contracts.construction import ConstructionScript, load_construction
+from dawn_cad_agent_freecad.cad import design
+from dawn_cad_agent_freecad.cad.compile import compile_construction
+from dawn_cad_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, FreeCADModules
 
 STEP_PAYLOAD: Final[bytes] = b"ISO-10303-21;\n"
 DOCUMENT_PAYLOAD: Final[bytes] = b"PK\x03\x04 fcstd\n"
@@ -276,7 +276,7 @@ def _run(
     script: ConstructionScript,
 ) -> tuple[dict[str, object], _Part, _Document]:
     part = _Part()
-    document = _Document("Kala")
+    document = _Document("DawnCAD")
     modules = _Modules(part, document)
     monkeypatch.setattr(design, "freecad_session", modules.session)
     monkeypatch.setattr(design, "load_sketcher", lambda: _Sketcher())

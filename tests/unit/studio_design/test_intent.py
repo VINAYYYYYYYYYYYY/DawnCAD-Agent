@@ -7,8 +7,8 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from kala_agent.contracts.construction import MAX_COMPONENTS, MAX_TOTAL_STEPS
-from kala_agent.studio.design.intent import (
+from dawn_cad_agent.contracts.construction import MAX_COMPONENTS, MAX_TOTAL_STEPS
+from dawn_cad_agent.studio.design.intent import (
     DESIGN_INTENT_INSTRUCTION,
     DesignIntent,
     DesignIntentParseError,

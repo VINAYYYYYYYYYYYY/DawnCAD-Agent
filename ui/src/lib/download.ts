@@ -77,7 +77,7 @@ export function downloadBytes(
   filename: string,
   contentType = 'application/octet-stream',
 ): DownloadResult {
-  const safe = sanitizeFilename(filename, 'kala-studio-download');
+  const safe = sanitizeFilename(filename, 'dawn-cad-studio-download');
   const view = new Uint8Array(bytes);
   triggerDownload(new Blob([view], { type: contentType }), safe);
   return { filename: safe };
@@ -89,7 +89,7 @@ export function downloadText(
   filename: string,
   contentType = 'text/plain;charset=utf-8',
 ): DownloadResult {
-  const safe = sanitizeFilename(filename, 'kala-studio.txt');
+  const safe = sanitizeFilename(filename, 'dawn-cad-studio.txt');
   triggerDownload(new Blob([text], { type: contentType }), safe);
   return { filename: safe };
 }

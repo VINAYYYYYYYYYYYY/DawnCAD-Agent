@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from kala_solidedge_bridge.auth import ensure_token
-from kala_solidedge_bridge.jobs import (
+from dawn_cad_solidedge_bridge.auth import ensure_token
+from dawn_cad_solidedge_bridge.jobs import (
     ArtifactSpec,
     BackendEvent,
     BackendHealth,
@@ -27,7 +27,7 @@ from kala_solidedge_bridge.jobs import (
     JobManager,
     Readiness,
 )
-from kala_solidedge_bridge.protocol import (
+from dawn_cad_solidedge_bridge.protocol import (
     ArtifactFormat,
     BuildAccepted,
     BuildStatus,
@@ -35,7 +35,7 @@ from kala_solidedge_bridge.protocol import (
     JobState,
     StepTrace,
 )
-from kala_solidedge_bridge.server import (
+from dawn_cad_solidedge_bridge.server import (
     MAX_CONCURRENT_HANDLERS,
     SOCKET_TIMEOUT_SECONDS,
     BridgeHTTPServer,
@@ -481,7 +481,7 @@ def test_an_idle_connection_is_closed_by_the_socket_timeout(
 def test_the_handler_cap_refuses_excess_connections_without_starving_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("kala_solidedge_bridge.server.MAX_CONCURRENT_HANDLERS", 1)
+    monkeypatch.setattr("dawn_cad_solidedge_bridge.server.MAX_CONCURRENT_HANDLERS", 1)
     monkeypatch.setattr(BridgeRequestHandler, "timeout", 1.0)
     with harness(tmp_path) as active:
         held = socket.create_connection(("127.0.0.1", active.port), timeout=5)
@@ -527,8 +527,8 @@ def test_the_handler_cap_refuses_excess_connections_without_starving_routes(
 def test_importing_the_http_surface_never_loads_com_modules() -> None:
     source = Path(__file__).resolve().parents[1] / "src"
     code = (
-        "import sys; import kala_solidedge_bridge.server; "
-        "assert 'kala_solidedge_bridge.session' not in sys.modules; "
+        "import sys; import dawn_cad_solidedge_bridge.server; "
+        "assert 'dawn_cad_solidedge_bridge.session' not in sys.modules; "
         "assert 'pythoncom' not in sys.modules; "
         "assert 'win32com' not in sys.modules"
     )

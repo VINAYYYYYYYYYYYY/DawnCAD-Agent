@@ -441,10 +441,10 @@ def _apply_body_contracts(cases: list[dict[str, object]]) -> None:
 
 
 def _route_inventory() -> dict[str, list[dict[str, str]]]:
-    from kala_agent.api.app import API_PREFIX, root_router
-    from kala_agent.api.app import router as core_router
-    from kala_agent.studio.server import STUDIO_PREFIX
-    from kala_agent.studio.server import router as studio_router
+    from dawn_cad_agent.api.app import API_PREFIX, root_router
+    from dawn_cad_agent.api.app import router as core_router
+    from dawn_cad_agent.studio.server import STUDIO_PREFIX
+    from dawn_cad_agent.studio.server import router as studio_router
 
     def rows(router: object, prefix: str) -> list[dict[str, str]]:
         found: list[dict[str, str]] = []
@@ -496,7 +496,7 @@ def generate_all(output: Path) -> dict[str, object]:
         shutil.rmtree(stl_dir)
     stl_dir.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="kala-corpus-gen-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-corpus-gen-") as temporary:
         work_root = Path(temporary)
         schema_path = output / chain_cases.SCHEMA_FILE_NAME
         chain = chain_cases.build(schema_path)
@@ -681,14 +681,14 @@ def generate_all(output: Path) -> dict[str, object]:
             ),
             (
                 "Journal timestamps are wall-clock in production. HTTP and CLI fixtures "
-                "inject a fixed clock into kala_agent.persistence.journal.datetime so "
+                "inject a fixed clock into dawn_cad_agent.persistence.journal.datetime so "
                 "event digests are reproducible; this is a fixture override, not a "
                 "change to product behavior."
             ),
             (
                 "The Studio session journal is wall-clock in production too. The "
                 "studio fixtures inject a fixed clock into "
-                "kala_agent.studio.session_journal.datetime for the same reason; "
+                "dawn_cad_agent.studio.session_journal.datetime for the same reason; "
                 "this is a fixture override, not a change to product behavior."
             ),
             (
@@ -708,7 +708,7 @@ def generate_all(output: Path) -> dict[str, object]:
             "Core HTTP uses a fresh temporary database; it does not include a frozen core data-directory snapshot.",
             "The CLI serve command is resolved but not started; no live socket launch is recorded.",
             "Static-file traversal and symlink edge cases rely on existing Python security tests, not this corpus.",
-            "The documented KALA_STUDIO_MESH_LIMIT knob is absent from the implementation and is not frozen.",
+            "The documented DAWN_CAD_STUDIO_MESH_LIMIT knob is absent from the implementation and is not frozen.",
             "Timing and RSS are deliberately excluded; comparison is deferred until a release Rust build exists.",
             "Pydantic validation message text is frozen for the recorded package versions and may drift on upgrade.",
         ],
@@ -827,7 +827,7 @@ def main(argv: list[str] | None = None) -> int:
         silence_native_shutdown()
         return 0
 
-    with tempfile.TemporaryDirectory(prefix="kala-corpus-check-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dawn-cad-corpus-check-") as temporary:
         regenerated = Path(temporary) / "corpus"
         generate_all(regenerated)
         problems = compare(output, regenerated)

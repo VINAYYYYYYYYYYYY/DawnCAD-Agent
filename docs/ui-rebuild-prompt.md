@@ -1,7 +1,7 @@
-# Kala Studio: UI rebuild brief
+# Dawn CAD: UI rebuild brief
 
 **What this is.** A self-contained build prompt for a designer or a coding agent. It defines a new
-desktop frontend for **Kala Studio**, a local-first mechanical-design agent. The old frontend (a
+desktop frontend for **Dawn CAD**, a local-first mechanical-design agent. The old frontend (a
 drafting-sheet interface) was removed on 2026-11-03 and survives only as
 [`docs/ui-design-dna.md`](ui-design-dna.md), an archival description. This brief keeps **one** thing
 from that interface: its colour palette. Everything else — layout, typography, borders, motion and
@@ -10,11 +10,11 @@ screen structure — is a conventional, modern desktop AI-agent app.
 **How to use it.** Paste the whole file as the prompt, or hand it over with the repository. Build
 what §5–§9 describe, wire it exactly as §10 specifies, and close every item in §13. Where this file
 and an older document disagree, this file wins. Where this file and the backend code disagree, the
-code wins: re-read `backend/crates/kala-studio/src/` before changing a contract.
+code wins: re-read `backend/crates/dawn-cad-studio/src/` before changing a contract.
 
 **Status.** Written 2026-11-03. Backend facts were checked against
-`backend/crates/kala-studio/src/{server.rs,schemas.rs,chat_design.rs,settings.rs,geometry_backend.rs}`,
-`src/kala_agent/studio/{server.py,session_journal.py,schemas.py}` and
+`backend/crates/dawn-cad-studio/src/{server.rs,schemas.rs,chat_design.rs,settings.rs,geometry_backend.rs}`,
+`src/dawn_cad_agent/studio/{server.py,session_journal.py,schemas.py}` and
 `docs/adr/0012-edit-turns-and-usage.md` on that date. The palette is carried over unchanged from the
 old UI's token tables.
 
@@ -26,11 +26,11 @@ turns and reported token usage. `docs/adr/0011-*` defines the explicit CAD-provi
 
 ## 0. Role and goal
 
-You are building the desktop application for **Kala Studio**, a local-first, single-user,
+You are building the desktop application for **Dawn CAD**, a local-first, single-user,
 chat-first mechanical-design agent. The user describes a part or a requirement in natural
 language — "size an L-bracket for 200 N", "make a stepped shaft", "export this as STEP" — and the
 agent either answers in prose or turns the request into a design intent. An **external CAD tool**
-(OpenCascade, FreeCAD or Solid Edge) then builds, measures and exports the part. Kala never
+(OpenCascade, FreeCAD or Solid Edge) then builds, measures and exports the part. Dawn CAD never
 pretends to have measured anything itself: it names the tool that measured the part, shows the
 imported STEP as the 3D view, and prints an em dash for every value the backend did not report.
 
@@ -58,7 +58,7 @@ These are product and security rules, not style preferences. Break none of them.
    `not_reported` is not a failure.
 3. **Name the measurer.** Show `measured by <provider> <version>` from `design.measured_by` /
    `design.provider_version`. The 3D view is labelled as the **OpenCascade import of the provider's
-   STEP**, never as "the model Kala built".
+   STEP**, never as "the model Dawn CAD built".
 4. **Token in memory only.** The bearer token lives in a JS variable for the session. Never put it in
    `localStorage`, `sessionStorage`, IndexedDB, a cookie, the DOM, a URL, a log, a crash report, a
    screenshot or the chat. Send it only as `Authorization: Bearer <token>`.
@@ -223,7 +223,7 @@ request, no `data:` font (CSP `font-src 'self'`). Disable bundler asset inlining
 - Prose line height is 1.55. UI line height is 1.4.
 - Weights used: 400, 500, 600. Never 700+.
 - No letter-spacing on prose. Small labels may use `0.01em`; nothing wider.
-- Sentence case everywhere. No all-caps labels, no shouting. Product name: **Kala Studio**.
+- Sentence case everywhere. No all-caps labels, no shouting. Product name: **Dawn CAD**.
 - Minimum size 11 px. No text below 11 px, including badges.
 
 ### 3.2 Type scale
@@ -373,7 +373,7 @@ translucency, blur or rounded window corners.
 
 ```
 ┌──────────────────────────────┬────────────────────────────────────────────┬────────────────────────────┐
-│  Kala Studio          ⌘K     │  L-bracket · 200 N                     ⋯   │ Design  L-bracket 03  ▾  ✕ │ 44 px
+│  Dawn CAD          ⌘K     │  L-bracket · 200 N                     ⋯   │ Design  L-bracket 03  ▾  ✕ │ 44 px
 │                              │  measured by FreeCAD 1.1.4 · 14:32          │ 3D  2D  Section  Data  Files Rev │
 │  [ +  New chat            ]  ├────────────────────────────────────────────┼────────────────────────────┤
 │  [ Search conversations…  ]  │                                            │                            │
@@ -382,7 +382,7 @@ translucency, blur or rounded window corners.
 │   ▸ Bracket revision         │   │ size an L-bracket for 200 N          │  │      or 2D HLR sheet       │
 │                              │   └──────────────────────────────────────┘  │      or section SVG        │
 │  TODAY                       │                                            │                            │
-│   ▸ Stepped shaft            │   Kala   claude_code · sonnet    1.2 s     │                            │
+│   ▸ Stepped shaft            │   Dawn CAD   claude_code · sonnet    1.2 s     │                            │
 │   ▸ Housing envelope         │   Here is a 60 × 45 × 40 mm bracket …      │                            │
 │                              │   ╭──────────────────────────────────────╮ │                            │
 │  YESTERDAY                   │   │ Design  L-bracket 03   ✓ Verified    │ │                            │
@@ -392,7 +392,7 @@ translucency, blur or rounded window corners.
 │  EARLIER                     │                                            │                            │
 │   ▸ …                        │                                            │                            │
 │                              ├────────────────────────────────────────────┤                            │
-│  ────────────────────────    │  [ Ask Kala to design or explain…      ]   │                            │
+│  ────────────────────────    │  [ Ask Dawn CAD to design or explain…      ]   │                            │
 │  Builds   Logs   Playground  │  [claude_code · sonnet ▾] [CAD: FreeCAD ▾] │                            │
 │  ⚙ Settings      ◐ Theme     │  Remote egress allowed for this provider ✓ │                            │
 │                              │  0 / 4096                            [ ↑ ] │                            │
@@ -475,7 +475,7 @@ scrolls.
 ### 4.6 Boot state
 
 The app starts before the backend is known. Show a centred boot card (max 360 px) on `--margin`:
-app mark, **Kala Studio**, a 12 px line `Connecting to the local backend…`, and a static progress
+app mark, **Dawn CAD**, a 12 px line `Connecting to the local backend…`, and a static progress
 bar (indeterminate, no percentage). After 5 s, add `Still connecting…`; after 15 s, show the error
 with **Retry** and **Open setup**. The boot card never blocks on a decision; the onboarding wizard
 takes over when no connection exists.
@@ -509,7 +509,7 @@ right). Escape is disabled; **Set up later** closes the wizard and shows a persi
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  Kala Studio                                                       ✕     │
+│  Dawn CAD                                                       ✕     │
 │  ┌────────────────────┬─────────────────────────────────────────────────┐ │
 │  │ (1) Connect     ●  │  Connect to the local backend                   │ │
 │  │ (2) Model          │  ─────────────────────────────────────────────  │ │
@@ -549,7 +549,7 @@ right). Escape is disabled; **Set up later** closes the wizard and shows a persi
   On save, clear the field immediately and show `Key saved` from the returned settings shape.
 - **Subscription CLIs** (`claude_code`, `codex_cli`, `opencode_cli`, and the legacy `codex` alias
   folded into `codex_cli`): show installed/signed-in status from `/providers` and the note "Uses the
-  CLI's own sign-in. Kala never sees or stores the credential." No key field.
+  CLI's own sign-in. Dawn CAD never sees or stores the credential." No key field.
 - **Remote consent**: a checkbox `Allow this provider to receive my prompts`, with one sentence
   naming the provider and saying the prompt leaves the machine. Ticking it is what later sets
   `allow_remote: true`. Continue requires the tick for every provider except `local`.
@@ -601,7 +601,7 @@ the body is.
 
 ```
 ┌──────────────────────────────┐
-│ ▦ Kala Studio           «    │  44 px
+│ ▦ Dawn CAD           «    │  44 px
 │ [ +  New chat            ]   │  36 px
 │ [ ⌕ Search conversations ]   │  32 px
 │                              │
@@ -679,20 +679,20 @@ tool did.
 │                                            │ for 200 N             │ │
 │                                            └───────────────────────┘ │
 │                                                                      │
-│  ▦  Kala   claude_code · sonnet   1.2 s   1,284 in · 96 out         │
+│  ▦  Dawn CAD   claude_code · sonnet   1.2 s   1,284 in · 96 out         │
 │  Here is a 60 × 45 × 40 mm bracket with two ⌀8 holes.               │
 │  ┌──────────────────────────────────────────────────────────────┐   │
 │  │ Design  L-bracket 03   ✓ Verified          5/5 checks        │   │
 │  │ measured by FreeCAD 1.1.4            [Open panel]  [Revise]  │   │
 │  └──────────────────────────────────────────────────────────────┘   │
 │                                                                      │
-│  ▦  Kala   claude_code · sonnet   —                                 │
+│  ▦  Dawn CAD   claude_code · sonnet   —                                 │
 │  Working… 0:42                                                     │
 │   · provider.build.requested                                        │
 │   · view.imported — 1,842 triangles                                 │
 │                                                                      │
 ├──────────────────────────────────────────────────────────────────────┤
-│ [ Ask Kala to design or explain…                                 ]  │
+│ [ Ask Dawn CAD to design or explain…                                 ]  │
 │ [claude_code · sonnet ▾] [CAD: FreeCAD 1.1.4 ▾] [Allow egress ✓]    │
 │ 0 / 4096                                                       [ ↑ ] │
 └──────────────────────────────────────────────────────────────────────┘
@@ -710,7 +710,7 @@ tool did.
 **Messages.**
 - **User message**: right-aligned bubble, `--card`, 1 px `--hairline`, `--radius-md`, max-width 78 %,
   `--text-base`, pre-wrap, `overflow-wrap: anywhere`. Hover actions: Copy.
-- **Assistant message**: full width, no bubble. Header row: 24 px mark, `Kala`, provider/model chip
+- **Assistant message**: full width, no bubble. Header row: 24 px mark, `Dawn CAD`, provider/model chip
   (`provider · model` as reported), reply duration, local time, and token counts when `usage` is not
   null. Hover actions: Copy, Retry, and for a design-bearing turn **Revise**.
 - **Provider/model chip**: `--text-2xs`, mono, `--boxwood` background, `--boxwood-border`; for the
@@ -780,7 +780,7 @@ status bar.
 ┌────────────────────────────────────────────────────────────────────┐
 │  Revising  L-bracket 03 · 3f2a91bc                             ×   │  revise chip (optional)
 ├────────────────────────────────────────────────────────────────────┤
-│  Ask Kala to design or explain…                                    │
+│  Ask Dawn CAD to design or explain…                                    │
 │                                                                    │
 │                                                                    │
 ├────────────────────────────────────────────────────────────────────┤
@@ -790,7 +790,7 @@ status bar.
 ```
 
 **Elements and behaviour.**
-- **Textarea**: auto-grow 88–240 px, then scroll. Placeholder `Ask Kala to design or explain…`.
+- **Textarea**: auto-grow 88–240 px, then scroll. Placeholder `Ask Dawn CAD to design or explain…`.
   Enter sends; Shift+Enter inserts a newline; IME composition is respected; paste is plain text.
   Max 4,096 characters (backend limit). The counter appears at 3,800 characters (`3,801 / 4,096`)
   and turns `--redline-ink` above 4,096; Send is blocked above the limit with a visible reason.
@@ -946,7 +946,7 @@ Builds screen's **Open** action. Closes with ✕, Ctrl/Cmd+J or Escape (when it 
 - **Checks table**: label, expected, measured, tolerance, unit, status badge (`Passed`, `Failed`,
   `Not reported`). A failed row is `--error` tinted; not-reported is muted, never red.
 - **Declared**: material and tolerances exactly as declared, plus `Declared — not analysed` and the
-  sentence "The backend reports declared limits only. Kala computes no fits, GD&T or tolerance
+  sentence "The backend reports declared limits only. Dawn CAD computes no fits, GD&T or tolerance
   stacks."
 - **Warnings**: a list, verbatim, each with a warning icon; empty state "No warnings reported."
 - **Component count / fused**: only when `component_count > 0`; otherwise omit.
@@ -1375,7 +1375,7 @@ trigger. Below 1100 px the nav becomes a horizontal scrolling strip at the top.
   the backend process.
 - **Run setup again** opens the onboarding wizard at step 1.
 - Notes: the token changes on every backend launch unless the backend was given
-  `KALA_STUDIO_TOKEN`; the backend refuses cross-origin pages by design.
+  `DAWN_CAD_STUDIO_TOKEN`; the backend refuses cross-origin pages by design.
 
 **5.10.5 Data & privacy.**
 - **Local history** toggle (default on): when off, conversations and messages live in memory for
@@ -1412,7 +1412,7 @@ modifiers render as `⌘` on macOS and `Ctrl` elsewhere.
 - A copyable diagnostics block (no secrets): app version, backend version, worker state, provider
   ids and statuses, CAD provider ids and statuses, last error code. Never include the token, keys,
   prompts or message text.
-- "Kala runs locally. It does not phone home."
+- "Dawn CAD runs locally. It does not phone home."
 
 **States.** Per section: loading, ready, error (inline with the envelope verbatim and **Retry**),
 read-only (no backend), unsaved (key field dirty), saved (brief inline confirmation), confirm-open.
@@ -1620,7 +1620,7 @@ means the element renders no backend value.
 
 | ID | Element | Placement | Type & options (default) | States | Interaction / keys | Accessibility | Binding |
 |---|---|---|---|---|---|---|---|
-| SB-01 | App mark + wordmark | top left | static | — | — | mark `aria-hidden`; text "Kala Studio" | — |
+| SB-01 | App mark + wordmark | top left | static | — | — | mark `aria-hidden`; text "Dawn CAD" | — |
 | SB-02 | Collapse | top right | icon button | expanded, collapsed | Ctrl/Cmd+B | `aria-label="Collapse sidebar"` / "Expand sidebar" | local |
 | SB-03 | New chat | below header, full width | primary button | always | Ctrl/Cmd+N | — | local |
 | SB-04 | Search conversations | below new chat | search input | empty, query, no results | Ctrl/Cmd+F; Esc clears | `type="search"`, label | local store |
@@ -1674,7 +1674,7 @@ means the element renders no backend value.
 
 | ID | Element | Placement | Type & options (default) | States | Interaction / keys | Accessibility | Binding |
 |---|---|---|---|---|---|---|---|
-| CO-01 | Prompt textarea | composer top | multiline text | empty, typing, over-limit, IME | Enter send, Shift+Enter newline | label "Message Kala"; `aria-describedby` counter | `POST /chat.prompt` |
+| CO-01 | Prompt textarea | composer top | multiline text | empty, typing, over-limit, IME | Enter send, Shift+Enter newline | label "Message Dawn CAD"; `aria-describedby` counter | `POST /chat.prompt` |
 | CO-02 | Character counter | bottom right | text | hidden < 3,800; shown; over-limit | — | `aria-live="polite"` only near limit | `prompt.length` |
 | CO-03 | Send | bottom right | icon button | enabled, disabled + reason, sending | Enter/Ctrl+Enter | `aria-label="Send message"` | `POST /chat` |
 | CO-04 | Stop | replaces Send | icon button | shown while pending | Ctrl/Cmd+. | `aria-label="Stop"` | abort fetch (the default backend cancels the build on disconnect) |
@@ -2007,7 +2007,7 @@ assistant's prose; the failure lives in the card, the error row and the events.
 3. The response is the file. Read `content-disposition` for the filename (basename only; strip
    control characters and quotes), `x-studio-digest` for SHA-256, `x-studio-design-id`,
    `x-studio-artifact-kind` and `x-studio-handoff`. If the filename is missing, use
-   `kala-studio-<id8>.<ext>` with `step`/`stl`.
+   `dawn-cad-studio-<id8>.<ext>` with `step`/`stl`.
 4. Save through one transient anchor, then show the receipt: filename, real byte count, full digest
    with copy. Do not show a digest the backend did not send.
 5. **Artifact download**: `GET /design/{id}/artifact/{script|step|fcstd|stl}`. The body is the file;
@@ -2073,7 +2073,7 @@ assistant's prose; the failure lives in the card, the error row and the events.
 
 ### 7.10 Reconnecting after the backend restarts
 
-1. The backend mints a new token on each launch (unless `KALA_STUDIO_TOKEN` is set). The old token
+1. The backend mints a new token on each launch (unless `DAWN_CAD_STUDIO_TOKEN` is set). The old token
    now yields `401 unauthorized`.
 2. The next request shows the `Backend restarted` banner. Do not retry with the old token.
 3. In desktop mode, **Reconnect** asks the shell for a fresh `{ baseUrl, token }` and re-runs
@@ -2224,26 +2224,26 @@ actions with their keys.
 ---
 ## 10. Backend connection
 
-The backend is the Rust service **`kala-studio`** (crate `backend/crates/kala-studio`). It owns the
+The backend is the Rust service **`dawn-cad-studio`** (crate `backend/crates/dawn-cad-studio`). It owns the
 HTTP front door, the token and settings stores, the chat providers and the geometry pipeline. By
 default (ADR-0010 phase 2, cargo feature `native-geometry`) geometry runs **in-process**: the real
 OpenCascade adapter and the CAD provider connections, with no Python process. A supervised Python
-geometry worker exists only as a development opt-in (`KALA_STUDIO_GEOMETRY_WORKER`). Every API
+geometry worker exists only as a development opt-in (`DAWN_CAD_STUDIO_GEOMETRY_WORKER`). Every API
 route lives under **`/api/studio`**.
 
 ### 10.1 Starting it
 
 ```
-kala-studio --host 127.0.0.1 --port 8765 [--data-dir <dir>]
+dawn-cad-studio --host 127.0.0.1 --port 8765 [--data-dir <dir>]
 ```
 
 | Setting | Detail |
 |---|---|
 | `--host` | Loopback only: `127.0.0.1` (default), `::1` or `localhost`; anything else is refused at startup |
 | `--port` | 1–65,535, default **8765**; read from argv only, never from an environment variable |
-| `--data-dir` | `--data-dir`, else `KALA_STUDIO_DATA_DIR`, else `KALA_AGENT_DATA_DIR` + `/studio`, else `$XDG_DATA_HOME/kala-agent/studio`, else `$HOME/.local/share/kala-agent/studio`, else a temp fallback; created owner-only |
-| STEP import ceiling | `KALA_STEP_IMPORT_MAX_BYTES`, default 64 MiB; applies only to `POST /import` |
-| Token | `KALA_STUDIO_TOKEN` when set; otherwise minted per launch (§10.2) |
+| `--data-dir` | `--data-dir`, else `DAWN_CAD_STUDIO_DATA_DIR`, else `DAWN_CAD_AGENT_DATA_DIR` + `/studio`, else `$XDG_DATA_HOME/dawn-cad-agent/studio`, else `$HOME/.local/share/dawn-cad-agent/studio`, else a temp fallback; created owner-only |
+| STEP import ceiling | `DAWN_CAD_STEP_IMPORT_MAX_BYTES`, default 64 MiB; applies only to `POST /import` |
+| Token | `DAWN_CAD_STUDIO_TOKEN` when set; otherwise minted per launch (§10.2) |
 
 The data directory contains `studio-token`, `studio-settings.json`, `studio-journal.sqlite3` and
 `artifacts/`. A different `--data-dir` is a different machine as far as the UI is concerned: no
@@ -2251,7 +2251,7 @@ designs, no journal and no settings carry over.
 
 ### 10.2 The token
 
-- **Per launch.** If `KALA_STUDIO_TOKEN` is in the backend's environment, that value is the token.
+- **Per launch.** If `DAWN_CAD_STUDIO_TOKEN` is in the backend's environment, that value is the token.
   Otherwise the backend mints a fresh one at startup and writes it to `<data-dir>/studio-token`
   with owner-only permissions (0600 on Unix; an owner/SYSTEM/Administrators DACL on Windows).
 - **Getting it into the UI.**
@@ -2261,16 +2261,16 @@ designs, no journal and no settings carry over.
   - In a plain browser the user pastes it. There is no discovery endpoint and no cookie.
 - **Rules.** Keep it in memory only. Send `Authorization: Bearer <token>`. It must be 16–128
   characters. The backend never echoes it.
-- **Known issue.** A second `kala-studio` started on the same data directory and port overwrites
+- **Known issue.** A second `dawn-cad-studio` started on the same data directory and port overwrites
   the token file before its bind fails. A shell that reads the file should prefer passing
-  `KALA_STUDIO_TOKEN` explicitly. The UI handles the resulting 401 with §7.10.
+  `DAWN_CAD_STUDIO_TOKEN` explicitly. The UI handles the resulting 401 with §7.10.
 
 ### 10.3 Front-door rules, in order
 
 1. **Host.** Exactly one `Host` header, and it must be a loopback authority. Otherwise:
    `421 invalid_host`.
 2. **Body size.** At most **262,144 bytes** per request. `/import` has its own ceiling
-   (`KALA_STEP_IMPORT_MAX_BYTES`, default 64 MiB, configurable), which may be lower or higher.
+   (`DAWN_CAD_STEP_IMPORT_MAX_BYTES`, default 64 MiB, configurable), which may be lower or higher.
    Otherwise: `413 payload_too_large`. The body is read before the Origin and token checks.
 3. **Origin.** If an `Origin` header is present, there must be exactly one and it must equal
    `http://<Host>` exactly — same scheme, host and port. Otherwise:
@@ -2321,8 +2321,8 @@ Because of rule 3, a page on any other origin is refused the moment it POSTs: a 
 
 | Option | How | Notes |
 |---|---|---|
-| **A. Same origin (recommended)** | The backend serves the built bundle from the same loopback origin as the API. | Restored 2026-11-03 (cell `backend-static`): `kala-studio` serves `ui/dist` from `--static-dist`, else `KALA_STUDIO_DIST`, else a walk up to `ui/dist`; with no root it serves no static route. |
-| B. Desktop shell, renderer on the backend origin | Electron (or similar) spawns `kala-studio`, then loads `http://127.0.0.1:<port>/`. This is option A inside a window. | `contextIsolation`, `sandbox`, no `nodeIntegration`, deny navigation off-origin, deny `window.open`/`<webview>`/permissions. Bridge only `{ baseUrl, token }`, validating sender and frame. |
+| **A. Same origin (recommended)** | The backend serves the built bundle from the same loopback origin as the API. | Restored 2026-11-03 (cell `backend-static`): `dawn-cad-studio` serves `ui/dist` from `--static-dist`, else `DAWN_CAD_STUDIO_DIST`, else a walk up to `ui/dist`; with no root it serves no static route. |
+| B. Desktop shell, renderer on the backend origin | Electron (or similar) spawns `dawn-cad-studio`, then loads `http://127.0.0.1:<port>/`. This is option A inside a window. | `contextIsolation`, `sandbox`, no `nodeIntegration`, deny navigation off-origin, deny `window.open`/`<webview>`/permissions. Bridge only `{ baseUrl, token }`, validating sender and frame. |
 | C. Shell with a main-process proxy | The renderer runs on a custom scheme; the main process forwards `/api/studio/*` to the backend with no `Origin` (or with the backend origin). | Keep the token in the main process if possible. |
 | D. Development dev server | The dev server proxies `/api` to the backend and **rewrites or strips `Origin`**. `changeOrigin: true` only rewrites `Host`, so the request still fails rule 3. | Development only. Never ship a proxy that strips `Origin` for arbitrary pages. |
 
@@ -2419,7 +2419,7 @@ such ceiling and is bounded by the turn budget instead.
 | Field | Contents |
 |---|---|
 | `status` | `"ok"` |
-| `service` | `"kala-studio"` |
+| `service` | `"dawn-cad-studio"` |
 | `version` | backend version, e.g. `"0.1.0"` |
 | `offline` | true when no remote route is available (local helper only) |
 | `design_turn_budget_seconds` | the backend's worst-case design-turn budget, derived from its provider timeouts |
@@ -2486,7 +2486,7 @@ Studio). The chain covers `sequence`, `event_type`, `aggregate_id`, `payload`, `
 | `x-studio-artifact-kind` | the artifact kind |
 | `x-studio-handoff` | the integration id |
 
-Fallback filename: `kala-studio-<id8>.<ext>`. Extensions: script `json`, step `step`, stl `stl`,
+Fallback filename: `dawn-cad-studio-<id8>.<ext>`. Extensions: script `json`, step `step`, stl `stl`,
 native `FCStd`.
 
 **Design limits.** The backend enforces at most **64 components** and **500 construction steps**
@@ -2539,10 +2539,10 @@ launch-nonce echo are restored; the two rows say exactly what is back.
 
 | Removed | What it did | What the new UI needs instead |
 |---|---|---|
-| Static-file serving in `kala-studio` (`static_files.rs`, `--static-dist`, `KALA_STUDIO_DIST`, the walk up to `studio/dist`, the `index.html` fallback) and its Python twin (`StaticFileMiddleware`, `src/kala_agent/studio/static.py`) | Served the built UI from the same origin as the API | **Restored for Rust on 2026-11-03** (`backend/crates/kala-studio/src/static_files.rs` and the `server.rs` static branch): the walk is `ui/dist`, the guards and headers are the API's, and the SPA fallback is `index.html`. The Python twin stays removed. |
-| The Electron shell (`studio/electron/*`) | Picked a free port; minted a 24-byte base64url token; spawned the backend with `KALA_STUDIO_TOKEN`; waited for `/health`; loaded the UI from the backend origin; exposed `getConnection()`; denied navigation, popups and permissions; kept a rotating backend log (5 × 1 MiB) with the token scrubbed; showed a startup-failure dialog; stopped the backend on quit | A desktop shell with the same duties (option B or C), or document the browser path (paste the token) |
-| Launch nonce (`KALA_STUDIO_LAUNCH_NONCE`, header `x-kala-launch-nonce`) | Let the shell check that the process answering `/health` was its own child. The Python reference echoed it; the Rust server never did. | **Restored for Rust on 2026-11-03**: `/api/studio/health` echoes `x-kala-launch-nonce` when the backend's environment carries a header-safe `KALA_STUDIO_LAUNCH_NONCE`; the value never enters the body. The Python reference still has no echo. |
-| Desktop packaging (`packaging/`: AppImage, NSIS, PyInstaller spec, smoke tests), the `studio-release.yml` workflow, and the Python `kala-studio` console script and `[studio]` extra | Bundled the binary, the OpenCascade shared-library closure and the FreeCAD adapter | New packaging and CI for whichever shell you choose |
+| Static-file serving in `dawn-cad-studio` (`static_files.rs`, `--static-dist`, `DAWN_CAD_STUDIO_DIST`, the walk up to `studio/dist`, the `index.html` fallback) and its Python twin (`StaticFileMiddleware`, `src/dawn_cad_agent/studio/static.py`) | Served the built UI from the same origin as the API | **Restored for Rust on 2026-11-03** (`backend/crates/dawn-cad-studio/src/static_files.rs` and the `server.rs` static branch): the walk is `ui/dist`, the guards and headers are the API's, and the SPA fallback is `index.html`. The Python twin stays removed. |
+| The Electron shell (`studio/electron/*`) | Picked a free port; minted a 24-byte base64url token; spawned the backend with `DAWN_CAD_STUDIO_TOKEN`; waited for `/health`; loaded the UI from the backend origin; exposed `getConnection()`; denied navigation, popups and permissions; kept a rotating backend log (5 × 1 MiB) with the token scrubbed; showed a startup-failure dialog; stopped the backend on quit | A desktop shell with the same duties (option B or C), or document the browser path (paste the token) |
+| Launch nonce (`DAWN_CAD_STUDIO_LAUNCH_NONCE`, header `x-dawn-cad-launch-nonce`) | Let the shell check that the process answering `/health` was its own child. The Python reference echoed it; the Rust server never did. | **Restored for Rust on 2026-11-03**: `/api/studio/health` echoes `x-dawn-cad-launch-nonce` when the backend's environment carries a header-safe `DAWN_CAD_STUDIO_LAUNCH_NONCE`; the value never enters the body. The Python reference still has no echo. |
+| Desktop packaging (`packaging/`: AppImage, NSIS, PyInstaller spec, smoke tests), the `studio-release.yml` workflow, and the Python `dawn-cad-studio` console script and `[studio]` extra | Bundled the binary, the OpenCascade shared-library closure and the FreeCAD adapter | New packaging and CI for whichever shell you choose |
 | The browser fallback build | The same bundle served from the backend, with manual token entry | Comes back with option A |
 
 ---
@@ -2555,19 +2555,19 @@ capability.
 
 | # | Need | Verified today | Where verified | Interim UI behaviour | Suggested backend addition |
 |---|---|---|---|---|---|
-| 1 | Conversation memory | `ChatRequest` carries `provider`, `model`, `prompt`, `allow_remote`, `cad_provider`, `base_design_id`, `focus` only. Unknown fields are rejected with `422 extra_forbidden`. Every provider call is stateless. | `backend/crates/kala-studio/src/schemas.rs:190-215` (`ChatRequest`), `:904-958` (`validate_chat`, `report_extras`) | Send only the current prompt. Say in the composer's help (and in Settings › About) "Each turn is independent; the agent sees only this message." Render the local conversation for the human, never imply the model remembers it. | `messages[]` or `session_id` plus a server-side turn store |
-| 2 | Persistent conversation list | No conversation routes exist. `GET /journal` exposes events, not chat threads; prompts are journalled as `prompt_sha256` + `prompt_chars`, never as text. | `backend/crates/kala-studio/src/server.rs:221-273` (`classify`); `chat_design.rs:1510-1531` (prompt digest) | Store conversations, messages and drafts in IndexedDB on this device. Label the storage location in Data & privacy. Search, rename, pin and delete are local. | `GET/POST/PATCH/DELETE /conversations` |
-| 3 | Listing past builds | There is no `GET /designs`. `DesignResult` is returned only in a chat response; the journal has per-design events. | `server.rs:221-273` (no design-list route); `src/kala_agent/studio/schemas.py:539-560` (`DesignResult` is a response only) | Derive the Builds table from `GET /journal` plus the client store, and label the source. Show `—` where an event is missing. | `GET /designs?after=&limit=` with label, provider, status, checks and timestamps |
-| 4 | Backend process log | No endpoint, no log file written by `kala-studio`; diagnostics go to standard error via `eprintln!`. The old shell captured and rotated them; that shell was removed. | `backend/crates/kala-studio/src/` (no logging module; `eprintln!` in `server.rs`); no `/logs` in `classify` | Show the **Backend log** tab only when a shell bridge exposes a captured log. Otherwise the tab says this build does not provide it. Offer the in-app journal instead. | `GET /logs?tail=<n>` (bounded, token-scrubbed) or a shell-owned log file |
-| 5 | Streaming replies | No SSE, WebSocket or chunked text route. `/chat` returns one JSON body; `text` is capped at 4,096 characters. | `server.rs:1754-1788` (`chat_success`, one JSON response); `src/kala_agent/studio/schemas.py:416-427` (`ChatResponse`) | Show a working indicator, elapsed time and real journal stage lines, then render the whole reply. No caret, no typewriter, no fake tokens. | `POST /chat/stream` (SSE) or `GET /chat/{turn_id}/events` |
-| 6 | General file attachments | No attachment field on `/chat` (`extra_forbidden`); `POST /import` accepts STEP bytes only, returns a view-only mesh plus `step_sha256` and `solids`, and creates no design or conversation link. | `schemas.rs:904-958`; `server.rs:234` (`/import` route); `src/kala_agent/studio/internal_api.py:346-405` (`StepImportResponse`) | One import action in the composer, `.step`/`.stp` only, opening the view in the Playground with the `view-only` label. No general paperclip, no image/PDF attachments, nothing attached to a turn. | `POST /attachments` + `attachment_ids[]` on chat, or a design import that returns a design id |
+| 1 | Conversation memory | `ChatRequest` carries `provider`, `model`, `prompt`, `allow_remote`, `cad_provider`, `base_design_id`, `focus` only. Unknown fields are rejected with `422 extra_forbidden`. Every provider call is stateless. | `backend/crates/dawn-cad-studio/src/schemas.rs:190-215` (`ChatRequest`), `:904-958` (`validate_chat`, `report_extras`) | Send only the current prompt. Say in the composer's help (and in Settings › About) "Each turn is independent; the agent sees only this message." Render the local conversation for the human, never imply the model remembers it. | `messages[]` or `session_id` plus a server-side turn store |
+| 2 | Persistent conversation list | No conversation routes exist. `GET /journal` exposes events, not chat threads; prompts are journalled as `prompt_sha256` + `prompt_chars`, never as text. | `backend/crates/dawn-cad-studio/src/server.rs:221-273` (`classify`); `chat_design.rs:1510-1531` (prompt digest) | Store conversations, messages and drafts in IndexedDB on this device. Label the storage location in Data & privacy. Search, rename, pin and delete are local. | `GET/POST/PATCH/DELETE /conversations` |
+| 3 | Listing past builds | There is no `GET /designs`. `DesignResult` is returned only in a chat response; the journal has per-design events. | `server.rs:221-273` (no design-list route); `src/dawn_cad_agent/studio/schemas.py:539-560` (`DesignResult` is a response only) | Derive the Builds table from `GET /journal` plus the client store, and label the source. Show `—` where an event is missing. | `GET /designs?after=&limit=` with label, provider, status, checks and timestamps |
+| 4 | Backend process log | No endpoint, no log file written by `dawn-cad-studio`; diagnostics go to standard error via `eprintln!`. The old shell captured and rotated them; that shell was removed. | `backend/crates/dawn-cad-studio/src/` (no logging module; `eprintln!` in `server.rs`); no `/logs` in `classify` | Show the **Backend log** tab only when a shell bridge exposes a captured log. Otherwise the tab says this build does not provide it. Offer the in-app journal instead. | `GET /logs?tail=<n>` (bounded, token-scrubbed) or a shell-owned log file |
+| 5 | Streaming replies | No SSE, WebSocket or chunked text route. `/chat` returns one JSON body; `text` is capped at 4,096 characters. | `server.rs:1754-1788` (`chat_success`, one JSON response); `src/dawn_cad_agent/studio/schemas.py:416-427` (`ChatResponse`) | Show a working indicator, elapsed time and real journal stage lines, then render the whole reply. No caret, no typewriter, no fake tokens. | `POST /chat/stream` (SSE) or `GET /chat/{turn_id}/events` |
+| 6 | General file attachments | No attachment field on `/chat` (`extra_forbidden`); `POST /import` accepts STEP bytes only, returns a view-only mesh plus `step_sha256` and `solids`, and creates no design or conversation link. | `schemas.rs:904-958`; `server.rs:234` (`/import` route); `src/dawn_cad_agent/studio/internal_api.py:346-405` (`StepImportResponse`) | One import action in the composer, `.step`/`.stp` only, opening the view in the Playground with the `view-only` label. No general paperclip, no image/PDF attachments, nothing attached to a turn. | `POST /attachments` + `attachment_ids[]` on chat, or a design import that returns a design id |
 | 7 | User accounts | One bearer token, no identity, no login, no roles. `GET /settings` has no user object. | `server.rs:633-699` (bearer only); `boundary.rs` (one launch token) | No account chrome, no avatar, no "Sign out"; show **Disconnect** (clear token) instead. Data & privacy explains that everything is local to this machine. | None for local-first; OIDC only if the product becomes multi-user |
-| 8 | Explicit turn cancellation | There is no turn id and no cancel route: cancellation happens by disconnect. The default native backend honours it. A client disconnect drops the handler, kills the FreeCAD process group within about 2 s, and journals exactly one `design.cancelled`, with no later build event; this holds for `/design` and for design turns sent through `/chat`. The development Python worker runs the build in a thread pool and cannot be cancelled. | `backend/crates/kala-studio/tests/design_cancel.rs` (module docs and tests); `native_geometry/service.rs` (`DESIGN_CANCELLED`); `src/kala_agent/studio/design/service.py:556-570` (reference-worker note) | **Stop** aborts the fetch and marks the turn `Cancelled`. The Builds row shows `Cancelled` only after the journal's `design.cancelled` arrives; until then it shows `Stopping…`. | `POST /chat/{turn_id}/cancel`, with turn ids returned at turn start, so the UI can cancel without dropping the connection and can show cancellation for turns started elsewhere. |
-| 9 | Build progress | No progress events or percentages. The journal reports only stage boundaries (`design.intent`, `provider.build.requested`, `provider.build.completed`, `design.measured`, `design.checked`). | `backend/crates/kala-studio/src/native_geometry/service.rs:62-95`; `src/kala_agent/studio/session_journal.py:168-183` | Indeterminate working indicator plus stage lines. No progress bar. Duration is elapsed time only. | SSE build events or `GET /builds/{id}` with `step_index`/`total` |
-| 10 | Serving the UI | **Restored in the Rust front door on 2026-11-03**: `GET`/`HEAD` for non-`/api` paths are served from a fixed, traversal-safe root after the Host, Origin and token guards. There is no Python static route. | `backend/crates/kala-studio/src/static_files.rs` and the static branch in `server.rs` (`--static-dist`, `KALA_STUDIO_DIST`, the `ui/dist` walk); `src/kala_agent/studio/static.py` stays absent | None in production: option A serves the built bundle and its `index.html` fallback. Development may still use the proxy that rewrites `Origin` (§10.4 D). | Done 2026-11-03 (option A restored). |
-| 11 | Revision lineage on the design | `DesignResult` has no `base_design_id`; the parent is recorded only in the `chat.turn` journal event (`base_design_id`, `focus_chars`). | `src/kala_agent/studio/schemas.py:539-560`; `chat_design.rs:1564-1572` (journal payload) | Keep the lineage in the client and the journal. Label the Revisions tab "Revisions in this conversation"; never invent a parent. | Add `base_design_id` to `DesignResult`, or `GET /designs/{id}/revisions` |
-| 12 | Long builds on the development worker | Only the opt-in Python worker path has a fixed `WORKER_REQUEST_TIMEOUT` of 120 s per proxied call; over it the front door answers `504 geometry_worker_timeout` and the worker may still finish. The default native backend has no such ceiling: a turn is bounded by `design_turn_budget_seconds`. | `backend/crates/kala-studio/src/geometry_backend.rs:23,277` (`PythonWorkerBackend` only); `cli.rs` (native backend is the default; the worker is used only when `KALA_STUDIO_GEOMETRY_WORKER` is set); `Cargo.toml` `default = ["native-geometry"]` | For a 504, say so and offer **Check builds** (poll the journal for the design). | A worker timeout aligned with the turn budget, or job ids with polling. |
-| 13 | Conversation-level token totals | `usage` is per turn and is often `null`; no aggregate or session total endpoint. | `src/kala_agent/studio/schemas.py:403-427`; no usage route in `server.rs:221-273` | Sum reported counts across turns and show the coverage: `12,480 in · 940 out · 7 of 12 turns reported`. Never extrapolate. | `GET /usage?conversation=` or `usage` on a conversation record |
+| 8 | Explicit turn cancellation | There is no turn id and no cancel route: cancellation happens by disconnect. The default native backend honours it. A client disconnect drops the handler, kills the FreeCAD process group within about 2 s, and journals exactly one `design.cancelled`, with no later build event; this holds for `/design` and for design turns sent through `/chat`. The development Python worker runs the build in a thread pool and cannot be cancelled. | `backend/crates/dawn-cad-studio/tests/design_cancel.rs` (module docs and tests); `native_geometry/service.rs` (`DESIGN_CANCELLED`); `src/dawn_cad_agent/studio/design/service.py:556-570` (reference-worker note) | **Stop** aborts the fetch and marks the turn `Cancelled`. The Builds row shows `Cancelled` only after the journal's `design.cancelled` arrives; until then it shows `Stopping…`. | `POST /chat/{turn_id}/cancel`, with turn ids returned at turn start, so the UI can cancel without dropping the connection and can show cancellation for turns started elsewhere. |
+| 9 | Build progress | No progress events or percentages. The journal reports only stage boundaries (`design.intent`, `provider.build.requested`, `provider.build.completed`, `design.measured`, `design.checked`). | `backend/crates/dawn-cad-studio/src/native_geometry/service.rs:62-95`; `src/dawn_cad_agent/studio/session_journal.py:168-183` | Indeterminate working indicator plus stage lines. No progress bar. Duration is elapsed time only. | SSE build events or `GET /builds/{id}` with `step_index`/`total` |
+| 10 | Serving the UI | **Restored in the Rust front door on 2026-11-03**: `GET`/`HEAD` for non-`/api` paths are served from a fixed, traversal-safe root after the Host, Origin and token guards. There is no Python static route. | `backend/crates/dawn-cad-studio/src/static_files.rs` and the static branch in `server.rs` (`--static-dist`, `DAWN_CAD_STUDIO_DIST`, the `ui/dist` walk); `src/dawn_cad_agent/studio/static.py` stays absent | None in production: option A serves the built bundle and its `index.html` fallback. Development may still use the proxy that rewrites `Origin` (§10.4 D). | Done 2026-11-03 (option A restored). |
+| 11 | Revision lineage on the design | `DesignResult` has no `base_design_id`; the parent is recorded only in the `chat.turn` journal event (`base_design_id`, `focus_chars`). | `src/dawn_cad_agent/studio/schemas.py:539-560`; `chat_design.rs:1564-1572` (journal payload) | Keep the lineage in the client and the journal. Label the Revisions tab "Revisions in this conversation"; never invent a parent. | Add `base_design_id` to `DesignResult`, or `GET /designs/{id}/revisions` |
+| 12 | Long builds on the development worker | Only the opt-in Python worker path has a fixed `WORKER_REQUEST_TIMEOUT` of 120 s per proxied call; over it the front door answers `504 geometry_worker_timeout` and the worker may still finish. The default native backend has no such ceiling: a turn is bounded by `design_turn_budget_seconds`. | `backend/crates/dawn-cad-studio/src/geometry_backend.rs:23,277` (`PythonWorkerBackend` only); `cli.rs` (native backend is the default; the worker is used only when `DAWN_CAD_STUDIO_GEOMETRY_WORKER` is set); `Cargo.toml` `default = ["native-geometry"]` | For a 504, say so and offer **Check builds** (poll the journal for the design). | A worker timeout aligned with the turn budget, or job ids with polling. |
+| 13 | Conversation-level token totals | `usage` is per turn and is often `null`; no aggregate or session total endpoint. | `src/dawn_cad_agent/studio/schemas.py:403-427`; no usage route in `server.rs:221-273` | Sum reported counts across turns and show the coverage: `12,480 in · 940 out · 7 of 12 turns reported`. Never extrapolate. | `GET /usage?conversation=` or `usage` on a conversation record |
 | 14 | Health and build push | Polling only; no WebSocket or SSE. The token changes on restart with no push notification. | `server.rs:221-273` (GET-only routes); `boundary.rs` (per-launch token) | Poll `/health` every 10 s while idle, 2 s while disconnected; detect 401 as a restart (§7.10). | `GET /events` (SSE) with health and journal events |
 
 Two more facts to keep in the UI, both verified:

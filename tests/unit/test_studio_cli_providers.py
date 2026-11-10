@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.studio.providers import cli_runtime
-from kala_agent.studio.providers.base import (
+from dawn_cad_agent.studio.providers import cli_runtime
+from dawn_cad_agent.studio.providers.base import (
     ProviderConfigurationError,
     ProviderProtocolError,
     ProviderSubprocessError,
@@ -30,20 +30,20 @@ from kala_agent.studio.providers.base import (
     ProviderUnavailableError,
     TooLargeResponseError,
 )
-from kala_agent.studio.providers.claude_cli import build_argv as claude_argv
-from kala_agent.studio.providers.claude_cli import chat as claude_chat
-from kala_agent.studio.providers.codex_cli import build_argv as codex_argv
-from kala_agent.studio.providers.codex_cli import chat as codex_chat
-from kala_agent.studio.providers.dispatch import (
+from dawn_cad_agent.studio.providers.claude_cli import build_argv as claude_argv
+from dawn_cad_agent.studio.providers.claude_cli import chat as claude_chat
+from dawn_cad_agent.studio.providers.codex_cli import build_argv as codex_argv
+from dawn_cad_agent.studio.providers.codex_cli import chat as codex_chat
+from dawn_cad_agent.studio.providers.dispatch import (
     PROVIDER_IDS,
     list_provider_records,
     probe_subscription_clis,
 )
-from kala_agent.studio.providers.dispatch import (
+from dawn_cad_agent.studio.providers.dispatch import (
     chat as dispatch_chat,
 )
-from kala_agent.studio.providers.opencode_cli import build_argv as opencode_argv
-from kala_agent.studio.providers.opencode_cli import chat as opencode_chat
+from dawn_cad_agent.studio.providers.opencode_cli import build_argv as opencode_argv
+from dawn_cad_agent.studio.providers.opencode_cli import chat as opencode_chat
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -225,13 +225,13 @@ def test_opencode_turn_uses_the_documented_argv_and_the_sandbox_agent(
         "--format",
         "json",
         "--agent",
-        "kala-chat",
+        "dawn-cad-chat",
         "--model",
         "anthropic/claude",
     ]
     assert records["stdin.txt"] == "the prompt text"
     assert "OPENCODE_CONFIG_CONTENT=" in records["env.txt"]
-    assert "kala-chat" in records["env.txt"]
+    assert "dawn-cad-chat" in records["env.txt"]
 
 
 def test_opencode_writes_the_deny_all_configuration_into_the_working_directory(
@@ -258,8 +258,8 @@ def test_opencode_writes_the_deny_all_configuration_into_the_working_directory(
 # --- the environment ---
 
 
-def test_the_child_environment_carries_no_kala_secret(tmp_path: Path) -> None:
-    """The allowlist reaches the child; nothing of Kala's does."""
+def test_the_child_environment_carries_no_dawn_cad_secret(tmp_path: Path) -> None:
+    """The allowlist reaches the child; nothing of Dawn CAD's does."""
     cli = write_fake_cli(
         tmp_path / "bin",
         "claude",
@@ -270,8 +270,8 @@ def test_the_child_environment_carries_no_kala_secret(tmp_path: Path) -> None:
         "HOME": str(tmp_path),
         "OPENAI_API_KEY": "sk-not-a-real-key",
         "OPENROUTER_API_KEY": "sk-or-not-a-real-key",
-        "KALA_STUDIO_TOKEN": "not-a-real-token",
-        "KALA_AGENT_DATA_DIR": "/not/a/real/dir",
+        "DAWN_CAD_STUDIO_TOKEN": "not-a-real-token",
+        "DAWN_CAD_AGENT_DATA_DIR": "/not/a/real/dir",
     }
     claude_chat(None, "hi", view)
     records = read_records(tmp_path / "bin")
@@ -279,8 +279,8 @@ def test_the_child_environment_carries_no_kala_secret(tmp_path: Path) -> None:
     assert "HOME=" in records["env.txt"]
     assert "OPENAI_API_KEY" not in records["env.txt"]
     assert "OPENROUTER_API_KEY" not in records["env.txt"]
-    assert "KALA_STUDIO_TOKEN" not in records["env.txt"]
-    assert "KALA_AGENT_DATA_DIR" not in records["env.txt"]
+    assert "DAWN_CAD_STUDIO_TOKEN" not in records["env.txt"]
+    assert "DAWN_CAD_AGENT_DATA_DIR" not in records["env.txt"]
 
 
 def test_the_claude_login_directory_is_forwarded(tmp_path: Path) -> None:
@@ -348,7 +348,7 @@ def test_a_missing_cli_is_reported_as_unavailable(tmp_path: Path) -> None:
     with pytest.raises(ProviderUnavailableError) as failure:
         claude_chat(None, "hi", view)
     assert "the Claude Code CLI was not found on PATH or at" in str(failure.value)
-    assert "KALA_STUDIO_CLAUDE_CLI_PATH" in str(failure.value)
+    assert "DAWN_CAD_STUDIO_CLAUDE_CLI_PATH" in str(failure.value)
 
 
 def test_a_failing_cli_reports_its_own_bounded_text(tmp_path: Path) -> None:
@@ -427,7 +427,7 @@ def _claude_spec() -> cli_runtime.CliSpec:
         id="claude_code",
         name="Claude Code CLI",
         binary="claude",
-        path_override_env="KALA_STUDIO_CLAUDE_CLI_PATH",
+        path_override_env="DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
         version_args=("--version",),
         auth_args=("auth", "status"),
     )
@@ -691,7 +691,7 @@ def test_the_sanitized_environment_starts_empty() -> None:
         id="claude_code",
         name="Claude Code CLI",
         binary="claude",
-        path_override_env="KALA_STUDIO_CLAUDE_CLI_PATH",
+        path_override_env="DAWN_CAD_STUDIO_CLAUDE_CLI_PATH",
         version_args=("--version",),
         auth_args=("auth", "status"),
         env_passthrough=("CLAUDE_CONFIG_DIR",),
@@ -701,7 +701,7 @@ def test_the_sanitized_environment_starts_empty() -> None:
         "HOME": "/home/somebody",
         "LANG": "en_US.UTF-8",
         "OPENAI_API_KEY": "sk-secret",
-        "KALA_STUDIO_TOKEN": "secret",
+        "DAWN_CAD_STUDIO_TOKEN": "secret",
     }
     child = cli_runtime.child_env(spec, environ)
     assert child == {
@@ -740,7 +740,7 @@ def test_the_documented_argv_is_stable() -> None:
         "--format",
         "json",
         "--agent",
-        "kala-chat",
+        "dawn-cad-chat",
     )
     assert claude_argv("m")[0] == "--print"
     assert codex_argv("m")[-2:] == ("--model", "m")
@@ -752,17 +752,17 @@ def test_the_environment_allowlist_is_the_documented_one() -> None:
     assert "PATH" in cli_runtime.ENV_ALLOWLIST
     assert "HOME" in cli_runtime.ENV_ALLOWLIST
     assert not any("API_KEY" in name for name in cli_runtime.ENV_ALLOWLIST)
-    assert not any(name.startswith("KALA_") for name in cli_runtime.ENV_ALLOWLIST)
+    assert not any(name.startswith("DAWN_CAD_") for name in cli_runtime.ENV_ALLOWLIST)
 
 
 def test_the_sandbox_configuration_denies_everything() -> None:
     """The OpenCode document denies every action on every resource."""
-    from kala_agent.studio.providers.opencode_cli import SANDBOX_CONFIG
+    from dawn_cad_agent.studio.providers.opencode_cli import SANDBOX_CONFIG
 
     document = json.loads(SANDBOX_CONFIG)
     assert document["permission"] == {"*": "deny"}
     assert document["permissions"] == [{"action": "*", "resource": "*", "effect": "deny"}]
-    agent = document["agent"]["kala-chat"]
+    agent = document["agent"]["dawn-cad-chat"]
     assert agent["permission"] == {"*": "deny"}
     assert all(value is False for value in agent["tools"].values())
     assert len(agent["tools"]) >= 17
@@ -807,7 +807,7 @@ def test_the_path_override_wins_over_the_path(tmp_path: Path) -> None:
         {
             "PATH": str(other.parent),
             "HOME": str(tmp_path),
-            "KALA_STUDIO_CLAUDE_CLI_PATH": str(named),
+            "DAWN_CAD_STUDIO_CLAUDE_CLI_PATH": str(named),
         },
     )
     assert outcome.text == "the named copy"
@@ -838,13 +838,13 @@ def test_the_probe_does_not_run_a_cli_that_is_not_installed(tmp_path: Path) -> N
         id="opencode_cli",
         name="OpenCode CLI",
         binary="opencode",
-        path_override_env="KALA_STUDIO_OPENCODE_CLI_PATH",
+        path_override_env="DAWN_CAD_STUDIO_OPENCODE_CLI_PATH",
         version_args=("--version",),
         auth_args=("auth", "list", "--format", "json"),
     )
     verdict = cli_runtime.probe(spec, {"PATH": str(tmp_path / "empty")})
     assert verdict.reason == (
-        "the OpenCode CLI was not found on PATH or at KALA_STUDIO_OPENCODE_CLI_PATH"
+        "the OpenCode CLI was not found on PATH or at DAWN_CAD_STUDIO_OPENCODE_CLI_PATH"
     )
 
 
@@ -869,7 +869,7 @@ def test_the_studio_environment_is_never_inherited(tmp_path: Path) -> None:
         id="codex_cli",
         name="Codex CLI",
         binary="codex",
-        path_override_env="KALA_STUDIO_CODEX_CLI_PATH",
+        path_override_env="DAWN_CAD_STUDIO_CODEX_CLI_PATH",
         version_args=("--version",),
         auth_args=("login", "status"),
         env_passthrough=("CODEX_HOME",),

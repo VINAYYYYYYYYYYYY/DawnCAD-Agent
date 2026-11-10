@@ -126,9 +126,9 @@ function BackendLogPanel({ tail }: BackendLogPanelProps) {
 
   const exportLog = (): void => {
     if (!tail || tail.length === 0) return;
-    downloadText(text, 'kala-studio-backend.log', 'text/plain;charset=utf-8');
+    downloadText(text, 'dawn-cad-studio-backend.log', 'text/plain;charset=utf-8');
     toastSuccess(
-      `Saved kala-studio-backend.log · ${formatCount(tail.length)} ${pluralize(
+      `Saved dawn-cad-studio-backend.log · ${formatCount(tail.length)} ${pluralize(
         tail.length,
         'line',
         'lines',
@@ -336,11 +336,11 @@ export function LogsScreen(props: LogsScreenProps) {
     }
     downloadText(
       journalEventsToJsonl(filteredRows),
-      'kala-studio-journal.jsonl',
+      'dawn-cad-studio-journal.jsonl',
       'application/x-ndjson',
     );
     toastSuccess(
-      `Saved kala-studio-journal.jsonl · ${formatCount(filteredRows.length)} ${pluralize(
+      `Saved dawn-cad-studio-journal.jsonl · ${formatCount(filteredRows.length)} ${pluralize(
         filteredRows.length,
         'event',
         'events',

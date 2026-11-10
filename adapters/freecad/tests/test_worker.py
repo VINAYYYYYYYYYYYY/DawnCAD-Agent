@@ -17,17 +17,17 @@ from typing import Any, Final, cast
 import pytest
 
 from conftest import BOX_ARGUMENTS, make_fem_request, make_request
-from kala_agent.contracts import ToolRunStatus
-from kala_agent.tools.protocol import JSONValue, ToolErrorCode
-from kala_agent_freecad import worker
-from kala_agent_freecad.cad import geometry
-from kala_agent_freecad.cad.geometry import GeometryOutcome
-from kala_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, native_output_to_stderr
-from kala_agent_freecad.contracts import (
+from dawn_cad_agent.contracts import ToolRunStatus
+from dawn_cad_agent.tools.protocol import JSONValue, ToolErrorCode
+from dawn_cad_agent_freecad import worker
+from dawn_cad_agent_freecad.cad import geometry
+from dawn_cad_agent_freecad.cad.geometry import GeometryOutcome
+from dawn_cad_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, native_output_to_stderr
+from dawn_cad_agent_freecad.contracts import (
     GEOMETRY_OUTPUT_SCHEMA,
     TOOL_CAPABILITIES,
 )
-from kala_agent_freecad.errors import (
+from dawn_cad_agent_freecad.errors import (
     FreeCADAdapterError,
     FreeCADArtifactError,
     FreeCADDependencyError,
@@ -40,7 +40,7 @@ from kala_agent_freecad.errors import (
 )
 
 PACKAGE_ROOT: Final[Path] = Path(__file__).resolve().parent.parent / "src"
-ADAPTER_ROOT: Final[Path] = PACKAGE_ROOT / "kala_agent_freecad"
+ADAPTER_ROOT: Final[Path] = PACKAGE_ROOT / "dawn_cad_agent_freecad"
 FREECAD_LOADER: Final[Path] = ADAPTER_ROOT / "cad" / "runtime.py"
 NATIVE_IMPORT: Final[re.Pattern[str]] = re.compile(
     r"^\s*(?:import|from)\s+(?:FreeCAD|Part|ObjectsFem|femtools)\b"
@@ -52,11 +52,11 @@ GEOMETRY_RESULT: Final[dict[str, JSONValue]] = {
             "digest": "0" * 64,
             "format": "step",
             "media_type": "model/step",
-            "relative_path": "artifacts/kala-model.step",
+            "relative_path": "artifacts/dawn-cad-model.step",
             "size_bytes": 2_048,
         }
     ],
-    "document_name": "kala-freecad",
+    "document_name": "dawn-cad-freecad",
     "freecad_version": "1.1.3",
     "import_root": "/usr/lib/freecad/lib",
     "measurement": {
@@ -128,7 +128,7 @@ def test_the_adapter_never_imports_a_network_client() -> None:
 def test_importing_the_adapter_does_not_load_freecad(tmp_path: Path) -> None:
     source = (
         f"import sys; sys.path.insert(0, {str(PACKAGE_ROOT)!r});"
-        "import kala_agent_freecad, kala_agent_freecad.worker, kala_agent_freecad.registration;"
+        "import dawn_cad_agent_freecad, dawn_cad_agent_freecad.worker, dawn_cad_agent_freecad.registration;"
         "loaded = [name for name in ('FreeCAD', 'Part', 'ObjectsFem') if name in sys.modules];"
         "sys.exit(0 if not loaded else 1)"
     )

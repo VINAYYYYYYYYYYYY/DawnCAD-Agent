@@ -4,22 +4,22 @@ from __future__ import annotations
 
 import pytest
 
-from kala_agent.contracts.construction import (
+from dawn_cad_agent.contracts.construction import (
     EditStep,
     RevisionAction,
     load_analysis,
     load_construction,
     load_reading,
 )
-from kala_agent_freecad.cad.compile import (
+from dawn_cad_agent_freecad.cad.compile import (
     apply_edits,
     compile_construction,
     compile_revision,
     fillets_from_edits,
     rewrite_component,
 )
-from kala_agent_freecad.cad.procedure import parse_calls
-from kala_agent_freecad.errors import FreeCADInputError
+from dawn_cad_agent_freecad.cad.procedure import parse_calls
+from dawn_cad_agent_freecad.errors import FreeCADInputError
 
 
 def _pins() -> dict[str, object]:

@@ -1,6 +1,6 @@
 """The studio CLI binds before it mints the launch token.
 
-A second ``python -m kala_agent.studio`` on the same data directory and port
+A second ``python -m dawn_cad_agent.studio`` on the same data directory and port
 must fail at the socket, never by replacing the running server's
 ``studio-token`` file with a token no process accepts. These tests drive the
 real ``main`` with a fake ``uvicorn`` module so no socket is served.
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from kala_agent.studio import cli as studio_cli
+from dawn_cad_agent.studio import cli as studio_cli
 
 
 class _FakeServer:
@@ -64,7 +64,7 @@ def _free_port() -> int:
 def test_a_failed_bind_never_mints_or_replaces_the_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("KALA_STUDIO_TOKEN", raising=False)
+    monkeypatch.delenv("DAWN_CAD_STUDIO_TOKEN", raising=False)
     monkeypatch.setattr(studio_cli, "load_uvicorn", _FakeUvicorn)
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True)
@@ -94,7 +94,7 @@ def test_a_failed_bind_never_mints_or_replaces_the_token(
 def test_a_successful_launch_mints_after_binding_and_serves_the_socket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("KALA_STUDIO_TOKEN", raising=False)
+    monkeypatch.delenv("DAWN_CAD_STUDIO_TOKEN", raising=False)
     fake = _FakeUvicorn()
     monkeypatch.setattr(studio_cli, "load_uvicorn", lambda: fake)
     data_dir = tmp_path / "data"

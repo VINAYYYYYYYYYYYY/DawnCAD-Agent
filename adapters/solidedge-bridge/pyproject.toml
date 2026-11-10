@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kala-solidedge-bridge"
+name = "dawn-cad-solidedge-bridge"
 version = "0.1.0"
 description = "Strict wire contract and Windows worker bridge for Solid Edge"
 requires-python = ">=3.11"
@@ -21,11 +21,11 @@ dev = [
 ]
 
 [project.scripts]
-kala-se-bridge = "kala_solidedge_bridge.__main__:main"
+dawn-cad-se-bridge = "dawn_cad_solidedge_bridge.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["kala_solidedge_bridge*"]
+include = ["dawn_cad_solidedge_bridge*"]
 
 [tool.pytest.ini_options]
 minversion = "8.3"
@@ -39,7 +39,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["kala_solidedge_bridge"]
+source = ["dawn_cad_solidedge_bridge"]
 
 [tool.coverage.report]
 show_missing = true
@@ -56,7 +56,7 @@ src = ["src", "tests"]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP", "ANN", "ASYNC", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["kala_solidedge_bridge"]
+known-first-party = ["dawn_cad_solidedge_bridge"]
 
 [tool.ruff.format]
 quote-style = "double"
