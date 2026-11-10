@@ -300,8 +300,18 @@ export function providerReadiness(
   };
 }
 
-/** Recovery text for a failed turn, keyed by the backend's error code. */
-export function providerFailureGuidance(code: string): string | null {
+const USAGE_LIMIT =
+  /free[- ]usage limit|free-limit|usage limit|rate[- ]?limit|quota|"status"\s*:\s*429|\b429\b/i;
+
+/**
+ * Recovery text for a failed turn, keyed by the backend's error code. `text`
+ * (the message and details) refines it. A provider that ran but refused with a
+ * usage or rate limit gets limit guidance, not "the CLI could not run".
+ */
+export function providerFailureGuidance(code: string, text = ''): string | null {
+  if (code.toLowerCase().startsWith('provider_') && USAGE_LIMIT.test(text)) {
+    return 'The provider ran but its usage limit is reached. Pick another model or provider in the composer, or wait for the limit to reset, then retry.';
+  }
   switch (code.toLowerCase()) {
     case 'provider_unavailable':
       return 'Open Settings → AI providers to check the CLI binary, sign-in and probe result, then retry.';

@@ -210,5 +210,9 @@ describe('provider readiness', () => {
     expect(providerFailureGuidance('provider_unavailable')).toMatch(/AI providers/);
     expect(providerFailureGuidance('provider_timeout')).toMatch(/did not answer/);
     expect(providerFailureGuidance('something_else')).toBeNull();
+    const limit =
+      '{"type":"error","error":{"type":"provider.free-limit","message":"Free usage limit reached.","status":429}}';
+    expect(providerFailureGuidance('provider_subprocess_error', limit)).toMatch(/usage limit is reached/);
+    expect(providerFailureGuidance('provider_subprocess_error', 'exit 127')).toMatch(/could not run/);
   });
 });

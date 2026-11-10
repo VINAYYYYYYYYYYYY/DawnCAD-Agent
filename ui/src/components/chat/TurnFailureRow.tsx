@@ -85,7 +85,7 @@ function actionForFailure(failure: TurnFailure, props: TurnFailureRowProps): Rea
 export function TurnFailureRow(props: TurnFailureRowProps) {
   const { failure } = props;
   const details = failure.details?.filter((detail) => detail.trim().length > 0) ?? [];
-  const guidance = providerFailureGuidance(failure.code);
+  const guidance = providerFailureGuidance(failure.code, [failure.message, ...details].join(' '));
   return (
     <div className="chat-error" role="alert">
       <div className="chat-error__head">
