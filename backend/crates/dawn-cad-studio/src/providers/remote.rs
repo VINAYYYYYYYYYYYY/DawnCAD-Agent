@@ -4,7 +4,7 @@
 //! the endpoint, the authentication header and the body shape are decided by
 //! the spec's protocol, never by the caller. Redirects are refused, the
 //! credential is read only from the stored settings or the documented
-//! environment name, a plain chat request times out after 30 seconds, a design
+//! environment name, a plain chat request times out after 120 seconds, a design
 //! turn after 180 seconds, and the response body is capped at 1,000,000
 //! bytes. The caller passes the timeout explicitly; it is never chosen by the
 //! HTTP request. A [`HttpTransport`] seam exists so tests can verify the wire
@@ -35,9 +35,12 @@ use super::registry::{
 };
 use super::{ChatOutcome, ChatUsage, ProviderFailure, usage};
 
-pub const STUDIO_REQUEST_TIMEOUT_SECONDS: u64 = 30;
+/// The budget of one plain chat reply. Reasoning models (DeepSeek, Kimi, GLM
+/// on OpenCode Go) routinely think for longer than 30 seconds before the
+/// first token, so a plain chat gets two minutes.
+pub const STUDIO_REQUEST_TIMEOUT_SECONDS: u64 = 120;
 /// The longer budget a remote design turn gets: free and reasoning models need
-/// more than 30 seconds to author a non-template `ConstructionScript`, and the
+/// more than a plain chat budget to author a non-template `ConstructionScript`, and the
 /// turn may spend one repair call.
 pub const STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS: u64 = 180;
 /// The wall deadline of one CAD build, in seconds.
@@ -140,7 +143,7 @@ pub struct ReqwestTransport {
 /// source's system trust model. A request that carries its own
 /// [`RemoteRequest::timeout`] overrides the client default (reqwest's
 /// per-request timeout wins), which is how a design turn gets 180 seconds
-/// while a plain chat keeps 30.
+/// while a plain chat keeps 120.
 fn build_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
     let builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -2074,7 +2077,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             plain.last.lock().unwrap().as_ref().unwrap().timeout,
-            Duration::from_secs(30)
+            Duration::from_secs(120)
         );
     }
 

@@ -90,7 +90,7 @@ These follow OpenCode's own documentation (opencode.ai/docs/zen and
   from a validated region or resource. Local providers must be on a
   loopback address. Redirects are refused.
 - **Bounded responses and time:** response bodies are capped at 1 MB. A
-  plain chat has 30 s and a design turn 180 s.
+  plain chat has 120 s and a design turn 180 s.
 - **Redaction:** the prompt passes through the gateway redactor before it
   leaves the machine.
 - **Consent:** a remote call needs `allow_remote=true`. Local providers

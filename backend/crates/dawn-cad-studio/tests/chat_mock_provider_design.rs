@@ -575,7 +575,7 @@ async fn design_turns_and_their_repair_carry_the_180_second_budget() {
         );
     }
 
-    // A plain chat keeps the 30 s budget exactly.
+    // A plain chat keeps the 120 s budget exactly.
     transport.push("plain reply");
     let response = plain_chat(&server, "What is a STEP file?").await;
     assert_eq!(response.status, 200);
@@ -583,8 +583,8 @@ async fn design_turns_and_their_repair_carry_the_180_second_budget() {
     assert_eq!(requests.len(), 3);
     assert_eq!(
         requests[2].timeout,
-        std::time::Duration::from_secs(30),
-        "a plain chat must keep the 30 s budget"
+        std::time::Duration::from_secs(120),
+        "a plain chat must keep the 120 s budget"
     );
     server.stop().await;
 }
