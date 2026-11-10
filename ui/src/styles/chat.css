@@ -2569,3 +2569,42 @@
   border: 1px solid var(--hairline);
   background: var(--card);
 }
+
+/* Provider picker: configured rows first, then “Set up…” entries. */
+.chat-option-group {
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.chat-provider-setup ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-setup-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.chat-setup-row:hover:not(:disabled) {
+  border-color: var(--border-quiet);
+  background: var(--row-hover);
+}
+
+.chat-setup-row:disabled {
+  color: var(--text-disabled);
+}

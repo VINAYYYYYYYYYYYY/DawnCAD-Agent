@@ -5,7 +5,6 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
 import type { Connection } from '../../api/connection';
 import type { CredentialProvider } from '../../api/settings';
-import { foldProviderRecords } from '../../api/providers';
 import type { Density, ThemePreference } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
 import { Button } from '../shared/Button';
@@ -49,6 +48,10 @@ export interface SettingsDialogProps {
   onRefreshSettings(): void;
   onSaveKey(provider: CredentialProvider, apiKey: string): Promise<void>;
   onClearKey(provider: CredentialProvider): Promise<void>;
+  /** Save provider options (region, resource, base URL) through `/settings`. */
+  onSaveOptions?:
+    | ((provider: string, options: Record<string, string | null>) => Promise<void>)
+    | undefined;
   cadProviders: readonly CadProviderRecord[];
   cadLoading: boolean;
   cadError: string | null;
@@ -99,12 +102,10 @@ export interface SettingsDialogProps {
   lastErrorCode?: string | null | undefined;
   /** Stable platform override for the shortcut table. */
   platform?: 'mac' | 'other' | undefined;
-  /** Optional live provider-probe refresh state for the Models section. */
-  providersLoading?: boolean | undefined;
-  providersProbeTimedOut?: boolean | undefined;
-  onRefreshProviders?: (() => void) | undefined;
-  /** The live provider registry, so probe verdicts update while open. */
+  /** The live provider registry, so a saved key updates while the dialog is open. */
   providers?: readonly ProviderRecord[] | undefined;
+  /** Open and scroll to one provider, e.g. from the composer's “Set up…” row. */
+  focusProviderId?: string | null | undefined;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -122,6 +123,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     onRefreshSettings,
     onSaveKey,
     onClearKey,
+    onSaveOptions,
     cadProviders,
     cadLoading,
     cadError,
@@ -156,16 +158,14 @@ export function SettingsDialog(props: SettingsDialogProps) {
     buildDate,
     lastErrorCode,
     platform,
-    providersLoading,
-    providersProbeTimedOut,
-    onRefreshProviders,
     providers: liveProviders,
+    focusProviderId,
   } = props;
 
   const navRefs = useRef(new Map<SettingsSection, HTMLButtonElement>());
   const contentRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
-  const providers = settings ? foldProviderRecords(settings.providers) : [];
+  const providers = settings?.providers ?? [];
   const [search, setSearch] = useState('');
   const visibleSections = matchingSettingsSections(search);
 
@@ -328,12 +328,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 onRefreshSettings={onRefreshSettings}
                 onSaveKey={onSaveKey}
                 onClearKey={onClearKey}
+                onSaveOptions={onSaveOptions}
                 defaultModels={defaultModels}
                 onDefaultModelChange={onDefaultModelChange}
-                providersLoading={providersLoading}
-                providersProbeTimedOut={providersProbeTimedOut}
-                onRefreshProviders={onRefreshProviders}
                 providers={liveProviders}
+                focusProviderId={focusProviderId}
               />
             ) : null}
 

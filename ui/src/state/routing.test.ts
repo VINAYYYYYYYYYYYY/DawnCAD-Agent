@@ -14,8 +14,10 @@ describe('routing', () => {
     expect(state.baseDesignId).toBeNull();
   });
 
-  it('requires consent for every provider except local', () => {
+  it('requires consent for every remote provider except local servers', () => {
     expect(consentRequired('local')).toBe(false);
+    expect(consentRequired('ollama')).toBe(false);
+    expect(consentRequired('lmstudio')).toBe(false);
     expect(consentRequired('openai')).toBe(true);
     expect(consentRequired(null)).toBe(false);
   });

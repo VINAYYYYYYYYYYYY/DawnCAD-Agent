@@ -65,6 +65,7 @@ import type {
   ModelRow,
   PreviewResponse,
   PrimitiveRequest,
+  ProviderOption,
   ProviderRecord,
   SectionBounds2D,
   SectionLoop,
@@ -293,8 +294,9 @@ const CREDENTIAL_SOURCES: readonly CredentialSource[] = [
   'none',
   'environment',
   'stored',
-  'subscription',
 ];
+
+const PROVIDER_KINDS = ['builtin', 'api_key', 'local'] as const;
 
 const CHECK_STATUSES = ['passed', 'failed', 'not_reported'] as const;
 
@@ -360,17 +362,46 @@ export function parseIntegrations(value: unknown): IntegrationRecord[] {
 
 /* --------------------------------------------------------------- providers */
 
-export function parseProviderRecord(value: unknown, path: string): ProviderRecord {
+function parseProviderOption(value: unknown, path: string): ProviderOption {
   const record = asObject(value, path);
   return {
+    name: requireString(record, 'name', path),
+    label: requireString(record, 'label', path),
+    value: optionalString(record, 'value', path),
+    required: requireBoolean(record, 'required', path),
+    placeholder: optionalString(record, 'placeholder', path),
+  };
+}
+
+function parseProviderSource(
+  record: Record<string, unknown>,
+  path: string,
+): ProviderRecord['source'] {
+  const value = field(record, 'source', path);
+  if (value === undefined || value === null) return null;
+  if (value === 'environment' || value === 'stored') return value;
+  return fail(`${path}.source`, 'expected environment, stored or null');
+}
+
+export function parseProviderRecord(value: unknown, path: string): ProviderRecord {
+  const record = asObject(value, path);
+  const provider: ProviderRecord = {
     id: requireString(record, 'id', path),
     name: requireString(record, 'name', path),
+    kind: enumString(field(record, 'kind', path), PROVIDER_KINDS, `${path}.kind`),
     configured: requireBoolean(record, 'configured', path),
     notes: requireString(record, 'notes', path),
     available: optionalBoolean(record, 'available', path),
     reason: optionalString(record, 'reason', path),
-    source: optionalString(record, 'source', path),
+    source: parseProviderSource(record, path),
+    key_env: optionalString(record, 'key_env', path),
+    key_url: optionalString(record, 'key_url', path),
+    options: asArray(field(record, 'options', path), `${path}.options`).map((entry, index) =>
+      parseProviderOption(entry, `${path}.options[${index}]`),
+    ),
+    default_model: optionalString(record, 'default_model', path),
   };
+  return provider;
 }
 
 export function parseProviders(value: unknown): ProviderRecord[] {

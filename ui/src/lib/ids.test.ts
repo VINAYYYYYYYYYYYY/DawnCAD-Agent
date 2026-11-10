@@ -4,11 +4,12 @@ import {
   ARTIFACT_KINDS,
   CHAT_PROVIDER_IDS,
   DESIGN_ID_PATTERN,
-  foldChatProviderId,
   isArtifactKind,
   isCadProviderId,
+  isChatProviderId,
   isDesignId,
   isExportFormat,
+  isLegacyChatProviderId,
   isSectionPlane,
   newId,
   shortId,
@@ -34,11 +35,22 @@ describe('design ids', () => {
 });
 
 describe('closed provider sets', () => {
-  it('folds the historical codex id into codex_cli', () => {
-    expect(foldChatProviderId('codex')).toBe('codex_cli');
-    expect(foldChatProviderId('codex_cli')).toBe('codex_cli');
-    expect(foldChatProviderId('local')).toBe('local');
-    expect(CHAT_PROVIDER_IDS).not.toContain('codex');
+  it('lists only the API-key and local registry ids', () => {
+    expect(CHAT_PROVIDER_IDS).toEqual(
+      expect.arrayContaining(['opencode_go', 'opencode_zen', 'anthropic', 'bedrock', 'ollama']),
+    );
+    expect(isChatProviderId('opencode_go')).toBe(true);
+    expect(isChatProviderId('ollama')).toBe(true);
+    expect(isChatProviderId('codex_cli')).toBe(false);
+    expect(isChatProviderId('claude_code')).toBe(false);
+  });
+
+  it('recognises the removed CLI ids as legacy values', () => {
+    for (const id of ['codex', 'codex_cli', 'claude_code', 'opencode_cli', 'dsh']) {
+      expect(isLegacyChatProviderId(id)).toBe(true);
+      expect(isChatProviderId(id)).toBe(false);
+    }
+    expect(isLegacyChatProviderId('anthropic')).toBe(false);
   });
 
   it('accepts only the ADR-0011 CAD providers', () => {

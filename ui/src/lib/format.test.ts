@@ -129,7 +129,7 @@ describe('provider and measurement facts', () => {
   });
 
   it('keeps provider and model exactly as reported', () => {
-    expect(formatProviderModel('claude_code', 'sonnet')).toBe('claude_code · sonnet');
+    expect(formatProviderModel('anthropic', 'sonnet')).toBe('anthropic · sonnet');
     expect(formatProviderModel('local', null)).toBe('local');
     expect(formatFacts(['a', null, 'b'])).toBe('a · b');
     expect(formatFacts([])).toBe(EM_DASH);

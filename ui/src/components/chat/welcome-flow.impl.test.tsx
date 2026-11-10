@@ -14,7 +14,7 @@ const HEALTH: HealthResponse = {
   step_available: true,
   design_available: true,
   integrations: [],
-  providers: ['claude_code'],
+  providers: ['anthropic'],
 };
 
 async function goToStep(user: ReturnType<typeof userEvent.setup>, step: number): Promise<void> {
@@ -63,7 +63,7 @@ describe('WelcomeFlow', () => {
     expect(
       screen.getByRole('heading', { name: 'Choose a model provider' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Claude Code/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /Anthropic/ })).toBeChecked();
   });
 
   it('requires consent for a remote provider and calls the supplied callbacks', async () => {
@@ -76,7 +76,7 @@ describe('WelcomeFlow', () => {
         health={HEALTH}
         providers={[
           makeProvider(),
-          makeProvider({ id: 'local', name: 'Local helper', configured: true, source: 'none' }),
+          makeProvider({ id: 'local', name: 'Local Deterministic Helper', kind: 'builtin', configured: true, source: null, key_env: null, key_url: null, options: [], default_model: null }),
         ]}
         models={[makeModel(), makeModel({ id: 'haiku', name: 'Haiku', free: true })]}
         modelId="sonnet"
@@ -89,14 +89,14 @@ describe('WelcomeFlow', () => {
 
     await goToStep(user, 1);
     const consent = screen.getByRole('checkbox', {
-      name: /Allow Claude to receive this message and recent conversation context/,
+      name: /Allow Anthropic to receive this message and recent conversation context/,
     });
     expect(consent).not.toBeChecked();
-    expect(screen.getByText('Grant consent for Claude Code before continuing.')).toBeInTheDocument();
+    expect(screen.getByText('Grant consent for Anthropic before continuing.')).toBeInTheDocument();
     await user.click(consent);
     expect(onConsentChange).toHaveBeenCalledWith(true);
 
-    await user.click(screen.getByRole('radio', { name: /Local helper/ }));
+    await user.click(screen.getByRole('radio', { name: /Local Deterministic Helper/ }));
     expect(onChooseProvider).toHaveBeenCalledWith('local');
 
     expect(screen.getByRole('option', { name: /Haiku/ })).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('WelcomeFlow', () => {
             name: 'OpenAI',
             configured: false,
             available: null,
-            source: 'none',
+            source: null,
             notes: 'Remote API key.',
           }),
         ]}
@@ -184,7 +184,7 @@ describe('WelcomeFlow', () => {
         {...ONBOARDING_PROPS}
         health={HEALTH}
         providers={[makeProvider()]}
-        consentProviderId="claude_code"
+        consentProviderId="anthropic"
         onConsentChange={() => undefined}
         models={[makeModel()]}
         modelId="sonnet"

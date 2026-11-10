@@ -29,7 +29,7 @@ const events = [
     size_bytes: 14_820,
   }),
   makeEvent(5, 'chat.turn', DESIGN_ID, {
-    provider: 'claude_code',
+    provider: 'anthropic',
     model: 'sonnet',
   }),
   makeEvent(6, 'chat.turn', DESIGN_ID_TWO, {
@@ -52,7 +52,7 @@ describe('journal facts', () => {
     expect(first?.providerVersion).toBe('1.1.4');
     expect(first?.verified).toBe(true);
     expect(first?.lastSequence).toBe(5);
-    expect(first?.turn?.provider).toBe('claude_code');
+    expect(first?.turn?.provider).toBe('anthropic');
     expect(facts.artifacts[DESIGN_ID]?.['step']?.sizeBytes).toBe(14_820);
     expect(facts.artifacts[DESIGN_ID_TWO]?.['stl']?.digest).toBe('f'.repeat(64));
     expect(facts.byDesign['not-a-design']).toBeUndefined();

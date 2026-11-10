@@ -10,6 +10,7 @@
 import { create } from 'zustand';
 
 import { isCadProviderId } from '../lib/ids';
+import { isLocalProviderId } from '../lib/providerNames';
 
 export interface RoutingState {
   providerId: string | null;
@@ -53,7 +54,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
 
   grantConsent: () => {
     const { providerId } = get();
-    if (!providerId || providerId === 'local') return;
+    if (!providerId || isLocalProviderId(providerId)) return;
     set({ consentProviderId: providerId });
   },
 
@@ -84,16 +85,16 @@ export const useRouting = create<RoutingState>()((set, get) => ({
     }),
 }));
 
-/** `local` needs no egress consent; every other provider does. */
+/** `local` and the local model servers need no egress consent. */
 export function consentRequired(providerId: string | null): boolean {
-  return providerId !== null && providerId !== 'local';
+  return providerId !== null && !isLocalProviderId(providerId);
 }
 
 /** The `allow_remote` value for the next turn. */
 export function allowRemoteFor(state: Pick<RoutingState, 'providerId' | 'consentProviderId'>): boolean {
   return (
     state.providerId !== null &&
-    state.providerId !== 'local' &&
+    !isLocalProviderId(state.providerId) &&
     state.consentProviderId === state.providerId
   );
 }

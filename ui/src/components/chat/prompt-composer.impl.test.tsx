@@ -85,9 +85,11 @@ describe('PromptComposer', () => {
           makeProvider({
             id: 'openrouter',
             name: 'OpenRouter',
-            configured: false,
+            kind: 'api_key',
+            configured: true,
             available: null,
-            source: 'none',
+            source: null,
+            key_env: 'OPENROUTER_API_KEY',
             notes: 'Remote API key.',
           }),
         ]}
@@ -103,9 +105,11 @@ describe('PromptComposer', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Model: Claude · sonnet' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Model: Anthropic · claude-sonnet-4-5' }),
+    );
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
-    expect(within(dialog).getByRole('radio', { name: /Claude Code/ })).toBeChecked();
+    expect(within(dialog).getByRole('radio', { name: /Anthropic/ })).toBeChecked();
     expect(within(dialog).getByRole('radio', { name: /OpenRouter/ })).not.toBeDisabled();
 
     await user.click(within(dialog).getByRole('radio', { name: /OpenRouter/ }));
@@ -114,7 +118,7 @@ describe('PromptComposer', () => {
     const freeOnly = within(dialog).getByRole('checkbox', { name: 'Free only' });
     await user.click(freeOnly);
     expect(within(dialog).getByRole('option', { name: /Haiku/ })).toBeInTheDocument();
-    expect(within(dialog).queryByRole('option', { name: /^Sonnet/ })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: /^Claude Sonnet/ })).toBeNull();
 
     await user.click(within(dialog).getByRole('button', { name: 'Reload models' }));
     expect(onReloadModels).toHaveBeenCalledTimes(1);
@@ -123,7 +127,7 @@ describe('PromptComposer', () => {
     expect(onModelChange).toHaveBeenCalledWith('haiku');
 
     const consent = within(dialog).getByRole('checkbox', {
-      name: /Allow Claude to receive this message and recent conversation context/,
+      name: /Allow Anthropic to receive this message and recent conversation context/,
     });
     await user.click(consent);
     expect(onConsentChange).toHaveBeenCalledWith(true);
@@ -138,8 +142,8 @@ describe('PromptComposer', () => {
         consentGranted={false}
       />,
     );
-    expect(screen.getByRole('checkbox', { name: /Allow Claude/ })).not.toBeChecked();
-    expect(screen.getByText('Allow sharing with Claude before sending.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Allow Anthropic/ })).not.toBeChecked();
+    expect(screen.getByText('Allow sharing with Anthropic before sending.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   });
 
@@ -157,7 +161,7 @@ describe('PromptComposer', () => {
     );
     expect(
       screen.getByText(
-        'Sharing this message and recent context with Claude.',
+        'Sharing this message and recent context with Anthropic.',
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revoke' }));
@@ -259,37 +263,21 @@ describe('PromptComposer', () => {
     expect(screen.getByRole('dialog', { name: 'CAD tool' })).toBeInTheDocument();
   });
 
-  it('does not disable Send while a subscription probe is checking', () => {
+  it('explains a missing key instead of silently disabling Send', () => {
     render(
       <PromptComposer
         {...COMPOSER_PROPS}
         draft="Explain a fillet."
         providers={[
           makeProvider({
-            id: 'codex_cli',
-            name: 'Codex CLI',
             configured: false,
-            available: null,
-            reason: 'checking...',
+            source: null,
+            reason: null,
           }),
         ]}
-        providerId="codex_cli"
-        modelId={null}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Send message' })).not.toBeDisabled();
-    expect(screen.getByText(/The backend is probing this CLI automatically/)).toBeInTheDocument();
-  });
-
-  it('explains a blocked configuration instead of silently disabling Send', () => {
-    render(
-      <PromptComposer
-        {...COMPOSER_PROPS}
-        draft="Explain a fillet."
-        providers={[makeProvider({ configured: false, available: false, reason: 'Sign in to the CLI.' })]}
       />,
     );
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    expect(screen.getByText(/Sign in with the Claude Code CLI/)).toBeInTheDocument();
+    expect(screen.getByText(/No API key is configured for Anthropic/)).toBeInTheDocument();
   });
 });

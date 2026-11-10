@@ -8,6 +8,64 @@
 'use strict';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
+
+/**
+ * Hosts whose "Get a key" pages the shell may open in the system browser.
+ * These are the providers' own key consoles (the backend registry's
+ * `key_url`s). Any other popup stays denied; nothing ever opens inside the app.
+ */
+const EXTERNAL_LINK_HOSTS = new Set([
+  'aistudio.google.com',
+  'api.together.ai',
+  'bailian.console.alibabacloud.com',
+  'cloud.cerebras.ai',
+  'console.anthropic.com',
+  'console.aws.amazon.com',
+  'console.groq.com',
+  'console.mistral.ai',
+  'console.x.ai',
+  'fireworks.ai',
+  'opencode.ai',
+  'openrouter.ai',
+  'platform.deepseek.com',
+  'platform.minimax.io',
+  'platform.moonshot.ai',
+  'platform.openai.com',
+  'portal.azure.com',
+  'vercel.com',
+  'z.ai',
+]);
+
+/**
+ * Return the URL to hand to the system browser, or null.
+ *
+ * Only plain `https:` URLs on an allowlisted host qualify. Credentials,
+ * other schemes and look-alike hosts (`opencode.ai.evil.example`) are refused.
+ */
+function externalLinkUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  if (!EXTERNAL_LINK_HOSTS.has(url.hostname)) return null;
+  return url.href;
+}
+
+/** A window-open handler: allowlisted links go to the system browser; every popup is denied. */
+function denyPopupsOpeningExternally(openExternal) {
+  return (details) => {
+    const target = externalLinkUrl(details && details.url);
+    if (target && typeof openExternal === 'function') {
+      Promise.resolve()
+        .then(() => openExternal(target))
+        .catch(() => {});
+    }
+    return { action: 'deny' };
+  };
+}
 const MIN_TOKEN_LENGTH = 16;
 const MAX_TOKEN_LENGTH = 128;
 
@@ -122,7 +180,7 @@ function shouldAllowNavigation(target, trustedOrigin) {
  * Permissions are denied on the session in `main.cjs` because Electron only
  * offers those handlers there.
  */
-function attachSecurityPolicy(win, trustedOrigin) {
+function attachSecurityPolicy(win, trustedOrigin, openExternal) {
   const refuseUntrustedNavigation = (event, target) => {
     if (!shouldAllowNavigation(target, trustedOrigin)) {
       event.preventDefault();
@@ -138,7 +196,7 @@ function attachSecurityPolicy(win, trustedOrigin) {
     });
   }
   webContents.on('will-attach-webview', (event) => event.preventDefault());
-  webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  webContents.setWindowOpenHandler(denyPopupsOpeningExternally(openExternal));
   return {
     trustedOrigin,
     dispose() {
@@ -149,10 +207,13 @@ function attachSecurityPolicy(win, trustedOrigin) {
 }
 
 module.exports = {
+  EXTERNAL_LINK_HOSTS,
   LOOPBACK_HOSTS,
   MAX_TOKEN_LENGTH,
   MIN_TOKEN_LENGTH,
   attachSecurityPolicy,
+  denyPopupsOpeningExternally,
+  externalLinkUrl,
   isLoopbackHostname,
   isTrustedOriginUrl,
   loopbackOrigin,

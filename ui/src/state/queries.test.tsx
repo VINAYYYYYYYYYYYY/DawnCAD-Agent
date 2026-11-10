@@ -22,13 +22,18 @@ const listProvidersMock = vi.mocked(listProviders);
 
 function provider(overrides: Partial<ProviderRecord> = {}): ProviderRecord {
   return {
-    id: 'codex_cli',
-    name: 'Codex CLI',
-    configured: false,
+    id: 'anthropic',
+    name: 'Anthropic',
+    kind: 'api_key',
+    configured: true,
     notes: '',
     available: null,
-    reason: 'checking...',
-    source: 'subscription (CLI)',
+    reason: null,
+    source: 'stored',
+    key_env: 'ANTHROPIC_API_KEY',
+    key_url: null,
+    options: [],
+    default_model: null,
     ...overrides,
   };
 }
@@ -59,30 +64,23 @@ describe('useModelsQuery consent gate', () => {
     expect(listModelsMock).toHaveBeenCalledWith('openai', true, expect.anything());
   });
 
-  it('always allows the local provider, which has no egress', async () => {
+  it('always allows the built-in local helper, which has no egress', async () => {
     const { result } = renderHook(() => useModelsQuery('local', false, true), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(listModelsMock).toHaveBeenCalledWith('local', false, expect.anything());
   });
 
-  it('loads the signed-in CLI catalogues without egress consent', async () => {
-    const { result } = renderHook(() => useModelsQuery('claude_code', false, true), {
-      wrapper,
-    });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(listModelsMock).toHaveBeenCalledWith('claude_code', false, expect.anything());
+  it('loads Ollama and LM Studio catalogues without remote consent', async () => {
+    for (const id of ['ollama', 'lmstudio']) {
+      listModelsMock.mockClear();
+      const { result } = renderHook(() => useModelsQuery(id, false, true), { wrapper });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(listModelsMock).toHaveBeenCalledWith(id, false, expect.anything());
+    }
   });
 
-  it('shows the Codex CLI catalogue without egress consent', async () => {
-    const { result } = renderHook(() => useModelsQuery('codex_cli', false, true), {
-      wrapper,
-    });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(listModelsMock).toHaveBeenCalledWith('codex_cli', false, expect.anything());
-  });
-
-  it('keeps the gated OpenCode catalogue behind consent', async () => {
-    const { result } = renderHook(() => useModelsQuery('opencode_cli', false, true), {
+  it('keeps every API-key catalogue behind consent', async () => {
+    const { result } = renderHook(() => useModelsQuery('opencode_go', false, true), {
       wrapper,
     });
     await waitFor(() => expect(result.current.fetchStatus).toBe('idle'));
@@ -90,55 +88,16 @@ describe('useModelsQuery consent gate', () => {
   });
 });
 
-describe('useProvidersQuery probe refresh', () => {
-  it('refreshes a checking row until the backend returns a final verdict', async () => {
-    listProvidersMock
-      .mockResolvedValueOnce([provider()])
-      .mockResolvedValueOnce([provider({ reason: 'checking...' })])
-      .mockResolvedValue([
-        provider({
-          configured: true,
-          available: true,
-          reason: 'Codex CLI 1.0 is installed and signed in',
-        }),
-      ]);
-    const { result } = renderHook(
-      () => useProvidersQuery(true, { pollMs: 200, windowMs: 2_000 }),
-      { wrapper },
-    );
+describe('useProvidersQuery', () => {
+  it('loads the registry and refreshes it explicitly', async () => {
+    listProvidersMock.mockResolvedValue([provider()]);
+    const { result } = renderHook(() => useProvidersQuery(true), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.probePending).toBe(true);
-    await waitFor(() => expect(result.current.data?.[0]?.available).toBe(true), {
-      timeout: 2_000,
-    });
-    expect(result.current.probePending).toBe(false);
-    expect(result.current.probeTimedOut).toBe(false);
-    expect(listProvidersMock.mock.calls.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it('stops at the bounded window and reports the timeout without claiming availability', async () => {
-    listProvidersMock.mockResolvedValue([provider({ reason: 'checking...' })]);
-    const { result } = renderHook(
-      () => useProvidersQuery(true, { pollMs: 10, windowMs: 60 }),
-      { wrapper },
-    );
-
-    await waitFor(() => expect(result.current.probeTimedOut).toBe(true), {
-      timeout: 2_000,
-    });
-    expect(result.current.probePending).toBe(false);
-    expect(result.current.data?.[0]).toMatchObject({
-      configured: false,
-      available: null,
-      reason: 'checking...',
-    });
-    const callsAtTimeout = listProvidersMock.mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(listProvidersMock.mock.calls.length).toBe(callsAtTimeout);
+    expect(result.current.data?.[0]?.id).toBe('anthropic');
+    expect(listProvidersMock).toHaveBeenCalledTimes(1);
 
     await result.current.refreshProviders();
-    await waitFor(() => expect(result.current.probeTimedOut).toBe(false));
-    expect(listProvidersMock.mock.calls.length).toBeGreaterThan(callsAtTimeout);
+    expect(listProvidersMock.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });

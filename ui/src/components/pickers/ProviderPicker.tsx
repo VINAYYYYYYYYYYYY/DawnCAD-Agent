@@ -1,10 +1,10 @@
-import { ChevronDown, Cpu, RefreshCw } from 'lucide-react';
+import { ChevronDown, Cpu } from 'lucide-react';
 import { useId } from 'react';
 
 import type { ModelRow, ProviderRecord } from '../../api/types';
 import { providerReadiness } from '../../lib/providerReadiness';
 import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
-import { providerDisplayName } from '../../lib/providerNames';
+import { isLocalProviderId, providerDisplayName } from '../../lib/providerNames';
 import { ConsentControl } from './ConsentControl';
 import { ModelPicker } from './ModelPicker';
 import { PickerPopover } from './PickerPopover';
@@ -24,25 +24,28 @@ export interface ProviderPickerProps {
   onConsentChange(granted: boolean): void;
   offline: boolean;
   disabled?: boolean;
+  /** Open Settings at one provider, e.g. from a “Set up…” row. */
   onOpenProviderSettings?: ((providerId: string) => void) | undefined;
-  /** The bounded provider probe window elapsed while a row still checks. */
-  providersProbeTimedOut?: boolean;
-  providersRefreshing?: boolean;
-  onRefreshProviders?: (() => void) | undefined;
 }
 
-function providerModelLabel(providerId: string | null, modelId: string | null): string {
+function providerModelLabel(
+  provider: ProviderRecord | null,
+  providerId: string | null,
+  modelId: string | null,
+  models: readonly ModelRow[],
+): string {
   if (providerId === null) return 'Choose provider';
-  if (providerId === 'local') return 'Local helper';
-  const model = modelId === null || modelId === 'default' ? 'Default' : modelId;
-  return `${providerDisplayName(providerId)} · ${model}`;
+  const name = provider ? providerDisplayName(provider.id) : providerDisplayName(providerId);
+  if (isLocalProviderId(providerId)) return name;
+  // The record's suggestion is the real default before a catalogue arrives.
+  const model = modelId ?? (models.length === 0 ? (provider?.default_model ?? null) : null);
+  return `${name} · ${model ?? 'Default'}`;
 }
 
 /**
- * The provider and model chip. The dialog holds the live registry rows, the
- * consent control and the model catalogue, exactly as the backend reports them.
- * A subscription row that is still being probed stays selectable; only a
- * terminal backend verdict disables it.
+ * The provider and model chip. Configured providers come first, then the ones
+ * that run on this machine. Unconfigured providers live in a “Set up…” group
+ * that opens Settings at that provider instead of pretending to be usable.
  */
 export function ProviderPicker({
   providers,
@@ -60,12 +63,65 @@ export function ProviderPicker({
   offline,
   disabled = false,
   onOpenProviderSettings,
-  providersProbeTimedOut = false,
-  providersRefreshing = false,
-  onRefreshProviders,
 }: ProviderPickerProps) {
   const groupName = useId();
-  const label = providerModelLabel(providerId, modelId);
+  const selectedProvider =
+    providerId === null
+      ? null
+      : (providers.find((provider) => provider.id === providerId) ?? null);
+  const label = providerModelLabel(selectedProvider, providerId, modelId, models);
+
+  const selectable = providers.filter(
+    (provider) => provider.configured || provider.id === providerId,
+  );
+  const ready = selectable.filter((provider) => !isLocalProviderId(provider.id));
+  const local = selectable.filter((provider) => isLocalProviderId(provider.id));
+  const unconfigured = providers.filter(
+    (provider) => !provider.configured && provider.id !== providerId,
+  );
+
+  const option = (provider: ProviderRecord) => {
+    const readiness = providerReadiness(provider);
+    const blocked = readiness.kind === 'unavailable';
+    const hint = readiness.kind === 'ready' ? null : (readiness.guidance ?? readiness.reason);
+    return (
+      <label
+        key={provider.id}
+        className="chat-option"
+        data-unavailable={blocked ? 'true' : 'false'}
+        title={provider.id}
+      >
+        <input
+          className="visually-hidden"
+          type="radio"
+          name={groupName}
+          value={provider.id}
+          checked={providerId === provider.id}
+          disabled={blocked || disabled}
+          onChange={() => onProviderChange(provider.id)}
+        />
+        <span
+          className="chat-option__dot"
+          data-status={readiness.kind}
+          aria-hidden="true"
+        />
+        <span className="chat-option__body">
+          <span className="chat-option__name">{provider.name}</span>
+          <span className="chat-option__meta">
+            <span className="chat-option__status">{readiness.label}</span>
+            {isLocalProviderId(provider.id) ? (
+              <span className="chat-option__status">on this machine</span>
+            ) : null}
+          </span>
+          {hint ? (
+            <span className="chat-option__guidance" title={readiness.reason ?? undefined}>
+              {hint}
+            </span>
+          ) : null}
+        </span>
+      </label>
+    );
+  };
 
   return (
     <PickerPopover
@@ -86,23 +142,6 @@ export function ProviderPicker({
         <div className="chat-provider-panel">
           <div className="chat-popover__heading">
             <span className="chat-popover__title">Provider</span>
-            {onRefreshProviders ? (
-              <button
-                type="button"
-                className="chat-model__reload"
-                aria-label="Check providers again"
-                disabled={disabled || providersRefreshing}
-                onClick={onRefreshProviders}
-              >
-                <RefreshCw
-                  size={14}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                  data-spinning={providersRefreshing ? 'true' : 'false'}
-                />
-                Check again
-              </button>
-            ) : null}
             {providerId === 'local' && offline ? (
               <span className="chat-popover__note">The local helper is template-only.</span>
             ) : null}
@@ -110,62 +149,48 @@ export function ProviderPicker({
           {providers.length === 0 ? (
             <p className="chat-popover__note">No provider list has been reported by the backend.</p>
           ) : (
-            <div className="chat-option-list" role="radiogroup" aria-label="Chat provider">
-              {providers.map((provider) => {
-                const readiness = providerReadiness(provider, {
-                  probeTimedOut: providersProbeTimedOut,
-                });
-                // A not-configured provider stays selectable so the user can
-                // reach its key/sign-in controls; only a terminal probe failure
-                // (missing binary, sign-out, timeout) disables the row.
-                const blocked =
-                  readiness.blocked &&
-                  readiness.kind !== 'unconfigured' &&
-                  readiness.kind !== 'unprobed';
-                // One short line for a provider that is not ready: the recovery
-                // step when there is one, else the backend's reason. The full
-                // reason stays on hover and in Settings → AI providers.
-                const hint =
-                  readiness.kind === 'ready' ? null : (readiness.guidance ?? readiness.reason);
-                return (
-                  <label
-                    key={provider.id}
-                    className="chat-option"
-                    data-unavailable={blocked ? 'true' : 'false'}
-                    title={provider.id}
-                  >
-                    <input
-                      className="visually-hidden"
-                      type="radio"
-                      name={groupName}
-                      value={provider.id}
-                      checked={providerId === provider.id}
-                      disabled={blocked || disabled}
-                      onChange={() => onProviderChange(provider.id)}
-                    />
-                    <span
-                      className="chat-option__dot"
-                      data-status={readiness.kind}
-                      aria-hidden="true"
-                    />
-                    <span className="chat-option__body">
-                      <span className="chat-option__name">{provider.name}</span>
-                      <span className="chat-option__meta">
-                        <span className="chat-option__status">{readiness.label}</span>
-                      </span>
-                      {hint ? (
-                        <span
-                          className="chat-option__guidance"
-                          title={readiness.reason ?? undefined}
+            <>
+              {ready.length + local.length === 0 ? (
+                <p className="chat-popover__note">
+                  No provider is configured yet. Choose one under “Set up…” below.
+                </p>
+              ) : (
+                <div className="chat-option-list" role="radiogroup" aria-label="Chat provider">
+                  {ready.map(option)}
+                  {local.length > 0 ? (
+                    <p className="chat-option-group">On this machine</p>
+                  ) : null}
+                  {local.map(option)}
+                </div>
+              )}
+              {unconfigured.length > 0 ? (
+                <div className="chat-provider-setup">
+                  <p className="chat-option-group">Set up…</p>
+                  <ul>
+                    {unconfigured.map((provider) => (
+                      <li key={provider.id}>
+                        <button
+                          type="button"
+                          className="chat-setup-row"
+                          disabled={disabled || onOpenProviderSettings === undefined}
+                          onClick={() => {
+                            close();
+                            onOpenProviderSettings?.(provider.id);
+                          }}
                         >
-                          {hint}
-                        </span>
-                      ) : null}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+                          <span className="chat-option__name">{provider.name}</span>
+                          <span className="chat-option__status">
+                            {provider.key_env
+                              ? `Add a key (${provider.key_env})`
+                              : 'Open settings'}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
           )}
           <ConsentControl
             required={consentRequired}
@@ -179,6 +204,7 @@ export function ProviderPicker({
           <ModelPicker
             models={models}
             modelId={modelId}
+            defaultModel={selectedProvider?.default_model ?? null}
             onModelChange={onModelChange}
             loading={modelsLoading}
             error={modelsError}

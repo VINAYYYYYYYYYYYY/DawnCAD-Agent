@@ -14,9 +14,9 @@ import { buildRevisionEntries, collectJournalFacts } from './result-model';
 const EVENTS = [
   makeEvent(1, 'design.intent', DESIGN_ID, { label: 'L-bracket 03', provider: 'freecad' }),
   makeEvent(2, 'design.checked', DESIGN_ID, { verified: true }),
-  makeEvent(3, 'chat.turn', DESIGN_ID, { provider: 'claude_code', model: 'sonnet' }),
+  makeEvent(3, 'chat.turn', DESIGN_ID, { provider: 'anthropic', model: 'sonnet' }),
   makeEvent(4, 'chat.turn', DESIGN_ID_TWO, {
-    provider: 'claude_code',
+    provider: 'anthropic',
     model: 'sonnet',
     base_design_id: DESIGN_ID,
   }),

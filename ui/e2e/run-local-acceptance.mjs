@@ -1207,49 +1207,6 @@ async function run() {
   await shot(reducedPage, '35-reduced-motion-light-1440x900.png');
   await reducedContext.close();
 
-  // Provider readiness: a mocked checking row must keep Send available, then
-  // refresh to the final backend verdict without ever claiming availability.
-  const probeContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const probePage = await probeContext.newPage();
-  let probeState = 'checking';
-  await probePage.route('**/api/studio/providers', async (route) => {
-    const ready = probeState === 'ready';
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        providers: [
-          {
-            id: 'codex_cli',
-            name: 'Codex CLI',
-            configured: ready,
-            notes: 'Runs the operator’s own codex CLI; Dawn CAD never sees its credential.',
-            available: ready ? true : null,
-            reason: ready ? 'Codex CLI 1.0 is installed and signed in' : 'checking...',
-            source: 'subscription (CLI)',
-          },
-        ],
-      }),
-    });
-  });
-  await probePage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-  await connect(probePage, token);
-  await probePage.getByRole('button', { name: 'Set up later' }).click();
-  await probePage.waitForTimeout(400);
-  await probePage.getByRole('button', { name: /Model: Choose provider/ }).click();
-  await probePage.getByText('checking…').waitFor({ state: 'visible', timeout: 10_000 });
-  check(
-    (await probePage.getByRole('radio', { name: /Codex CLI/ }).isDisabled()) === false,
-    'a checking subscription row stays selectable',
-  );
-  probeState = 'ready';
-  await probePage.getByText('configured').first().waitFor({ state: 'visible', timeout: 10_000 });
-  check(
-    (await probePage.getByRole('radio', { name: /Codex CLI/ }).isDisabled()) === false,
-    'the provider is selectable after the final ready verdict',
-  );
-  await shot(probePage, '49-provider-checking-ready-light-1440x900.png');
-  await probeContext.close();
 
   // Real backend stop, restart and reconnect with a rotated token.
   if (options.restart) {

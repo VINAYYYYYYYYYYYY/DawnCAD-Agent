@@ -1799,3 +1799,51 @@
   border: 1px solid var(--hairline);
   background: var(--card);
 }
+
+/* Provider options and the in-section provider search. */
+.settings-search--inline {
+  margin: 0;
+  max-width: 420px;
+}
+
+.settings-provider__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.settings-provider__hint code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.settings-provider__hint .settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.settings-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--divider);
+}
+
+.settings-options__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.settings-options__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}

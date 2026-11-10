@@ -62,7 +62,7 @@ describe('ConversationView', () => {
 
     expect(screen.getByRole('heading', { name: 'L-bracket · 200 N' })).toBeInTheDocument();
     expect(screen.getAllByText(/measured by FreeCAD 1.1.4/).length).toBeGreaterThan(0);
-    expect(screen.getByText('Claude · sonnet')).toBeInTheDocument();
+    expect(screen.getByText('Anthropic · claude-sonnet-4-5')).toBeInTheDocument();
     expect(screen.getByText('1.2 s')).toBeInTheDocument();
     expect(screen.getByText('1,284 in · 96 out')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();

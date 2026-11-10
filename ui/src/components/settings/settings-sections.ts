@@ -63,7 +63,7 @@ const SEARCH_TERMS: Record<SettingsSection, string> = {
   generation:
     'generation model output working waiting animation animate shimmer stages journal steps design card reveal motion',
   models:
-    'ai models providers subscriptions codex claude opencode openai openrouter api keys credentials sign in default model',
+    'ai models providers api keys credentials api-key opencode go zen anthropic openai google gemini xai mistral deepseek moonshot kimi zai zhipu qwen minimax vercel openrouter bedrock aws azure together fireworks groq cerebras ollama lm studio local default model region resource base url',
   cad: 'cad tools freecad opencascade solid edge build target integrations step export',
   connection: 'connection backend server address reconnect disconnect setup status diagnostics',
   data: 'data privacy local history save storage export conversations clear delete',

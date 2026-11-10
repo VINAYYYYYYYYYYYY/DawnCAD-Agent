@@ -17,6 +17,8 @@ export interface ModelPickerProps {
   error: string | null;
   onReload?: (() => void) | undefined;
   disabled?: boolean;
+  /** The provider record's suggestion, shown when the catalogue is empty. */
+  defaultModel?: string | null | undefined;
   consentRequired?: boolean;
   consentGranted?: boolean;
   /**
@@ -50,7 +52,7 @@ function describeModel(model: ModelRow): ModelOption {
 
 function chipLabel(modelId: string | null): string {
   if (modelId === null) return 'default';
-  if (modelId === 'default') return 'default (CLI chooses)';
+  if (modelId === 'default') return 'default (provider chooses)';
   return modelId;
 }
 
@@ -63,6 +65,7 @@ export function ModelPicker({
   error,
   onReload,
   disabled = false,
+  defaultModel = null,
   consentRequired = false,
   consentGranted = false,
   catalogRequiresConsent,
@@ -88,6 +91,17 @@ export function ModelPicker({
           model.id.toLowerCase().includes(needle),
       )
       .map(describeModel);
+    const suggestion =
+      !freeOnly && models.length === 0 && defaultModel !== null && defaultModel !== PROVIDER_DEFAULT_ID
+        ? [
+            {
+              value: defaultModel,
+              label: defaultModel,
+              meta: 'provider suggestion',
+              free: null,
+            },
+          ]
+        : [];
     return [
       {
         value: DEFAULT_MODEL,
@@ -95,9 +109,10 @@ export function ModelPicker({
         meta: 'the provider decides',
         free: null,
       },
+      ...suggestion,
       ...filtered,
     ];
-  }, [freeOnly, models, query]);
+  }, [defaultModel, freeOnly, models, query]);
 
   const selectedValue = modelId ?? DEFAULT_MODEL;
 
