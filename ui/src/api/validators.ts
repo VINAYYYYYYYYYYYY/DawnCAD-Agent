@@ -315,6 +315,8 @@ export function parseHealth(value: unknown): HealthResponse {
     providers: stringArray(field(record, 'providers', path), `${path}.providers`),
   };
   const budget = optionalInteger(record, 'design_turn_budget_seconds', path);
+  const workspaceVersion = optionalInteger(record, 'workspace_api_version', path);
+  if (workspaceVersion !== null) health.workspace_api_version = workspaceVersion;
   if (budget !== null) health.design_turn_budget_seconds = budget;
   const designAvailable = optionalBoolean(record, 'design_available', path);
   if (designAvailable !== null) health.design_available = designAvailable;

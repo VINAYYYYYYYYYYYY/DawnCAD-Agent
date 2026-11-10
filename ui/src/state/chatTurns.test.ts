@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sendChat } from '../api/chat';
+import { sendWorkspaceChat } from '../api/workspace';
 import { ApiError } from '../api/errors';
 import type { ChatHistoryMessage, ChatResponse, DesignResult } from '../api/types';
 import { newConversationRecord, useConversations } from './conversations';
@@ -22,10 +23,29 @@ import {
 } from '../lib/ids';
 
 vi.mock('../api/chat', () => ({ sendChat: vi.fn() }));
+vi.mock('../api/workspace', () => ({ sendWorkspaceChat: vi.fn() }));
 vi.mock('./journal', () => ({ wakeJournal: vi.fn() }));
 
 const sendChatMock = vi.mocked(sendChat);
 const DESIGN_ID = 'a'.repeat(64);
+
+it('keeps a reviewed preview out of committed conversation designs', async () => {
+  seedTurn();
+  const health = useSession.getState().health!;
+  useSession.setState({ health: { ...health, workspace_api_version: 1 } });
+  const id = latest()!.id;
+  const preview = makeDesign();
+  vi.mocked(sendWorkspaceChat).mockResolvedValue({ chat: response(), preview,
+    workspace: { id, revision: 0, units: 'mm', model: { design_id: null, features: [] },
+      proposal: { id: 'proposal', base_revision: 0, status: 'pending', model: { design_id: DESIGN_ID, features: [] } },
+      can_undo: false, can_redo: false } });
+  expect(await useChatTurns.getState().sendTurn(id)).toBe(true);
+  expect(sendChatMock).not.toHaveBeenCalled();
+  expect(latest()!.latestDesign).toBeNull();
+  expect(latest()!.designIds).toEqual([]);
+  expect(useDesigns.getState().byId[DESIGN_ID]).toEqual(preview);
+  expect(latest()!.messages.at(-1)!.designId).toBe(DESIGN_ID);
+});
 
 function makeDesign(overrides: Partial<DesignResult> = {}): DesignResult {
   return {

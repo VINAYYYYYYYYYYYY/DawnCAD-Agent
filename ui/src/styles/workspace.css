@@ -1,0 +1,8 @@
+.cad-workspace { padding: var(--space-3); border: 1px solid var(--border-quiet); border-radius: var(--radius-md); background: var(--surface-card); color: var(--text-primary); font-size: var(--text-xs); }
+.cad-workspace__heading, .cad-workspace__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.cad-workspace__heading { justify-content: space-between; }
+.cad-workspace p { margin-block: var(--space-2); color: var(--text-secondary); }
+.cad-workspace__plan { margin-top: var(--space-2); }
+.cad-workspace__plan summary { cursor: pointer; }
+.cad-workspace__tree { max-height: 220px; overflow: auto; padding: var(--space-2); }
+.cad-workspace__tree span { color: var(--text-secondary); }

@@ -43,12 +43,13 @@ const STEP_SAMPLE = path.join(
   'outputs/screw_jack_20261017/script_based/parts/SJ-001.step',
 );
 
-const options = { shots: DEFAULT_SHOTS, keep: false, restart: true };
+const options = { shots: DEFAULT_SHOTS, keep: false, restart: true, workspaceOnly: false };
 for (let index = 2; index < process.argv.length; index += 1) {
   const argument = process.argv[index];
   if (argument === '--shots') options.shots = path.resolve(process.argv[++index]);
   else if (argument === '--keep') options.keep = true;
   else if (argument === '--no-restart') options.restart = false;
+  else if (argument === '--workspace-only') options.workspaceOnly = true;
   else throw new Error(`unknown argument: ${argument}`);
 }
 
@@ -494,7 +495,7 @@ async function run() {
   await page.getByRole('button', { name: 'Finish' }).click();
   await page.waitForTimeout(600);
   check(
-    (await page.getByRole('button', { name: 'Model: Local helper' }).count()) === 1,
+    (await page.getByRole('button', { name: 'Model: Local Deterministic Helper' }).count()) === 1,
     'onboarding selected the local provider',
   );
   check(
@@ -507,6 +508,29 @@ async function run() {
   await page.getByLabel('Message Dawn CAD').fill(PROMPT);
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.waitForSelector('.chat-design', { timeout: 180_000 });
+  const workspaceReview = page.getByRole('region', { name: 'CAD workspace review' });
+  await workspaceReview.getByRole('button', { name: 'Approve', exact: true }).waitFor();
+  check((await workspaceReview.innerText()).includes('Revision 0'), 'generated geometry remains an uncommitted preview');
+  await workspaceReview.getByText('Review feature plan', { exact: true }).click();
+  check((await workspaceReview.innerText()).includes('extrude'), 'the review plan contains real construction features');
+  await workspaceReview.getByRole('button', { name: 'Preview', exact: true }).click();
+  await shot(page, '03a-workspace-proposal-light-1440x900.png');
+  await workspaceReview.getByRole('button', { name: 'Approve', exact: true }).click();
+  await workspaceReview.getByText('Revision 1 · mm', { exact: true }).waitFor();
+  check(await workspaceReview.getByRole('button', { name: 'Undo model change' }).isEnabled(), 'approved model is undoable');
+  await workspaceReview.getByRole('button', { name: 'Undo model change' }).click();
+  await workspaceReview.getByText('Revision 2 · mm', { exact: true }).waitFor();
+  await workspaceReview.getByRole('button', { name: 'Redo model change' }).click();
+  await workspaceReview.getByText('Revision 3 · mm', { exact: true }).waitFor();
+  check(await workspaceReview.getByRole('button', { name: 'Open approved model' }).isEnabled(), 'redo restores the approved model');
+  if (options.workspaceOnly) {
+    await shot(page, '03b-workspace-approved-light-1440x900.png');
+    check((await overflowFailures(page)).length === 0, 'workspace layout has no horizontal overflow');
+    check(consoleErrors.filter((line) => !line.includes('Failed to load resource')).length === 0, 'workspace flow has no browser errors');
+    fs.writeFileSync(path.join(options.shots, 'acceptance.json'), JSON.stringify({ pass: true, checks: results, consoleErrors }, null, 2));
+    log(`PASS ${results.length} workspace checks; screenshots in ${options.shots}`);
+    return 0;
+  }
   await page.waitForTimeout(800);
   const designCard = page.locator('.chat-design');
   const designText = await designCard.innerText();

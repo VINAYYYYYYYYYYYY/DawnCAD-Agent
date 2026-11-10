@@ -70,6 +70,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pemfile = "1"
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "process", "sync"] }

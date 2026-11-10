@@ -79,6 +79,7 @@ import { BootCard } from './components/shell/BootCard';
 import { useMediaQuery } from './components/shell/useMediaQuery';
 import { useOverlayFocus, useOverlayInert } from './components/shell/useOverlayFocus';
 import { ConversationView } from './components/chat/ConversationView';
+import { WorkspaceControls } from './components/chat/WorkspaceControls';
 import { PromptComposer } from './components/chat/PromptComposer';
 import type { PromptComposerProps } from './components/chat/PromptComposer';
 import { WelcomeFlow } from './components/chat/WelcomeFlow';
@@ -1495,7 +1496,17 @@ export default function App() {
                   onReconnect={() => void reconnect()}
                   onCheckBuilds={() => navigate('builds')}
                   composer={<PromptComposer {...composer} />}
-                  banner={bannerNode}
+                  banner={<>{bannerNode}{health?.workspace_api_version === 1 && status === 'connected' && <WorkspaceControls
+                    key={conversation.id} id={conversation.id} sending={conversationSending}
+                    onPreview={(id) => openDesignPanel(id)}
+                    onCommitted={(id) => {
+                      setManualPanel(null);
+                      if (id) {
+                        setSelectedDesign((current) => ({ ...current, [conversation.id]: id }));
+                        setPanelOpen(conversation.id, true);
+                      } else setPanelOpen(conversation.id, false);
+                    }}
+                  />}</>}
                 />
               ) : (
                 <ConversationView

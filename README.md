@@ -144,6 +144,7 @@ DAWN_CAD_STUDIO_PYTHON="$PWD/.venv/bin/python" \
 
 ## Documentation
 
+- [docs/workspaces.md](docs/workspaces.md) — persistent model workspaces, reviewed agent proposals, parameter-edit previews, approval/rejection and model undo/redo.
 - [docs/ui-design-dna.md](docs/ui-design-dna.md) — the visual language the Studio desktop UI follows (vibe and DNA).
 - [docs/studio.md](docs/studio.md) — the Studio HTTP service and the OpenCascade geometry, estimation and handoff backend, with honest limits.
 - [docs/studio-providers.md](docs/studio-providers.md) — provider story.

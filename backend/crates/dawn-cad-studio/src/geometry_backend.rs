@@ -128,6 +128,13 @@ impl std::error::Error for BackendError {}
 /// forwards the payload unchanged so a field the worker adds is never
 /// silently dropped.
 pub trait GeometryBackend: Send + Sync {
+    /// Reload an immutable design result without compiling it again.
+    fn load_design<'a>(
+        &'a self,
+        _design_id: &'a str,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async { Err(BackendError::Unsupported("load_design".to_owned())) })
+    }
     /// The health facts the front door publishes in `/health`.
     fn health(&self) -> BackendFuture<'_, BackendHealth> {
         Box::pin(async { BackendHealth::unavailable() })

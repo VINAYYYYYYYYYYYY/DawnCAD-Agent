@@ -8,9 +8,17 @@ import {
   assertViews,
   parseDrawingResponse,
   parseSectionResponse,
+  parseDesignResult,
 } from './validators';
 import type { ArtifactKind, DrawingViewName, SectionPlane } from '../lib/ids';
-import type { DrawingResponse, SectionResponse } from './types';
+import type { DesignResult, DrawingResponse, SectionResponse } from './types';
+
+/** Reload a preview or approved model from the backend's immutable store. */
+export function getDesign(designId: string): Promise<DesignResult> {
+  return apiRequest(`/api/studio/design/${assertDesignId(designId)}`, {
+    timeoutMs: BUDGETS.drawing, parse: parseDesignResult,
+  });
+}
 
 /** `GET /design/{id}/drawing`. An empty/absent view list means every view. */
 export async function getDrawing(

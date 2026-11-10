@@ -20,6 +20,7 @@ export interface GeometryWorkerHealth {
 }
 
 export interface HealthResponse {
+  workspace_api_version?: number;
   status: string;
   service: string;
   version: string;

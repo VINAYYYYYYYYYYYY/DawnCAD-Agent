@@ -216,6 +216,8 @@ enum RouteKind {
     Drawing,
     Section,
     Artifact,
+    Workspace,
+    StoredDesign,
 }
 
 impl RouteKind {
@@ -231,6 +233,8 @@ impl RouteKind {
                 | Self::Artifact
                 | Self::ProvidersCad
                 | Self::ProviderModels
+                | Self::Workspace
+                | Self::StoredDesign
         )
     }
 }
@@ -252,6 +256,11 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/journal" => RouteKind::Journal,
         "/api/studio/journal/verify" => RouteKind::JournalVerify,
         other => {
+            if let Some(id) = other.strip_prefix("/api/studio/workspaces/") {
+                if !id.is_empty() && !id.contains('/') {
+                    return Some((RouteKind::Workspace, Some(id.to_owned())));
+                }
+            }
             if let Some(rest) = other.strip_prefix("/api/studio/providers/") {
                 if let Some(provider_id) = rest.strip_suffix("/models") {
                     if !provider_id.is_empty() && !provider_id.contains('/') {
@@ -260,6 +269,9 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
                 }
             }
             if let Some(rest) = other.strip_prefix("/api/studio/design/") {
+                if !rest.is_empty() && !rest.contains('/') {
+                    return Some((RouteKind::StoredDesign, Some(rest.to_owned())));
+                }
                 if let Some(design_id) = rest.strip_suffix("/drawing") {
                     if !design_id.is_empty() && !design_id.contains('/') {
                         return Some((RouteKind::Drawing, Some(design_id.to_owned())));
@@ -301,8 +313,9 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::JournalVerify
         | RouteKind::Drawing
         | RouteKind::Section
-        | RouteKind::Artifact => &[Method::GET],
-        RouteKind::Settings => &[Method::GET, Method::POST],
+        | RouteKind::Artifact
+        | RouteKind::StoredDesign => &[Method::GET],
+        RouteKind::Settings | RouteKind::Workspace => &[Method::GET, Method::POST],
         RouteKind::Preview
         | RouteKind::Export
         | RouteKind::Handoff
@@ -336,6 +349,7 @@ struct State {
     transport: Arc<dyn HttpTransport>,
     catalog: crate::providers::catalog::ModelCatalog,
     backend: Option<Arc<dyn GeometryBackend>>,
+    workspaces: crate::workspace::WorkspaceStore,
 }
 
 impl State {
@@ -423,6 +437,7 @@ impl StudioService {
         };
         Ok(Self {
             state: Arc::new(State {
+                workspaces: crate::workspace::WorkspaceStore::new(&data_dir),
                 data_dir,
                 token,
                 max_body_bytes: limit,
@@ -1086,6 +1101,27 @@ async fn route(
     query: Option<&str>,
 ) -> OutResponse {
     match kind {
+        RouteKind::Workspace => {
+            let id = design_id.unwrap_or_default();
+            if *method == Method::GET {
+                return match state.workspaces.read(id).await {
+                    Ok(workspace) => value_response(workspace.snapshot()),
+                    Err(error) => sorted(error),
+                };
+            }
+            with_request(
+                body,
+                content_type,
+                |map| Ok(map.clone()),
+                |map| async move {
+                    match workspace_action(state, id, &map).await {
+                        Ok(value) => value_response(value),
+                        Err(error) => sorted(error),
+                    }
+                },
+            )
+            .await
+        }
         RouteKind::Health => health(&state).await,
         RouteKind::Integrations => integrations_response(),
         RouteKind::Providers => providers_response(&state).await,
@@ -1119,10 +1155,212 @@ async fn route(
         | RouteKind::Drawing
         | RouteKind::Section
         | RouteKind::Artifact
+        | RouteKind::StoredDesign
         | RouteKind::ProvidersCad => {
             proxy_route(&state, kind, design_id, method, body, content_type, query).await
         }
     }
+}
+
+fn value_response(value: Value) -> OutResponse {
+    match serde_json::to_vec(&value) {
+        Ok(body) => OutResponse::json(StatusCode::OK, body),
+        Err(_) => internal_error(),
+    }
+}
+
+/// Reviewable workspace transactions. Geometry artifacts may be cached while
+/// previewing; the committed model changes only in WorkspaceStore::transact.
+async fn workspace_action(
+    state: Arc<State>,
+    id: &str,
+    map: &serde_json::Map<String, Value>,
+) -> Result<Value, FlatError> {
+    let invalid = || {
+        FlatError::new(
+            422,
+            "invalid_workspace_request",
+            "an action and an integer expected_revision are required",
+            Vec::new(),
+        )
+    };
+    let action = map
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    let expected = map
+        .get("expected_revision")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
+    let workspace = state.workspaces.read(id).await?;
+    workspace.check_revision(expected)?;
+    if matches!(action, "approve" | "reject" | "undo" | "redo") {
+        return state
+            .workspaces
+            .transact(
+                id,
+                expected,
+                action,
+                map.get("proposal_id").and_then(Value::as_str),
+            )
+            .await;
+    }
+    if !matches!(action, "propose" | "edit_feature" | "chat") {
+        return Err(invalid());
+    }
+    let backend = state.backend.as_ref().ok_or_else(|| {
+        FlatError::new(
+            503,
+            "geometry_worker_unavailable",
+            GEOMETRY_UNAVAILABLE_MESSAGE,
+            Vec::new(),
+        )
+    })?;
+    let unavailable = || {
+        FlatError::new(
+            503,
+            "workspace_preview_unavailable",
+            "the preview could not be built or read; the committed model was not changed",
+            Vec::new(),
+        )
+    };
+    let mut chat = None;
+    let design = if action == "chat" {
+        let mut request_map = map
+            .get("request")
+            .and_then(Value::as_object)
+            .cloned()
+            .ok_or_else(invalid)?;
+        // Edit against the server's head, never a client-supplied older model.
+        if let Some(base) = &workspace.model().design_id {
+            if request_map.get("provider").and_then(Value::as_str) != Some("local")
+                && request_map
+                    .get("cad_provider")
+                    .and_then(Value::as_str)
+                    .is_some()
+            {
+                request_map.insert("base_design_id".into(), Value::String(base.clone()));
+            } else if request_map.contains_key("base_design_id") {
+                return Err(FlatError::new(
+                    422,
+                    "workspace_edit_requires_model",
+                    "editing an approved model requires a model provider and a CAD target",
+                    Vec::new(),
+                ));
+            }
+        } else if request_map.contains_key("base_design_id") {
+            return Err(FlatError::new(
+                422,
+                "workspace_base_mismatch",
+                "an empty workspace cannot edit another model; propose a design first",
+                Vec::new(),
+            ));
+        }
+        let request = validate_chat(&request_map)?;
+        let response = chat_route(state.clone(), request).await;
+        if !response.status.is_success() {
+            let details = serde_json::from_slice::<Value>(&response.body)
+                .ok()
+                .and_then(|v| {
+                    v.get("message")
+                        .and_then(Value::as_str)
+                        .and_then(crate::errors::safe_detail)
+                        .map(str::to_owned)
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
+            return Err(FlatError::new(
+                response.status.as_u16(),
+                "workspace_chat_failed",
+                "the agent could not prepare a proposal; the committed model was not changed",
+                details,
+            ));
+        }
+        let mut answer: Value =
+            serde_json::from_slice(&response.body).map_err(|_| unavailable())?;
+        let candidate = answer
+            .get_mut("design")
+            .map(Value::take)
+            .unwrap_or(Value::Null);
+        chat = Some(answer);
+        if candidate.is_null() {
+            // Clarification is conversation only, and cannot replace a plan.
+            let latest = state.workspaces.read(id).await?;
+            return Ok(
+                serde_json::json!({"workspace":latest.snapshot(),"chat":chat,"preview":null}),
+            );
+        }
+        candidate
+    } else {
+        let provider = map
+            .get("cad_provider")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(invalid)?;
+        let intent = if action == "edit_feature" {
+            let design_id = workspace.model().design_id.as_deref().ok_or_else(|| {
+                FlatError::new(
+                    409,
+                    "workspace_empty",
+                    "approve a design before editing a feature",
+                    Vec::new(),
+                )
+            })?;
+            let source = chat_design::load_base_design(backend.as_ref(), design_id)
+                .await
+                .map_err(|_| unavailable())?;
+            let mut script: Value = serde_json::from_str(&source).map_err(|_| unavailable())?;
+            let ci = map
+                .get("component_index")
+                .and_then(Value::as_u64)
+                .and_then(|v| usize::try_from(v).ok())
+                .ok_or_else(invalid)?;
+            let si = map
+                .get("step_index")
+                .and_then(Value::as_u64)
+                .and_then(|v| usize::try_from(v).ok())
+                .ok_or_else(invalid)?;
+            let parameters = map
+                .get("parameters")
+                .and_then(Value::as_object)
+                .ok_or_else(invalid)?;
+            crate::workspace::edit_parameters(&mut script, ci, si, parameters)?;
+            serde_json::json!({"script":script})
+        } else {
+            map.get("intent")
+                .filter(|v| v.is_object())
+                .cloned()
+                .ok_or_else(invalid)?
+        };
+        match chat_design::compile_design(backend.as_ref(), &intent, provider)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            Ok(design) => design,
+            Err(failure) => {
+                return Err(FlatError::new(
+                    failure.status,
+                    "workspace_preview_failed",
+                    "the proposed geometry was refused; the committed model was not changed",
+                    failure.details,
+                ));
+            }
+        }
+    };
+    let design_id = design
+        .get("design_id")
+        .and_then(Value::as_str)
+        .filter(|s| valid_design_id(s))
+        .ok_or_else(unavailable)?;
+    let source = chat_design::load_base_design(backend.as_ref(), design_id)
+        .await
+        .map_err(|_| unavailable())?;
+    let script: Value = serde_json::from_str(&source).map_err(|_| unavailable())?;
+    let snapshot = state
+        .workspaces
+        .stage(id, expected, &design, &script)
+        .await?;
+    Ok(serde_json::json!({"workspace":snapshot,"preview":design,"chat":chat}))
 }
 
 fn not_found() -> OutResponse {
@@ -1214,6 +1452,7 @@ async fn health(state: &State) -> OutResponse {
         ("status", Json::String("ok".to_owned())),
         ("service", Json::String(SERVICE_NAME.to_owned())),
         ("version", Json::String(STUDIO_VERSION.to_owned())),
+        ("workspace_api_version", Json::UInt(1)),
         (
             "offline",
             Json::Bool(!any_remote_route_available(&environ, &stored)),
@@ -1555,7 +1794,10 @@ async fn proxy_route(
     let Some(backend) = state.backend.as_ref() else {
         return geometry_unavailable("no geometry worker is attached to this studio");
     };
-    if kind == RouteKind::Drawing || kind == RouteKind::Section {
+    if matches!(
+        kind,
+        RouteKind::Drawing | RouteKind::Section | RouteKind::StoredDesign
+    ) {
         let Some(design_id) = design_id else {
             return not_found();
         };
@@ -1599,6 +1841,7 @@ async fn proxy_route(
         }
     }
     let outcome = match kind {
+        RouteKind::StoredDesign => backend.load_design(design_id.unwrap_or_default()).await,
         RouteKind::Preview => backend.preview(body, content_type).await,
         RouteKind::Export => backend.export(body, content_type).await,
         RouteKind::Handoff => backend.handoff(body, content_type).await,

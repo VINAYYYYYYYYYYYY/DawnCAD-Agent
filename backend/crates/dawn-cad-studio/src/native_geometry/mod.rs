@@ -147,6 +147,22 @@ impl NativeGeometryBackend {
 }
 
 impl GeometryBackend for NativeGeometryBackend {
+    fn load_design<'a>(
+        &'a self,
+        design_id: &'a str,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async move {
+            let service = Arc::clone(&self.design_service);
+            let requested = design_id.to_owned();
+            match tokio::task::spawn_blocking(move || service.load(&requested)).await {
+                Ok(Ok(result)) => Ok(json_response(200, &documents::design_document(&result))),
+                Ok(Err(error)) => Ok(design_failure(&error, Some(design_id.to_owned()))),
+                Err(_) => Err(BackendError::Transport(
+                    "the stored design could not be loaded".to_owned(),
+                )),
+            }
+        })
+    }
     fn health(&self) -> BackendFuture<'_, BackendHealth> {
         Box::pin(async move {
             let capability = dawn_cad::probe_capability();

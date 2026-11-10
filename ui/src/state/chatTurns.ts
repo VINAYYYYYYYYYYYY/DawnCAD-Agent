@@ -15,6 +15,8 @@ import { create } from 'zustand';
 import { isApiError } from '../api/errors';
 import type { ApiErrorKind } from '../api/errors';
 import { sendChat } from '../api/chat';
+import { sendWorkspaceChat } from '../api/workspace';
+import { useWorkspaces } from './workspaces';
 import type { ChatHistoryMessage, ChatRequest } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
@@ -384,10 +386,16 @@ async function runTurn(
   wakeJournal();
 
   try {
-    const response = await sendChat(requestFrom(conversationId, context, text, history), {
+    const request = requestFrom(conversationId, context, text, history);
+    const chatOptions = {
       signal: controller.signal,
       designTurnBudgetSeconds: useSession.getState().health?.design_turn_budget_seconds,
-    });
+    };
+    const review = useSession.getState().health?.workspace_api_version === 1
+      ? await sendWorkspaceChat(conversationId, request, chatOptions) : null;
+    const response = review?.chat ?? await sendChat(request, chatOptions);
+    if (review) useWorkspaces.getState().put(review.workspace);
+    if (review?.preview) useDesigns.getState().put(review.preview, conversationId);
     const elapsedMs = Math.max(0, Date.now() - startedAt);
     if (response.design) {
       useDesigns.getState().put(response.design, conversationId);
@@ -396,11 +404,11 @@ async function runTurn(
     }
     useConversations.getState().addMessage(conversationId, {
       role: 'assistant',
-      text: response.text,
+      text: review?.preview ? response.text + '\n\nPreview ready. Review the feature plan and approve or reject it in the workspace controls.' : response.text,
       provider: response.provider,
       model: response.model,
       usage: response.usage,
-      designId: response.design?.design_id ?? null,
+      designId: review?.preview?.design_id ?? response.design?.design_id ?? null,
       elapsedMs,
       cancelled: false,
       offline: response.offline,

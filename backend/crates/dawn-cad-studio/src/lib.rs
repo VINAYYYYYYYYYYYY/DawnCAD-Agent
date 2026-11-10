@@ -50,6 +50,7 @@ pub mod static_files;
 pub mod step_limit;
 pub mod tls;
 pub mod worker;
+pub mod workspace;
 
 pub use geometry::{StepCapability, StepError, StepExporter};
 pub use geometry_backend::{BackendError, BackendHealth, GeometryBackend, WorkerResponse};
