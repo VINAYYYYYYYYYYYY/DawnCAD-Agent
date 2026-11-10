@@ -384,7 +384,9 @@ def test_every_instruction_example_validates_and_the_prompt_stays_compact() -> N
     assert len(examples) == 3
     for example in examples:
         assert isinstance(DesignIntent.model_validate(json.loads(example)).script, object)
-    assert len(DESIGN_INTENT_INSTRUCTION) < 6000
+    # The per-plane cut directions and the subset limits (2026-11-10) are
+    # what keep models from building pockets on the wrong face.
+    assert len(DESIGN_INTENT_INSTRUCTION) < 8000
     assert "When no template matches, author a ConstructionScript" in DESIGN_INTENT_INSTRUCTION
     assert "If a value needed to build the part is still open" in DESIGN_INTENT_INSTRUCTION
     assert "Never use a dimension" in DESIGN_INTENT_INSTRUCTION
