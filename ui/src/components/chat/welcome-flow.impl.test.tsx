@@ -89,7 +89,7 @@ describe('WelcomeFlow', () => {
 
     await goToStep(user, 1);
     const consent = screen.getByRole('checkbox', {
-      name: /Allow claude_code to receive this message and recent conversation context/,
+      name: /Allow Claude to receive this message and recent conversation context/,
     });
     expect(consent).not.toBeChecked();
     expect(screen.getByText('Grant consent for Claude Code before continuing.')).toBeInTheDocument();

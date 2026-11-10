@@ -8,7 +8,7 @@ import { Splitter } from './Splitter';
 import { StatusBar } from './StatusBar';
 
 describe('StatusBar', () => {
-  it('shows only the facts the backend reported', () => {
+  it('shows only the facts the backend reported', async () => {
     const onOpenConnection = vi.fn();
     render(
       <StatusBar
@@ -31,17 +31,22 @@ describe('StatusBar', () => {
       />,
     );
     expect(screen.getByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText('backend v0.1.0')).toBeInTheDocument();
-    expect(screen.getByText('worker ready 7.9.3')).toBeInTheDocument();
-    expect(screen.getByText('STEP ✓')).toBeInTheDocument();
+    expect(screen.getByText('CAD ready')).toBeInTheDocument();
     expect(screen.getByText(/1 build running/)).toBeInTheDocument();
-    expect(screen.getByText(/3 designs this session/)).toBeInTheDocument();
-    expect(screen.getByText('no telemetry')).toBeInTheDocument();
+    expect(screen.getByText(/3 designs loaded/)).toBeInTheDocument();
+    expect(screen.getByLabelText('No telemetry')).toBeInTheDocument();
+    const details = screen.getByLabelText('Backend details. CAD ready');
+    await userEvent.hover(details);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Kala Studio 0.1.0');
+    expect(tooltip).toHaveTextContent('Backend 0.1.0');
+    expect(tooltip).toHaveTextContent('CAD engine ready 7.9.3');
+    expect(tooltip).toHaveTextContent('STEP export available');
     fireEvent.click(screen.getByRole('button', { name: /Connected/ }));
     expect(onOpenConnection).toHaveBeenCalledTimes(1);
   });
 
-  it('prints an em dash for an unknown backend version', () => {
+  it('does not invent backend facts when health is unknown', () => {
     render(
       <StatusBar
         status="disconnected"
@@ -52,8 +57,10 @@ describe('StatusBar', () => {
         onOpenConnection={() => undefined}
       />,
     );
-    expect(screen.getByText('backend v—')).toBeInTheDocument();
     expect(screen.getByText('Disconnected')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Backend details/)).toBeNull();
+    expect(screen.queryByText(/Backend/)).toBeNull();
+    expect(screen.getByLabelText('No telemetry')).toBeInTheDocument();
   });
 });
 

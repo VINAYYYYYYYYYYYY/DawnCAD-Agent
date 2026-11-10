@@ -40,6 +40,16 @@ vi.mock('./state/queries', () => {
       reason: null,
       source: 'stored',
     },
+    {
+      // A subscription row gives the AI providers section its probe refresh action.
+      id: 'codex_cli',
+      name: 'Codex CLI',
+      configured: true,
+      notes: 'CLI sign-in.',
+      available: true,
+      reason: null,
+      source: 'subscription (CLI)',
+    },
   ];
   const cad = [
     {
@@ -413,14 +423,14 @@ describe('destructive confirmation ownership', () => {
 });
 
 describe('provider readiness refresh', () => {
-  it('reloads both the provider probes and the settings rows from Models & keys', async () => {
+  it('reloads both the provider probes and the settings rows from AI providers', async () => {
     seedConversation();
     queryApi.refetch.mockClear();
     queryApi.refreshProviders.mockClear();
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    await user.click(screen.getByRole('button', { name: 'Models & keys' }));
+    await user.click(screen.getByRole('button', { name: 'AI providers' }));
     await user.click(await screen.findByRole('button', { name: 'Check again' }));
     expect(queryApi.refreshProviders).toHaveBeenCalledTimes(1);
     expect(queryApi.refetch).toHaveBeenCalledTimes(1);

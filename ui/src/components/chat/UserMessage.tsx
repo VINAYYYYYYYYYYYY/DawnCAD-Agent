@@ -7,14 +7,20 @@ import { useCopyFeedback } from './clipboard';
 
 export interface UserMessageProps {
   message: ChatMessage;
+  /** True only for a message that arrived in this window during this session. */
+  entering?: boolean;
 }
 
 /** A right-aligned local user message with copy-on-hover (CV-06, CV-07). */
-export function UserMessage({ message }: UserMessageProps) {
+export function UserMessage({ message, entering = false }: UserMessageProps) {
   const { copied, copy } = useCopyFeedback();
   const showTimestamps = usePreferences((state) => state.showTimestamps);
   return (
-    <article className="chat-row chat-row--user" aria-label="Your message">
+    <article
+      className="chat-row chat-row--user"
+      aria-label="Your message"
+      data-entering={entering ? 'true' : undefined}
+    >
       <div className="chat-user">
         <div className="chat-user__meta">
           <span>You</span>

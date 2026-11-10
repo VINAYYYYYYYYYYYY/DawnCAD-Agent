@@ -21,6 +21,7 @@ import {
   PROVIDER_PROBE_WINDOW_MS,
   hasCheckingProvider,
 } from '../lib/providerReadiness';
+import { canLoadModelCatalog } from '../lib/modelCatalog';
 
 export const queryKeys = {
   providers: ['providers'] as const,
@@ -159,17 +160,22 @@ export function useIntegrationsQuery(enabled = true) {
   });
 }
 
-/** The catalog is egress: the query only runs with an explicit consent. */
+/**
+ * The provider catalogue. Subscription CLIs and the local helper publish their
+ * catalogue without egress, so their models appear as soon as a provider is
+ * selected; the API-key and OpenCode routes still wait for explicit consent
+ * because their listing opens a connection or runs a gated CLI command.
+ */
 export function useModelsQuery(
   providerId: string | null,
   allowRemote: boolean,
   enabled = true,
 ): UseQueryResult<ModelCatalog> {
-  const permitted = providerId === 'local' || allowRemote;
+  const permitted = canLoadModelCatalog(providerId, allowRemote);
   return useQuery({
     queryKey: queryKeys.models(providerId ?? '', allowRemote),
     queryFn: ({ signal }) => listModels(providerId ?? '', allowRemote, signal),
-    enabled: enabled && providerId !== null && permitted,
+    enabled: enabled && permitted,
     staleTime: 60_000,
     retry: false,
   });

@@ -29,8 +29,11 @@ describe('the 2D HLR tab', () => {
     await waitFor(() => expect(container.querySelector('.hlr-visible')).not.toBeNull());
     expect(container.querySelector('.hlr-hidden')).not.toBeNull();
     expect(container.querySelector('canvas')).toBeNull();
-    expect(screen.getByText(/OpenCascade HLR of the imported STEP/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/OpenCascade hidden-line drawing of the imported STEP/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/no scale claim/)).toBeInTheDocument();
+    expect(screen.getByText(/measured by FreeCAD 1\.1\.4/)).toBeInTheDocument();
     expect(api.getDrawing).toHaveBeenCalledTimes(1);
   });
 

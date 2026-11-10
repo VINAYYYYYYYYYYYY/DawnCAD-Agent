@@ -1,11 +1,9 @@
 import { useState } from 'react';
 
-import { usePreferences } from '../../state/preferences';
 import type { Density, ThemePreference } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
 import { Button } from '../shared/Button';
 import { Confirm } from '../shared/Confirm';
-import { Toggle } from '../shared/Toggle';
 import { ChoiceGroup, SettingsGroup, SettingsSectionShell } from './settings-ui';
 
 export interface GeneralSectionProps {
@@ -19,6 +17,8 @@ export interface GeneralSectionProps {
   /** Supplied by the app shell once it owns the start-up preference. */
   startup?: 'new' | 'restore' | undefined;
   onStartupChange?: ((startup: 'new' | 'restore') => void) | undefined;
+  /** Cross-links to the dedicated chat and generation pages. */
+  onOpenSection?: ((section: 'chat' | 'generation') => void) | undefined;
 }
 
 export function GeneralSection({
@@ -31,17 +31,14 @@ export function GeneralSection({
   onResetPreferences,
   startup,
   onStartupChange,
+  onOpenSection,
 }: GeneralSectionProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const sendShortcut = usePreferences((state) => state.sendShortcut);
-  const chatTextSize = usePreferences((state) => state.chatTextSize);
-  const showTimestamps = usePreferences((state) => state.showTimestamps);
-  const { setSendShortcut, setChatTextSize, setShowTimestamps } = usePreferences.getState();
 
   return (
     <SettingsSectionShell
       title="General"
-      description="Appearance, messaging and start-up preferences."
+      description="Appearance, start-up and reset preferences."
     >
       <SettingsGroup title="Appearance">
         <ChoiceGroup
@@ -76,39 +73,22 @@ export function GeneralSection({
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Chat">
-        <ChoiceGroup
-          label="Send message with"
-          value={sendShortcut}
-          onChange={setSendShortcut}
-          options={[
-            { value: 'enter', label: 'Enter' },
-            { value: 'mod-enter', label: 'Ctrl / ⌘ + Enter' },
-          ]}
-          hint={
-            sendShortcut === 'enter' ? 'Shift + Enter adds a new line.' : 'Enter adds a new line.'
-          }
-        />
-        <ChoiceGroup
-          label="Message text size"
-          value={chatTextSize}
-          onChange={setChatTextSize}
-          options={[
-            { value: 'small', label: 'Small' },
-            { value: 'default', label: 'Default' },
-            { value: 'large', label: 'Large' },
-          ]}
-        />
-        <div className="settings-toggle-field">
-          <span className="settings-choice__legend" aria-hidden="true">
-            Timestamps
-          </span>
-          <Toggle
-            label="Show message times"
-            checked={showTimestamps}
-            onCheckedChange={setShowTimestamps}
-          />
-        </div>
+      <SettingsGroup title="Chat and generation">
+        <p className="settings-section__hint">
+          Sending, message size, auto-scroll and the message animation live in Chat. The waiting-row
+          animation and journal steps live in Generation. Motion above is the master switch for
+          both.
+        </p>
+        {onOpenSection ? (
+          <div className="settings-inline-actions">
+            <Button size="sm" variant="secondary" onClick={() => onOpenSection('chat')}>
+              Open Chat settings
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => onOpenSection('generation')}>
+              Open Generation settings
+            </Button>
+          </div>
+        ) : null}
       </SettingsGroup>
 
       {startup !== undefined && onStartupChange ? (

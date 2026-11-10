@@ -226,7 +226,7 @@ export function SettingsNotice({
 }: {
   tone?: 'info' | 'warning' | 'error';
   children: ReactNode;
-  role?: 'status' | 'alert';
+  role?: 'status' | 'alert' | 'note';
 }) {
   return (
     <div className={`notice notice--${tone} settings-notice`} role={role}>

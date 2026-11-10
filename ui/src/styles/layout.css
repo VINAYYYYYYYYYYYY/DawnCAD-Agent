@@ -1453,3 +1453,33 @@
   background: var(--row-hover);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
+
+/* Shell micro-motion: rows settle instead of snapping. */
+.conversation-row {
+  transition: background-color var(--motion-fast) linear;
+}
+
+.conversation-row__menu {
+  transition: opacity var(--motion-fast) linear;
+}
+
+.sidebar__nav-row {
+  transition:
+    background-color var(--motion-fast) linear,
+    color var(--motion-fast) linear;
+}
+
+.sidebar__palette-hint {
+  transition: border-color var(--motion-fast) linear;
+}
+
+.statusbar__dot,
+.statusbar__connection {
+  transition:
+    background-color var(--motion-fast) linear,
+    color var(--motion-fast) linear;
+}
+
+:root[data-generation-animations='off'] .build-dot {
+  animation: none;
+}

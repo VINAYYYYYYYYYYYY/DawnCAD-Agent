@@ -91,6 +91,7 @@ export function PromptComposer({
   onRefreshProviders,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const helpId = useId();
   const counterId = useId();
@@ -162,6 +163,28 @@ export function PromptComposer({
     area.style.height = `${next}px`;
   }, [draft]);
 
+  // Publish how much room the composer occupies so floating chrome (toasts)
+  // can stay clear of the send button at every width.
+  useEffect(() => {
+    const node = frameRef.current;
+    if (!node || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const update = (): void => {
+      const rect = node.getBoundingClientRect();
+      const offset = Math.max(0, Math.round(window.innerHeight - rect.top));
+      root.style.setProperty('--composer-offset', `${offset}px`);
+    };
+    update();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+    observer?.observe(node);
+    window.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+      root.style.removeProperty('--composer-offset');
+    };
+  }, []);
+
   const insertPlainText = (text: string): void => {
     const area = textAreaRef.current;
     if (!area) {
@@ -199,7 +222,7 @@ export function PromptComposer({
   })();
 
   return (
-    <div className="chat-composer-frame">
+    <div className="chat-composer-frame" ref={frameRef}>
       {banner}
       <div
         className="chat-composer"

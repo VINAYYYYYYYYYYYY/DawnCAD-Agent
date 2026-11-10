@@ -2083,3 +2083,479 @@
 .chat-composer, .chat-user, .chat-design { box-shadow: none; }
 .chat-composer__consent:empty { display: none; }
 .chat-consent-status { font-size: var(--text-2xs); }
+
+/* Motion ----------------------------------------------------------------
+   Incoming messages, the design card and the honest waiting row. Every rule
+   composes the motion tokens, so the Motion preference and the OS
+   reduced-motion request still remove all of it. The two switches in
+   Settings → Chat and Settings → Generation gate their own group. */
+
+.chat-row--user[data-entering='true'] {
+  animation: chat-user-rise var(--motion-panel) var(--ease-enter);
+}
+
+@keyframes chat-user-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.chat-assistant[data-entering='true'] {
+  animation: chat-assistant-rise var(--motion-panel) var(--ease-enter);
+}
+
+@keyframes chat-assistant-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-assistant[data-entering='true'] .chat-assistant__header {
+  animation: chat-stagger-rise var(--motion-base) var(--ease-enter) 30ms both;
+}
+
+.chat-assistant[data-entering='true'] .chat-assistant__text {
+  animation: chat-stagger-rise var(--motion-panel) var(--ease-enter) 80ms both;
+}
+
+@keyframes chat-stagger-rise {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-design {
+  animation: chat-design-rise var(--motion-panel) var(--ease-enter) 140ms both;
+}
+
+@keyframes chat-design-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.994);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* The chevron stays on the first line instead of claiming a wrap row. */
+.chat-design__toggle {
+  position: relative;
+  padding-right: var(--space-8);
+}
+
+.chat-design__toggle > svg {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  margin: 0;
+  transform: translateY(-50%);
+}
+
+/* Empty thread: a faint drafting grid under the prompt starters. */
+.chat-empty {
+  position: relative;
+  isolation: isolate;
+}
+
+.chat-empty::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-8));
+  z-index: -1;
+  background-image:
+    linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: 0.6;
+  mask-image: radial-gradient(ellipse at center, var(--ink) 0%, transparent 72%);
+}
+
+.chat-empty__mark,
+.chat-empty__title,
+.chat-empty__text,
+.chat-suggestion {
+  animation: chat-empty-rise var(--motion-panel) var(--ease-enter) backwards;
+}
+
+.chat-empty__mark {
+  animation-delay: 0ms;
+}
+
+.chat-empty__title {
+  animation-delay: 40ms;
+}
+
+.chat-empty__text {
+  animation-delay: 70ms;
+}
+
+.chat-suggestion:nth-child(1) {
+  animation-delay: 110ms;
+}
+
+.chat-suggestion:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+.chat-suggestion:nth-child(3) {
+  animation-delay: 190ms;
+}
+
+.chat-suggestion:nth-child(4) {
+  animation-delay: 230ms;
+}
+
+@keyframes chat-empty-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-suggestion {
+  transition:
+    border-color var(--motion-fast) linear,
+    background-color var(--motion-fast) linear,
+    transform var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) linear;
+}
+
+.chat-suggestion:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+/* Waiting row: a pulsing mark, a sweeping rail and staggered real stages. */
+.chat-working {
+  position: relative;
+  overflow: hidden;
+}
+
+.chat-working__mark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-full);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  animation: chat-working-mark 1.8s var(--ease-standard) infinite;
+}
+
+.chat-working__mark::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1px solid transparent;
+  border-top-color: var(--accent);
+  border-radius: var(--radius-full);
+  animation: chat-working-orbit 1.6s linear infinite;
+}
+
+@keyframes chat-working-mark {
+  0%,
+  100% {
+    border-color: var(--border-quiet);
+    box-shadow: 0 0 0 0 transparent;
+  }
+
+  50% {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-tint);
+  }
+}
+
+@keyframes chat-working-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chat-working__rail {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--grid-major);
+}
+
+.chat-working__rail > span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  animation: chat-working-sweep 1.8s var(--ease-standard) infinite;
+}
+
+@keyframes chat-working-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(260%);
+  }
+}
+
+.chat-stages {
+  animation: chat-stage-in var(--motion-base) var(--ease-enter);
+}
+
+.chat-stages li:nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.chat-stages li:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+/* Composer: quiet focus ring, a working sweep and a responsive send button. */
+.chat-composer {
+  transition:
+    border-color var(--motion-fast) linear,
+    box-shadow var(--motion-fast) linear,
+    background-color var(--motion-fast) linear;
+}
+
+.chat-composer:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-tint);
+}
+
+.chat-send {
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) linear,
+    opacity var(--motion-fast) linear;
+}
+
+.chat-send:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.chat-send:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+
+.chat-send--stop {
+  animation: chat-stop-pulse 1.6s var(--ease-standard) infinite;
+}
+
+@keyframes chat-stop-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--warning-tint);
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px var(--warning-tint);
+  }
+}
+
+.chat-composer__working {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.chat-composer__working::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent) 45%,
+    transparent 90%
+  );
+  animation: chat-working-sweep 1.8s var(--ease-standard) infinite;
+}
+
+.chat-jump {
+  animation: chat-jump-rise var(--motion-fast) var(--ease-enter);
+}
+
+@keyframes chat-jump-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Preference gates -------------------------------------------------------- */
+
+:root[data-chat-animations='off'] .chat-row--user,
+:root[data-chat-animations='off'] .chat-assistant,
+:root[data-chat-animations='off'] .chat-assistant__header,
+:root[data-chat-animations='off'] .chat-assistant__text,
+:root[data-chat-animations='off'] .chat-design,
+:root[data-chat-animations='off'] .chat-jump,
+:root[data-chat-animations='off'] .chat-empty__mark,
+:root[data-chat-animations='off'] .chat-empty__title,
+:root[data-chat-animations='off'] .chat-empty__text,
+:root[data-chat-animations='off'] .chat-suggestion {
+  animation: none;
+}
+
+:root[data-generation-animations='off'] .chat-working__mark,
+:root[data-generation-animations='off'] .chat-working__mark::after,
+:root[data-generation-animations='off'] .chat-working__rail > span,
+:root[data-generation-animations='off'] .chat-stages,
+:root[data-generation-animations='off'] .chat-stages li,
+:root[data-generation-animations='off'] .chat-dots > span,
+:root[data-generation-animations='off'] .chat-composer__working::after {
+  animation: none;
+}
+
+/* First-run card: size to its step instead of leaving an empty half page. */
+.welcome-card {
+  height: auto;
+  min-height: 480px;
+  max-height: min(720px, calc(100vh - var(--space-8)));
+}
+
+.welcome-card__body {
+  min-height: 260px;
+}
+
+@media (max-height: 640px) {
+  .welcome-card {
+    min-height: 0;
+    height: calc(100vh - var(--space-8));
+  }
+}
+
+/* A single quiet sheen when a reply lands, then nothing. */
+.chat-assistant {
+  position: relative;
+}
+
+.chat-assistant::after {
+  content: '';
+  position: absolute;
+  inset: -2px -4px;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: linear-gradient(
+    100deg,
+    transparent 32%,
+    var(--accent-tint) 50%,
+    transparent 68%
+  );
+  background-size: 220% 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chat-assistant[data-entering='true']::after {
+  animation: chat-arrival-sheen 1s var(--ease-standard) 160ms 1;
+}
+
+.chat-assistant > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes chat-arrival-sheen {
+  0% {
+    opacity: 0;
+    background-position: 170% 0;
+  }
+
+  18% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    background-position: -40% 0;
+  }
+}
+
+.chat-design {
+  transition: border-color var(--motion-fast) linear;
+}
+
+.chat-design:hover {
+  border-color: var(--border-strong);
+}
+
+.chat-row {
+  scroll-margin-block: var(--space-8);
+}
+
+:root[data-chat-animations='off'] .chat-assistant[data-entering='true']::after {
+  animation: none;
+  opacity: 0;
+}
+
+/* Typographic finish for prose: a comfortable measure and fewer orphans. */
+.chat-assistant__text,
+.chat-user__text {
+  text-wrap: pretty;
+}
+
+.chat-assistant__text {
+  max-width: 72ch;
+}
+
+.chat-assistant__facts {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The welcome card sizes to its step: inset:0 alone stretches a fixed box. */
+.welcome-card {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  height: auto;
+  min-height: 440px;
+  max-height: min(720px, calc(100vh - var(--space-8)));
+}
+
+@media (max-height: 640px) {
+  .welcome-card {
+    min-height: 0;
+    height: calc(100vh - var(--space-8));
+  }
+}

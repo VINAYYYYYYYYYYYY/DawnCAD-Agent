@@ -24,6 +24,8 @@ export interface AssistantMessageProps {
   onOpenSection?: ((designId: string) => void) | undefined;
   onRetry?: ((messageId: string) => void) | undefined;
   retryDisabled?: boolean;
+  /** True only for a reply that arrived in this window during this session. */
+  entering?: boolean;
 }
 
 function providerChipLabel(message: ChatMessage): string | null {
@@ -47,6 +49,7 @@ export function AssistantMessage({
   onOpenSection,
   onRetry,
   retryDisabled = false,
+  entering = false,
 }: AssistantMessageProps) {
   const { copied, copy } = useCopyFeedback();
   const showTimestamps = usePreferences((state) => state.showTimestamps);
@@ -60,7 +63,7 @@ export function AssistantMessage({
 
   return (
     <article className="chat-row" aria-label="Kala reply">
-      <div className="chat-assistant">
+      <div className="chat-assistant" data-entering={entering ? 'true' : undefined}>
         <div className="chat-assistant__header">
           <span className="chat-mark" aria-hidden="true">
             K

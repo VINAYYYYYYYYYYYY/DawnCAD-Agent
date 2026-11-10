@@ -1,4 +1,5 @@
 import { formatTimer } from '../../lib/format';
+import { usePreferences } from '../../state/preferences';
 
 export interface WorkingRowProps {
   elapsedMs: number | null;
@@ -12,15 +13,19 @@ export interface WorkingRowProps {
  * streamed text (SPEC §1 rule 8, §5.3 CV-23–24).
  */
 export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingRowProps) {
+  const showStageLines = usePreferences((state) => state.showStageLines);
   return (
     <div className="chat-working">
       <div className="chat-working__head">
+        <span className="chat-working__mark" aria-hidden="true">
+          K
+        </span>
+        <span className="chat-working__title">{stopping ? 'Stopping…' : 'Working…'}</span>
         <span className="chat-dots" aria-hidden="true">
           <span />
           <span />
           <span />
         </span>
-        <span className="chat-working__title">{stopping ? 'Stopping…' : 'Working…'}</span>
         <span className="visually-hidden" role="status">
           {stopping ? 'Stopping' : 'Working'}
         </span>
@@ -28,12 +33,15 @@ export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingR
           {formatTimer(elapsedMs)}
         </span>
       </div>
+      <div className="chat-working__rail" aria-hidden="true">
+        <span />
+      </div>
       {stopping ? (
         <p className="chat-working__note">
           Waiting for the backend. A build that already started may still finish.
         </p>
       ) : null}
-      {stageLines.length > 0 ? (
+      {!showStageLines ? null : stageLines.length > 0 ? (
         <ul className="chat-stages" aria-live="polite">
           {stageLines.map((line, index) => (
             <li key={`${line}-${index}`}>{line}</li>

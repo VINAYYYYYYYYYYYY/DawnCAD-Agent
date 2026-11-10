@@ -5,7 +5,14 @@
   'use strict';
   var STORAGE_KEY = 'kala-studio.preferences.v1';
   var root = document.documentElement;
-  var preference = { theme: 'system', density: 'comfortable', motion: 'system' };
+  var preference = {
+    theme: 'system',
+    density: 'comfortable',
+    motion: 'system',
+    chatTextSize: 'default',
+    chatAnimations: true,
+    generationAnimations: true,
+  };
   try {
     var raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -20,6 +27,19 @@
         if (parsed.motion === 'reduced' || parsed.motion === 'full') {
           preference.motion = parsed.motion;
         }
+        if (
+          parsed.chatTextSize === 'small' ||
+          parsed.chatTextSize === 'default' ||
+          parsed.chatTextSize === 'large'
+        ) {
+          preference.chatTextSize = parsed.chatTextSize;
+        }
+        if (typeof parsed.chatAnimations === 'boolean') {
+          preference.chatAnimations = parsed.chatAnimations;
+        }
+        if (typeof parsed.generationAnimations === 'boolean') {
+          preference.generationAnimations = parsed.generationAnimations;
+        }
       }
     }
   } catch (error) {
@@ -33,6 +53,9 @@
   root.setAttribute('data-theme', theme);
   root.setAttribute('data-theme-preference', preference.theme);
   root.setAttribute('data-density', preference.density);
+  root.setAttribute('data-chat-size', preference.chatTextSize);
+  root.setAttribute('data-chat-animations', preference.chatAnimations ? 'on' : 'off');
+  root.setAttribute('data-generation-animations', preference.generationAnimations ? 'on' : 'off');
   var systemReduced =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;

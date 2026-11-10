@@ -1,5 +1,7 @@
 import { useId } from 'react';
 
+import { providerDisplayName } from '../../lib/providerNames';
+
 export interface ConsentControlProps {
   /** `false` for the local helper, which never leaves this machine. */
   required: boolean;
@@ -41,7 +43,7 @@ export function ConsentControl({
         onChange={(event) => onConsentChange(event.currentTarget.checked)}
       />
       <label className="chat-consent__text" htmlFor={inputId}>
-        Allow <span className="mono">{providerId}</span> to receive this message and recent
+        Allow <strong>{providerDisplayName(providerId)}</strong> to receive this message and recent
         conversation context from this chat. They leave this machine.
       </label>
     </div>

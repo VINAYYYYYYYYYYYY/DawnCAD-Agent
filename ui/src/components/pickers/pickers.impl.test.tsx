@@ -32,7 +32,7 @@ describe('ConsentControl', () => {
     );
     expect(
       screen.getByLabelText(
-        /Allow openrouter to receive this message and recent conversation context from this chat/,
+        /Allow OpenRouter to receive this message and recent conversation context from this chat/,
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox'));
@@ -98,14 +98,15 @@ describe('ProviderPicker', () => {
     const user = userEvent.setup();
     render(<ProviderPicker {...base} />);
 
-    expect(screen.getByRole('button', { name: 'Model: claude_code · sonnet' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Model: claude_code · sonnet' }));
+    expect(screen.getByRole('button', { name: 'Model: Claude · sonnet' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Model: Claude · sonnet' }));
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
     expect(within(dialog).getByRole('radio', { name: /Claude Code/ })).toBeChecked();
     expect(within(dialog).getByRole('radio', { name: /OpenRouter/ })).not.toBeDisabled();
     expect(within(dialog).getByText('not configured')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).toBeDisabled();
-    expect(within(dialog).getByText('The CLI is not signed in.')).toBeInTheDocument();
+    // The raw reason is kept on hover; the visible line is the recovery step.
+    expect(within(dialog).getByTitle('The CLI is not signed in.')).toBeInTheDocument();
     expect(within(dialog).getByText(/Sign in with the Codex CLI/)).toBeInTheDocument();
   });
 
@@ -126,14 +127,14 @@ describe('ProviderPicker', () => {
         providerId="codex_cli"
       />,
     );
-    await user.click(screen.getByRole('button', { name: /Model: codex_cli/ }));
+    await user.click(screen.getByRole('button', { name: /Model: Codex/ }));
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
     expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).not.toBeDisabled();
     expect(within(dialog).getByText('checking…')).toBeInTheDocument();
     expect(within(dialog).getByText(/You can send while it checks/)).toBeInTheDocument();
   });
 
-  it('shows local · offline and never asks for consent for the local helper', async () => {
+  it('names the local helper and never asks for consent for it', async () => {
     const user = userEvent.setup();
     render(
       <ProviderPicker
@@ -144,8 +145,8 @@ describe('ProviderPicker', () => {
         consentGranted={false}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Model: local · offline' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Model: local · offline' }));
+    expect(screen.getByRole('button', { name: 'Model: Local helper' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Model: Local helper' }));
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
     expect(within(dialog).queryByRole('checkbox', { name: /Allow/ })).toBeNull();
   });
@@ -195,6 +196,24 @@ describe('ModelPicker', () => {
     expect(screen.queryByRole('option', { name: /^Sonnet/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Reload models' }));
     expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not duplicate the provider default row', () => {
+    render(
+      <ModelPicker
+        models={[
+          makeModel({ id: 'default', name: 'Claude Code default' }),
+          makeModel({ id: 'sonnet', name: 'Claude Sonnet' }),
+        ]}
+        modelId={null}
+        onModelChange={() => undefined}
+        loading={false}
+        error={null}
+        variant="inline"
+      />,
+    );
+    expect(screen.getAllByRole('option', { name: /Default model/ })).toHaveLength(1);
+    expect(screen.queryByText('Claude Code default')).toBeNull();
   });
 
   it('renders the real catalogue error and the consent requirement', () => {

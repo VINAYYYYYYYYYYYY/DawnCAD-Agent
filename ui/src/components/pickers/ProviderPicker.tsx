@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import type { ModelRow, ProviderRecord } from '../../api/types';
 import { providerReadiness } from '../../lib/providerReadiness';
+import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
 import { providerDisplayName } from '../../lib/providerNames';
 import { ConsentControl } from './ConsentControl';
 import { ModelPicker } from './ModelPicker';
@@ -185,6 +186,7 @@ export function ProviderPicker({
             disabled={disabled || providerId === null}
             consentRequired={consentRequired}
             consentGranted={consentGranted}
+            catalogRequiresConsent={modelCatalogNeedsConsent(providerId)}
             variant="inline"
           />
           {onOpenProviderSettings && providerId !== null ? (

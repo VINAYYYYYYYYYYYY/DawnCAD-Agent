@@ -69,6 +69,23 @@ describe('provider readiness', () => {
     expect(readiness.guidance).toMatch(/Check again/);
   });
 
+  it('does not tell an installed CLI with a failing version check to install it', () => {
+    const readiness = providerReadiness(
+      provider({
+        id: 'opencode_cli',
+        name: 'OpenCode CLI',
+        configured: false,
+        available: false,
+        reason:
+          'the OpenCode CLI is installed but did not report a usable version: it exited with status 1',
+      }),
+    );
+    expect(readiness.kind).toBe('unavailable');
+    expect(readiness.badgeLabel).toBe('Version check failed');
+    expect(readiness.guidance).not.toMatch(/Install the/);
+    expect(readiness.guidance).toMatch(/opencode --version/);
+  });
+
   it('turns a signed-out CLI into sign-in guidance', () => {
     const readiness = providerReadiness(
       provider({
@@ -190,7 +207,7 @@ describe('provider readiness', () => {
     );
     expect(local.kind).toBe('ready');
     expect(local.blocked).toBe(false);
-    expect(providerFailureGuidance('provider_unavailable')).toMatch(/Models & keys/);
+    expect(providerFailureGuidance('provider_unavailable')).toMatch(/AI providers/);
     expect(providerFailureGuidance('provider_timeout')).toMatch(/did not answer/);
     expect(providerFailureGuidance('something_else')).toBeNull();
   });

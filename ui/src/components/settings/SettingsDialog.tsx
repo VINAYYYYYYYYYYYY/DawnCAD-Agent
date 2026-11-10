@@ -12,13 +12,24 @@ import { Button } from '../shared/Button';
 import { Dialog } from '../shared/Dialog';
 import { AboutSection } from './AboutSection';
 import { CadSection } from './CadSection';
+import { ChatSection } from './ChatSection';
 import { ConnectionSection } from './ConnectionSection';
 import { DataSection } from './DataSection';
 import { GeneralSection } from './GeneralSection';
+import { GenerationSection } from './GenerationSection';
 import { ModelsSection } from './ModelsSection';
 import { ShortcutsSection } from './ShortcutsSection';
-import { SETTINGS_SECTIONS, matchingSettingsSections, settingsSectionLabel } from './settings-sections';
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_SECTIONS,
+  matchingSettingsSections,
+  sectionsInGroup,
+  settingsGroupLabel,
+  settingsSectionGroup,
+  settingsSectionLabel,
+} from './settings-sections';
 import type { SettingsSection, SettingsSectionEntry } from './settings-sections';
+import { KeyHint } from '../shared/KeyHint';
 import '../../styles/settings.css';
 
 export type { SettingsSection, SettingsSectionEntry };
@@ -171,6 +182,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
     navRefs.current.get(next)?.focus();
   };
 
+  /** Cross-links inside a section move the rail focus with the content. */
+  const goToSection = (next: SettingsSection): void => {
+    select(next);
+  };
+
   const onNavKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
     current: SettingsSection,
@@ -195,12 +211,18 @@ export function SettingsDialog(props: SettingsDialogProps) {
       onOpenChange={onOpenChange}
       title="Settings"
       className="settings-dialog"
+      description="Tune the workspace, providers and privacy on this device."
       footer={
         <div className="settings-footer">
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             Done
           </Button>
-          <span className="settings-footer__version">Preferences save on this device</span>
+          <span className="settings-footer__version">
+            Preferences save on this device
+            <span className="settings-footer__escape">
+              <KeyHint keys="escape" /> to close
+            </span>
+          </span>
         </div>
       }
     >
@@ -224,28 +246,39 @@ export function SettingsDialog(props: SettingsDialogProps) {
               }} />
           </div>
           {visibleSections.length === 0 ? <p className="settings-search-empty" role="status">No matching settings</p> : null}
-          {visibleSections.map((entry) => {
-            const Icon = entry.icon;
-            const active = section === entry.id;
+          {SETTINGS_GROUPS.map((group) => {
+            const entries = sectionsInGroup(visibleSections, group.id);
+            if (entries.length === 0) return null;
             return (
-              <button
-                key={entry.id}
-                ref={(node) => {
-                  if (node) navRefs.current.set(entry.id, node);
-                  else navRefs.current.delete(entry.id);
-                }}
-                type="button"
-                className="settings-nav__row"
-                id={`settings-nav-${entry.id}`}
-                aria-current={active ? 'page' : undefined}
-                aria-controls={panelId}
-                tabIndex={active ? 0 : -1}
-                onClick={() => onSectionChange(entry.id)}
-                onKeyDown={(event) => onNavKeyDown(event, entry.id)}
-              >
-                <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
-                <span>{entry.label}</span>
-              </button>
+              <div className="settings-nav__group" role="presentation" key={group.id}>
+                <p className="settings-nav__group-label" aria-hidden="true">
+                  {group.label}
+                </p>
+                {entries.map((entry) => {
+                  const Icon = entry.icon;
+                  const active = section === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      ref={(node) => {
+                        if (node) navRefs.current.set(entry.id, node);
+                        else navRefs.current.delete(entry.id);
+                      }}
+                      type="button"
+                      className="settings-nav__row"
+                      id={`settings-nav-${entry.id}`}
+                      aria-current={active ? 'page' : undefined}
+                      aria-controls={panelId}
+                      tabIndex={active ? 0 : -1}
+                      onClick={() => onSectionChange(entry.id)}
+                      onKeyDown={(event) => onNavKeyDown(event, entry.id)}
+                    >
+                      <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{entry.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -257,86 +290,103 @@ export function SettingsDialog(props: SettingsDialogProps) {
           role="region"
           aria-label={`${settingsSectionLabel(section)} settings`}
         >
-          {section === 'general' ? (
-            <GeneralSection
-              theme={theme}
-              density={density}
-              motion={motion}
-              onThemeChange={onThemeChange}
-              onDensityChange={onDensityChange}
-              onMotionChange={onMotionChange}
-              onResetPreferences={onResetPreferences}
-              startup={startup}
-              onStartupChange={onStartupChange}
-            />
-          ) : null}
+          <div className="settings-panel" key={section}>
+            <p className="settings-panel__eyebrow" aria-hidden="true">
+              {settingsGroupLabel(settingsSectionGroup(section))}
+            </p>
+            <span className="visually-hidden" role="status">
+              {settingsSectionLabel(section)} settings
+            </span>
+            {section === 'general' ? (
+              <GeneralSection
+                theme={theme}
+                density={density}
+                motion={motion}
+                onThemeChange={onThemeChange}
+                onDensityChange={onDensityChange}
+                onMotionChange={onMotionChange}
+                onResetPreferences={onResetPreferences}
+                startup={startup}
+                onStartupChange={onStartupChange}
+                onOpenSection={(next) => goToSection(next)}
+              />
+            ) : null}
 
-          {section === 'models' ? (
-            <ModelsSection
-              settings={settings}
-              settingsLoading={settingsLoading}
-              settingsError={settingsError}
-              onRefreshSettings={onRefreshSettings}
-              onSaveKey={onSaveKey}
-              onClearKey={onClearKey}
-              defaultModels={defaultModels}
-              onDefaultModelChange={onDefaultModelChange}
-              providersLoading={providersLoading}
-              providersProbeTimedOut={providersProbeTimedOut}
-              onRefreshProviders={onRefreshProviders}
-              providers={liveProviders}
-            />
-          ) : null}
+            {section === 'chat' ? (
+              <ChatSection onOpenGeneral={() => goToSection('general')} />
+            ) : null}
 
-          {section === 'cad' ? (
-            <CadSection
-              cadProviders={cadProviders}
-              cadLoading={cadLoading}
-              cadError={cadError}
-              onReprobeCad={onReprobeCad}
-              integrations={integrations}
-              cadProviderId={cadProviderId}
-              onCadProviderChange={onCadProviderChange}
-              cadProbedAt={cadProbedAt}
-            />
-          ) : null}
+            {section === 'generation' ? (
+              <GenerationSection onOpenChat={() => goToSection('chat')} />
+            ) : null}
 
-          {section === 'connection' ? (
-            <ConnectionSection
-              health={health}
-              connection={connection}
-              bridgeAvailable={bridgeAvailable}
-              onReconnect={onReconnect}
-              onDisconnect={onDisconnect}
-              onRunSetup={onRunSetup}
-            />
-          ) : null}
+            {section === 'models' ? (
+              <ModelsSection
+                settings={settings}
+                settingsLoading={settingsLoading}
+                settingsError={settingsError}
+                onRefreshSettings={onRefreshSettings}
+                onSaveKey={onSaveKey}
+                onClearKey={onClearKey}
+                defaultModels={defaultModels}
+                onDefaultModelChange={onDefaultModelChange}
+                providersLoading={providersLoading}
+                providersProbeTimedOut={providersProbeTimedOut}
+                onRefreshProviders={onRefreshProviders}
+                providers={liveProviders}
+              />
+            ) : null}
 
-          {section === 'data' ? (
-            <DataSection
-              conversationCount={conversationCount}
-              localHistory={localHistory}
-              onLocalHistoryChange={onLocalHistoryChange}
-              onClearHistory={onClearHistory}
-              onExportHistory={onExportHistory}
-              confirmClearHistory={confirmClearHistory}
-              onOpenDataFolder={onOpenDataFolder}
-              dataFolderPath={dataFolderPath}
-            />
-          ) : null}
+            {section === 'cad' ? (
+              <CadSection
+                cadProviders={cadProviders}
+                cadLoading={cadLoading}
+                cadError={cadError}
+                onReprobeCad={onReprobeCad}
+                integrations={integrations}
+                cadProviderId={cadProviderId}
+                onCadProviderChange={onCadProviderChange}
+                cadProbedAt={cadProbedAt}
+              />
+            ) : null}
 
-          {section === 'shortcuts' ? <ShortcutsSection platform={platform} /> : null}
+            {section === 'connection' ? (
+              <ConnectionSection
+                health={health}
+                connection={connection}
+                bridgeAvailable={bridgeAvailable}
+                onReconnect={onReconnect}
+                onDisconnect={onDisconnect}
+                onRunSetup={onRunSetup}
+              />
+            ) : null}
 
-          {section === 'about' ? (
-            <AboutSection
-              appVersion={appVersion}
-              health={health}
-              providers={liveProviders ?? providers}
-              cadProviders={cadProviders}
-              buildDate={buildDate}
-              lastErrorCode={lastErrorCode}
-            />
-          ) : null}
+            {section === 'data' ? (
+              <DataSection
+                conversationCount={conversationCount}
+                localHistory={localHistory}
+                onLocalHistoryChange={onLocalHistoryChange}
+                onClearHistory={onClearHistory}
+                onExportHistory={onExportHistory}
+                confirmClearHistory={confirmClearHistory}
+                onOpenDataFolder={onOpenDataFolder}
+                dataFolderPath={dataFolderPath}
+              />
+            ) : null}
+
+            {section === 'shortcuts' ? <ShortcutsSection platform={platform} /> : null}
+
+            {section === 'about' ? (
+              <AboutSection
+                appVersion={appVersion}
+                health={health}
+                providers={liveProviders ?? providers}
+                cadProviders={cadProviders}
+                buildDate={buildDate}
+                lastErrorCode={lastErrorCode}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
     </Dialog>

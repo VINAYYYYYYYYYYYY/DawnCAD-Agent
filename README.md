@@ -1,14 +1,14 @@
 # Kala Agent
 
 Local-first engineering design agent with a hardened Python core, an
-optional FreeCAD tool adapter, and a native Rust Studio HTTP service.
+optional FreeCAD tool adapter, a native Rust Studio HTTP service and a
+desktop UI.
 
-> **The desktop UI was removed on 2026-11-03.** The React/TypeScript
-> frontend, the Electron shell and the desktop packaging are no longer part
-> of this repository. The look and feel of the removed UI is recorded in
-> [docs/ui-design-dna.md](docs/ui-design-dna.md). What remains is the
-> backend: the Rust `kala-studio` HTTP API, the Python reference server and
-> the CAD providers.
+The Kala Studio desktop client lives in [`ui/`](ui/): a React 19 +
+TypeScript frontend built with Vite, wrapped by an Electron shell
+(`ui/shell/`) and packaged from `ui/packaging/`. The Rust service can serve
+the built client itself with `--static-dist ui/dist`; the Electron shell
+starts its own backend and supplies the loopback base URL and token.
 
 ## Architecture
 
@@ -25,11 +25,11 @@ Rust backend against, and the optional fallback geometry worker. It is
 **not** the product runtime.
 
 Kala Studio's agent is chat-first. A chat turn captures the engineering
-intent, and a CAD tool builds the design. The former desktop UI put the
-conversation in the centre, showed the drawing only after a CAD tool had
-built one, and kept setup/developer data (journal, providers, sliders)
-behind on-demand panels. That design is preserved in
-[docs/ui-design-dna.md](docs/ui-design-dna.md); no UI code remains.
+intent, and a CAD tool builds the design. The conversation is the centre of
+the screen; a drawing appears only after a CAD tool has built something, and
+setup/developer data (journal, providers, sliders) stays behind on-demand
+panels. [docs/ui-design-dna.md](docs/ui-design-dna.md) records the visual
+language the UI follows.
 
 ## Chat-first agent with a geometry backend
 
@@ -78,6 +78,7 @@ limits of every number the studio reports.
 |---|---|
 | `src/kala_agent/` | Core agent (kernel, domains, persistence, API, CLI) and the **development-only** Python Studio reference |
 | `backend/crates/` | The native Rust runtime: `kala-studio` (the Studio HTTP service), `kala-cad` (the OpenCascade adapter), `kala-cad-providers`, `kala-design-intent`, `kala-studio-journal` |
+| `ui/` | The React/TypeScript Studio client, the Electron shell (`ui/shell/`) and the Linux packaging (`ui/packaging/`) |
 | `adapters/freecad/` | Optional FreeCAD adapter (separate distribution) |
 | `tests/` | Core test suite |
 | `docs/` | Product documentation |
@@ -106,6 +107,28 @@ backend/target/release/kala-studio \
   --data-dir /tmp/kala-studio-data
 ```
 
+### Kala Studio desktop UI
+
+The client talks to the loopback service through `/api/studio`; the Electron
+shell starts the backend and supplies the base URL and token. For a browser
+build, build the UI and let the backend serve it:
+
+```bash
+cd ui
+npm install
+npm run build                 # typechecks, then writes ui/dist
+cd ..
+backend/target/release/kala-studio \
+  --host 127.0.0.1 --port 8765 \
+  --static-dist ui/dist
+# open http://127.0.0.1:8765 and paste the token
+```
+
+For live development, `npm run dev` serves the client on `:5173` and proxies
+`/api` to `KALA_STUDIO_DEV_BACKEND` (`http://127.0.0.1:8765` by default).
+`npm run desktop` launches the Electron shell against a development backend;
+see [ui/shell/README.md](ui/shell/README.md).
+
 ### The Python Studio reference server (development only)
 
 The Python reference server serves the same public API without the Rust
@@ -121,7 +144,7 @@ KALA_STUDIO_PYTHON="$PWD/.venv/bin/python" \
 
 ## Documentation
 
-- [docs/ui-design-dna.md](docs/ui-design-dna.md) — the look and feel of the removed desktop UI (vibe and DNA).
+- [docs/ui-design-dna.md](docs/ui-design-dna.md) — the visual language the Studio desktop UI follows (vibe and DNA).
 - [docs/studio.md](docs/studio.md) — the Studio HTTP service and the OpenCascade geometry, estimation and handoff backend, with honest limits.
 - [docs/studio-providers.md](docs/studio-providers.md) — provider story.
 - [docs/studio-limitations.md](docs/studio-limitations.md) — limitations, engineering safety, nominal-estimate limits, testing.

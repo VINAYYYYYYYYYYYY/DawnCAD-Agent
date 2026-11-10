@@ -103,7 +103,7 @@ describe('PromptComposer', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Model: claude_code · sonnet' }));
+    await user.click(screen.getByRole('button', { name: 'Model: Claude · sonnet' }));
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
     expect(within(dialog).getByRole('radio', { name: /Claude Code/ })).toBeChecked();
     expect(within(dialog).getByRole('radio', { name: /OpenRouter/ })).not.toBeDisabled();
@@ -123,7 +123,7 @@ describe('PromptComposer', () => {
     expect(onModelChange).toHaveBeenCalledWith('haiku');
 
     const consent = within(dialog).getByRole('checkbox', {
-      name: /Allow claude_code to receive this message and recent conversation context/,
+      name: /Allow Claude to receive this message and recent conversation context/,
     });
     await user.click(consent);
     expect(onConsentChange).toHaveBeenCalledWith(true);
@@ -138,8 +138,8 @@ describe('PromptComposer', () => {
         consentGranted={false}
       />,
     );
-    expect(screen.getByRole('checkbox', { name: /Allow claude_code/ })).not.toBeChecked();
-    expect(screen.getByText('Grant consent for claude_code before sending.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Allow Claude/ })).not.toBeChecked();
+    expect(screen.getByText('Allow sharing with Claude before sending.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   });
 
@@ -157,7 +157,7 @@ describe('PromptComposer', () => {
     );
     expect(
       screen.getByText(
-        'Egress allowed for claude_code. This message and recent completed turns leave this machine.',
+        'Sharing this message and recent context with Claude.',
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Revoke' }));

@@ -168,7 +168,11 @@ function ToastItem({ toast }: { toast: ToastRecord }) {
   );
 }
 
-/** Bottom-right stack, 16 px above the status bar, at most 3 visible. */
+/**
+ * Bottom-right stack, at most 3 visible. It sits above the chat composer
+ * through the `--composer-offset` the composer publishes, and falls back to
+ * 16 px above the status bar on screens without a composer.
+ */
 export function ToastHost() {
   const toasts = useToasts((state) => state.toasts);
   const visible = toasts.slice(-3);

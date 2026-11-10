@@ -221,11 +221,9 @@ async function connect(page, token) {
 }
 
 async function chooseProvider(page, name) {
-  const chip = page
-    .locator('.chat-picker button.chat-chip')
-    .filter({ hasText: /Choose provider|local · offline|openai|openrouter|claude|codex|opencode/ })
-    .first();
-  await chip.click();
+  // The provider chip's accessible name is "Model: <display name>"; its visible
+  // label is only the display name (for example "Local helper").
+  await page.getByRole('button', { name: /^Model: / }).click();
   await page.locator('label.chat-option', { hasText: name }).click();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
@@ -496,7 +494,7 @@ async function run() {
   await page.getByRole('button', { name: 'Finish' }).click();
   await page.waitForTimeout(600);
   check(
-    (await page.locator('.chat-chip').first().innerText()).includes('local'),
+    (await page.getByRole('button', { name: 'Model: Local helper' }).count()) === 1,
     'onboarding selected the local provider',
   );
   check(
@@ -776,9 +774,10 @@ async function run() {
   await settings.getByRole('button', { name: 'Data & privacy' }).click();
   await page.waitForTimeout(200);
   check(
-    (await settings.innerText()).includes('Data folder') &&
-      (await settings.innerText()).includes('—'),
-    'Settings Data shows the unavailable data folder as —',
+    (await settings.innerText()).includes('Local history') &&
+      (await settings.innerText()).includes('Export conversations') &&
+      !(await settings.innerText()).includes('Data folder'),
+    'Settings Data shows local-history and export controls without a desktop-only data folder',
   );
   await shot(page, '18-settings-data-light-1440x900.png');
   await settings.getByRole('button', { name: /Clear history/ }).click();
@@ -790,9 +789,11 @@ async function run() {
   await settings.getByRole('button', { name: 'About' }).click();
   await page.waitForTimeout(200);
   check(
-    (await settings.innerText()).includes('Build date') &&
-      (await settings.innerText()).includes('—'),
-    'Settings About prints an honest — for the unavailable build date',
+    (await settings.innerText()).includes('App version') &&
+      (await settings.innerText()).includes('Backend version') &&
+      (await settings.innerText()).includes('Licence') &&
+      !(await settings.innerText()).includes('Build date'),
+    'Settings About prints version facts and does not claim an unreported build date',
   );
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
@@ -927,12 +928,18 @@ async function run() {
   await chooseProvider(page, 'Local Deterministic Helper');
   await page.waitForTimeout(200);
   check(
-    (await page.getByText(/Grant consent for openai/).count()) === 0,
+    (await page.getByText(/Allow sharing with (OpenAI|OpenRouter|Claude|Codex)/).count()) === 0 &&
+      (await page.locator('body').innerText()).includes(
+        'Local helper · current message only. Nothing is sent remotely.',
+      ),
     'switching provider clears the remote consent state',
   );
 
   // A fake key save: POSTed once, cleared, and never readable or persisted.
-  const keySettings = await openSettings(page, 'Models & keys');
+  const keySettings = await openSettings(page, 'AI providers');
+  // Provider cards are collapsed by default; open OpenAI to reach its key field.
+  await keySettings.locator('summary[aria-label="OpenAI settings"]').click();
+  await page.waitForTimeout(200);
   const keyInput = page.getByLabel('API key for OpenAI (Chat Completions)');
   await keyInput.fill(FAKE_KEY);
   await page.getByRole('button', { name: 'Save key' }).first().click();

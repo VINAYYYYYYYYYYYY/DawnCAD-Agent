@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/errors';
 import { listModels } from '../../api/providers';
 import { useRouting } from '../../state/routing';
+import { usePreferences } from '../../state/preferences';
 import type { SettingsResponse } from '../../api/types';
 import { SettingsDialog } from './SettingsDialog';
 import type { SettingsDialogProps, SettingsSection } from './SettingsDialog';
@@ -211,14 +212,17 @@ describe('SettingsDialog appearance and keyboard', () => {
     await userEvent.click(screen.getByRole('radio', { name: /Reduced/ }));
     expect(onMotionChange).toHaveBeenCalledWith('reduced');
 
-    expect(screen.getByText(/cannot override an operating system reduce request/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/device’s reduced-motion setting is always respected/i),
+    ).toBeInTheDocument();
   });
 
   it('shows simply Light and Dark while keeping System and the saved ids', async () => {
     renderSettings();
-    expect(screen.getByRole('radio', { name: 'Light' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /System/ })).toBeInTheDocument();
+    const theme = screen.getByRole('radiogroup', { name: 'Theme' });
+    expect(within(theme).getByRole('radio', { name: 'Light' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: /System/ })).toBeInTheDocument();
     expect(screen.queryByText('Vellum')).toBeNull();
     expect(screen.queryByText('Slate')).toBeNull();
   });
@@ -228,7 +232,7 @@ describe('SettingsDialog appearance and keyboard', () => {
     const general = screen.getByRole('button', { name: 'General' });
     general.focus();
     await userEvent.keyboard('{ArrowDown}');
-    expect(screen.getByRole('button', { name: 'Models & keys' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -238,6 +242,38 @@ describe('SettingsDialog appearance and keyboard', () => {
       'page',
     );
   });
+
+  it('groups the rail and renders the chat and generation sections', async () => {
+    const { rerender } = render(<SettingsHarness />);
+    const rail = screen.getByRole('navigation', { name: 'Settings sections' });
+    for (const label of ['Preferences', 'Workspace', 'System']) {
+      expect(within(rail).getByText(label)).toBeInTheDocument();
+    }
+    rerender(<SettingsDialog {...BASE_PROPS} section="chat" />);
+    expect(screen.getByRole('heading', { name: 'Chat' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Animate new messages/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeInTheDocument();
+    rerender(<SettingsDialog {...BASE_PROPS} section="generation" />);
+    expect(screen.getByRole('heading', { name: 'Generation' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('switch', { name: /Animate the waiting row/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('writes the animation switches to the shared preference store', async () => {
+    usePreferences.getState().reset();
+    renderSettings({ section: 'chat' });
+    const chatSwitch = screen.getByRole('switch', { name: /Animate new messages/ });
+    expect(chatSwitch).toBeChecked();
+    await userEvent.click(chatSwitch);
+    expect(usePreferences.getState().chatAnimations).toBe(false);
+    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('off');
+    await userEvent.click(chatSwitch);
+    expect(usePreferences.getState().chatAnimations).toBe(true);
+    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('on');
+    usePreferences.getState().reset();
+  });
+
 
   it('confirms before resetting preferences', async () => {
     const onResetPreferences = vi.fn();
@@ -327,6 +363,28 @@ describe('SettingsDialog keys and provider status', () => {
     await waitFor(() => expect(onClearKey).toHaveBeenCalledWith('openai'));
   });
 
+  it('surfaces an actionable sign-in line for a signed-out subscription', () => {
+    renderSettings({
+      section: 'models',
+      providers: [
+        {
+          id: 'claude_code',
+          name: 'Claude Code CLI',
+          configured: true,
+          notes: '',
+          available: false,
+          reason:
+            'Claude Code CLI 2.1.319 is installed but reports that it is not signed in',
+          source: 'subscription (CLI)',
+        },
+      ],
+    });
+    expect(
+      screen.getByText(/is installed but reports that it is not signed in/),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/Sign in with the Claude Code CLI/).length).toBeGreaterThan(0);
+  });
+
   it('shows the live checking verdict instead of a stale settings row', () => {
     renderSettings({
       section: 'models',
@@ -351,7 +409,43 @@ describe('SettingsDialog keys and provider status', () => {
   it('folds codex into codex_cli and renders the subscription row once', () => {    renderSettings({ section: 'models' });
     expect(providerCard('codex_cli')).toBeInTheDocument();
     expect(document.querySelector('[data-provider="codex"]')).toBeNull();
-    expect(screen.getByText(/Uses the subscription session already signed in/)).toBeInTheDocument();
+    expect(screen.getByText(/Uses the CLI's own sign-in session/)).toBeInTheDocument();
+  });
+
+  it('auto-loads a subscription catalogue without egress consent', async () => {
+    vi.mocked(listModels).mockResolvedValue({
+      provider: 'claude_code',
+      source: 'static',
+      models: [
+        { id: 'default', name: 'Claude Code default', free: false },
+        { id: 'sonnet', name: 'Claude Sonnet (alias)', free: false },
+      ],
+    });
+    renderSettings({
+      section: 'models',
+      providers: [
+        {
+          id: 'claude_code',
+          name: 'Claude Code CLI',
+          configured: true,
+          notes: '',
+          available: true,
+          reason: 'Claude Code CLI 2.1.319 is installed and signed in',
+          source: 'subscription (CLI)',
+        },
+      ],
+    });
+    const card = providerCard('claude_code');
+    const details = card.querySelector<HTMLDetailsElement>(
+      'details.settings-provider__disclosure',
+    );
+    if (!details) throw new Error('the provider disclosure is missing');
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    await waitFor(() => expect(listModels).toHaveBeenCalledWith('claude_code', false));
+    await waitFor(() =>
+      expect(within(card).getAllByText(/2 models · source static/).length).toBeGreaterThan(0),
+    );
   });
 
   it('never fetches a remote model catalog until the provider consent box is ticked', async () => {
@@ -426,7 +520,10 @@ describe('SettingsDialog CAD tools', () => {
     expect(screen.getByText('native api unavailable')).toBeInTheDocument();
     expect(screen.getByText('FreeCAD imports STEP and STL natively.')).toBeInTheDocument();
     expect(screen.getByText(/Probed /)).toBeInTheDocument();
-    expect(screen.getByText(/CAD targets build; integrations receive neutral files/)).toBeInTheDocument();
+    expect(screen.getByText('Choose the tool that builds and measures your parts.')).toBeInTheDocument();
+    expect(screen.getByText('Applies to your next design request.')).toBeInTheDocument();
+    expect(screen.getByText('File hand-off destinations')).toBeInTheDocument();
+    expect(screen.getByText(/Neutral-file destinations\./)).toBeInTheDocument();
   });
 
   it('selects a build target only when the app shell supplies the callback', async () => {
@@ -535,12 +632,9 @@ describe('SettingsDialog shortcuts and about', () => {
       buildDate: null,
       lastErrorCode: 'geometry_worker_unavailable',
     });
-    expect(screen.getByText(/recent completed turns in this chat/)).toBeInTheDocument();
     expect(screen.getByText('MIT OR Apache-2.0')).toBeInTheDocument();
     expect(screen.getByText('Three.js')).toBeInTheDocument();
-    expect(
-      screen.getByTitle('This build does not report a build date.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByText('Build date')).toBeNull();
     const diagnostics = screen.getByLabelText('Diagnostics block').textContent ?? '';
     expect(diagnostics).toContain('provider.openai=configured');
     expect(diagnostics).toContain('cad.freecad=available,1.1.4');
@@ -553,7 +647,7 @@ describe('SettingsDialog shortcuts and about', () => {
   it('shows the one-way key note verbatim', () => {
     renderSettings({ section: 'models' });
     expect(
-      screen.getByText(/They are never returned to this window, never logged/),
+      screen.getByText(/Keys are saved locally and cannot be read back/),
     ).toBeInTheDocument();
   });
 });

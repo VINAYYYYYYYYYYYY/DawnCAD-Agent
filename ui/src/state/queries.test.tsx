@@ -64,6 +64,30 @@ describe('useModelsQuery consent gate', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(listModelsMock).toHaveBeenCalledWith('local', false, expect.anything());
   });
+
+  it('loads the signed-in CLI catalogues without egress consent', async () => {
+    const { result } = renderHook(() => useModelsQuery('claude_code', false, true), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(listModelsMock).toHaveBeenCalledWith('claude_code', false, expect.anything());
+  });
+
+  it('shows the Codex CLI catalogue without egress consent', async () => {
+    const { result } = renderHook(() => useModelsQuery('codex_cli', false, true), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(listModelsMock).toHaveBeenCalledWith('codex_cli', false, expect.anything());
+  });
+
+  it('keeps the gated OpenCode catalogue behind consent', async () => {
+    const { result } = renderHook(() => useModelsQuery('opencode_cli', false, true), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.fetchStatus).toBe('idle'));
+    expect(listModelsMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('useProvidersQuery probe refresh', () => {

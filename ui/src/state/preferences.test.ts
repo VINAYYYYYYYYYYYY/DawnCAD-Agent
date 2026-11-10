@@ -60,4 +60,28 @@ describe('preferences', () => {
     expect(usePreferences.getState().defaultModels['openai']).toBeUndefined();
     usePreferences.getState().reset();
   });
+
+  it('persists the chat and generation animation switches', () => {
+    usePreferences.getState().reset();
+    expect(usePreferences.getState().chatAnimations).toBe(true);
+    expect(usePreferences.getState().generationAnimations).toBe(true);
+    expect(usePreferences.getState().autoScroll).toBe(true);
+    expect(usePreferences.getState().showStageLines).toBe(true);
+
+    usePreferences.getState().setChatAnimations(false);
+    usePreferences.getState().setGenerationAnimations(false);
+    usePreferences.getState().setAutoScroll(false);
+    usePreferences.getState().setShowStageLines(false);
+    const raw = localStorage.getItem('kala-studio.preferences.v1') ?? '';
+    expect(raw).toContain('"chatAnimations":false');
+    expect(raw).toContain('"generationAnimations":false');
+    expect(raw).toContain('"autoScroll":false');
+    expect(raw).toContain('"showStageLines":false');
+    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('off');
+    expect(document.documentElement.getAttribute('data-generation-animations')).toBe('off');
+
+    usePreferences.getState().reset();
+    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('on');
+    expect(document.documentElement.getAttribute('data-generation-animations')).toBe('on');
+  });
 });

@@ -7,7 +7,11 @@ import { Dialog } from '../shared/Dialog';
 import { relativeTime } from '../../lib/time';
 import { shortId } from '../../lib/ids';
 import type { ConversationRecord } from '../../state/conversations';
-import { SETTINGS_SECTIONS, settingsSectionLabel } from './settings-sections';
+import {
+  SETTINGS_SECTIONS,
+  settingsSectionLabel,
+  settingsSectionSearchText,
+} from './settings-sections';
 import type { SettingsSection, SettingsSectionEntry } from './settings-sections';
 import '../../styles/settings.css';
 
@@ -255,7 +259,7 @@ export function CommandPalette({
         ? settingsSections
             .map<ScoredEntry | null>((section) => {
               const score = fuzzyScore(
-                `${section.label} settings ${settingsSectionLabel(section.id)}`,
+                `${settingsSectionSearchText(section)} settings ${settingsSectionLabel(section.id)}`,
                 trimmed,
               );
               if (score === null) return null;

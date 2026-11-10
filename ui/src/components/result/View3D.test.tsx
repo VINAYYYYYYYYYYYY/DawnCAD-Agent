@@ -63,8 +63,11 @@ describe('the 3D result viewer', () => {
     expect(screen.getByRole('button', { name: 'Axes' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Edges' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Measure' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByText(/measured by FreeCAD/i)).toBeInTheDocument();
-    expect(screen.getByText(/no scale claim/)).toBeInTheDocument();
+    expect(screen.getByText(/measured by FreeCAD 1\.1\.4/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 solid · 12 triangles/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/View: OpenCascade import \(view-only\) of the FreeCAD STEP/),
+    ).toBeInTheDocument();
   });
 
   it('toggles render mode, grid, axes and edges without rebuilding the scene', async () => {

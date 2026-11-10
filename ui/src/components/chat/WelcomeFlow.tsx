@@ -21,6 +21,7 @@ import type {
 } from '../../api/types';
 import { EM_DASH, formatCount } from '../../lib/format';
 import { providerReadiness } from '../../lib/providerReadiness';
+import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
 import type { OnboardingProps } from './Onboarding';
 import { ConsentControl } from '../pickers/ConsentControl';
 import { ModelPicker } from '../pickers/ModelPicker';
@@ -722,6 +723,7 @@ export function WelcomeFlow({
                       onReload={onReloadModels}
                       consentRequired={consentRequired}
                       consentGranted={consentGranted}
+                      catalogRequiresConsent={modelCatalogNeedsConsent(selectedProviderId)}
                       variant="inline"
                     />
                   ) : selectedProviderId !== null ? (

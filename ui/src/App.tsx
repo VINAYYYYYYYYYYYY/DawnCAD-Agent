@@ -7,7 +7,7 @@ import {
   SunMoon,
   Terminal,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { getArtifact } from './api/design';
@@ -42,6 +42,7 @@ import { prefersReducedMotion } from './lib/motion';
 import { shortId } from './lib/ids';
 import { providerDisplayName } from './lib/providerNames';
 import { providerReadiness } from './lib/providerReadiness';
+import { modelCatalogNeedsConsent } from './lib/modelCatalog';
 import {
   PANEL_DEFAULT_WIDTH,
   applyAppearance,
@@ -82,7 +83,6 @@ import { PromptComposer } from './components/chat/PromptComposer';
 import type { PromptComposerProps } from './components/chat/PromptComposer';
 import { WelcomeFlow } from './components/chat/WelcomeFlow';
 import type { WelcomeDestination } from './components/chat/WelcomeFlow';
-import { ResultWorkspace } from './components/result/ResultWorkspace';
 import type { ResultTab } from './components/result/ResultPanel';
 import { BuildsScreen } from './components/builds/BuildsScreen';
 import { buildRowsToCsv } from './components/builds/buildFilters';
@@ -91,17 +91,32 @@ import { SettingsDialog } from './components/settings/SettingsDialog';
 import type { SettingsSection } from './components/settings/SettingsDialog';
 import { CommandPalette } from './components/settings/CommandPalette';
 import type { PaletteAction, PaletteDesign } from './components/settings/CommandPalette';
-import { Playground } from './components/playground/Playground';
 import {
   ExportWorkspace,
   PrimitiveExportSection,
 } from './components/exports/ExportWorkspace';
 import type { ExportReceipt } from './components/exports/export-types';
 import { Confirm } from './components/shared/Confirm';
+import { LazyBoundary } from './components/shared/LazyBoundary';
 import { Skeleton } from './components/shared/Skeleton';
 import { ToastHost, toastError, toastInfo, toastSuccess } from './components/shared/Toast';
 import { APP_VERSION } from './lib/app';
 import type { ArtifactKind, ExportFormat } from './lib/ids';
+
+/**
+ * Deferred feature bundles. The playground and the result workspace both pull
+ * in Three.js; loading them on demand keeps the chat shell's initial chunk
+ * small without making either feature unreachable.
+ */
+const Playground = lazy(async () => {
+  const module = await import('./components/playground/Playground');
+  return { default: module.Playground };
+});
+
+const ResultWorkspace = lazy(async () => {
+  const module = await import('./components/result/ResultWorkspace');
+  return { default: module.ResultWorkspace };
+});
 
 type ConfirmState =
   | { kind: 'conversation'; conversationId: string }
@@ -1213,8 +1228,8 @@ export default function App() {
     onModelChange: changeModel,
     modelsLoading: modelsQuery.isLoading,
     modelsError:
-      providerId !== null && providerId !== 'local' && !consentGranted
-        ? 'Consent is required before the remote model catalog is loaded.'
+      modelCatalogNeedsConsent(providerId) && !consentGranted
+        ? 'Consent is required before this provider’s remote model catalog is loaded.'
         : modelsError,
     cadProviders,
     cadProviderId,
@@ -1525,26 +1540,28 @@ export default function App() {
           ) : null}
 
           {route === 'playground' ? (
-            <Playground
-              health={health}
-              cadProviders={cadProviders}
-              cadLoading={cadQuery.isLoading}
-              cadError={cadError}
-              preview={preview}
-              previewing={previewing}
-              previewError={previewError}
-              onPreview={(kind, parameters) => void runPreview(kind, parameters)}
-              imported={imported}
-              importing={importing}
-              importError={importError}
-              onImportStep={(file) => void runImport(file)}
-              stepAvailable={health?.step_available ?? false}
-              onClearImport={() => {
-                setImported(null);
-                setImportError(null);
-              }}
-              onOpenHandoff={openPrimitiveHandoff}
-            />
+            <LazyBoundary label="Playground" rows={6}>
+              <Playground
+                health={health}
+                cadProviders={cadProviders}
+                cadLoading={cadQuery.isLoading}
+                cadError={cadError}
+                preview={preview}
+                previewing={previewing}
+                previewError={previewError}
+                onPreview={(kind, parameters) => void runPreview(kind, parameters)}
+                imported={imported}
+                importing={importing}
+                importError={importError}
+                onImportStep={(file) => void runImport(file)}
+                stepAvailable={health?.step_available ?? false}
+                onClearImport={() => {
+                  setImported(null);
+                  setImportError(null);
+                }}
+                onOpenHandoff={openPrimitiveHandoff}
+              />
+            </LazyBoundary>
           ) : null}
         </main>
 
@@ -1562,47 +1579,49 @@ export default function App() {
                 onResize={setPanelWidth}
                 onReset={() => setPanelWidth(PANEL_DEFAULT_WIDTH)}
               />
-              <ResultWorkspace
-                design={panelDesign}
-                designs={designs}
-                designIds={panelDesignIds}
-                activeDesignId={panelDesignId}
-                onSelectDesign={(designId) => {
-                  if (manualPanel) {
-                    setManualPanel({ ...manualPanel, designId });
-                  } else if (conversation) {
-                    setSelectedDesign((current) => ({
-                      ...current,
-                      [conversation.id]: designId,
-                    }));
+              <LazyBoundary label="Result panel">
+                <ResultWorkspace
+                  design={panelDesign}
+                  designs={designs}
+                  designIds={panelDesignIds}
+                  activeDesignId={panelDesignId}
+                  onSelectDesign={(designId) => {
+                    if (manualPanel) {
+                      setManualPanel({ ...manualPanel, designId });
+                    } else if (conversation) {
+                      setSelectedDesign((current) => ({
+                        ...current,
+                        [conversation.id]: designId,
+                      }));
+                    }
+                  }}
+                  tab={panelTab}
+                  onTabChange={setPanelTab}
+                  onClose={() => {
+                    if (manualPanel) setManualPanel(null);
+                    else if (conversation) setPanelOpen(conversation.id, false);
+                  }}
+                  onExport={(format) => {
+                    if (panelDesignId) openExport(panelDesignId, format);
+                  }}
+                  onDownloadArtifact={(kind) => {
+                    if (panelDesignId) void downloadArtifact(panelDesignId, kind);
+                  }}
+                  onRevise={reviseDesign}
+                  missingDesignId={panelMissingDesignId}
+                  stepAvailable={health?.step_available ?? false}
+                  onOpenPlayground={() => navigate('playground')}
+                  downloadingArtifact={downloadingArtifact}
+                  artifactError={artifactError}
+                  reviseDisabledReason={
+                    providerId === null
+                      ? 'Choose a provider before revising.'
+                      : providerId === 'local'
+                        ? 'The local helper cannot revise a stored design. Choose a remote provider.'
+                        : null
                   }
-                }}
-                tab={panelTab}
-                onTabChange={setPanelTab}
-                onClose={() => {
-                  if (manualPanel) setManualPanel(null);
-                  else if (conversation) setPanelOpen(conversation.id, false);
-                }}
-                onExport={(format) => {
-                  if (panelDesignId) openExport(panelDesignId, format);
-                }}
-                onDownloadArtifact={(kind) => {
-                  if (panelDesignId) void downloadArtifact(panelDesignId, kind);
-                }}
-                onRevise={reviseDesign}
-                missingDesignId={panelMissingDesignId}
-                stepAvailable={health?.step_available ?? false}
-                onOpenPlayground={() => navigate('playground')}
-                downloadingArtifact={downloadingArtifact}
-                artifactError={artifactError}
-                reviseDisabledReason={
-                  providerId === null
-                    ? 'Choose a provider before revising.'
-                    : providerId === 'local'
-                      ? 'The local helper cannot revise a stored design. Choose a remote provider.'
-                      : null
-                }
-              />
+                />
+              </LazyBoundary>
             </>
           ) : null}
         </div>

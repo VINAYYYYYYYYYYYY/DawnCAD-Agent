@@ -1,6 +1,6 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Box, FileX2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { DesignResult, JournalEvent, SectionResponse } from '../../api/types';
 import type { ArtifactKind, SectionPlane } from '../../lib/ids';
@@ -11,20 +11,34 @@ import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
+import { LazyBoundary } from '../shared/LazyBoundary';
 import type { ResultPanelProps, ResultTab } from './ResultPanel';
 import { DataTab } from './DataTab';
 import { DesignSwitcher } from './DesignSwitcher';
-import { Drawing2D } from './Drawing2D';
 import { FilesTab } from './FilesTab';
 import { RevisionsTab } from './RevisionsTab';
 import { SectionView } from './SectionView';
-import { View3D } from './View3D';
 import {
   buildDesignSwitcherEntries,
   buildRevisionEntries,
   collectJournalFacts,
 } from './result-model';
 import '../../styles/result.css';
+
+/**
+ * The 3D viewer and HLR sheet both carry substantial viewer code (Three.js for
+ * the former, the hidden-line renderer for the latter). Keep them out of the
+ * panel shell and load each only when its tab is selected.
+ */
+const View3D = lazy(async () => {
+  const module = await import('./View3D');
+  return { default: module.View3D };
+});
+
+const Drawing2D = lazy(async () => {
+  const module = await import('./Drawing2D');
+  return { default: module.Drawing2D };
+});
 
 export interface ResultWorkspaceProps extends ResultPanelProps {
   /** Optional explicit directory; the design store is the default. */
@@ -199,22 +213,26 @@ export function ResultWorkspace({
           ) : (
             <>
               <TabsPrimitive.Content value="3d" className="result-panel__tab">
-                <View3D
-                  design={design}
-                  section={sharedSection}
-                  onOpenExport={() => onExport('step')}
-                />
+                <LazyBoundary label="3D viewer">
+                  <View3D
+                    design={design}
+                    section={sharedSection}
+                    onOpenExport={() => onExport('step')}
+                  />
+                </LazyBoundary>
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="2d" className="result-panel__tab">
-                <Drawing2D
-                  design={design}
-                  section={
-                    sharedSection
-                      ? { plane: sharedSection.plane, offsetMm: sharedSection.offsetMm }
-                      : null
-                  }
-                  onOpenExport={() => onExport('step')}
-                />
+                <LazyBoundary label="2D drawing">
+                  <Drawing2D
+                    design={design}
+                    section={
+                      sharedSection
+                        ? { plane: sharedSection.plane, offsetMm: sharedSection.offsetMm }
+                        : null
+                    }
+                    onOpenExport={() => onExport('step')}
+                  />
+                </LazyBoundary>
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="section" className="result-panel__tab">
                 <SectionView

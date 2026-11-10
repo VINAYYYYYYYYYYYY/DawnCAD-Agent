@@ -73,7 +73,7 @@ function sourceSentence(source: CredentialSource, envVar: string): string {
     case 'environment':
       return `Key loaded from the environment (${envVar})`;
     case 'subscription':
-      return 'Uses the subscription session already signed in on this machine.';
+      return "Uses the CLI's own sign-in session; no API key is stored in Kala.";
     default:
       return 'No credential';
   }
@@ -207,7 +207,15 @@ function ProviderCard({
   return (
     <article className="settings-provider" data-provider={provider.id}>
       <details className="settings-provider__disclosure" onToggle={(event) => {
-        if (!event.currentTarget.open) { clearDraft(); setConsent(false); }
+        if (!event.currentTarget.open) {
+          clearDraft();
+          setConsent(false);
+          return;
+        }
+        // Subscription and static catalogues are free of egress; opening the
+        // card can fill the default-model list without an extra click. The
+        // gated API routes still wait for the explicit consent and button.
+        if (!remote && catalog === null && !catalogLoading) void loadCatalog();
       }}>
       <summary className="settings-provider__head" aria-label={`${providerDisplayName(provider.id)} settings`}>
         <div className="settings-provider__identity">
@@ -436,6 +444,21 @@ export function ModelsSection({ settings, settingsLoading, settingsError, onRefr
   const subscriptions = providers.filter((p) => p.id !== 'local' && !isKeyProvider(p.id));
   const apiProviders = providers.filter((p) => isKeyProvider(p.id));
   const localProviders = providers.filter((p) => p.id === 'local');
+  // A subscription that is installed but signed out (or missing its binary)
+  // gets one visible, actionable line instead of only a badge on a collapsed
+  // row. These are terminal verdicts, not a probe in progress.
+  const subscriptionHelp = subscriptions
+    .map((provider) => ({
+      provider,
+      readiness: providerReadiness(provider, { probeTimedOut: providersProbeTimedOut }),
+    }))
+    .filter(({ readiness }) =>
+      readiness.blocked &&
+      !readiness.pending &&
+      readiness.kind !== 'unconfigured' &&
+      readiness.kind !== 'unprobed' &&
+      readiness.guidance !== null,
+    );
   const card = (provider: ProviderRecord) => <ProviderCard key={provider.id} provider={provider}
     credential={credentialFor(credentials, provider.id)} probeTimedOut={providersProbeTimedOut}
     onRefreshProviders={refresh} providersRefreshing={settingsLoading || providersLoading}
@@ -448,8 +471,13 @@ export function ModelsSection({ settings, settingsLoading, settingsError, onRefr
         <span>{settingsError}</span><Button size="sm" onClick={onRefreshSettings}>Retry</Button>
       </div></SettingsNotice> : null}
       {!settingsLoading && !settingsError && providers.length === 0 ? <SettingsNotice>No providers reported. <Button size="sm" onClick={refresh}>Check again</Button></SettingsNotice> : null}
-      {subscriptions.length ? <SettingsGroup title="Subscriptions" description="Uses the CLI sign-in already on this machine. No API key needed."
+      {subscriptions.length ? <SettingsGroup title="Subscriptions" description="Uses each CLI's own sign-in. No API key needed."
         actions={<Button size="sm" variant="ghost" loading={settingsLoading || providersLoading} onClick={refresh}>Check again</Button>}>
+        {subscriptionHelp.map(({ provider, readiness }) => (
+          <SettingsNotice key={`help-${provider.id}`} tone="warning" role="note">
+            <strong>{provider.name}:</strong> {readiness.guidance}
+          </SettingsNotice>
+        ))}
         {subscriptions.map(card)}
       </SettingsGroup> : null}
       {apiProviders.length ? <SettingsGroup title="API providers" description="Keys are saved locally and cannot be read back.">

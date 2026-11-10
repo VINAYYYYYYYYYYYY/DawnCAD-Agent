@@ -125,12 +125,14 @@ export function ConversationView({
   const [titleDraft, setTitleDraft] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [pinned, setPinned] = useState(true);
+  const [enteringIds, setEnteringIds] = useState<ReadonlySet<string>>(() => new Set());
   const titleRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const previousCount = useRef(0);
 
   const historyPreference = usePreferences((state) => state.localHistory);
+  const autoScroll = usePreferences((state) => state.autoScroll);
   const historyEnabled = localHistory ?? historyPreference;
 
   const messages = conversation?.messages ?? EMPTY_MESSAGES;
@@ -159,7 +161,10 @@ export function ConversationView({
     setEditing(false);
     setPinned(true);
     pinnedRef.current = true;
-    previousCount.current = 0;
+    // Opening a thread shows its history in place: only messages that arrive
+    // while this window watches it get an entrance animation.
+    previousCount.current = messages.length;
+    setEnteringIds(new Set());
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [conversation?.id]);
@@ -169,21 +174,41 @@ export function ConversationView({
     if (!element) return;
     const count = messages.length;
     if (count > previousCount.current) {
+      // Keep the previous few ids so a very fast reply cannot cut the user
+      // bubble's entrance short; new ids enter on their own render.
+      setEnteringIds((current) => {
+        const next = new Set<string>();
+        for (const id of Array.from(current).slice(-4)) next.add(id);
+        for (const message of messages.slice(previousCount.current)) next.add(message.id);
+        return next;
+      });
       const newest = messages[count - 1];
-      if (newest?.role === 'user' || pinnedRef.current) {
+      if (newest?.role === 'user' || (autoScroll && pinnedRef.current)) {
         pinnedRef.current = true;
         setPinned(true);
         element.scrollTop = element.scrollHeight;
+      } else if (newest?.role === 'assistant') {
+        // Following is off: leave the reader where they are and offer the
+        // intentional Jump to latest control.
+        pinnedRef.current = false;
+        setPinned(false);
       }
+    } else if (count < previousCount.current) {
+      setEnteringIds(new Set());
     }
     previousCount.current = count;
-  }, [messages]);
+  }, [messages, autoScroll]);
 
   useEffect(() => {
+    if (!autoScroll) {
+      pinnedRef.current = false;
+      setPinned(false);
+      return;
+    }
     if (!sending || !pinnedRef.current) return;
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [sending]);
+  }, [sending, autoScroll]);
 
   if (!conversation) {
     return (
@@ -410,7 +435,10 @@ export function ConversationView({
                   if (message.role === 'user') {
                     return (
                       <Fragment key={message.id}>
-                        <UserMessage message={message} />
+                        <UserMessage
+                          message={message}
+                          entering={enteringIds.has(message.id)}
+                        />
                         {renderFailures(messageFailures)}
                       </Fragment>
                     );
@@ -428,6 +456,7 @@ export function ConversationView({
                         onOpenSection={onOpenSection}
                         onRetry={onRetryMessage}
                         retryDisabled={sending}
+                        entering={enteringIds.has(message.id)}
                       />
                       {renderFailures(messageFailures)}
                     </Fragment>

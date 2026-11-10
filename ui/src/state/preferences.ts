@@ -33,6 +33,14 @@ export interface PreferencesState {
   sendShortcut: SendShortcut;
   chatTextSize: ChatTextSize;
   showTimestamps: boolean;
+  /** Animate incoming messages, the design card and thread transitions. */
+  chatAnimations: boolean;
+  /** Animate the waiting row while a model and a CAD tool are working. */
+  generationAnimations: boolean;
+  /** Keep the newest message in view while a reply arrives. */
+  autoScroll: boolean;
+  /** Show the real journal stage lines in the waiting row. */
+  showStageLines: boolean;
   setTheme(theme: ThemePreference): void;
   setDensity(density: Density): void;
   setMotion(motion: MotionPreference): void;
@@ -45,6 +53,10 @@ export interface PreferencesState {
   setSendShortcut(shortcut: SendShortcut): void;
   setChatTextSize(size: ChatTextSize): void;
   setShowTimestamps(show: boolean): void;
+  setChatAnimations(enabled: boolean): void;
+  setGenerationAnimations(enabled: boolean): void;
+  setAutoScroll(enabled: boolean): void;
+  setShowStageLines(enabled: boolean): void;
   reset(): void;
 }
 
@@ -60,6 +72,10 @@ interface PersistedPreferences {
   sendShortcut: SendShortcut;
   chatTextSize: ChatTextSize;
   showTimestamps: boolean;
+  chatAnimations: boolean;
+  generationAnimations: boolean;
+  autoScroll: boolean;
+  showStageLines: boolean;
 }
 
 const DEFAULTS: PersistedPreferences = {
@@ -74,6 +90,10 @@ const DEFAULTS: PersistedPreferences = {
   sendShortcut: 'enter',
   chatTextSize: 'default',
   showTimestamps: false,
+  chatAnimations: true,
+  generationAnimations: true,
+  autoScroll: true,
+  showStageLines: true,
 };
 
 function clampWidth(width: number): number {
@@ -137,6 +157,14 @@ function readPersisted(): PersistedPreferences {
         ? record['chatTextSize'] : DEFAULTS.chatTextSize,
       showTimestamps: typeof record['showTimestamps'] === 'boolean'
         ? record['showTimestamps'] : DEFAULTS.showTimestamps,
+      chatAnimations: typeof record['chatAnimations'] === 'boolean'
+        ? record['chatAnimations'] : DEFAULTS.chatAnimations,
+      generationAnimations: typeof record['generationAnimations'] === 'boolean'
+        ? record['generationAnimations'] : DEFAULTS.generationAnimations,
+      autoScroll: typeof record['autoScroll'] === 'boolean'
+        ? record['autoScroll'] : DEFAULTS.autoScroll,
+      showStageLines: typeof record['showStageLines'] === 'boolean'
+        ? record['showStageLines'] : DEFAULTS.showStageLines,
     };
   } catch {
     return { ...DEFAULTS };
@@ -152,10 +180,17 @@ function writePersisted(preferences: PersistedPreferences): void {
   }
 }
 
-/** Resolve and write the theme, density and motion attributes. */
+/** Resolve and write the theme, density, motion and animation attributes. */
 export function applyAppearance(): void {
   if (typeof document === 'undefined') return;
-  const { theme, density, motion, chatTextSize } = usePreferences.getState();
+  const {
+    theme,
+    density,
+    motion,
+    chatTextSize,
+    chatAnimations,
+    generationAnimations,
+  } = usePreferences.getState();
   const systemDark =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
@@ -166,6 +201,8 @@ export function applyAppearance(): void {
   root.setAttribute('data-theme-preference', theme);
   root.setAttribute('data-density', density);
   root.setAttribute('data-chat-size', chatTextSize);
+  root.setAttribute('data-chat-animations', chatAnimations ? 'on' : 'off');
+  root.setAttribute('data-generation-animations', generationAnimations ? 'on' : 'off');
   applyMotion(motion);
 }
 
@@ -212,6 +249,10 @@ function persistCurrent(): void {
     sendShortcut: state.sendShortcut,
     chatTextSize: state.chatTextSize,
     showTimestamps: state.showTimestamps,
+    chatAnimations: state.chatAnimations,
+    generationAnimations: state.generationAnimations,
+    autoScroll: state.autoScroll,
+    showStageLines: state.showStageLines,
   });
 }
 
@@ -271,6 +312,24 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
   },
   setShowTimestamps: (showTimestamps) => {
     set({ showTimestamps });
+    persistCurrent();
+  },
+  setChatAnimations: (chatAnimations) => {
+    set({ chatAnimations });
+    persistCurrent();
+    applyAppearance();
+  },
+  setGenerationAnimations: (generationAnimations) => {
+    set({ generationAnimations });
+    persistCurrent();
+    applyAppearance();
+  },
+  setAutoScroll: (autoScroll) => {
+    set({ autoScroll });
+    persistCurrent();
+  },
+  setShowStageLines: (showStageLines) => {
+    set({ showStageLines });
     persistCurrent();
   },
   reset: () => {

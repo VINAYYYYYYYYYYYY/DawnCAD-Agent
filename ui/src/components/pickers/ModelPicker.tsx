@@ -6,6 +6,8 @@ import type { ModelRow } from '../../api/types';
 import { PickerPopover } from './PickerPopover';
 
 const DEFAULT_MODEL = '__default__';
+/** The backend's own default-model row; our `__default__` row replaces it. */
+const PROVIDER_DEFAULT_ID = 'default';
 
 export interface ModelPickerProps {
   models: readonly ModelRow[];
@@ -17,6 +19,11 @@ export interface ModelPickerProps {
   disabled?: boolean;
   consentRequired?: boolean;
   consentGranted?: boolean;
+  /**
+   * The catalogue itself is gated on consent. Defaults to {@link consentRequired}
+   * for callers that only have the chat-egress flag.
+   */
+  catalogRequiresConsent?: boolean;
   /** `chip` opens an anchored dialog; `inline` renders the list in place. */
   variant?: 'chip' | 'inline';
   ariaLabel?: string;
@@ -58,6 +65,7 @@ export function ModelPicker({
   disabled = false,
   consentRequired = false,
   consentGranted = false,
+  catalogRequiresConsent,
   variant = 'chip',
   ariaLabel = 'Model',
 }: ModelPickerProps) {
@@ -69,6 +77,9 @@ export function ModelPicker({
   const options = useMemo<ModelOption[]>(() => {
     const needle = query.trim().toLowerCase();
     const filtered = models
+      // The picker's own "Default model" row means the same thing as the
+      // backend's `default` entry; showing both duplicates the choice.
+      .filter((model) => model.id !== PROVIDER_DEFAULT_ID)
       .filter((model) => !freeOnly || model.free)
       .filter(
         (model) =>
@@ -134,8 +145,9 @@ export function ModelPicker({
   };
 
   const renderPanel = (close?: () => void) => {
+    const catalogGated = (catalogRequiresConsent ?? consentRequired) && !consentGranted;
     const note =
-      consentRequired && !consentGranted
+      catalogGated && !loading && models.length === 0
         ? 'Allow this provider to receive prompts before loading its remote catalogue.'
         : null;
     return (

@@ -62,7 +62,7 @@ describe('ConversationView', () => {
 
     expect(screen.getByRole('heading', { name: 'L-bracket · 200 N' })).toBeInTheDocument();
     expect(screen.getAllByText(/measured by FreeCAD 1.1.4/).length).toBeGreaterThan(0);
-    expect(screen.getByText('claude_code · sonnet')).toBeInTheDocument();
+    expect(screen.getByText('Claude · sonnet')).toBeInTheDocument();
     expect(screen.getByText('1.2 s')).toBeInTheDocument();
     expect(screen.getByText('1,284 in · 96 out')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
@@ -126,7 +126,7 @@ describe('ConversationView', () => {
     expect(screen.queryByRole('button', { name: 'Section A–A' })).toBeNull();
   });
 
-  it('shows local · offline and em dashes for unreported duration and usage', () => {
+  it('names the local helper and shows an em dash for unreported duration without inventing usage', () => {
     render(
       <ConversationView
         {...CONVERSATION_PROPS}
@@ -143,13 +143,15 @@ describe('ConversationView', () => {
       />,
     );
 
-    expect(screen.getByText('local · offline')).toBeInTheDocument();
-    expect(
-      screen.getByTitle('No token counts were reported for this turn.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Local helper')).toBeInTheDocument();
     expect(
       screen.getByTitle('No round-trip duration was recorded for this turn.'),
     ).toBeInTheDocument();
+    // No token row at all: the panel must not imply usage the provider never reported.
+    expect(
+      screen.queryByTitle('No token counts were reported for this turn.'),
+    ).toBeNull();
+    expect(screen.queryByText(/in · .* out/)).toBeNull();
   });
 
   it('shows honest waiting with real stage lines and a cancelled notice', () => {
@@ -215,13 +217,13 @@ describe('ConversationView', () => {
       <ConversationView
         {...CONVERSATION_PROPS}
         conversation={makeConversation({ messages: [] })}
-        cadProviderId={null}
         onUsePrompt={onUsePrompt}
       />,
     );
 
     expect(screen.getByRole('heading', { name: 'How can I help?' })).toBeInTheDocument();
-    expect(screen.getByText(/No CAD tool selected/)).toBeInTheDocument();
+    // The missing-CAD hint now lives on the composer chip, not in the empty thread.
+    expect(screen.queryByText(/No CAD tool selected/)).toBeNull();
     await user.click(screen.getByRole('button', { name: /Size an L-bracket/ }));
     expect(onUsePrompt).toHaveBeenCalledTimes(1);
     expect(onUsePrompt.mock.calls[0]?.[0]).toContain('200 N downward load');

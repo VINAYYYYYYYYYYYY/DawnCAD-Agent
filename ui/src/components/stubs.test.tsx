@@ -424,12 +424,14 @@ describe('SettingsDialog stub', () => {
     appVersion: '0.1.0',
   };
 
-  it('renders the seven settings sections', () => {
+  it('renders every settings section', () => {
     render(<SettingsDialog {...props} />);
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
     for (const label of [
       'General',
-      'Models & keys',
+      'Chat',
+      'Generation',
+      'AI providers',
       'CAD tools',
       'Connection',
       'Data & privacy',
@@ -441,9 +443,29 @@ describe('SettingsDialog stub', () => {
   });
 
   it('explains that keys are one-way', () => {
-    render(<SettingsDialog {...props} section="models" />);
+    render(
+      <SettingsDialog
+        {...props}
+        section="models"
+        settings={{
+          offline: false,
+          credentials: [],
+          providers: [
+            {
+              id: 'openai',
+              name: 'OpenAI',
+              configured: true,
+              notes: '',
+              available: true,
+              reason: null,
+              source: 'stored',
+            },
+          ],
+        }}
+      />,
+    );
     expect(
-      screen.getByText(/They are never returned to this window, never logged/),
+      screen.getByText(/Keys are saved locally and cannot be read back/),
     ).toBeInTheDocument();
   });
 });

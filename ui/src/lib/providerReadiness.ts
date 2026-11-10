@@ -47,6 +47,8 @@ interface CliHint {
   name: string;
   binary: string;
   envVar: string;
+  /** The CLI's own explicit sign-in command, never a guess. */
+  loginCommand: string;
 }
 
 const CLI_HINTS: Readonly<Record<string, CliHint>> = {
@@ -54,23 +56,27 @@ const CLI_HINTS: Readonly<Record<string, CliHint>> = {
     name: 'Codex CLI',
     binary: 'codex',
     envVar: 'KALA_STUDIO_CODEX_CLI_PATH',
+    loginCommand: 'codex login',
   },
   claude_code: {
     name: 'Claude Code CLI',
     binary: 'claude',
     envVar: 'KALA_STUDIO_CLAUDE_CLI_PATH',
+    loginCommand: 'claude auth login',
   },
   opencode_cli: {
     name: 'OpenCode CLI',
     binary: 'opencode',
     envVar: 'KALA_STUDIO_OPENCODE_CLI_PATH',
+    loginCommand: 'opencode auth login',
   },
 };
 
 const ENVIRONMENT_RE =
   /private working directory|could not be created|temporary directory|tmpdir|permission denied/i;
 const BINARY_RE =
-  /not found|not be started|could not be started|usable version|not executable|no such file|command not found|\bpath\b/i;
+  /not found|not be started|could not be started|not executable|no such file|command not found|\bpath\b/i;
+const VERSION_RE = /usable version|version check|--version/i;
 const AUTH_RE = /not signed in|sign[ -]?in|logged in|login|authenticat|credential/i;
 const AUTH_UNCLEAR_RE =
   /did not report a clear (?:sign[ -]?in|login) state|sign[ -]?in status could not be checked|could not be checked/i;
@@ -108,6 +114,7 @@ function cliHint(provider: ProviderRecord): CliHint {
       name: provider.name,
       binary: provider.id,
       envVar: 'PATH',
+      loginCommand: `${provider.id} login`,
     }
   );
 }
@@ -169,6 +176,18 @@ function unavailableReadiness(provider: ProviderRecord, reason: string): Provide
       blocked: true,
     };
   }
+  if (VERSION_RE.test(reason)) {
+    return {
+      kind: 'unavailable',
+      label: 'version check failed',
+      badgeLabel: 'Version check failed',
+      tone: 'warning',
+      reason: reason || null,
+      guidance: `The ${hint.name} is installed but its version check failed. Run \`${hint.binary} --version\` in a terminal, fix what it reports, then choose Check again.`,
+      pending: false,
+      blocked: true,
+    };
+  }
   if (BINARY_RE.test(reason)) {
     return {
       kind: 'missing-binary',
@@ -200,7 +219,7 @@ function unavailableReadiness(provider: ProviderRecord, reason: string): Provide
       badgeLabel: 'Sign-in required',
       tone: 'warning',
       reason: reason || null,
-      guidance: `Sign in with the ${hint.name} in a terminal (\`${hint.binary}\`), then choose Check again. Kala never sees or stores the CLI sign-in.`,
+      guidance: `Sign in with the ${hint.name} in a terminal (\`${hint.loginCommand}\`), then choose Check again. Kala never sees or stores the CLI sign-in.`,
       pending: false,
       blocked: true,
     };
