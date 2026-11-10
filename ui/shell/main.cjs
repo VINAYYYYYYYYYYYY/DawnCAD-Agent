@@ -17,7 +17,7 @@
 
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell } = require('electron');
 const path = require('node:path');
 
 const {
@@ -38,6 +38,7 @@ const {
 } = require('./launcher.cjs');
 const {
   attachSecurityPolicy,
+  denyPopupsOpeningExternally,
   validateIpcSender,
 } = require('./security.cjs');
 
@@ -103,9 +104,14 @@ function installPermissionPolicy() {
   }
 }
 
+/** Open an allowlisted provider key page in the operator's own browser. */
+function openExternalLink(url) {
+  return shell.openExternal(url, { activate: true });
+}
+
 function installGlobalWebContentsPolicy() {
   app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.setWindowOpenHandler(denyPopupsOpeningExternally(openExternalLink));
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
 }
@@ -164,7 +170,7 @@ function createWindow(origin, token) {
   });
 
   registerIpc(win, origin, token);
-  attachSecurityPolicy(win, origin);
+  attachSecurityPolicy(win, origin, openExternalLink);
 
   win.once('ready-to-show', () => {
     win.show();

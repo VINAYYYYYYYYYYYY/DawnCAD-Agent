@@ -404,6 +404,30 @@ test('attachSecurityPolicy denies off-origin navigation, popups and webviews', (
   assert.deepEqual(webContents.windowOpenHandler(), { action: 'deny' });
 });
 
+test('key links open only allowlisted https pages, outside the app', async () => {
+  const { externalLinkUrl, denyPopupsOpeningExternally } = require('../security.cjs');
+  assert.equal(externalLinkUrl('https://opencode.ai/console'), 'https://opencode.ai/console');
+  assert.equal(externalLinkUrl('https://console.anthropic.com/settings/keys'), 'https://console.anthropic.com/settings/keys');
+  for (const bad of [
+    'http://opencode.ai/console',
+    'https://opencode.ai.evil.example/',
+    'https://user:pw@opencode.ai/',
+    'https://opencode.ai:8443/',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'https://evil.example/',
+    'not a url',
+  ]) {
+    assert.equal(externalLinkUrl(bad), null, bad);
+  }
+  const opened = [];
+  const handler = denyPopupsOpeningExternally((url) => opened.push(url));
+  assert.deepEqual(handler({ url: 'https://openrouter.ai/keys' }), { action: 'deny' });
+  assert.deepEqual(handler({ url: 'https://evil.example/' }), { action: 'deny' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(opened, ['https://openrouter.ai/keys']);
+});
+
 test('the preload exposes only the validated dawncad bridge', async () => {
   const calls = [];
   const exposed = {};
