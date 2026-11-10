@@ -963,6 +963,15 @@ const NO_DESIGN_PROSE: &str = "Design intent received.";
 /// The honest text for a turn that produced no design.
 fn no_build_text(prose: &str, reason: &str) -> String {
     if prose == NO_DESIGN_PROSE {
+        return format!("No part was built: {reason}");
+    }
+    // The model often closes its own question with the same sentence; say it
+    // once.
+    let trimmed = prose.trim_end();
+    let prose = trimmed
+        .strip_suffix("No part was built.")
+        .map_or(trimmed, str::trim_end);
+    if prose.is_empty() {
         format!("No part was built: {reason}")
     } else {
         format!("{prose} No part was built: {reason}")
@@ -2412,6 +2421,13 @@ mod tests {
         assert_eq!(
             no_build_text("What thickness?", "the reply did not include a design."),
             "What thickness? No part was built: the reply did not include a design."
+        );
+        assert_eq!(
+            no_build_text(
+                "Please give the sizes. No part was built.",
+                "the reply did not include a design."
+            ),
+            "Please give the sizes. No part was built: the reply did not include a design."
         );
     }
 

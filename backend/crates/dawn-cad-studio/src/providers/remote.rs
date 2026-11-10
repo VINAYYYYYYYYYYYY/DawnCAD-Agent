@@ -43,6 +43,16 @@ pub const STUDIO_REQUEST_TIMEOUT_SECONDS: u64 = 120;
 /// more than a plain chat budget to author a non-template `ConstructionScript`, and the
 /// turn may spend one repair call.
 pub const STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS: u64 = 180;
+/// The wall deadline of one streamed provider call. A reasoning model that
+/// keeps sending tokens is never cut off by the silence budget, so this is
+/// the bound on the whole call: 15 minutes.
+pub const STREAM_WALL_TIMEOUT_SECONDS: u64 = 900;
+/// The largest raw event stream one streamed call may send. Every token is
+/// one SSE event of a few hundred bytes, so a long reasoning reply is many
+/// megabytes on the wire while its assembled text stays small.
+pub const MAX_STREAM_BYTES: usize = 64 * 1_000_000;
+/// The largest reasoning text kept from one streamed reply.
+const MAX_STREAM_REASONING_BYTES: usize = 200_000;
 /// The wall deadline of one CAD build, in seconds.
 pub const DESIGN_BUILD_TIMEOUT_SECONDS: u64 = 1_800;
 /// A design turn builds at most twice: the first attempt and one repair build.
@@ -50,8 +60,7 @@ pub const DESIGN_TURN_BUILD_ATTEMPTS: u64 = 2;
 /// The backend's own worst-case wall time for one design turn, in seconds.
 #[must_use]
 pub const fn design_turn_budget_seconds() -> u64 {
-    DESIGN_TURN_BUILD_ATTEMPTS
-        * (STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS + DESIGN_BUILD_TIMEOUT_SECONDS)
+    DESIGN_TURN_BUILD_ATTEMPTS * (STREAM_WALL_TIMEOUT_SECONDS + DESIGN_BUILD_TIMEOUT_SECONDS)
 }
 pub const MAX_HTTP_RESPONSE_BYTES: usize = 1_000_000;
 pub const MAX_KEY_LENGTH: usize = 256;
@@ -71,7 +80,16 @@ pub struct RemoteRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Without streaming, the whole exchange's deadline. With streaming, the
+    /// longest the provider may stay silent: before the headers and between
+    /// two chunks. The stream as a whole is bounded by
+    /// [`STREAM_WALL_TIMEOUT_SECONDS`].
     pub timeout: Duration,
+    /// Ask an OpenAI-compatible provider to stream (`"stream": true`). The
+    /// production transport reassembles the stream into the same
+    /// `chat.completion` JSON a non-streamed reply carries, so every reader
+    /// downstream stays unchanged. Test transports may ignore it.
+    pub stream: bool,
 }
 
 /// One outbound bounded GET request (the provider model catalog).
@@ -232,6 +250,9 @@ impl HttpTransport for ReqwestTransport {
                 }
                 _ => self.client.clone(),
             };
+            if request.stream {
+                return post_streamed(&client, request).await;
+            }
             let mut builder = client
                 .post(&request.url)
                 .timeout(request.timeout)
@@ -346,6 +367,233 @@ impl HttpTransport for ReqwestTransport {
                 content_length,
                 body,
             })
+        })
+    }
+}
+
+/// Turn a non-streamed OpenAI chat body into its streamed form: the same
+/// request with `"stream": true` and usage in the final chunk.
+fn streamed_body(body: &[u8]) -> Result<Vec<u8>, TransportError> {
+    let mut value: Value = serde_json::from_slice(body).map_err(|_| {
+        TransportError::Internal("the provider request body is not JSON".to_owned())
+    })?;
+    let Value::Object(object) = &mut value else {
+        return Err(TransportError::Internal(
+            "the provider request body is not a JSON object".to_owned(),
+        ));
+    };
+    object.insert("stream".to_owned(), Value::Bool(true));
+    object.insert(
+        "stream_options".to_owned(),
+        serde_json::json!({"include_usage": true}),
+    );
+    serde_json::to_vec(&value)
+        .map_err(|_| TransportError::Internal("the provider request body is not JSON".to_owned()))
+}
+
+/// One streamed OpenAI-compatible chat call, reassembled.
+///
+/// `request.timeout` bounds every silence (until the headers, then between
+/// two chunks); [`STREAM_WALL_TIMEOUT_SECONDS`] bounds the whole call. An
+/// error status, or a provider that answers with plain JSON instead of an
+/// event stream, is read as one bounded body exactly like a non-streamed
+/// call.
+async fn post_streamed(
+    client: &reqwest::Client,
+    request: RemoteRequest,
+) -> Result<RemoteResponse, TransportError> {
+    let silence = request.timeout;
+    let body = streamed_body(&request.body)?;
+    let mut builder = client
+        .post(&request.url)
+        .timeout(Duration::from_secs(STREAM_WALL_TIMEOUT_SECONDS))
+        .body(body);
+    for (name, value) in request.headers {
+        builder = builder.header(name, value);
+    }
+    let mut response = match tokio::time::timeout(silence, builder.send()).await {
+        Err(_) => return Err(TransportError::Timeout),
+        Ok(Err(error)) => return Err(map_reqwest_error(&error)),
+        Ok(Ok(response)) => response,
+    };
+    let status = response.status().as_u16();
+    let reason = response
+        .status()
+        .canonical_reason()
+        .map(std::string::ToString::to_string);
+    let is_event_stream = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("text/event-stream"));
+    let limit = if status == 200 && is_event_stream {
+        MAX_STREAM_BYTES
+    } else {
+        MAX_HTTP_RESPONSE_BYTES
+    };
+    let mut raw = Vec::new();
+    let mut assembler = StreamAssembler::default();
+    loop {
+        let chunk = match tokio::time::timeout(silence, response.chunk()).await {
+            Err(_) => return Err(TransportError::Timeout),
+            Ok(Err(error)) => return Err(map_reqwest_error(&error)),
+            Ok(Ok(None)) => break,
+            Ok(Ok(Some(chunk))) => chunk,
+        };
+        if raw.len() + chunk.len() > limit {
+            return Err(TransportError::TooLarge(
+                "the provider response exceeded the bounded size during read".to_owned(),
+            ));
+        }
+        raw.extend_from_slice(&chunk);
+        if limit == MAX_STREAM_BYTES {
+            // Consume whole lines as they arrive so the buffer stays small.
+            while let Some(end) = raw.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = raw.drain(..=end).collect();
+                assembler.line(&line);
+            }
+            if assembler.done {
+                break;
+            }
+        }
+    }
+    let (status, body) = if limit == MAX_STREAM_BYTES {
+        if !raw.is_empty() {
+            assembler.line(&raw);
+        }
+        let failed = assembler.error.is_some();
+        let body = assembler.finish()?;
+        // An error event inside a 200 stream is a provider failure: answer
+        // it with an error status so the usual status mapping reads it.
+        (if failed { 500 } else { status }, body)
+    } else {
+        (status, raw)
+    };
+    Ok(RemoteResponse {
+        status,
+        reason,
+        content_length: Some(body.len() as u64),
+        body,
+    })
+}
+
+/// Rebuilds one `chat.completion` object from OpenAI-style SSE chunks.
+#[derive(Default)]
+struct StreamAssembler {
+    id: Option<Value>,
+    model: Option<Value>,
+    content: String,
+    reasoning: String,
+    finish_reason: Option<Value>,
+    usage: Option<Value>,
+    error: Option<Value>,
+    events: usize,
+    done: bool,
+}
+
+impl StreamAssembler {
+    fn line(&mut self, line: &[u8]) {
+        let Ok(line) = std::str::from_utf8(line) else {
+            return;
+        };
+        let line = line.trim();
+        let Some(data) = line.strip_prefix("data:") else {
+            return;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            self.done = true;
+            return;
+        }
+        let Ok(Value::Object(event)) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        self.events += 1;
+        if let Some(error) = event.get("error") {
+            self.error = Some(error.clone());
+            return;
+        }
+        if self.id.is_none() {
+            self.id = event.get("id").cloned();
+        }
+        if self.model.is_none() {
+            self.model = event.get("model").cloned();
+        }
+        if let Some(usage) = event.get("usage").filter(|usage| usage.is_object()) {
+            self.usage = Some(usage.clone());
+        }
+        let Some(Value::Array(choices)) = event.get("choices") else {
+            return;
+        };
+        let Some(Value::Object(choice)) = choices.first() else {
+            return;
+        };
+        if let Some(reason) = choice.get("finish_reason").filter(|value| !value.is_null()) {
+            self.finish_reason = Some(reason.clone());
+        }
+        let Some(Value::Object(delta)) = choice.get("delta") else {
+            return;
+        };
+        if let Some(Value::String(text)) = delta.get("content") {
+            if self.content.len() + text.len() <= MAX_HTTP_RESPONSE_BYTES {
+                self.content.push_str(text);
+            }
+        }
+        for key in ["reasoning_content", "reasoning"] {
+            if let Some(Value::String(text)) = delta.get(key) {
+                if self.reasoning.len() + text.len() <= MAX_STREAM_REASONING_BYTES {
+                    self.reasoning.push_str(text);
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> Result<Vec<u8>, TransportError> {
+        if let Some(error) = self.error {
+            // A mid-stream error event: hand back the provider's own error
+            // object so the usual error reading names it.
+            return serde_json::to_vec(&serde_json::json!({ "error": error })).map_err(|_| {
+                TransportError::Internal("the provider stream could not be assembled".to_owned())
+            });
+        }
+        if self.events == 0 {
+            return Err(TransportError::Network(
+                "the provider stream ended before any event".to_owned(),
+            ));
+        }
+        let mut message = serde_json::Map::new();
+        message.insert("role".to_owned(), Value::String("assistant".to_owned()));
+        message.insert("content".to_owned(), Value::String(self.content));
+        if !self.reasoning.is_empty() {
+            message.insert(
+                "reasoning_content".to_owned(),
+                Value::String(self.reasoning),
+            );
+        }
+        let mut object = serde_json::Map::new();
+        if let Some(id) = self.id {
+            object.insert("id".to_owned(), id);
+        }
+        object.insert(
+            "object".to_owned(),
+            Value::String("chat.completion".to_owned()),
+        );
+        if let Some(model) = self.model {
+            object.insert("model".to_owned(), model);
+        }
+        object.insert(
+            "choices".to_owned(),
+            serde_json::json!([{
+                "index": 0,
+                "finish_reason": self.finish_reason.unwrap_or(Value::Null),
+                "message": Value::Object(message),
+            }]),
+        );
+        if let Some(usage) = self.usage {
+            object.insert("usage".to_owned(), usage);
+        }
+        serde_json::to_vec(&Value::Object(object)).map_err(|_| {
+            TransportError::Internal("the provider stream could not be assembled".to_owned())
         })
     }
 }
@@ -981,6 +1229,7 @@ pub async fn chat(
         headers,
         body,
         timeout,
+        stream: spec.protocol == Protocol::OpenAiChat,
     };
     let response = match transport.post(request).await {
         Ok(response) => response,
@@ -2115,7 +2364,7 @@ mod tests {
     #[test]
     fn the_design_turn_budget_is_built_from_the_real_provider_budgets() {
         assert_eq!(DESIGN_TURN_BUILD_ATTEMPTS, 2);
-        assert_eq!(design_turn_budget_seconds(), 3_960);
+        assert_eq!(design_turn_budget_seconds(), 5_400);
     }
 }
 
@@ -2153,5 +2402,138 @@ mod status_mapping_tests {
         );
         assert_eq!(code(500, "{}"), "provider_protocol_error");
         assert!(checked_response(&response(200, "{}")).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn event(delta: &str, extra: &str) -> String {
+        format!(
+            "data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"index\":0,\"finish_reason\":null,\"delta\":{delta}}}]{extra}}}\n\n"
+        )
+    }
+
+    #[test]
+    fn the_assembler_rebuilds_one_chat_completion() {
+        let mut assembler = StreamAssembler::default();
+        for line in [
+            event(r#"{"role":"assistant","content":""}"#, ""),
+            event(r#"{"reasoning_content":"think "}"#, ""),
+            event(r#"{"reasoning_content":"more"}"#, ""),
+            event(r#"{"content":"Hi "}"#, ""),
+            event(r#"{"content":"there"}"#, ""),
+            r#"data: {"id":"c1","model":"m","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"prompt_tokens":3,"completion_tokens":5}}"#.to_owned(),
+            "data: [DONE]".to_owned(),
+        ] {
+            for part in line.split_inclusive('\n') {
+                assembler.line(part.as_bytes());
+            }
+        }
+        assert!(assembler.done);
+        let body = assembler.finish().unwrap();
+        let (content, model, reasoning, _signature, usage) = read_openai_response(&body).unwrap();
+        assert_eq!(content, "Hi there");
+        assert_eq!(model.as_deref(), Some("m"));
+        assert_eq!(reasoning.as_deref(), Some("think more"));
+        assert_eq!(usage.input_tokens, Some(3));
+        assert_eq!(usage.output_tokens, Some(5));
+    }
+
+    #[test]
+    fn a_streamed_body_asks_for_the_stream_and_its_usage() {
+        let body =
+            streamed_body(br#"{"model": "m", "stream": false, "temperature": 0.2}"#).unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["stream"], Value::Bool(true));
+        assert_eq!(value["stream_options"]["include_usage"], Value::Bool(true));
+        assert_eq!(value["model"], "m");
+    }
+
+    #[test]
+    fn an_error_event_or_an_empty_stream_is_a_failure() {
+        let mut assembler = StreamAssembler::default();
+        assembler.line(br#"data: {"error":{"message":"usage limit reached"}}"#);
+        assert!(assembler.error.is_some());
+        let body = assembler.finish().unwrap();
+        assert!(String::from_utf8(body).unwrap().contains("usage limit"));
+        assert!(matches!(
+            StreamAssembler::default().finish(),
+            Err(TransportError::Network(_))
+        ));
+    }
+
+    /// Serve one SSE reply: `events` chunks, `gap` apart, after `delay`.
+    async fn sse_server(events: usize, gap: Duration, delay: Duration) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = vec![0_u8; 65_536];
+            let _ = socket.read(&mut buffer).await;
+            tokio::time::sleep(delay).await;
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
+            if socket.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+            let send = |text: String| {
+                let chunk = format!("{:x}\r\n{text}\r\n", text.len());
+                chunk.into_bytes()
+            };
+            for index in 0..events {
+                let text = event(&format!(r#"{{"content":"{index} "}}"#), "");
+                if socket.write_all(&send(text)).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(gap).await;
+            }
+            let _ = socket.write_all(&send("data: [DONE]\n\n".to_owned())).await;
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        format!("http://{address}/v1/chat/completions")
+    }
+
+    fn streamed_request(url: String, silence: Duration) -> RemoteRequest {
+        RemoteRequest {
+            url,
+            headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+            body: br#"{"model": "m", "messages": [], "stream": false}"#.to_vec(),
+            timeout: silence,
+            stream: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_keeps_talking_outlives_its_silence_budget() {
+        // Eight chunks 150 ms apart: 1.2 s in all against a 500 ms silence budget.
+        let url = sse_server(8, Duration::from_millis(150), Duration::ZERO).await;
+        let transport = ReqwestTransport::new().unwrap();
+        let response = transport
+            .post(streamed_request(url, Duration::from_millis(500)))
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        let (content, ..) = read_openai_response(&response.body).unwrap();
+        assert_eq!(content, "0 1 2 3 4 5 6 7 ");
+    }
+
+    #[tokio::test]
+    async fn a_silent_stream_times_out() {
+        let url = sse_server(3, Duration::from_millis(900), Duration::ZERO).await;
+        let transport = ReqwestTransport::new().unwrap();
+        let error = transport
+            .post(streamed_request(url, Duration::from_millis(300)))
+            .await
+            .unwrap_err();
+        assert_eq!(error, TransportError::Timeout);
+
+        let url = sse_server(1, Duration::ZERO, Duration::from_millis(900)).await;
+        let error = transport
+            .post(streamed_request(url, Duration::from_millis(300)))
+            .await
+            .unwrap_err();
+        assert_eq!(error, TransportError::Timeout);
     }
 }

@@ -89,8 +89,15 @@ These follow OpenCode's own documentation (opencode.ai/docs/zen and
   documented host and port. For Bedrock and Azure, that is the host built
   from a validated region or resource. Local providers must be on a
   loopback address. Redirects are refused.
-- **Bounded responses and time:** response bodies are capped at 1 MB. A
-  plain chat has 120 s and a design turn 180 s.
+- **Streaming and time:** OpenAI-compatible providers (OpenCode, OpenRouter,
+  Vercel, DeepSeek, Ollama and the rest of the OpenAI-chat rows) are called
+  with `"stream": true`, and the reply is reassembled before it is read.
+  The limit is on *silence*: 120 s for a plain chat and 180 s for a design
+  call, both before the headers and between two chunks. A reasoning model
+  that keeps sending tokens is not cut off; one call's wall cap is 900 s.
+  The raw stream is capped at 64 MB and the assembled text at 1 MB.
+  Anthropic, Gemini and Bedrock are not streamed: their whole call has the
+  120 s / 180 s limit and a 1 MB body cap.
 - **Redaction:** the prompt passes through the gateway redactor before it
   leaves the machine.
 - **Consent:** a remote call needs `allow_remote=true`. Local providers

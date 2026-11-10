@@ -105,9 +105,10 @@ async fn the_native_backend_builds_a_design_without_python() {
     assert_eq!(document["design_available"], json!(true));
     assert_eq!(document["step_available"], json!(true));
     assert_eq!(document["geometry_worker"]["state"], json!("ready"));
-    // The backend publishes its own worst-case design-turn budget: two model
-    // calls (180 s) plus two FreeCAD builds (1 800 s) = 3 960 s.
-    assert_eq!(document["design_turn_budget_seconds"], json!(3_960));
+    // The backend publishes its own worst-case design-turn budget: two
+    // streamed model calls (900 s wall) plus two FreeCAD builds (1 800 s)
+    // = 5 400 s.
+    assert_eq!(document["design_turn_budget_seconds"], json!(5_400));
 
     let response = post(server.addr, "/api/studio/design", &bracket()).await;
     assert_eq!(response.status, 200, "{}", response.body_text());

@@ -128,6 +128,7 @@ fn request(url: &str) -> RemoteRequest {
         headers: vec![("Accept".to_owned(), "application/json".to_owned())],
         body: b"{}".to_vec(),
         timeout: std::time::Duration::from_secs(10),
+        stream: false,
     }
 }
 
