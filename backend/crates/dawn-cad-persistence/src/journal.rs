@@ -8,7 +8,7 @@
 use chrono::{DateTime, Utc};
 use dawn_cad_json::{
     CanonicalValue, ChainVerification as TypedChainVerification, EventChainFields,
-    GENESIS_PREVIOUS_DIGEST, Sha256Digest, chain_digest,
+    GENESIS_PREVIOUS_DIGEST, Sha256Digest, chain_digest, chain_digest_matches,
 };
 use rusqlite::{Connection, Row, params};
 
@@ -582,14 +582,13 @@ pub fn verify_chain_on(connection: &Connection) -> Result<ChainVerification, Per
             .into());
         }
         let fields = chain_fields(&validated)?;
-        let digest = chain_digest(&fields);
-        if digest != validated.event_digest {
+        if !chain_digest_matches(&fields, validated.event_digest) {
             return Err(JournalIntegrityError::EventDigest {
                 sequence: validated.sequence,
             }
             .into());
         }
-        previous_event_digest = digest;
+        previous_event_digest = validated.event_digest;
         expected_sequence += 1;
     }
     let event_count = (expected_sequence - 1) as u64;
@@ -619,7 +618,7 @@ fn verified_tail(connection: &Connection) -> Result<(Option<i64>, Sha256Digest),
     let raw = read_raw_event(row)?;
     let validated = validate_event_row(raw)?;
     let fields = chain_fields(&validated)?;
-    if chain_digest(&fields) != validated.event_digest {
+    if !chain_digest_matches(&fields, validated.event_digest) {
         return Err(JournalIntegrityError::EventDigest {
             sequence: validated.sequence,
         }
@@ -632,7 +631,7 @@ fn event_from_row(row: &Row<'_>) -> Result<Event, PersistenceError> {
     let raw = read_raw_event(row)?;
     let validated = validate_event_row(raw)?;
     let fields = chain_fields(&validated)?;
-    if chain_digest(&fields) != validated.event_digest {
+    if !chain_digest_matches(&fields, validated.event_digest) {
         return Err(PersistenceError::EventDigestVerification);
     }
     Ok(Event {

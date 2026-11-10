@@ -32,7 +32,8 @@ mod value;
 
 pub use chain::{
     CHAIN_ALGORITHM, CHAIN_DOMAIN, ChainVerification, ChainVerifyError, EventChainFields,
-    GENESIS_PREVIOUS_DIGEST, chain_digest, chain_preimage, payload_digest, verify_chain,
+    GENESIS_PREVIOUS_DIGEST, chain_digest, chain_digest_matches, chain_preimage, payload_digest,
+    verify_chain,
 };
 pub use digest::Sha256Digest;
 pub use dump::canonical_dumps;

@@ -31,6 +31,74 @@ fn tamper(path: &Path, statement: &str) {
     connection.close().expect("close the tampered database");
 }
 
+#[test]
+fn historical_kala_rows_survive_rename_append_and_reopen_without_rewriting() {
+    use sha2::{Digest, Sha256};
+    let directory = TempDir::new().unwrap();
+    let journal = open(directory.path());
+    let first = journal.append_json("chat.turn", r#"{"ok":true}"#).unwrap();
+    let path = journal.database_path().to_owned();
+    drop(journal);
+
+    // Reproduce the released pre-rename writer independently of the library.
+    let parts = [
+        "kala-agent.event-chain.v1.sha256",
+        "1",
+        "chat.turn",
+        "studio",
+        "",
+        "",
+        first.occurred_at.as_str(),
+        first.digest.as_str(),
+        first.previous_event_digest.as_str(),
+    ];
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    let legacy = format!("{:x}", hasher.finalize());
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "UPDATE studio_events SET event_digest = ? WHERE sequence = 1",
+            [&legacy],
+        )
+        .unwrap();
+    drop(connection);
+
+    let journal = open(directory.path());
+    let verified = journal.verify().unwrap();
+    assert!(verified.ok);
+    assert_eq!(verified.head_digest.as_deref(), Some(legacy.as_str()));
+    let second = journal.append_json("chat.turn", r#"{"ok":false}"#).unwrap();
+    assert_eq!(second.previous_event_digest, legacy);
+    assert!(journal.verify().unwrap().ok);
+    drop(journal);
+
+    let journal = open(directory.path());
+    assert!(journal.verify().unwrap().ok);
+    let connection = Connection::open(&path).unwrap();
+    let unchanged: String = connection
+        .query_row(
+            "SELECT event_digest FROM studio_events WHERE sequence=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(unchanged, legacy);
+    connection
+        .execute(
+            "UPDATE studio_events SET event_type='tampered' WHERE sequence=1",
+            [],
+        )
+        .unwrap();
+    let broken = journal.verify().unwrap();
+    assert!(!broken.ok);
+    assert_eq!(broken.first_bad_sequence, Some(1));
+    assert!(journal.append_json("chat.turn", "{}").is_err());
+}
+
 // --- append ---
 
 #[test]

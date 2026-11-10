@@ -6,7 +6,7 @@
 //! keeps the BLOB storage class in a TEXT-affinity column) and of a column
 //! that holds a value which is not text at all.
 
-use dawn_cad_json::{EventChainFields, Sha256Digest, chain_digest};
+use dawn_cad_json::{EventChainFields, Sha256Digest, chain_digest_matches};
 use dawn_cad_persistence::{is_lowercase_sha256_hex, sha256_text};
 use rusqlite::Row;
 use rusqlite::types::Value;
@@ -147,5 +147,6 @@ pub(crate) fn row_is_self_consistent(row: &RawRow) -> bool {
         payload_digest: sha256_text(&row.payload_json),
         previous_event_digest,
     };
-    chain_digest(&fields).to_hex() == row.event_digest
+    Sha256Digest::from_hex(&row.event_digest)
+        .is_some_and(|digest| chain_digest_matches(&fields, digest))
 }

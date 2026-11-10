@@ -137,3 +137,13 @@ it. The sun then rests fully risen.
 Calm and plain. Say what was built, what was measured and what is unknown. Never
 claim a check that did not run; a missing value prints `—`. No exclamation
 marks and no emoji in product UI.
+
+## 8. Journal format compatibility
+
+Journal hash-domain strings are persisted format identifiers. Product naming
+changes must not rename them. New events use the released
+`dawn-cad-agent.event-chain.v1.sha256` format. Readers also verify the historical
+`kala-agent.event-chain.v1.sha256` format, including a journal that crosses the
+rename boundary. Both formats hash the same complete set of fields and links.
+Historical payloads and event hashes are preserved byte for byte; verification
+does not migrate, rewrite or bless changed history.

@@ -2,8 +2,12 @@ use thiserror::Error;
 
 use crate::digest::{Sha256Digest, sha256_bytes};
 
-/// Chain hash domain, exactly as stored by the Python journal.
+/// Current chain hash domain. These bytes are a persisted format identifier,
+/// not a display name: product renames must never change them again.
 pub const CHAIN_DOMAIN: &str = "dawn-cad-agent.event-chain.v1.sha256";
+/// Historical format used before the Kala → Dawn rename. Read compatibility
+/// preserves those exact event digests without rewriting or rehashing history.
+const LEGACY_CHAIN_DOMAIN: &str = "kala-agent.event-chain.v1.sha256";
 /// Digest algorithm recorded in the chain domain.
 pub const CHAIN_ALGORITHM: &str = "sha256";
 /// Previous digest of the first journal event.
@@ -70,8 +74,12 @@ impl EventChainFields {
 /// Every length is a big-endian `u64` of the UTF-8 byte length. The domain is
 /// covered too, unlike a bare field concatenation.
 pub fn chain_preimage(fields: &EventChainFields) -> Vec<u8> {
+    chain_preimage_with_domain(fields, CHAIN_DOMAIN)
+}
+
+fn chain_preimage_with_domain(fields: &EventChainFields, domain: &str) -> Vec<u8> {
     let mut preimage = Vec::with_capacity(256);
-    append_length_prefixed(&mut preimage, CHAIN_DOMAIN);
+    append_length_prefixed(&mut preimage, domain);
     for part in fields.preimage_parts() {
         append_length_prefixed(&mut preimage, &part);
     }
@@ -81,6 +89,13 @@ pub fn chain_preimage(fields: &EventChainFields) -> Vec<u8> {
 /// Compute the journal event digest for typed fields.
 pub fn chain_digest(fields: &EventChainFields) -> Sha256Digest {
     sha256_bytes(&chain_preimage(fields))
+}
+
+/// Verify either of the two released formats, covering all the same fields.
+/// No stored value is changed and arbitrary domains are never accepted.
+pub fn chain_digest_matches(fields: &EventChainFields, stored: Sha256Digest) -> bool {
+    chain_digest(fields) == stored
+        || sha256_bytes(&chain_preimage_with_domain(fields, LEGACY_CHAIN_DOMAIN)) == stored
 }
 
 /// SHA-256 of the UTF-8 bytes of a persisted canonical payload JSON string.
@@ -167,14 +182,17 @@ pub fn verify_chain(
                 sequence: fields.sequence,
             });
         }
-        let digest = chain_digest(fields);
-        if let Some(stored) = stored_digests {
-            if stored[index] != digest {
+        let digest = if let Some(stored) = stored_digests {
+            if !chain_digest_matches(fields, stored[index]) {
                 return Err(ChainVerifyError::EventDigestMismatch {
                     sequence: fields.sequence,
                 });
             }
-        }
+            // Link to the actual verified bytes, including historical hashes.
+            stored[index]
+        } else {
+            chain_digest(fields)
+        };
         expected_previous = digest;
     }
     Ok(ChainVerification {
@@ -243,5 +261,37 @@ mod tests {
         empty.workflow_id = Some(String::new());
         empty.run_id = Some(String::new());
         assert_eq!(chain_digest(&fields()), chain_digest(&empty));
+    }
+
+    #[test]
+    fn historical_hash_is_stable_and_mixed_chains_keep_the_stored_head() {
+        let historical = fields();
+        let old = Sha256Digest::from_hex(
+            "f73047cb6c83dc870b23a391b623de115de9ec20d1c2beb4f8e44cb90fd02d31",
+        )
+        .unwrap();
+        assert!(chain_digest_matches(&historical, old));
+        assert_ne!(chain_digest(&historical), old);
+        let mut next = fields();
+        next.sequence = 2;
+        next.previous_event_digest = old;
+        let head = chain_digest(&next);
+        let events = [historical.clone(), next];
+        assert_eq!(
+            verify_chain(&events, Some(&[old, head]))
+                .unwrap()
+                .head_event_digest,
+            Some(head)
+        );
+        let mut tampered = historical;
+        tampered.event_type = "altered".into();
+        assert!(!chain_digest_matches(&tampered, old));
+        assert!(!chain_digest_matches(
+            &events[0],
+            sha256_bytes(&chain_preimage_with_domain(
+                &events[0],
+                "unknown.event-chain.v1.sha256"
+            ))
+        ));
     }
 }

@@ -48,6 +48,36 @@ def _imported_modules(source: str) -> set[str]:
 # --- append ---
 
 
+def test_pre_rename_history_verifies_and_appends_without_rewriting(tmp_path: Path) -> None:
+    journal = StudioSessionJournal(tmp_path)
+    first = journal.append("chat.turn", {"ok": True})
+    journal.close()
+    parts = (
+        "kala-agent.event-chain.v1.sha256", "1", "chat.turn", "studio", "", "",
+        first.occurred_at, first.digest, first.previous_event_digest,
+    )
+    preimage = b"".join(len(p.encode()).to_bytes(8, "big") + p.encode() for p in parts)
+    legacy = hashlib.sha256(preimage).hexdigest()
+    path = tmp_path / "studio-journal.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE studio_events SET event_digest=? WHERE sequence=1", (legacy,))
+    journal = StudioSessionJournal(tmp_path)
+    assert journal.verify().ok
+    assert journal.verify().head_digest == legacy
+    second = journal.append("chat.turn", {"ok": False})
+    assert second.previous_event_digest == legacy
+    assert journal.verify().ok
+    journal.close()
+    journal = StudioSessionJournal(tmp_path)
+    assert journal.verify().ok
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT event_digest FROM studio_events WHERE sequence=1").fetchone()[0] == legacy
+        connection.execute("UPDATE studio_events SET event_type='tampered' WHERE sequence=1")
+    assert journal.verify().first_bad_sequence == 1
+    with pytest.raises(JournalIntegrityError):
+        journal.append("chat.turn", {})
+
+
 def test_append_returns_the_sequence_and_the_payload_digest(tmp_path: Path) -> None:
     journal = StudioSessionJournal(tmp_path)
     event = journal.append(JournalEventType.CHAT_TURN, {"text": "hello"})

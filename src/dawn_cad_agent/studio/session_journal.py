@@ -104,6 +104,7 @@ from dawn_cad_agent.persistence.chain import (
     EventChainFields,
     JournalIntegrityError,
     chain_digest,
+    chain_digest_matches,
     chain_fields_from_row,
     is_chain_digest,
 )
@@ -756,7 +757,7 @@ def _row_is_self_consistent(row: sqlite3.Row) -> bool:
     stored_event_digest = row["event_digest"]
     if not is_chain_digest(stored_event_digest):
         return False
-    return chain_digest(chain_fields_from_row(row)) == str(stored_event_digest)
+    return chain_digest_matches(chain_fields_from_row(row), str(stored_event_digest))
 
 
 def _timestamp_to_iso(value: datetime) -> str:

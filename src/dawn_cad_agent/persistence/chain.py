@@ -21,7 +21,9 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 CHAIN_ALGORITHM: Final[str] = "sha256"
+# Persisted format identifiers, not branding. Never rename these bytes.
 CHAIN_DOMAIN: Final[str] = f"dawn-cad-agent.event-chain.v1.{CHAIN_ALGORITHM}"
+_LEGACY_CHAIN_DOMAIN: Final[str] = "kala-agent.event-chain.v1.sha256"
 GENESIS_PREVIOUS_DIGEST: Final[str] = "0" * 64
 CHAIN_COLUMNS: Final[str] = (
     "sequence, event_type, aggregate_id, workflow_id, run_id,"
@@ -73,14 +75,26 @@ class EventChainFields:
 
 def chain_digest(fields: EventChainFields) -> str:
     """Return the digest that binds one journal event to the event before it."""
+    return _chain_digest_with_prefix(fields, _CHAIN_DOMAIN_PREFIX)
+
+
+def _chain_digest_with_prefix(fields: EventChainFields, prefix: bytes) -> str:
     digest = hashlib.sha256()
     update = digest.update
-    update(_CHAIN_DOMAIN_PREFIX)
+    update(prefix)
     for part in fields.as_preimage_parts():
         encoded = part.encode("utf-8")
         update(len(encoded).to_bytes(_LENGTH_PREFIX_BYTES, "big"))
         update(encoded)
     return digest.hexdigest()
+
+
+def chain_digest_matches(fields: EventChainFields, stored: str) -> bool:
+    """Verify either released format without rewriting historical hashes."""
+    return is_chain_digest(stored) and (
+        chain_digest(fields) == stored
+        or _chain_digest_with_prefix(fields, _length_prefixed(_LEGACY_CHAIN_DOMAIN)) == stored
+    )
 
 
 def is_chain_digest(value: object) -> bool:

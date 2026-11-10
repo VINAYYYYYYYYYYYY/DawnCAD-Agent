@@ -14,6 +14,7 @@ from dawn_cad_agent.persistence.chain import (
     EventChainFields,
     JournalIntegrityError,
     chain_digest,
+    chain_digest_matches,
     chain_fields_from_row,
     is_chain_digest,
 )
@@ -248,7 +249,7 @@ class EventJournal:
                 ):
                     raise JournalIntegrityError(f"event {sequence} failed payload verification")
                 event_digest = _stored_chain_digest(row["event_digest"], sequence)
-                if chain_digest(fields) != event_digest:
+                if not chain_digest_matches(fields, event_digest):
                     raise JournalIntegrityError(f"event {sequence} failed chain verification")
                 previous_event_digest = event_digest
                 expected_sequence += 1
@@ -271,7 +272,7 @@ class EventJournal:
         if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != fields.payload_digest:
             raise JournalIntegrityError(f"event {sequence} failed payload verification")
         event_digest = _stored_chain_digest(row["event_digest"], sequence)
-        if chain_digest(fields) != event_digest:
+        if not chain_digest_matches(fields, event_digest):
             raise JournalIntegrityError(f"event {sequence} failed chain verification")
         return sequence, event_digest
 
@@ -286,7 +287,7 @@ class EventJournal:
             raise ValueError("event digest verification failed")
         event_digest = _stored_chain_digest(row["event_digest"], sequence)
         previous_event_digest = _stored_chain_digest(row["previous_event_digest"], sequence)
-        if chain_digest(chain_fields_from_row(row)) != event_digest:
+        if not chain_digest_matches(chain_fields_from_row(row), event_digest):
             raise JournalIntegrityError(f"event {sequence} failed chain verification")
         return Event(
             sequence=sequence,
