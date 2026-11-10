@@ -5,6 +5,7 @@ pub mod claude_cli;
 mod cli_discovery;
 pub mod cli_runtime;
 pub mod codex_cli;
+pub mod dsh_cli;
 pub mod local;
 pub mod opencode_cli;
 pub mod remote;
@@ -78,6 +79,11 @@ pub struct ChatOutcome {
     pub reply: String,
     pub model: String,
     pub offline: bool,
+    /// The provider's reasoning or thinking text, when it reported one.
+    pub reasoning: Option<String>,
+    /// The provider's opaque signature for the reasoning block, when it
+    /// reported one. It is only meaningful to the provider that issued it.
+    pub thinking_signature: Option<String>,
     /// The token counts the provider reported for this call, when it did.
     pub usage: ChatUsage,
 }
@@ -96,8 +102,22 @@ impl ChatOutcome {
             reply: text,
             model,
             offline,
+            reasoning: None,
+            thinking_signature: None,
             usage: ChatUsage::NONE,
         }
+    }
+
+    /// Attach the provider's reasoning text and its opaque signature.
+    #[must_use]
+    pub fn with_reasoning(
+        mut self,
+        reasoning: Option<String>,
+        thinking_signature: Option<String>,
+    ) -> Self {
+        self.reasoning = reasoning;
+        self.thinking_signature = thinking_signature;
+        self
     }
 
     /// Attach the token counts the provider reported.

@@ -638,6 +638,49 @@ pub const MAX_BUILD_REPAIR_SCHEMA_CHARS: usize = 700;
 /// exactly like in the first design prompt.
 pub const MAX_BUILD_REPAIR_PROMPT_CHARS: usize = 9_000;
 
+const SPILL_MARKER: &str = "\n...\n";
+const SCRIPT_FEEDBACK_PREFIX: &str = "the script you sent:\n";
+const BUILD_FEEDBACK_SEPARATOR: &str = "\n\nthe build";
+
+/// Bound `text` to `max_chars` characters by keeping the first half and the
+/// last half when `text` exceeds `max_chars`.
+#[must_use]
+pub fn spill_head_tail(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_owned();
+    }
+    let marker_len = SPILL_MARKER.chars().count();
+    if max_chars <= marker_len {
+        return chars[..max_chars].iter().collect();
+    }
+    let budget = max_chars - marker_len;
+    let head_chars = budget / 2;
+    let tail_chars = budget - head_chars;
+    let head: String = chars[..head_chars].iter().collect();
+    let tail: String = chars[chars.len() - tail_chars..].iter().collect();
+    format!("{head}{SPILL_MARKER}{tail}")
+}
+
+/// Bound build-repair feedback while keeping the script body bounded by
+/// [`MAX_BUILD_REPAIR_SCRIPT_CHARS`] and the build diagnostics bounded
+/// separately by [`MAX_BUILD_REPAIR_FEEDBACK_CHARS`].
+fn bounded_build_feedback(feedback: &str) -> String {
+    if let Some(rest) = feedback.strip_prefix(SCRIPT_FEEDBACK_PREFIX) {
+        if let Some((script_body, diagnostics_tail)) = rest.split_once(BUILD_FEEDBACK_SEPARATOR) {
+            let bounded_script = spill_head_tail(script_body, MAX_BUILD_REPAIR_SCRIPT_CHARS);
+            let diagnostics = format!("the build{diagnostics_tail}");
+            let bounded_diagnostics =
+                spill_head_tail(&diagnostics, MAX_BUILD_REPAIR_FEEDBACK_CHARS);
+            return format!("{SCRIPT_FEEDBACK_PREFIX}{bounded_script}\n\n{bounded_diagnostics}");
+        }
+    }
+    spill_head_tail(feedback, MAX_BUILD_REPAIR_FEEDBACK_CHARS)
+}
+
 /// The concrete facts one failed build hands back to the model.
 ///
 /// The feedback is what the model could not see: the part it asked for was
@@ -659,28 +702,49 @@ impl BuildFeedback {
     /// The bounded feedback body the repair prompt carries.
     #[must_use]
     pub fn text(&self) -> String {
-        let mut body = String::from("the script you sent:\n");
-        body.push_str(&self.script);
+        let mut body = String::from(SCRIPT_FEEDBACK_PREFIX);
+        body.push_str(&spill_head_tail(
+            &self.script,
+            MAX_BUILD_REPAIR_SCRIPT_CHARS,
+        ));
         body.push('\n');
+        let mut diagnostics = String::new();
         if let Some(refusal) = &self.refusal {
-            body.push_str("\nthe builder refused the script:\n");
-            body.push_str(refusal);
-            body.push('\n');
+            diagnostics.push_str("the builder refused the script:\n");
+            diagnostics.push_str(refusal);
+            diagnostics.push('\n');
         }
         if !self.failed_checks.is_empty() || !self.warnings.is_empty() {
-            body.push_str("\nthe build reported:\n");
+            if !diagnostics.is_empty() {
+                diagnostics.push('\n');
+            }
+            diagnostics.push_str("the build reported:\n");
             for check in &self.failed_checks {
-                body.push_str("- ");
-                body.push_str(check);
-                body.push('\n');
+                diagnostics.push_str("- ");
+                diagnostics.push_str(check);
+                diagnostics.push('\n');
             }
             for warning in &self.warnings {
-                body.push_str("- warning: ");
-                body.push_str(warning);
-                body.push('\n');
+                diagnostics.push_str("- warning: ");
+                diagnostics.push_str(warning);
+                diagnostics.push('\n');
             }
         }
+        let diagnostics = diagnostics.trim_end();
+        if !diagnostics.is_empty() {
+            body.push('\n');
+            body.push_str(&spill_head_tail(
+                diagnostics,
+                MAX_BUILD_REPAIR_FEEDBACK_CHARS,
+            ));
+        }
         body.trim_end().to_owned()
+    }
+
+    /// Alias for [`BuildFeedback::text`].
+    #[must_use]
+    pub fn prompt_block(&self) -> String {
+        self.text()
     }
 
     /// The one short sentence that says why the first attempt was rejected.
@@ -734,10 +798,7 @@ pub fn build_repair_prompt_with_base(
     schema_text: &str,
     base: Option<&BaseDesign>,
 ) -> String {
-    let feedback: String = feedback
-        .chars()
-        .take(MAX_BUILD_REPAIR_FEEDBACK_CHARS)
-        .collect();
+    let feedback: String = bounded_build_feedback(feedback);
     let schema: String = build_repair_schema_excerpt(schema_text);
     let base_section = base_section(base);
     format!(
@@ -820,7 +881,18 @@ fn compact_script(intent: &Value, design: Option<&Value>) -> String {
         .or_else(|| intent.get("script"))
         .unwrap_or(intent);
     let text = serde_json::to_string(script).unwrap_or_default();
-    text.chars().take(MAX_BUILD_REPAIR_SCRIPT_CHARS).collect()
+    spill_head_tail(&text, MAX_BUILD_REPAIR_SCRIPT_CHARS)
+}
+
+/// Return `true` when `repaired_intent` carries the exact same compact script
+/// JSON (by SHA-256 digest) as `previous_script`.
+#[must_use]
+pub fn is_repeat_script(repaired_intent: &Value, previous_script: &str) -> bool {
+    let candidate = compact_script(repaired_intent, None);
+    if candidate.is_empty() || previous_script.is_empty() {
+        return false;
+    }
+    Sha256::digest(candidate.as_bytes()) == Sha256::digest(previous_script.as_bytes())
 }
 
 /// The feedback one failed build produces.
@@ -1771,11 +1843,12 @@ where
     let mut reply_text = strip_design_json_block(&first.reply);
     // The one repair call of this turn. Once it is spent, the build may not
     // spend another one.
-    let mut repair_spent = false;
+    let mut validation_repair_spent = false;
+    let mut build_repair_spent = false;
     let intent = match validate_reply(backend, &first.reply).await {
         Ok(intent) => Some(intent),
         Err(first_error) => {
-            repair_spent = true;
+            validation_repair_spent = true;
             // The repair call is stateless: it carries the model's own previous
             // JSON, so it corrects its own answer instead of re-authoring one.
             let repair = call(repair_prompt_with_history(
@@ -1832,8 +1905,9 @@ where
     };
     if let Some(intent) = intent {
         let build = finish_design(backend, &intent, cad_provider, &mut turn).await?;
-        if !repair_spent {
+        if !validation_repair_spent && !build_repair_spent {
             if let Some(feedback) = build_feedback(&intent, &build) {
+                build_repair_spent = true;
                 let context = BuildRepair {
                     prompt,
                     cad_provider,
@@ -1847,6 +1921,7 @@ where
             }
         }
     }
+    let _ = build_repair_spent;
     Ok(turn)
 }
 
@@ -1947,6 +2022,16 @@ where
             return Ok(());
         }
     };
+    if is_repeat_script(&intent, &context.feedback.script) {
+        keep_first_build(
+            turn,
+            &rejection,
+            context.first,
+            "the repair attempt returned the unchanged script.",
+        );
+        turn.model = Some(repair.model.clone());
+        return Ok(());
+    }
     match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
         BuildOutcome::Built(design) => {
             // `second.text` already carries the second attempt's summary, and
@@ -2880,5 +2965,55 @@ mod tests {
             "{}",
             feedback.reason()
         );
+    }
+
+    #[test]
+    fn spill_head_tail_preserves_head_and_tail_when_over_budget() {
+        let text = format!(
+            "{}{}{}",
+            "H".repeat(100),
+            "M".repeat(5_000),
+            "T".repeat(100)
+        );
+        let bounded = spill_head_tail(&text, 200);
+        assert_eq!(bounded.chars().count(), 200);
+        assert!(bounded.starts_with(&"H".repeat(90)), "{bounded}");
+        assert!(bounded.ends_with(&"T".repeat(90)), "{bounded}");
+        assert!(bounded.contains(SPILL_MARKER), "{bounded}");
+        assert_eq!(spill_head_tail("short", 200), "short");
+        assert_eq!(spill_head_tail("short", 0), "");
+    }
+
+    #[test]
+    fn build_repair_prompt_preserves_diagnostics_when_script_exceeds_2000_chars() {
+        let script = "s".repeat(5_000);
+        let feedback = BuildFeedback {
+            script: script.clone(),
+            failed_checks: vec!["the check 'cuts_effective' (expected 1, measured 0)".to_owned()],
+            warnings: Vec::new(),
+            refusal: None,
+        };
+        assert!(
+            feedback.text().chars().count() > MAX_BUILD_REPAIR_FEEDBACK_CHARS,
+            "the fixture must be larger than the diagnostics bound"
+        );
+        let text = build_repair_prompt("prompt", &feedback.text(), "{}");
+        assert!(text.contains(&script), "the whole script rides unchanged");
+        assert!(text.contains("the check 'cuts_effective'"), "{text}");
+    }
+
+    #[test]
+    fn is_repeat_script_detects_identical_canonical_script_and_allows_modified_script() {
+        let intent = serde_json::json!({
+            "script": {"summary": "plate", "components": [{"name": "plate"}]}
+        });
+        let previous = compact_script(&intent, None);
+        assert!(is_repeat_script(&intent, &previous));
+
+        let modified = serde_json::json!({
+            "script": {"summary": "plate", "components": [{"name": "plate", "x": 10}]}
+        });
+        assert!(!is_repeat_script(&modified, &previous));
+        assert!(!is_repeat_script(&intent, ""));
     }
 }

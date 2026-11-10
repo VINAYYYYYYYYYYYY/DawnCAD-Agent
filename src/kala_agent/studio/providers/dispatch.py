@@ -7,6 +7,7 @@ publishes the static provider list that the registry surface returns.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
@@ -184,6 +185,41 @@ MAX_BUILD_REPAIR_SCHEMA_CHARS: Final[int] = 700
 #: exactly like in the first design prompt.
 MAX_BUILD_REPAIR_PROMPT_CHARS: Final[int] = 9_000
 
+_SPILL_MARKER: Final[str] = "\n...\n"
+_SCRIPT_FEEDBACK_PREFIX: Final[str] = "the script you sent:\n"
+_BUILD_FEEDBACK_SEPARATOR: Final[str] = "\n\nthe build"
+
+
+def _spill_head_tail(text: str, max_chars: int) -> str:
+    """Bound ``text`` to ``max_chars`` characters by keeping head and tail."""
+    if max_chars <= 0:
+        return ""
+    if len(text) <= max_chars:
+        return text
+    marker_len = len(_SPILL_MARKER)
+    if max_chars <= marker_len:
+        return text[:max_chars]
+    budget = max_chars - marker_len
+    head_chars = budget // 2
+    tail_chars = budget - head_chars
+    return f"{text[:head_chars]}{_SPILL_MARKER}{text[len(text) - tail_chars :]}"
+
+
+spill_head_tail = _spill_head_tail
+
+
+def _bounded_build_feedback(feedback: str) -> str:
+    """Bound build-repair feedback while preserving script and diagnostics budgets separately."""
+    if feedback.startswith(_SCRIPT_FEEDBACK_PREFIX):
+        rest = feedback[len(_SCRIPT_FEEDBACK_PREFIX) :]
+        if _BUILD_FEEDBACK_SEPARATOR in rest:
+            script_body, diagnostics_tail = rest.split(_BUILD_FEEDBACK_SEPARATOR, 1)
+            bounded_script = _spill_head_tail(script_body, MAX_BUILD_REPAIR_SCRIPT_CHARS)
+            diagnostics = f"the build{diagnostics_tail}"
+            bounded_diagnostics = _spill_head_tail(diagnostics, MAX_BUILD_REPAIR_FEEDBACK_CHARS)
+            return f"{_SCRIPT_FEEDBACK_PREFIX}{bounded_script}\n\n{bounded_diagnostics}"
+    return _spill_head_tail(feedback, MAX_BUILD_REPAIR_FEEDBACK_CHARS)
+
 
 def _provider_error_code(error: BaseException) -> str:
     """Return the sanitized envelope code of one provider failure.
@@ -226,16 +262,28 @@ class BuildFeedback:
 
     def text(self) -> str:
         """Return the bounded feedback body the repair prompt carries."""
-        body = f"the script you sent:\n{self.script}\n"
+        body = (
+            f"{_SCRIPT_FEEDBACK_PREFIX}"
+            f"{_spill_head_tail(self.script, MAX_BUILD_REPAIR_SCRIPT_CHARS)}\n"
+        )
+        diagnostics = ""
         if self.refusal is not None:
-            body += f"\nthe builder refused the script:\n{self.refusal}\n"
+            diagnostics += f"the builder refused the script:\n{self.refusal}\n"
         if self.failed_checks or self.warnings:
-            body += "\nthe build reported:\n"
+            if diagnostics:
+                diagnostics += "\n"
+            diagnostics += "the build reported:\n"
             for check in self.failed_checks:
-                body += f"- {check}\n"
+                diagnostics += f"- {check}\n"
             for warning in self.warnings:
-                body += f"- warning: {warning}\n"
-        return body.strip()
+                diagnostics += f"- warning: {warning}\n"
+        diagnostics = diagnostics.rstrip()
+        if diagnostics:
+            body += f"\n{_spill_head_tail(diagnostics, MAX_BUILD_REPAIR_FEEDBACK_CHARS)}"
+        return body.rstrip()
+
+    def prompt_block(self) -> str:
+        return self.text()
 
     def reason(self) -> str:
         """Return the one short sentence that says why the attempt failed."""
@@ -279,6 +327,8 @@ class StudioChatTurn(ChatOutcome):
         design_family: str | None = None,
         design_error: str | None = None,
         design_repair_spent: bool = False,
+        validation_repair_spent: bool = False,
+        build_repair_spent: bool = False,
         design_repair_failure: str | None = None,
         cad_provider: str | None = None,
     ) -> None:
@@ -288,7 +338,11 @@ class StudioChatTurn(ChatOutcome):
         self.design_notes = design_notes
         self.design_family = design_family
         self.design_error = design_error
-        self.design_repair_spent = design_repair_spent
+        self.validation_repair_spent = validation_repair_spent or design_repair_spent
+        self.build_repair_spent = build_repair_spent
+        self.design_repair_spent = (
+            design_repair_spent or validation_repair_spent or build_repair_spent
+        )
         self.design_repair_failure = design_repair_failure
         self.cad_provider = cad_provider
 
@@ -523,7 +577,7 @@ def _build_repair_prompt(prompt: str, feedback: str, schema_text: str) -> str:
     return (
         f"{DESIGN_INTENT_INSTRUCTION}\n\n"
         "Your previous reply was built, but the build was rejected: "
-        f"{feedback[:MAX_BUILD_REPAIR_FEEDBACK_CHARS]}"
+        f"{_bounded_build_feedback(feedback)}"
         "\n\n"
         "Return exactly one fenced ```json block containing a corrected "
         "DesignIntent for the same request. Fix the script so that every cut "
@@ -546,6 +600,7 @@ def build_repair_turn(
     environ: Mapping[str, str],
     history: Sequence[ChatHistoryMessage] = (),
     call: ChatCaller | None = None,
+    previous_script: str | None = None,
 ) -> StudioChatTurn:
     """Spend the turn's one repair call on a failed build.
 
@@ -589,6 +644,7 @@ def build_repair_turn(
             offline=False,
             design_repair_failure=f"the repair attempt failed: {_provider_error_code(error)}.",
             design_repair_spent=True,
+            build_repair_spent=True,
         )
     text = _display_text(reply.reply)
     if "{" not in reply.reply:
@@ -599,6 +655,7 @@ def build_repair_turn(
             offline=False,
             design_error="the repair attempt did not include a design.",
             design_repair_spent=True,
+            build_repair_spent=True,
         )
     try:
         intent = parse_design_intent_text(reply.reply)
@@ -610,6 +667,18 @@ def build_repair_turn(
             offline=False,
             design_error=str(error),
             design_repair_spent=True,
+            build_repair_spent=True,
+        )
+    if previous_script is not None and is_repeat_script(intent, previous_script):
+        return StudioChatTurn(
+            text=text,
+            provider=provider,
+            model=reply.model or model,
+            offline=False,
+            design_error="the repair attempt returned the unchanged script.",
+            design_repair_failure="the repair attempt returned the unchanged script.",
+            design_repair_spent=True,
+            build_repair_spent=True,
         )
     return StudioChatTurn(
         text=text,
@@ -618,6 +687,7 @@ def build_repair_turn(
         offline=False,
         design_intent=intent,
         design_repair_spent=True,
+        build_repair_spent=True,
     )
 
 
@@ -627,14 +697,29 @@ def _compact_script(intent: DesignIntent) -> str:
     if script is None:
         return ""
     payload = script.model_dump(mode="json", exclude_none=True)
-    return json.dumps(payload, separators=(",", ":"))[:MAX_BUILD_REPAIR_SCRIPT_CHARS]
+    return _spill_head_tail(
+        json.dumps(payload, separators=(",", ":")), MAX_BUILD_REPAIR_SCRIPT_CHARS
+    )
 
 
 def _compact_script_text(script: object) -> str:
     """Return the compact JSON of a built design's script."""
     if not isinstance(script, dict):
         return ""
-    return json.dumps(script, separators=(",", ":"))[:MAX_BUILD_REPAIR_SCRIPT_CHARS]
+    return _spill_head_tail(
+        json.dumps(script, separators=(",", ":")), MAX_BUILD_REPAIR_SCRIPT_CHARS
+    )
+
+
+def is_repeat_script(intent: DesignIntent, previous_script: str) -> bool:
+    """Return ``True`` when ``intent`` has the same compact script SHA-256 as ``previous_script``."""
+    candidate = _compact_script(intent)
+    if not candidate or not previous_script:
+        return False
+    return (
+        hashlib.sha256(candidate.encode("utf-8")).digest()
+        == hashlib.sha256(previous_script.encode("utf-8")).digest()
+    )
 
 
 def _render_check_value(value: object) -> str:
@@ -1206,6 +1291,7 @@ def _remote_turn(
                 offline=False,
                 design_family=family,
                 design_repair_spent=True,
+                validation_repair_spent=True,
                 cad_provider=cad_provider,
             )
         try:
@@ -1223,6 +1309,7 @@ def _remote_turn(
                 design_family=family,
                 design_error=str(second_error),
                 design_repair_spent=True,
+                validation_repair_spent=True,
                 cad_provider=cad_provider,
             )
         return StudioChatTurn(
@@ -1233,6 +1320,7 @@ def _remote_turn(
             design_intent=intent,
             design_family=family,
             design_repair_spent=True,
+            validation_repair_spent=True,
             cad_provider=cad_provider,
         )
     return StudioChatTurn(
@@ -1269,6 +1357,8 @@ __all__ = (
     "chat",
     "design_turn_budget_seconds",
     "fixed_endpoints",
+    "is_repeat_script",
     "list_provider_records",
     "probe_subscription_clis",
+    "spill_head_tail",
 )

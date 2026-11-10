@@ -189,6 +189,100 @@ pub fn compile_json_bytes(
     compile_script_with_options(&script, options)
 }
 
+// --------------------------------------------------------------------- operations
+
+/// Intersect two exact shapes and return the common volume.
+#[allow(dead_code)]
+pub fn boolean_common(left: &Shape, right: &Shape, label: &str) -> Result<Shape, CompileError> {
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: both shapes are live; the out-pointers are valid.
+    let status =
+        unsafe { ffi::kala_boolean_common(left.as_ptr(), right.as_ptr(), &mut raw, &mut error) };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::NOT_DONE => Err(CompileError::invariant(format!(
+            "the geometry kernel could not compute the common of {label}"
+        ))),
+        ffi::NULL_RESULT => Err(CompileError::invariant(format!(
+            "the geometry kernel produced an empty common for {label}"
+        ))),
+        status => Err(status_error(status, &error)),
+    }
+}
+
+/// Round every edge of `shape` with the same radius.
+#[allow(dead_code)]
+pub fn fillet_all_edges(shape: &Shape, radius: f64, label: &str) -> Result<Shape, CompileError> {
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err(CompileError::invariant(
+            "the fillet radius must be a positive finite number",
+        ));
+    }
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: shape is live; the radius is finite; the out-pointers are valid.
+    let status =
+        unsafe { ffi::kala_fillet_all_edges(shape.as_ptr(), radius, &mut raw, &mut error) };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::NOT_DONE => Err(CompileError::invariant(format!(
+            "the geometry kernel could not fillet {label}"
+        ))),
+        ffi::NULL_RESULT => Err(CompileError::invariant(format!(
+            "the geometry kernel produced an empty fillet for {label}"
+        ))),
+        status => Err(status_error(status, &error)),
+    }
+}
+
+/// Report every pair of placed components whose exact common volume is positive.
+#[allow(dead_code)]
+pub fn detect_assembly_clashes(placed: &[(String, Shape)]) -> Result<Vec<String>, CompileError> {
+    let mut clashes = Vec::new();
+    for i in 0..placed.len() {
+        for j in (i + 1)..placed.len() {
+            let label = format!("components '{}' and '{}'", placed[i].0, placed[j].0);
+            let common = boolean_common(&placed[i].1, &placed[j].1, &label)?;
+            let volume = measure::volume(&common).map_err(wrap_kernel)?;
+            if volume > ZERO_VOLUME_MM3 {
+                clashes.push(format!(
+                    "assembly clash: components '{}' and '{}' intersect (overlap volume {:.3} mm^3)",
+                    placed[i].0, placed[j].0, volume
+                ));
+            }
+        }
+    }
+    Ok(clashes)
+}
+
+/// A through-all cut depth for `shape` on `plane`.
+#[allow(dead_code)]
+pub fn cut_depth_for(shape: &Shape, plane: &str) -> Result<f64, CompileError> {
+    let normal = plane_normal(plane)?;
+    let Some(bounds) = measure::optimal_box(shape).map_err(wrap_kernel)? else {
+        return Err(CompileError::invariant(
+            "the pocket cannot measure the current solid",
+        ));
+    };
+    let minimum = bounds.min_mm;
+    let maximum = bounds.max_mm;
+    let extents = [
+        (maximum[0] - minimum[0]).abs(),
+        (maximum[1] - minimum[1]).abs(),
+        (maximum[2] - minimum[2]).abs(),
+    ];
+    let max_extent = extents[0].max(extents[1]).max(extents[2]);
+    let mut axis = 0;
+    for candidate in 1..3 {
+        if normal[candidate].abs() > normal[axis].abs() {
+            axis = candidate;
+        }
+    }
+    let span = extents[axis];
+    Ok(span.max(max_extent) * 4.0 + 4.0)
+}
+
 // --------------------------------------------------------------------- refusals
 
 fn refuse_unsupported(
@@ -786,4 +880,108 @@ fn check_budget(started: Instant, timeout_seconds: f64) -> Result<(), CompileErr
         return Err(CompileError::budget(timeout_seconds));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn box_shape(minimum: [f64; 3], maximum: [f64; 3]) -> Shape {
+        let points = [
+            [minimum[0], minimum[1], minimum[2]],
+            [maximum[0], minimum[1], minimum[2]],
+            [maximum[0], maximum[1], minimum[2]],
+            [minimum[0], maximum[1], minimum[2]],
+        ];
+        let face = polygon_face(&points).expect("the kernel should build the box base");
+        prism(&face, [0.0, 0.0, 1.0], maximum[2] - minimum[2])
+            .expect("the kernel should extrude the box")
+    }
+
+    fn placed(name: &str, minimum: [f64; 3], maximum: [f64; 3]) -> (String, Shape) {
+        (name.to_owned(), box_shape(minimum, maximum))
+    }
+
+    #[test]
+    fn boolean_common_returns_the_overlap_volume() {
+        let left = box_shape([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let right = box_shape([5.0, 0.0, 0.0], [15.0, 10.0, 10.0]);
+
+        let common = boolean_common(&left, &right, "boxes").expect("the boxes should intersect");
+        let volume = measure::volume(&common).expect("the common should measure");
+
+        assert!(common.is_valid().expect("the common should validate"));
+        assert!(
+            (volume - 500.0).abs() < 1e-6,
+            "expected an overlap volume of 500 mm^3, got {volume}"
+        );
+    }
+
+    #[test]
+    fn fillet_all_edges_rounds_every_edge() {
+        let shape = box_shape([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let before = measure::volume(&shape).expect("the box should measure");
+
+        let filleted = fillet_all_edges(&shape, 1.0, "box").expect("the box should fillet");
+        let after = measure::volume(&filleted).expect("the fillet should measure");
+
+        assert!(filleted.is_valid().expect("the fillet should validate"));
+        assert!(after > 0.0, "the fillet should keep material");
+        assert!(
+            after < before,
+            "the fillet volume {after} should be below the box volume {before}"
+        );
+    }
+
+    #[test]
+    fn detect_assembly_clashes_reports_overlapping_components() {
+        let shapes = vec![
+            placed("base", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            placed("boss", [5.0, 0.0, 0.0], [15.0, 10.0, 10.0]),
+        ];
+
+        let clashes = detect_assembly_clashes(&shapes).expect("the shapes should compare");
+
+        assert_eq!(clashes.len(), 1);
+        assert_eq!(
+            clashes[0],
+            "assembly clash: components 'base' and 'boss' intersect (overlap volume 500.000 mm^3)"
+        );
+    }
+
+    #[test]
+    fn detect_assembly_clashes_ignores_touching_and_disjoint_components() {
+        let touching = vec![
+            placed("left", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            placed("right", [10.0, 0.0, 0.0], [20.0, 10.0, 10.0]),
+        ];
+        let disjoint = vec![
+            placed("left", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            placed("right", [20.0, 0.0, 0.0], [30.0, 10.0, 10.0]),
+        ];
+
+        assert!(
+            detect_assembly_clashes(&touching)
+                .expect("touching shapes should compare")
+                .is_empty()
+        );
+        assert!(
+            detect_assembly_clashes(&disjoint)
+                .expect("disjoint shapes should compare")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cut_depth_for_covers_every_plane() {
+        let shape = box_shape([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]);
+
+        for plane in ["XY", "XZ", "YZ"] {
+            let depth = cut_depth_for(&shape, plane).expect("the box should measure");
+            assert!(
+                (depth - 124.0).abs() < 1e-9,
+                "expected 124 mm on {plane}, got {depth}"
+            );
+        }
+    }
 }

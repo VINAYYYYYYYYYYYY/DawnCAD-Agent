@@ -35,6 +35,7 @@ from typing import Final
 from OCP.Bnd import Bnd_Box  # type: ignore[import-untyped]
 from OCP.BRep import BRep_Builder  # type: ignore[import-untyped]
 from OCP.BRepAlgoAPI import (  # type: ignore[import-untyped]
+    BRepAlgoAPI_Common,
     BRepAlgoAPI_Cut,
     BRepAlgoAPI_Fuse,
 )
@@ -47,6 +48,7 @@ from OCP.BRepBuilderAPI import (  # type: ignore[import-untyped]
     BRepBuilderAPI_Transform,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer  # type: ignore[import-untyped]
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # type: ignore[import-untyped]
 from OCP.BRepGProp import BRepGProp  # type: ignore[import-untyped]
 from OCP.BRepPrimAPI import (  # type: ignore[import-untyped]
     BRepPrimAPI_MakePrism,
@@ -62,9 +64,10 @@ from OCP.gp import (  # type: ignore[import-untyped]
     gp_Vec,
 )
 from OCP.GProp import GProp_GProps  # type: ignore[import-untyped]
-from OCP.TopAbs import TopAbs_SOLID  # type: ignore[import-untyped]
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_SOLID  # type: ignore[import-untyped]
 from OCP.TopExp import TopExp_Explorer  # type: ignore[import-untyped]
 from OCP.TopoDS import (  # type: ignore[import-untyped]
+    TopoDS,
     TopoDS_Compound,
     TopoDS_Shape,
 )
@@ -380,6 +383,23 @@ def _cut_depth(shape: TopoDS_Shape, sketch: ComponentStep, cut: ComponentStep) -
     return max(0.0, highest) + THROUGH_ALL_MARGIN_MM
 
 
+def cut_depth_for(shape: TopoDS_Shape, plane: str) -> float:
+    """Return a through-all cut depth for ``shape`` on ``plane``."""
+    normal = _plane_normal(plane)
+    box = _optimal_box(shape)
+    if box is None:
+        raise ConstructionError("the pocket cannot measure the current solid")
+    minimum, maximum = box
+    extents = [abs(maximum[axis] - minimum[axis]) for axis in range(3)]
+    axis = max(range(3), key=lambda candidate: abs(normal[candidate]))
+    span = extents[axis]
+    max_extent = max(extents)
+    return max(span, max_extent) * 4.0 + 4.0
+
+
+_cut_depth_for = cut_depth_for
+
+
 # --------------------------------------------------------------------- assembly
 
 
@@ -415,6 +435,68 @@ def _fuse(left: TopoDS_Shape, right: TopoDS_Shape, label: str) -> TopoDS_Shape:
     if result.IsNull():
         raise ConstructionError(f"the geometry kernel produced an empty fuse for {label}")
     return result
+
+
+def boolean_common(
+    left: TopoDS_Shape,
+    right: TopoDS_Shape,
+    label: str = "common",
+) -> TopoDS_Shape:
+    """Return the exact intersection of ``left`` and ``right``."""
+    operation = BRepAlgoAPI_Common(left, right)
+    if not operation.IsDone():
+        raise ConstructionError(f"the geometry kernel could not compute the common of {label}")
+    result: TopoDS_Shape = operation.Shape()
+    if result.IsNull():
+        raise ConstructionError(f"the geometry kernel produced an empty common for {label}")
+    return result
+
+
+def fillet_all_edges(
+    shape: TopoDS_Shape,
+    radius: float,
+    label: str = "shape",
+) -> TopoDS_Shape:
+    """Round every edge of ``shape`` with the same radius."""
+    if not math.isfinite(radius) or radius <= 0.0:
+        raise ConstructionError("the fillet radius must be a positive finite number")
+    fillet = BRepFilletAPI_MakeFillet(shape)
+    edge_count = 0
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
+    while explorer.More():
+        fillet.Add(radius, TopoDS.Edge(explorer.Current()))
+        edge_count += 1
+        explorer.Next()
+    if edge_count == 0:
+        raise ConstructionError(f"the geometry kernel found no edges to fillet on {label}")
+    fillet.Build()
+    if not fillet.IsDone():
+        raise ConstructionError(f"the geometry kernel could not fillet {label}")
+    result: TopoDS_Shape = fillet.Shape()
+    if result.IsNull():
+        raise ConstructionError(f"the geometry kernel produced an empty fillet for {label}")
+    return result
+
+
+def detect_assembly_clashes(placed: Sequence[tuple[str, TopoDS_Shape]]) -> list[str]:
+    """Report every pair of placed components with a positive overlap volume."""
+    clashes: list[str] = []
+    for i in range(len(placed)):
+        for j in range(i + 1, len(placed)):
+            first_name, first_shape = placed[i]
+            second_name, second_shape = placed[j]
+            common = boolean_common(
+                first_shape,
+                second_shape,
+                f"components '{first_name}' and '{second_name}'",
+            )
+            volume = _volume(common)
+            if volume > _ZERO_VOLUME_MM3:
+                clashes.append(
+                    f"assembly clash: components '{first_name}' and '{second_name}' "
+                    f"intersect (overlap volume {volume:.3f} mm^3)"
+                )
+    return clashes
 
 
 def _compound(shapes: Sequence[TopoDS_Shape]) -> TopoDS_Shape:
@@ -592,5 +674,9 @@ __all__ = (
     "UNSUPPORTED_PREFIX",
     "CompilationResult",
     "CompiledComponent",
+    "boolean_common",
     "compile_script",
+    "cut_depth_for",
+    "detect_assembly_clashes",
+    "fillet_all_edges",
 )

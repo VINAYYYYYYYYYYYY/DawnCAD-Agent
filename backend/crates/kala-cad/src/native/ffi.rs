@@ -101,6 +101,7 @@ pub(crate) struct FfiSectionLoopInfo {
     pub reserved: i32,
 }
 
+#[link(name = "TKFillet", kind = "dylib")]
 unsafe extern "C" {
     pub(crate) fn kala_occt_version() -> *const c_char;
 
@@ -241,6 +242,20 @@ unsafe extern "C" {
     pub(crate) fn kala_boolean_fuse(
         left: *const c_void,
         right: *const c_void,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
+    #[allow(dead_code)]
+    pub(crate) fn kala_boolean_common(
+        left: *const c_void,
+        right: *const c_void,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
+    #[allow(dead_code)]
+    pub(crate) fn kala_fillet_all_edges(
+        handle: *const c_void,
+        radius: f64,
         out: *mut *mut c_void,
         error: *mut FfiError,
     ) -> i32;

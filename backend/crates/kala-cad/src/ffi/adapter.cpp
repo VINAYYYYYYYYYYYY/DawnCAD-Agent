@@ -15,6 +15,7 @@
 // aliases) live in Rust. This file lowers already-computed points, vectors and
 // tolerances to TopoDS shapes and reads back kernel measurements.
 
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
@@ -26,6 +27,7 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
@@ -56,6 +58,7 @@
 #include <TopTools_HSequenceOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Shape.hxx>
@@ -744,6 +747,82 @@ int32_t impl_kala_boolean_fuse(const void* left, const void* right, void** out,
             return kNullResult;
         }
         *out = new_shape(shape);
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
+int32_t impl_kala_boolean_common(const void* left, const void* right, void** out,
+                            KalaCadError* error) noexcept {
+    clear_error(error);
+    if (left == nullptr || right == nullptr || out == nullptr) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        BRepAlgoAPI_Common operation(*as_shape(left), *as_shape(right));
+        if (!operation.IsDone()) {
+            return kNotDone;
+        }
+        const TopoDS_Shape shape = operation.Shape();
+        if (shape.IsNull()) {
+            return kNullResult;
+        }
+        *out = new_shape(shape);
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
+int32_t impl_kala_fillet_all_edges(const void* handle, double radius, void** out,
+                                   KalaCadError* error) noexcept {
+    clear_error(error);
+    if (handle == nullptr || out == nullptr || !std::isfinite(radius) || radius <= 0.0) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        const TopoDS_Shape& source = *as_shape(handle);
+        if (source.IsNull()) {
+            set_error(error, kInvalidArgument, "null shape");
+            return kInvalidArgument;
+        }
+        BRepFilletAPI_MakeFillet fillet(source);
+        int64_t edge_count = 0;
+        TopExp_Explorer explorer(source, TopAbs_EDGE);
+        while (explorer.More()) {
+            fillet.Add(radius, TopoDS::Edge(explorer.Current()));
+            ++edge_count;
+            explorer.Next();
+        }
+        if (edge_count == 0) {
+            return kNotDone;
+        }
+        fillet.Build();
+        if (!fillet.IsDone()) {
+            return kNotDone;
+        }
+        const TopoDS_Shape result = fillet.Shape();
+        if (result.IsNull()) {
+            return kNullResult;
+        }
+        *out = new_shape(result);
         return kOk;
     } catch (const Standard_Failure& failure) {
         set_error(error, kException, exception_class(failure));
@@ -1696,6 +1775,14 @@ int32_t kala_boolean_cut(const void* left, const void* right, void** out,
 int32_t kala_boolean_fuse(const void* left, const void* right, void** out,
                           KalaCadError* error) noexcept {
     return impl_kala_boolean_fuse(left, right, out, error);
+}
+int32_t kala_boolean_common(const void* left, const void* right, void** out,
+                            KalaCadError* error) noexcept {
+    return impl_kala_boolean_common(left, right, out, error);
+}
+int32_t kala_fillet_all_edges(const void* handle, double radius, void** out,
+                              KalaCadError* error) noexcept {
+    return impl_kala_fillet_all_edges(handle, radius, out, error);
 }
 int32_t kala_compound(const void* const* shapes, size_t count, void** out,
                       KalaCadError* error) noexcept {

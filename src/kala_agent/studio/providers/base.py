@@ -73,12 +73,16 @@ class ChatOutcome:
         model: str | None,
         offline: bool,
         reply: str | None = None,
+        reasoning: str | None = None,
+        thinking_signature: str | None = None,
     ) -> None:
         self.text = text
         self.reply = text if reply is None else reply
         self.provider = provider
         self.model = model
         self.offline = offline
+        self.reasoning = reasoning
+        self.thinking_signature = thinking_signature
 
     def __repr__(self) -> str:
         return (

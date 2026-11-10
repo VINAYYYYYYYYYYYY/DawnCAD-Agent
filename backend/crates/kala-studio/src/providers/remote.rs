@@ -440,6 +440,47 @@ fn request_body(model: &str, prompt: &str) -> Vec<u8> {
     body.into_bytes()
 }
 
+const USER_REQUEST_SPLIT_MARKER: &str = "\n\nUser request:\n";
+
+/// Split a composed Studio prompt into `(stable_prefix, dynamic_suffix)` at the
+/// last `\n\nUser request:\n` boundary when the prefix is non-empty.
+#[must_use]
+pub fn split_prefix_stable_prompt(prompt: &str) -> Option<(&str, &str)> {
+    let index = prompt.rfind(USER_REQUEST_SPLIT_MARKER)?;
+    if index == 0 {
+        return None;
+    }
+    let prefix = &prompt[..index];
+    let suffix = &prompt[index + 2..];
+    Some((prefix, suffix))
+}
+
+/// Build an OpenAI-compatible chat request body that places the static system/schema
+/// prefix in a leading `system` message and the dynamic suffix in the `user` message
+/// when [`split_prefix_stable_prompt`] finds a boundary. When `cache_control` is `true`,
+/// the `system` content block carries `"cache_control": {"type": "ephemeral"}`.
+#[must_use]
+pub fn request_body_prefix_stable(model: &str, prompt: &str, cache_control: bool) -> Vec<u8> {
+    let Some((prefix, suffix)) = split_prefix_stable_prompt(prompt) else {
+        return request_body(model, prompt);
+    };
+    let system_content = if cache_control {
+        format!(
+            "[{{\"type\": \"text\", \"text\": {}, \"cache_control\": {{\"type\": \"ephemeral\"}}}}]",
+            quote_ascii(prefix)
+        )
+    } else {
+        quote_ascii(prefix)
+    };
+    let body = format!(
+        "{{\"model\": {}, \"messages\": [{{\"role\": \"system\", \"content\": {}}}, {{\"role\": \"user\", \"content\": {}}}], \"temperature\": 0.2, \"stream\": false}}",
+        quote_ascii(model),
+        system_content,
+        quote_ascii(suffix)
+    );
+    body.into_bytes()
+}
+
 fn request_headers(key: &str) -> Vec<(String, String)> {
     vec![
         ("Authorization".to_owned(), format!("Bearer {key}")),
@@ -527,16 +568,26 @@ pub async fn openai_compat_chat(
             "the provider response exceeded the bounded size during read".to_owned(),
         ));
     }
-    let (text, observed_model, usage) = read_response(&response.body)?;
+    let (text, observed_model, reasoning, thinking_signature, usage) =
+        read_response(&response.body)?;
     Ok(ChatOutcome::new(
         text,
         observed_model.unwrap_or_else(|| model.to_owned()),
         false,
     )
+    .with_reasoning(reasoning, thinking_signature)
     .with_usage(usage))
 }
 
-fn read_response(data: &[u8]) -> Result<(String, Option<String>, ChatUsage), ProviderFailure> {
+type ParsedChatResponse = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    ChatUsage,
+);
+
+fn read_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
     // CPython `json.loads(bytes)` detects UTF-8 BOM, UTF-16 and UTF-32; the
     // source provider parser inherits that accepted domain. A decode failure
     // propagates as `UnicodeDecodeError` in Python and becomes the route's
@@ -589,10 +640,76 @@ fn read_response(data: &[u8]) -> Result<(String, Option<String>, ChatUsage), Pro
             "the provider response had a malformed choice".to_owned(),
         ));
     };
-    let mut content = "";
+    let mut content = String::new();
+    let mut reasoning: Option<String> = None;
+    let mut thinking_signature: Option<String> = None;
     if let Some(Value::Object(message)) = first.get("message") {
-        if let Some(Value::String(value)) = message.get("content") {
-            content = value;
+        match message.get("content") {
+            Some(Value::String(value)) => content = value.clone(),
+            Some(Value::Array(blocks)) => {
+                for block in blocks {
+                    match block {
+                        Value::String(text) => content.push_str(text),
+                        Value::Object(block) => {
+                            let block_type = block.get("type").and_then(Value::as_str);
+                            match block_type {
+                                Some("text") => {
+                                    if let Some(Value::String(text)) = block.get("text") {
+                                        content.push_str(text);
+                                    }
+                                }
+                                Some("thinking") | Some("reasoning") => {
+                                    if let Some(text) = block
+                                        .get("thinking")
+                                        .and_then(Value::as_str)
+                                        .or_else(|| block.get("reasoning").and_then(Value::as_str))
+                                        .or_else(|| block.get("text").and_then(Value::as_str))
+                                    {
+                                        if !text.is_empty() {
+                                            match &mut reasoning {
+                                                Some(existing) => existing.push_str(text),
+                                                None => reasoning = Some(text.to_owned()),
+                                            }
+                                        }
+                                    }
+                                    if thinking_signature.is_none() {
+                                        thinking_signature = block
+                                            .get("signature")
+                                            .and_then(Value::as_str)
+                                            .or_else(|| {
+                                                block
+                                                    .get("thinking_signature")
+                                                    .and_then(Value::as_str)
+                                            })
+                                            .filter(|signature| !signature.is_empty())
+                                            .map(str::to_owned);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        if reasoning.is_none() {
+            reasoning =
+                ["reasoning_content", "reasoning"]
+                    .iter()
+                    .find_map(|key| match message.get(*key) {
+                        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+                        _ => None,
+                    });
+        }
+        if thinking_signature.is_none() {
+            thinking_signature = ["thinking_signature", "signature"].iter().find_map(|key| {
+                match message.get(*key) {
+                    Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+                    _ => None,
+                }
+            });
         }
     }
     if content.is_empty() {
@@ -632,7 +749,13 @@ fn read_response(data: &[u8]) -> Result<(String, Option<String>, ChatUsage), Pro
         },
         None => ChatUsage::NONE,
     };
-    Ok((content.to_owned(), observed_model, usage))
+    Ok((
+        content,
+        observed_model,
+        reasoning,
+        thinking_signature,
+        usage,
+    ))
 }
 
 #[cfg(test)]
@@ -889,5 +1012,53 @@ mod tests {
                 kala_cad::DEFAULT_COMPILE_TIMEOUT_SECONDS <= DESIGN_BUILD_TIMEOUT_SECONDS as f64
             );
         }
+    }
+
+    #[test]
+    fn read_response_extracts_reasoning_content_and_thinking_signature() {
+        let data = br#"{"model":"m","choices":[{"message":{"content":"hi","reasoning_content":"step by step","thinking_signature":"sig-1"}}]}"#;
+        let (content, observed_model, reasoning, thinking_signature, _usage) =
+            read_response(data).unwrap();
+        assert_eq!(content, "hi");
+        assert_eq!(observed_model.as_deref(), Some("m"));
+        assert_eq!(reasoning.as_deref(), Some("step by step"));
+        assert_eq!(thinking_signature.as_deref(), Some("sig-1"));
+
+        let blocks = br#"{"choices":[{"message":{"content":[{"type":"text","text":"hi "},{"type":"text","text":"there"},{"type":"thinking","thinking":"checked","signature":"sig-2"}],"reasoning":"fallback","signature":"sig-3"}}]}"#;
+        let (content, observed_model, reasoning, thinking_signature, _usage) =
+            read_response(blocks).unwrap();
+        assert_eq!(content, "hi there");
+        assert_eq!(observed_model, None);
+        assert_eq!(reasoning.as_deref(), Some("checked"));
+        assert_eq!(thinking_signature.as_deref(), Some("sig-2"));
+    }
+
+    #[test]
+    fn request_body_prefix_stable_splits_system_prefix_and_optional_cache_control() {
+        let prompt = "SCHEMA\n\nUser request:\nmake a plate";
+        let (prefix, suffix) = split_prefix_stable_prompt(prompt).unwrap();
+        assert_eq!(prefix, "SCHEMA");
+        assert_eq!(suffix, "User request:\nmake a plate");
+
+        let body = String::from_utf8(request_body_prefix_stable("m", prompt, false)).unwrap();
+        assert_eq!(
+            body,
+            r#"{"model": "m", "messages": [{"role": "system", "content": "SCHEMA"}, {"role": "user", "content": "User request:\nmake a plate"}], "temperature": 0.2, "stream": false}"#
+        );
+
+        let cached = String::from_utf8(request_body_prefix_stable("m", prompt, true)).unwrap();
+        assert_eq!(
+            cached,
+            r#"{"model": "m", "messages": [{"role": "system", "content": [{"type": "text", "text": "SCHEMA", "cache_control": {"type": "ephemeral"}}]}, {"role": "user", "content": "User request:\nmake a plate"}], "temperature": 0.2, "stream": false}"#
+        );
+
+        assert_eq!(
+            request_body_prefix_stable("m", "plain", false),
+            request_body("m", "plain")
+        );
+        assert_eq!(
+            split_prefix_stable_prompt("\n\nUser request:\nno prefix"),
+            None
+        );
     }
 }

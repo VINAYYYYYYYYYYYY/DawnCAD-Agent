@@ -106,6 +106,12 @@ pub const VERSION_PROBE_TIMEOUT_SECONDS: f64 = 20.0;
 pub const NATIVE_MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Largest result envelope the provider reads back.
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Largest compact script the build-repair prompt carries for a FreeCAD build.
+#[allow(dead_code)]
+pub const MAX_BUILD_REPAIR_SCRIPT_CHARS: usize = 200_000;
+/// Largest build-feedback diagnostics block the build-repair prompt carries.
+#[allow(dead_code)]
+pub const MAX_BUILD_REPAIR_FEEDBACK_CHARS: usize = 2_000;
 /// The generated driver script's file name.
 pub const DRIVER_FILENAME: &str = "kala_freecad_provider_driver.py";
 /// The request file's name.
