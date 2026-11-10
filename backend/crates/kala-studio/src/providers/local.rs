@@ -16,7 +16,7 @@ use super::{ChatOutcome, ProviderFailure};
 use crate::pytext;
 
 pub const DEFAULT_LOCAL_MODEL: &str = "deterministic-paraphrase-v1";
-pub const MAX_PROMPT_LENGTH: usize = 4_096;
+pub const MAX_PROMPT_LENGTH: usize = 32_768;
 pub const MAX_RESPONSE_LENGTH: usize = 1_024;
 
 const NUMBER_PATTERN: &str = r"\d+(?:\.\d+)?";

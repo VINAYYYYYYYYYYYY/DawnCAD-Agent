@@ -210,7 +210,7 @@ export function completedExchanges(
 
 /**
  * Keep a contiguous suffix of whole exchanges inside the frozen contract:
- * at most 24 messages, each 1–4096 Unicode characters, and 32,768 total.
+ * at most 24 messages, each 1–32,768 Unicode characters, and 131,072 total.
  * Online trimming never reaches across an unpaired or oversized exchange.
  */
 export function trimCompletedExchanges(

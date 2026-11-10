@@ -86,7 +86,7 @@ def test_local_chat_rejects_non_string_prompt() -> None:
 
 def test_local_chat_rejects_oversized_prompt() -> None:
     with pytest.raises(ProviderProtocolError):
-        local_chat("x" * 10_000)
+        local_chat("x" * (MAX_PROMPT_LENGTH + 1))
 
 
 def test_local_chat_handles_empty_prompt_gracefully() -> None:

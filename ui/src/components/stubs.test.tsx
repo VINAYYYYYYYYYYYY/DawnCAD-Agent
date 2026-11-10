@@ -175,7 +175,7 @@ describe('Conversation stub', () => {
 describe('Composer stub', () => {
   it('shows the real character count and disables Send without a provider', () => {
     render(<Composer {...COMPOSER_PROPS} />);
-    expect(screen.getByText(/\/ 4096/)).toBeInTheDocument();
+    expect(screen.getByText(/\/ 32768/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Chat provider' })).toBeDisabled();
     expect(screen.getByText('No CAD tool')).toBeInTheDocument();

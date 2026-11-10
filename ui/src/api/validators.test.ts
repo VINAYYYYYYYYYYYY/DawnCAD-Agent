@@ -295,7 +295,8 @@ describe('request guards', () => {
     expect(assertViews(['front', 'iso'])).toEqual(['front', 'iso']);
     expect(() => assertViews(['left'])).toThrow(ValidationError);
     expect(() => assertPrompt('')).toThrow(ValidationError);
-    expect(() => assertPrompt('x'.repeat(4097))).toThrow(ValidationError);
+    expect(assertPrompt('😀'.repeat(32_768))).toHaveLength(65_536);
+    expect(() => assertPrompt('😀'.repeat(32_769))).toThrow(ValidationError);
     expect(() => assertJournalLimit(0)).toThrow(ValidationError);
     expect(() => assertJournalLimit(501)).toThrow(ValidationError);
   });
@@ -354,7 +355,7 @@ describe('chat history request guards', () => {
       assertChatHistory([
         { role: 'user', content: emoji.repeat(MAX_HISTORY_MESSAGE_LENGTH + 1) },
       ]),
-    ).toThrow(/4096 Unicode characters/);
+    ).toThrow(/32768 Unicode characters/);
   });
 
   it('refuses empty, oversized, too many and over-total history entries', () => {
@@ -378,7 +379,7 @@ describe('chat history request guards', () => {
           content: huge,
         })),
       ),
-    ).toThrow(/32768 Unicode characters/);
+    ).toThrow(/131072 Unicode characters/);
   });
 
   it('refuses invalid roles, types, extra fields and unknown request fields', () => {

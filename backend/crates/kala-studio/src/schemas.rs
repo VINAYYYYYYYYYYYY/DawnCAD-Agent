@@ -21,13 +21,13 @@ pub const MAX_PARAMETERS_ENTRIES: usize = 32;
 pub const MAX_PARAMETER_KEY_LENGTH: usize = 64;
 #[cfg(feature = "native-primitives")]
 pub const MAX_PARAMETER_STRING_VALUE_LENGTH: usize = 128;
-pub const MAX_PROMPT_LENGTH: usize = 4_096;
+pub const MAX_PROMPT_LENGTH: usize = 32_768;
 /// The largest number of prior messages one chat turn may carry.
 pub const MAX_HISTORY_MESSAGES: usize = 24;
 /// The longest one prior message may be, in Unicode characters.
-pub const MAX_HISTORY_MESSAGE_LENGTH: usize = 4_096;
+pub const MAX_HISTORY_MESSAGE_LENGTH: usize = 32_768;
 /// The longest total history one chat turn may carry, in Unicode characters.
-pub const MAX_HISTORY_TOTAL_LENGTH: usize = 32_768;
+pub const MAX_HISTORY_TOTAL_LENGTH: usize = 131_072;
 pub const MAX_MODEL_ID_LENGTH: usize = 256;
 pub const MAX_CAD_PROVIDER_LENGTH: usize = 64;
 /// The longest selected-feature text an edit turn may carry.
@@ -1386,7 +1386,7 @@ mod tests {
         assert_eq!(
             error.details,
             vec![
-                "body.history.0.content: string_too_long: String should have at most 4096 characters"
+                "body.history.0.content: string_too_long: String should have at most 32768 characters"
                     .to_owned()
             ]
         );
@@ -1414,7 +1414,7 @@ mod tests {
             r#"{{"role":"user","content":"{}"}}"#,
             "x".repeat(MAX_HISTORY_MESSAGE_LENGTH)
         );
-        let accepted = (0..8).map(|_| message.clone()).collect::<Vec<_>>();
+        let accepted = (0..4).map(|_| message.clone()).collect::<Vec<_>>();
         assert!(
             validate_chat(&map(&format!(
                 r#"{{"provider":"local","prompt":"x","history":[{}]}}"#,
@@ -1422,7 +1422,7 @@ mod tests {
             )))
             .is_ok()
         );
-        let refused = (0..9).map(|_| message.clone()).collect::<Vec<_>>();
+        let refused = (0..5).map(|_| message.clone()).collect::<Vec<_>>();
         let error = validate_chat(&map(&format!(
             r#"{{"provider":"local","prompt":"x","history":[{}]}}"#,
             refused.join(",")
@@ -1431,14 +1431,14 @@ mod tests {
         assert_eq!(
             error.details,
             vec![
-                "body: value_error: Value error, history cannot exceed 32768 characters in total"
+                "body: value_error: Value error, history cannot exceed 131072 characters in total"
                     .to_owned()
             ]
         );
     }
 
     #[test]
-    fn the_current_prompt_keeps_its_4096_character_cap_with_history() {
+    fn the_current_prompt_keeps_its_character_cap_with_history() {
         let prompt = "x".repeat(MAX_PROMPT_LENGTH);
         assert!(
             validate_chat(&map(&format!(
@@ -1454,7 +1454,7 @@ mod tests {
         assert_eq!(
             error.details,
             vec![
-                "body.prompt: string_too_long: String should have at most 4096 characters"
+                "body.prompt: string_too_long: String should have at most 32768 characters"
                     .to_owned()
             ]
         );

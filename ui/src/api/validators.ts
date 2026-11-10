@@ -843,7 +843,7 @@ export function assertJournalLimit(value: number): number {
 }
 
 export function assertPrompt(value: string): string {
-  if (value.length < 1 || value.length > MAX_PROMPT_LENGTH) {
+  if (Array.from(value).length < 1 || Array.from(value).length > MAX_PROMPT_LENGTH) {
     invalid(`the prompt must be between 1 and ${MAX_PROMPT_LENGTH} characters`);
   }
   return value;

@@ -69,7 +69,7 @@ def client(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     app = create_studio_app(
         data_dir=data_dir,
         api_token=LAUNCH_TOKEN,
-        max_body_bytes=64 * 1024,
+        max_body_bytes=1024 * 1024,
     )
     with TestClient(
         app,
@@ -508,7 +508,7 @@ def test_chat_rejects_oversize_prompt(client: TestClient) -> None:
         json={
             "provider": "local",
             "model": "x",
-            "prompt": "x" * 5000,
+            "prompt": "x" * 32_769,
             "allow_remote": False,
         },
     )
@@ -546,7 +546,7 @@ def test_chat_refuses_invalid_history_before_dispatch(
         raise AssertionError("an invalid history must never reach the provider")
 
     monkeypatch.setattr("kala_agent.studio.server.chat", fail)
-    too_long = "x" * 4_097
+    too_long = "x" * 32_769
     for history in (
         "not-an-array",
         [{"role": "system", "content": "x"}],
@@ -577,7 +577,7 @@ def test_chat_refuses_an_oversized_history_total(client: TestClient) -> None:
         json={
             "provider": "local",
             "prompt": "hello",
-            "history": [{"role": "user", "content": "x" * 4_096} for _ in range(9)],
+            "history": [{"role": "user", "content": "x" * 32_768} for _ in range(5)],
         },
     )
     assert response.status_code == 422

@@ -85,7 +85,7 @@ pub const STUDIO_PREFIX: &str = "/api/studio";
 pub const STUDIO_VERSION: &str = "0.1.0";
 pub const SERVICE_NAME: &str = "kala-studio";
 pub const MIN_REQUEST_BODY_BYTES: usize = 1_024;
-pub const MAX_REQUEST_BODY_BYTES: usize = 262_144;
+pub const MAX_REQUEST_BODY_BYTES: usize = 1_048_576;
 
 /// The `www-authenticate` challenge of the route-level bearer gate.
 ///
@@ -2045,7 +2045,7 @@ mod tests {
     fn body_limit_validation_matches_python() {
         assert_eq!(StudioConfig::validate_body_limit(1024).unwrap(), 1024);
         assert!(StudioConfig::validate_body_limit(1023).is_err());
-        assert!(StudioConfig::validate_body_limit(262_145).is_err());
+        assert!(StudioConfig::validate_body_limit(1_048_577).is_err());
     }
 
     #[test]

@@ -16,7 +16,7 @@ from typing import Final
 from kala_agent_freecad.cad.procedure import DesignCall, parse_calls
 from kala_agent_freecad.errors import FreeCADInputError
 
-MAX_PROMPT_CHARS: Final[int] = 4_000
+MAX_PROMPT_CHARS: Final[int] = 32_768
 MAX_DIMENSION_MM: Final[float] = 5_000.0
 MAX_RADIUS_MM: Final[float] = 2_500.0
 _NUMBER: Final[re.Pattern[str]] = re.compile(

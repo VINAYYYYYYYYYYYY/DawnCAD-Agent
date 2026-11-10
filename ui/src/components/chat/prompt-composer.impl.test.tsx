@@ -29,7 +29,7 @@ describe('PromptComposer', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    expect(screen.getByText('0 / 4,096')).toHaveClass('visually-hidden');
+    expect(screen.getByText('0 / 32,768')).toHaveClass('visually-hidden');
   });
 
   it('sends on Enter, leaves Shift+Enter to the textarea and ignores IME Enter', () => {
@@ -61,13 +61,13 @@ describe('PromptComposer', () => {
 
   it('shows the counter near the limit, blocks over it and explains why', () => {
     const { rerender } = render(
-      <PromptComposer {...COMPOSER_PROPS} draft={'x'.repeat(3_800)} />,
+      <PromptComposer {...COMPOSER_PROPS} draft={'x'.repeat(32_472)} />,
     );
-    expect(screen.getByText('3,800 / 4,096')).toHaveClass('chat-counter');
+    expect(screen.getByText('32,472 / 32,768')).toHaveClass('chat-counter');
 
-    rerender(<PromptComposer {...COMPOSER_PROPS} draft={'x'.repeat(4_097)} />);
-    expect(screen.getByText(/4,097 \/ 4,096 · too long/)).toHaveClass('chat-counter');
-    expect(screen.getByText(/1 character over the 4,096 limit/)).toBeInTheDocument();
+    rerender(<PromptComposer {...COMPOSER_PROPS} draft={'x'.repeat(32_769)} />);
+    expect(screen.getByText(/32,769 \/ 32,768 · too long/)).toHaveClass('chat-counter');
+    expect(screen.getByText(/1 character over the 32,768 limit/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   });
 

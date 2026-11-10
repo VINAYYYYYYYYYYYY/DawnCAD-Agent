@@ -96,7 +96,7 @@ async fn remote_server() -> (TestServer, Arc<MockTransport>, tempfile::TempDir) 
     let server = TestServer::start_with(
         work.path().join("data"),
         TOKEN,
-        64 * 1024,
+        1024 * 1024,
         provider_environment(),
         Arc::new(kala_studio::geometry::UnavailableStepExporter),
         Some(transport.clone()),
@@ -252,9 +252,9 @@ async fn invalid_histories_are_refused_before_any_model_dispatch() {
     let too_many: Vec<serde_json::Value> = (0..25)
         .map(|_| serde_json::json!({"role": "user", "content": "x"}))
         .collect();
-    let too_long = "x".repeat(4_097);
-    let total = (0..9)
-        .map(|_| serde_json::json!({"role": "user", "content": "x".repeat(4_096)}))
+    let too_long = "x".repeat(32_769);
+    let total = (0..5)
+        .map(|_| serde_json::json!({"role": "user", "content": "x".repeat(32_768)}))
         .collect::<Vec<_>>();
 
     for history in [
@@ -283,13 +283,13 @@ async fn invalid_histories_are_refused_before_any_model_dispatch() {
         assert_eq!(response.json()["code"], "invalid_request");
     }
 
-    // The current prompt keeps its own 4096-character cap with history.
+    // The current prompt keeps its own 32,768-character cap with history.
     let response = chat(
         server.addr,
         serde_json::json!({
             "provider": "openai",
             "model": "m",
-            "prompt": "x".repeat(4_097),
+            "prompt": "x".repeat(32_769),
             "allow_remote": true,
             "history": [{"role": "user", "content": "prior"}]
         }),
@@ -298,14 +298,14 @@ async fn invalid_histories_are_refused_before_any_model_dispatch() {
     assert_eq!(response.status, 422);
     assert!(transport.requests().is_empty());
 
-    // The same cap accepts exactly 4096 characters, and then dispatch runs.
+    // The same cap accepts exactly 32,768 characters, and then dispatch runs.
     transport.push_text("ok");
     let response = chat(
         server.addr,
         serde_json::json!({
             "provider": "openai",
             "model": "m",
-            "prompt": "x".repeat(4_096),
+            "prompt": "x".repeat(32_768),
             "allow_remote": true,
             "history": [{"role": "user", "content": "prior"}]
         }),
@@ -313,6 +313,7 @@ async fn invalid_histories_are_refused_before_any_model_dispatch() {
     .await;
     assert_eq!(response.status, 200);
     assert_eq!(transport.requests().len(), 1);
+    assert!(wire_content(&transport.requests()[0]).contains(&"x".repeat(32_768)));
 
     server.stop().await;
 }

@@ -27,10 +27,10 @@ from kala_agent.studio.geometry.limits import (
 
 MAX_BBOX_COUNT: Final[int] = 6
 MAX_INTEGRATION_NAME_LENGTH: Final[int] = 128
-MAX_PROMPT_LENGTH: Final[int] = 4_096
+MAX_PROMPT_LENGTH: Final[int] = 32_768
 MAX_HISTORY_MESSAGES: Final[int] = 24
-MAX_HISTORY_MESSAGE_LENGTH: Final[int] = 4_096
-MAX_HISTORY_TOTAL_LENGTH: Final[int] = 32_768
+MAX_HISTORY_MESSAGE_LENGTH: Final[int] = 32_768
+MAX_HISTORY_TOTAL_LENGTH: Final[int] = 131_072
 MAX_MODEL_ID_LENGTH: Final[int] = 256
 MAX_KIND_LENGTH: Final[int] = 32
 MAX_FORMAT_LENGTH: Final[int] = 16
@@ -466,7 +466,7 @@ class ChatResponse(_StrictModel):
     this turn reported, or ``None`` when none did.
     """
 
-    text: Annotated[str, Field(min_length=0, max_length=MAX_PROMPT_LENGTH)]
+    text: Annotated[str, Field(min_length=0, max_length=4_096)]
     provider: ProviderId
     model: Annotated[str | None, Field(default=None, max_length=MAX_MODEL_ID_LENGTH)] = None
     offline: bool

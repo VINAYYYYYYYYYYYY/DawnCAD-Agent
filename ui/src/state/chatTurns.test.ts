@@ -567,7 +567,7 @@ describe('conversation history assembly', () => {
     expect(many[0]).toEqual({ role: 'user', content: pair.user });
     expect(many.at(-1)).toEqual({ role: 'assistant', content: pair.assistant });
 
-    const largePair = { user: 'u'.repeat(3_000), assistant: 'a'.repeat(3_000) };
+    const largePair = { user: 'u'.repeat(12_000), assistant: 'a'.repeat(12_000) };
     const byTotal = trimCompletedExchanges(Array.from({ length: 12 }, () => largePair));
     const total = byTotal.reduce((sum, item) => sum + Array.from(item.content).length, 0);
     expect(total).toBeLessThanOrEqual(MAX_HISTORY_TOTAL_LENGTH);

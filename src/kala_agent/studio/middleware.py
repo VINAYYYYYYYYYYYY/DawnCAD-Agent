@@ -32,7 +32,7 @@ from kala_agent.studio.schemas import error_response
 
 LOGGER: Final[logging.Logger] = logging.getLogger("kala_agent.studio")
 
-MAX_REQUEST_BODY_BYTES: Final[int] = 262_144
+MAX_REQUEST_BODY_BYTES: Final[int] = 1_048_576
 MIN_REQUEST_BODY_BYTES: Final[int] = 1_024
 MAX_HEADER_VALUE_LENGTH: Final[int] = 512
 STUDIO_BEARER_REALM: Final[bytes] = b'Bearer realm="kala-studio"'

@@ -103,7 +103,7 @@ export function PromptComposer({
 
   const trimmed = draft.trim();
   const sendShortcut = usePreferences((state) => state.sendShortcut);
-  const overLimit = draft.length > MAX_PROMPT_LENGTH;
+  const overLimit = Array.from(draft).length > MAX_PROMPT_LENGTH;
   const provider = providerId === null ? null : providers.find((item) => item.id === providerId) ?? null;
   const readiness =
     provider === null
@@ -118,7 +118,7 @@ export function PromptComposer({
 
   let localReason: string | null = null;
   if (overLimit) {
-    const extra = draft.length - MAX_PROMPT_LENGTH;
+    const extra = Array.from(draft).length - MAX_PROMPT_LENGTH;
     localReason = `The prompt is ${extra} ${extra === 1 ? 'character' : 'characters'} over the ${formatCount(MAX_PROMPT_LENGTH)} limit.`;
   } else if (providerId === null) {
     localReason = 'Choose a provider before sending.';
@@ -397,11 +397,11 @@ export function PromptComposer({
           <div className="chat-composer__right">
             <span
               id={counterId}
-              className={draft.length >= 3_800 ? 'chat-counter' : 'visually-hidden'}
+              className={Array.from(draft).length >= MAX_PROMPT_LENGTH - 296 ? 'chat-counter' : 'visually-hidden'}
               data-over={overLimit ? 'true' : 'false'}
-              aria-live={draft.length >= 3_800 ? 'polite' : 'off'}
+              aria-live={Array.from(draft).length >= MAX_PROMPT_LENGTH - 296 ? 'polite' : 'off'}
             >
-              {formatCount(draft.length)} / {formatCount(MAX_PROMPT_LENGTH)}
+              {formatCount(Array.from(draft).length)} / {formatCount(MAX_PROMPT_LENGTH)}
               {overLimit ? ' · too long' : ''}
             </span>
             <span className="chat-composer__keyhint">

@@ -71,7 +71,7 @@ export function Composer({
   banner,
 }: ComposerProps) {
   const trimmed = draft.trim();
-  const overLimit = draft.length > MAX_PROMPT_LENGTH;
+  const overLimit = Array.from(draft).length > MAX_PROMPT_LENGTH;
   const canSend =
     !sending &&
     trimmed.length > 0 &&
@@ -197,7 +197,7 @@ export function Composer({
           </div>
           <div className="composer-footer__right">
             <span className="mono-small" aria-live="off">
-              {draft.length} / {MAX_PROMPT_LENGTH}
+              {Array.from(draft).length} / {MAX_PROMPT_LENGTH}
               {overLimit ? ' · too long' : ''}
             </span>
             <KeyHint keys="mod+enter" />

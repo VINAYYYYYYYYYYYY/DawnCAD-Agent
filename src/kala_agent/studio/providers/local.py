@@ -34,7 +34,7 @@ from kala_agent.studio.design.intent import (
 from kala_agent.studio.providers.base import ChatOutcome, ProviderProtocolError
 
 DEFAULT_LOCAL_MODEL: Final[str] = "deterministic-paraphrase-v1"
-MAX_PROMPT_LENGTH: Final[int] = 4096
+MAX_PROMPT_LENGTH: Final[int] = 32_768
 MAX_RESPONSE_LENGTH: Final[int] = 1024
 
 _MM_PER_UNIT: Final[dict[str, float]] = {"mm": 1.0, "cm": 10.0, "m": 1000.0}

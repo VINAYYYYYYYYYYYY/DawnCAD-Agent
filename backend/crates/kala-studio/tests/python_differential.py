@@ -751,7 +751,7 @@ def build_cases() -> list[dict[str, Any]]:
                 "chat.prompt_too_long",
                 "POST",
                 "/api/studio/chat",
-                json_body={"provider": "local", "prompt": "x" * 4097},
+                json_body={"provider": "local", "prompt": "x" * 32769},
             ),
             case(
                 "chat.model_pattern",
