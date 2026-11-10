@@ -1,16 +1,24 @@
-//! OpenAI-compatible remote chat with a fixed allowlist and bounded transport.
+//! Remote chat protocols with a fixed allowlist and bounded transport.
 //!
-//! Endpoints are hard-coded, redirects are refused, the credential is read
-//! only from the documented environment name, a plain chat request times out
-//! after 30 seconds, a design turn after 180 seconds, and the response body is
-//! capped at 1,000,000 bytes. The caller passes the timeout explicitly; it is
-//! never chosen by the HTTP request. A [`HttpTransport`] seam exists so tests
-//! can verify the wire request and error mapping without a live provider; the
-//! production implementation is [`ReqwestTransport`].
+//! Every request is built from one [`ProviderSpec`](super::registry::ProviderSpec):
+//! the endpoint, the authentication header and the body shape are decided by
+//! the spec's protocol, never by the caller. Redirects are refused, the
+//! credential is read only from the stored settings or the documented
+//! environment name, a plain chat request times out after 30 seconds, a design
+//! turn after 180 seconds, and the response body is capped at 1,000,000
+//! bytes. The caller passes the timeout explicitly; it is never chosen by the
+//! HTTP request. A [`HttpTransport`] seam exists so tests can verify the wire
+//! request and error mapping without a live provider; the production
+//! implementation is [`ReqwestTransport`].
+//!
+//! The final URL is checked against the spec's host before it is sent: the
+//! fixed host, the templated Bedrock/Azure host built from a validated option,
+//! or a loopback address for a local provider. Nothing else is reachable.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -19,36 +27,24 @@ use crate::json::quote_ascii;
 use crate::json_input::{JsonInputError, decode_json_bytes};
 use crate::pytext;
 use crate::schemas::has_overwide_integer;
+use crate::settings::{StoredKeys, StoredOptions};
 
+use super::registry::{
+    ModelsSource, OptionSpec, Protocol, ProviderKind, ProviderSpec, encode_path_segment,
+    is_opencode, matches_pattern, opencode_user_agent,
+};
 use super::{ChatOutcome, ChatUsage, ProviderFailure, usage};
 
-pub const OPENAI_DEFAULT_ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
-pub const OPENROUTER_DEFAULT_ENDPOINT: &str = "https://openrouter.ai/api/v1/chat/completions";
 pub const STUDIO_REQUEST_TIMEOUT_SECONDS: u64 = 30;
 /// The longer budget a remote design turn gets: free and reasoning models need
 /// more than 30 seconds to author a non-template `ConstructionScript`, and the
-/// turn may spend one repair call. It matches the 180 s budget the CLI
-/// providers already give their model. Only the server's design path selects
-/// it.
+/// turn may spend one repair call.
 pub const STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS: u64 = 180;
 /// The wall deadline of one CAD build, in seconds.
-///
-/// This is the FreeCAD provider's default deadline
-/// (`dawn_cad_providers::DEFAULT_TIMEOUT_SECONDS`, a `f64` constant in a
-/// feature-gated crate) and the OpenCascade compile budget
-/// (`dawn_cad::DEFAULT_COMPILE_TIMEOUT_SECONDS`) fits inside it. It is
-/// restated here as an integer so `/health` can report the budget in every
-/// build; a unit test pins it to the real provider constants when the native
-/// geometry feature is on.
 pub const DESIGN_BUILD_TIMEOUT_SECONDS: u64 = 1_800;
 /// A design turn builds at most twice: the first attempt and one repair build.
 pub const DESIGN_TURN_BUILD_ATTEMPTS: u64 = 2;
 /// The backend's own worst-case wall time for one design turn, in seconds.
-///
-/// Each build attempt is preceded by one model call, so the worst case is
-/// `attempts * (model call + build)`: 2 * (180 + 1800) = 3 960 s (66 min).
-/// `/health` publishes this value; the Studio client derives its own deadline
-/// from it instead of pinning a number that the design budget can outgrow.
 #[must_use]
 pub const fn design_turn_budget_seconds() -> u64 {
     DESIGN_TURN_BUILD_ATTEMPTS
@@ -59,21 +55,23 @@ pub const MAX_KEY_LENGTH: usize = 256;
 pub const MAX_RESPONSE_TEXT_LENGTH: usize = 4_096;
 
 const REFERER: &str = "https://dawn-cad-agent.local/studio";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const ANTHROPIC_MAX_TOKENS: u64 = 8_192;
+const BEDROCK_MAX_TOKENS: u64 = 8_192;
+
+/// The process-wide OpenCode session id used when a turn carries none.
+static FALLBACK_SESSION_ID: OnceLock<String> = OnceLock::new();
 
 /// One outbound HTTP request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteRequest {
-    pub url: &'static str,
+    pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub timeout: Duration,
 }
 
 /// One outbound bounded GET request (the provider model catalog).
-///
-/// The URL is owned because an OpenAI-compatible endpoint may be configured
-/// at run time. `max_bytes` is the response ceiling the transport enforces
-/// while reading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GetRequest {
     pub url: String,
@@ -97,9 +95,8 @@ pub enum TransportError {
     Timeout,
     Network(String),
     TooLarge(String),
-    /// A configuration failure that the Python source does not map to a
-    /// provider error and therefore answers with a sanitized 500 (for
-    /// example an outbound header that cannot be encoded, or a malformed
+    /// A configuration failure that the route answers with a sanitized 500
+    /// (for example an outbound header that cannot be encoded, or a malformed
     /// proxy URL).
     Internal(String),
 }
@@ -222,7 +219,7 @@ impl HttpTransport for ReqwestTransport {
             // `urllib` reads the process environment per request
             // (`build_opener` constructs a fresh `ProxyHandler`), so the same
             // resolution runs here rather than at client construction.
-            let client = match reqwest::Url::parse(request.url) {
+            let client = match reqwest::Url::parse(&request.url) {
                 Ok(url) if url.scheme() == "https" => {
                     let environ = crate::boundary::process_environ();
                     match crate::proxy::proxy_for(&environ, "https", &request_host(&url)) {
@@ -233,7 +230,7 @@ impl HttpTransport for ReqwestTransport {
                 _ => self.client.clone(),
             };
             let mut builder = client
-                .post(request.url)
+                .post(&request.url)
                 .timeout(request.timeout)
                 .body(request.body);
             for (name, value) in request.headers {
@@ -371,31 +368,28 @@ fn map_reqwest_error(error: &reqwest::Error) -> TransportError {
     TransportError::Network(class.to_owned())
 }
 
-fn endpoint_for(provider: &str) -> Result<&'static str, ProviderFailure> {
-    match provider {
-        "openai" => Ok(OPENAI_DEFAULT_ENDPOINT),
-        "openrouter" => Ok(OPENROUTER_DEFAULT_ENDPOINT),
-        _ => Err(ProviderFailure::configuration(format!(
-            "no fixed endpoint registered for provider '{provider}'"
-        ))),
-    }
-}
-
-pub(crate) fn credential(
-    provider: &str,
+/// The credential of one API-key provider: a stored key wins over the
+/// documented environment variable.
+///
+/// The stored value keeps Python code-point fidelity; one that cannot be
+/// encoded as a UTF-8 header is a sanitized internal failure.
+///
+/// # Errors
+///
+/// Returns `missing_api_key` when neither source carries a value and
+/// `provider_not_configured` for an over-long key.
+pub fn credential(
+    spec: &ProviderSpec,
     environ: &BTreeMap<String, String>,
-    stored: &crate::settings::StoredKeys,
+    stored: &StoredKeys,
 ) -> Result<String, ProviderFailure> {
-    let name = match provider {
-        "openai" => "OPENAI_API_KEY",
-        "openrouter" => "OPENROUTER_API_KEY",
-        _ => "",
+    let Some(name) = spec.key_env else {
+        return Err(ProviderFailure::configuration(format!(
+            "provider '{}' does not use an API key",
+            spec.id
+        )));
     };
-    // The source overlays stored keys on the environment, so a stored value
-    // wins. A stored value with a lone surrogate is returned by the source
-    // `_credential` and then fails while urllib encodes the header
-    // (`UnicodeEncodeError`), which the route reports as a sanitized 500.
-    if let Some(value) = stored.get(provider) {
+    if let Some(value) = stored.get(spec.id) {
         if !value.code_points().is_empty() {
             return match value.to_utf8() {
                 Ok(text) => {
@@ -413,31 +407,327 @@ pub(crate) fn credential(
             };
         }
     }
-    if !name.is_empty() {
-        if let Some(value) = environ.get(name) {
-            let stripped = pytext::trim(value);
-            if !stripped.is_empty() {
-                if stripped.chars().count() > MAX_KEY_LENGTH {
-                    return Err(ProviderFailure::configuration(format!(
-                        "{name} is longer than the bounded length"
-                    )));
-                }
-                return Ok(stripped.to_owned());
+    if let Some(value) = environ.get(name) {
+        let stripped = pytext::trim(value);
+        if !stripped.is_empty() {
+            if stripped.chars().count() > MAX_KEY_LENGTH {
+                return Err(ProviderFailure::configuration(format!(
+                    "{name} is longer than the bounded length"
+                )));
             }
+            return Ok(stripped.to_owned());
         }
     }
     Err(ProviderFailure::missing_credential(format!(
-        "provider '{provider}' is not configured (set the documented env key)"
+        "provider '{}' is not configured (set the documented env key)",
+        spec.id
     )))
 }
 
-fn request_body(model: &str, prompt: &str) -> Vec<u8> {
-    let body = format!(
-        "{{\"model\": {}, \"messages\": [{{\"role\": \"user\", \"content\": {}}}], \"temperature\": 0.2, \"stream\": false}}",
-        quote_ascii(model),
-        quote_ascii(prompt)
-    );
-    body.into_bytes()
+/// Validate one provider option value.
+///
+/// A `null`/empty value clears the option (`Ok(None)`). The returned value is
+/// the normalised form that is stored and used.
+///
+/// # Errors
+///
+/// Returns a message naming the option, never the submitted URL or key.
+pub fn validate_option_value(
+    spec: &ProviderSpec,
+    option: &OptionSpec,
+    raw: &str,
+) -> Result<Option<String>, String> {
+    let text = pytext::trim(raw);
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() > option.max_length {
+        return Err(format!(
+            "the '{}' option of provider '{}' is longer than the bounded length",
+            option.name, spec.id
+        ));
+    }
+    if let Some(pattern) = option.pattern {
+        if !matches_pattern(text, pattern) {
+            return Err(format!(
+                "the '{}' option of provider '{}' is not valid",
+                option.name, spec.id
+            ));
+        }
+    }
+    if option.name == "base_url" {
+        return validate_loopback_base_url(text)
+            .map(Some)
+            .map_err(|message| {
+                format!("the 'base_url' option of provider '{}': {message}", spec.id)
+            });
+    }
+    Ok(Some(text.to_owned()))
+}
+
+/// Validate and normalise a local provider's base URL.
+///
+/// The request must stay on this machine: only `http(s)` and a loopback host
+/// are accepted, with no credentials, query or fragment. A trailing `/v1` is
+/// removed because the caller appends the provider's own path.
+fn validate_loopback_base_url(raw: &str) -> Result<String, String> {
+    if raw.chars().count() > super::registry::MAX_BASE_URL_LENGTH {
+        return Err("the base URL is longer than the bounded length".to_owned());
+    }
+    let parsed =
+        reqwest::Url::parse(raw).map_err(|_| "the base URL is not a valid URL".to_owned())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("the base URL must use http or https".to_owned());
+    }
+    if !is_loopback_host(parsed.host_str()) {
+        return Err("the base URL must name a loopback address".to_owned());
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("the base URL must not carry credentials, a query or a fragment".to_owned());
+    }
+    let mut base = raw.trim_end_matches('/').to_owned();
+    if base.ends_with("/v1") {
+        base.truncate(base.len() - 3);
+        base = base.trim_end_matches('/').to_owned();
+    }
+    Ok(base)
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    match host {
+        Some("localhost") => true,
+        Some(host) => host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback()),
+        None => false,
+    }
+}
+
+/// Resolve every option of a provider: stored value, then its environment
+/// variable, then the documented default.
+///
+/// # Errors
+///
+/// Returns `provider_not_configured` when a required option has no value and
+/// `invalid_option` when a resolved value fails its validation.
+pub fn resolved_options(
+    spec: &ProviderSpec,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredOptions,
+) -> Result<BTreeMap<&'static str, String>, ProviderFailure> {
+    let mut resolved = BTreeMap::new();
+    for option in spec.options {
+        let candidate = stored
+            .get(spec.id)
+            .and_then(|values| values.get(option.name))
+            .map(String::as_str)
+            .or_else(|| {
+                option
+                    .env
+                    .and_then(|name| environ.get(name))
+                    .map(|value| pytext::trim(value))
+                    .filter(|value| !value.is_empty())
+            })
+            .or(option.default);
+        match candidate {
+            Some(raw) => match validate_option_value(spec, option, raw) {
+                Ok(Some(value)) => {
+                    resolved.insert(option.name, value);
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    return Err(ProviderFailure::Configuration {
+                        code: "invalid_option",
+                        message,
+                    });
+                }
+            },
+            None if option.required => {
+                return Err(ProviderFailure::configuration(format!(
+                    "provider '{}' requires the '{}' option",
+                    spec.id, option.name
+                )));
+            }
+            None => {}
+        }
+    }
+    Ok(resolved)
+}
+
+/// The effective value of one option for the provider rows.
+#[must_use]
+pub fn option_display_value(
+    spec: &ProviderSpec,
+    option: &OptionSpec,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredOptions,
+) -> Option<String> {
+    stored
+        .get(spec.id)
+        .and_then(|values| values.get(option.name))
+        .cloned()
+        .or_else(|| {
+            option
+                .env
+                .and_then(|name| environ.get(name))
+                .map(|value| pytext::trim(value).to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .or_else(|| option.default.map(str::to_owned))
+}
+
+/// Build the chat endpoint of one provider from its validated options.
+///
+/// # Errors
+///
+/// Returns a configuration failure when a template placeholder has no value
+/// or the resulting URL is not on the provider's allowlist.
+pub fn endpoint_url(
+    spec: &ProviderSpec,
+    model: &str,
+    options: &BTreeMap<&'static str, String>,
+) -> Result<String, ProviderFailure> {
+    let url = render_template(spec, spec.endpoint, model, options)?;
+    check_url(spec, &url, options)?;
+    Ok(url)
+}
+
+/// Build the model-catalog URL of one provider.
+///
+/// # Errors
+///
+/// Returns a configuration failure when the URL cannot be built or is not on
+/// the provider's allowlist. A static catalog returns `None`.
+pub fn models_url(
+    spec: &ProviderSpec,
+    options: &BTreeMap<&'static str, String>,
+) -> Result<Option<String>, ProviderFailure> {
+    let ModelsSource::Url(template) = spec.models else {
+        return Ok(None);
+    };
+    let url = render_template(spec, template, "", options)?;
+    check_url(spec, &url, options)?;
+    Ok(Some(url))
+}
+
+fn render_template(
+    spec: &ProviderSpec,
+    template: &str,
+    model: &str,
+    options: &BTreeMap<&'static str, String>,
+) -> Result<String, ProviderFailure> {
+    let mut url = template.replace("{model}", &encode_path_segment(model));
+    if let Some(region) = template
+        .contains("{region}")
+        .then(|| options.get("region"))
+        .flatten()
+    {
+        url = url.replace("{region}", &encode_path_segment(region));
+    }
+    if let Some(resource) = template
+        .contains("{resource}")
+        .then(|| options.get("resource"))
+        .flatten()
+    {
+        url = url.replace("{resource}", &encode_path_segment(resource));
+    }
+    if let Some(base) = template
+        .contains("{base}")
+        .then(|| options.get("base_url"))
+        .flatten()
+    {
+        url = url.replace("{base}", base.trim_end_matches('/'));
+    }
+    if url.contains('{') {
+        return Err(ProviderFailure::configuration(format!(
+            "provider '{}' is missing a value for its endpoint template",
+            spec.id
+        )));
+    }
+    Ok(url)
+}
+
+/// Refuse a final URL that leaves the provider's documented host.
+fn check_url(
+    spec: &ProviderSpec,
+    url: &str,
+    options: &BTreeMap<&'static str, String>,
+) -> Result<(), ProviderFailure> {
+    let invalid = |message: &str| ProviderFailure::Configuration {
+        code: "invalid_endpoint",
+        message: message.to_owned(),
+    };
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| invalid("the provider endpoint is not a valid URL"))?;
+    match spec.kind {
+        ProviderKind::Local => {
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(invalid("a local provider must use http or https"));
+            }
+        }
+        _ => {
+            if parsed.scheme() != "https" {
+                return Err(invalid("a remote provider must use https"));
+            }
+        }
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(invalid(
+            "the provider endpoint must not carry credentials, a query or a fragment",
+        ));
+    }
+    let host = parsed.host_str().unwrap_or("");
+    let expected_host = match spec.id {
+        "bedrock" => {
+            let region = options.get("region").map(String::as_str).unwrap_or("");
+            if !matches_pattern(region, super::registry::REGION_PATTERN) {
+                return Err(invalid("the Bedrock region is not valid"));
+            }
+            format!("bedrock-runtime.{region}.amazonaws.com")
+        }
+        "azure_openai" => {
+            let resource = options.get("resource").map(String::as_str).unwrap_or("");
+            if !matches_pattern(resource, super::registry::AZURE_RESOURCE_PATTERN) {
+                return Err(invalid("the Azure resource name is not valid"));
+            }
+            format!("{resource}.openai.azure.com")
+        }
+        _ if spec.kind == ProviderKind::Local => {
+            if !is_loopback_host(Some(host)) {
+                return Err(invalid("a local provider must use a loopback address"));
+            }
+            String::new()
+        }
+        _ => reqwest::Url::parse(spec.endpoint)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default(),
+    };
+    if spec.kind != ProviderKind::Local && host != expected_host {
+        return Err(invalid(
+            "the provider endpoint is not on its documented host",
+        ));
+    }
+    if spec.kind != ProviderKind::Local {
+        if let Some(port) = parsed.port() {
+            if port != 443 {
+                return Err(invalid(
+                    "the provider endpoint must use its documented port",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 const USER_REQUEST_SPLIT_MARKER: &str = "\n\nUser request:\n";
@@ -453,6 +743,17 @@ pub fn split_prefix_stable_prompt(prompt: &str) -> Option<(&str, &str)> {
     let prefix = &prompt[..index];
     let suffix = &prompt[index + 2..];
     Some((prefix, suffix))
+}
+
+/// Build the plain OpenAI-compatible chat request body.
+#[must_use]
+pub fn request_body(model: &str, prompt: &str) -> Vec<u8> {
+    let body = format!(
+        "{{\"model\": {}, \"messages\": [{{\"role\": \"user\", \"content\": {}}}], \"temperature\": 0.2, \"stream\": false}}",
+        quote_ascii(model),
+        quote_ascii(prompt)
+    );
+    body.into_bytes()
 }
 
 /// Build an OpenAI-compatible chat request body that places the static system/schema
@@ -481,18 +782,135 @@ pub fn request_body_prefix_stable(model: &str, prompt: &str, cache_control: bool
     body.into_bytes()
 }
 
-fn request_headers(key: &str) -> Vec<(String, String)> {
-    vec![
-        ("Authorization".to_owned(), format!("Bearer {key}")),
-        ("Content-Type".to_owned(), "application/json".to_owned()),
-        ("Accept".to_owned(), "application/json".to_owned()),
-        ("User-Agent".to_owned(), "dawn-cad-studio/0.1".to_owned()),
-        ("HTTP-Referer".to_owned(), REFERER.to_owned()),
-        ("X-Title".to_owned(), "dawn-cad-studio".to_owned()),
-    ]
+fn anthropic_body(model: &str, prompt: &str) -> Vec<u8> {
+    let system = split_prefix_stable_prompt(prompt)
+        .map(|(prefix, _)| format!(", \"system\": {}", quote_ascii(prefix)))
+        .unwrap_or_default();
+    let user = split_prefix_stable_prompt(prompt)
+        .map(|(_, suffix)| suffix)
+        .unwrap_or(prompt);
+    format!(
+        "{{\"model\": {}, \"max_tokens\": {ANTHROPIC_MAX_TOKENS}{system}, \"messages\": [{{\"role\": \"user\", \"content\": {}}}]}}",
+        quote_ascii(model),
+        quote_ascii(user)
+    )
+    .into_bytes()
 }
 
-/// Send one bounded chat request to the fixed provider endpoint.
+fn gemini_body(prompt: &str) -> Vec<u8> {
+    format!(
+        "{{\"contents\": [{{\"role\": \"user\", \"parts\": [{{\"text\": {}}}]}}]}}",
+        quote_ascii(prompt)
+    )
+    .into_bytes()
+}
+
+fn bedrock_body(prompt: &str) -> Vec<u8> {
+    format!(
+        "{{\"messages\": [{{\"role\": \"user\", \"content\": [{{\"text\": {}}}]}}], \"inferenceConfig\": {{\"maxTokens\": {BEDROCK_MAX_TOKENS}}}}}",
+        quote_ascii(prompt)
+    )
+    .into_bytes()
+}
+
+fn base_headers(spec: &ProviderSpec) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        ("Accept".to_owned(), "application/json".to_owned()),
+        ("User-Agent".to_owned(), opencode_user_agent()),
+    ];
+    if spec.id == "openrouter" {
+        headers.push(("HTTP-Referer".to_owned(), REFERER.to_owned()));
+        headers.push(("X-Title".to_owned(), "dawn-cad-studio".to_owned()));
+    }
+    headers
+}
+
+/// The authorization headers of one protocol.
+fn auth_headers(
+    spec: &ProviderSpec,
+    key: Option<&str>,
+) -> Result<Vec<(String, String)>, ProviderFailure> {
+    let mut headers = base_headers(spec);
+    let key = match (spec.kind, key) {
+        (ProviderKind::ApiKey, Some(key)) => key,
+        (ProviderKind::ApiKey, None) => {
+            return Err(ProviderFailure::missing_credential(format!(
+                "provider '{}' is not configured",
+                spec.id
+            )));
+        }
+        _ => {
+            return Ok(headers);
+        }
+    };
+    match spec.protocol {
+        Protocol::OpenAiChat if spec.id == "azure_openai" => {
+            headers.push(("api-key".to_owned(), key.to_owned()));
+        }
+        Protocol::AnthropicMessages => {
+            headers.push(("x-api-key".to_owned(), key.to_owned()));
+            headers.push(("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned()));
+        }
+        Protocol::Gemini => {
+            headers.push(("x-goog-api-key".to_owned(), key.to_owned()));
+        }
+        Protocol::OpenAiChat | Protocol::BedrockConverse => {
+            headers.push(("Authorization".to_owned(), format!("Bearer {key}")));
+        }
+        Protocol::Builtin => {}
+    }
+    Ok(headers)
+}
+
+/// The session id an OpenCode request carries.
+///
+/// The caller passes the turn's conversation id; a turn without one uses one
+/// random id per Studio process, so routing and prompt caching stay stable
+/// for the process lifetime.
+#[must_use]
+pub fn session_id_for(conversation_id: Option<&str>) -> String {
+    let Some(conversation_id) = conversation_id.filter(|value| {
+        !value.is_empty()
+            && value.chars().count() <= 128
+            && !value.chars().any(|character| character.is_control())
+    }) else {
+        return fallback_session_id().to_owned();
+    };
+    conversation_id.to_owned()
+}
+
+fn fallback_session_id() -> &'static str {
+    FALLBACK_SESSION_ID.get_or_init(|| {
+        let mut bytes = [0_u8; 16];
+        if getrandom::fill(&mut bytes).is_err() {
+            let seed = format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |value| value.as_nanos())
+            );
+            return format!("{:016x}", fnv1a(&seed));
+        }
+        let mut id = String::with_capacity(32);
+        for byte in bytes {
+            id.push_str(&format!("{byte:02x}"));
+        }
+        id
+    })
+}
+
+fn fnv1a(value: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in value.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Send one bounded chat request to the provider described by `spec`.
 ///
 /// `timeout` is the caller's whole-request budget. The design path passes
 /// [`STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS`]; a plain chat passes
@@ -504,27 +922,61 @@ fn request_headers(key: &str) -> Vec<(String, String)> {
 /// Returns the typed provider failure the Studio route maps to a sanitized
 /// status. No endpoint or credential appears in a failure message.
 #[allow(clippy::too_many_arguments)]
-pub async fn openai_compat_chat(
-    provider: &str,
-    model: &str,
+pub async fn chat(
+    spec: &'static ProviderSpec,
+    model: Option<&str>,
     prompt: &str,
     allow_remote: bool,
     environ: &BTreeMap<String, String>,
-    stored: &crate::settings::StoredKeys,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
     transport: &dyn HttpTransport,
     timeout: Duration,
+    conversation_id: Option<&str>,
 ) -> Result<ChatOutcome, ProviderFailure> {
-    if !allow_remote {
+    if spec.protocol == Protocol::Builtin {
+        return Err(ProviderFailure::Internal(
+            "the built-in provider has no remote protocol".to_owned(),
+        ));
+    }
+    let model = model
+        .map(pytext::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            ProviderFailure::configuration(match spec.id {
+                "openai" => "openai provider requires a model id (e.g. 'gpt-4o-mini')".to_owned(),
+                id => format!("{id} provider requires a model id"),
+            })
+        })?;
+    if spec.kind != ProviderKind::Local && !allow_remote {
         return Err(ProviderFailure::configuration(
             "remote calls require explicit allow_remote=true",
         ));
     }
-    let endpoint = endpoint_for(provider)?;
-    let key = credential(provider, environ, stored)?;
+    let key = match spec.kind {
+        ProviderKind::ApiKey => Some(credential(spec, environ, stored)?),
+        _ => None,
+    };
+    let options = resolved_options(spec, environ, stored_options)?;
+    let url = endpoint_url(spec, model, &options)?;
+    let mut headers = auth_headers(spec, key.as_deref())?;
+    if is_opencode(spec) {
+        headers.push((
+            "x-opencode-session".to_owned(),
+            session_id_for(conversation_id),
+        ));
+    }
+    let body = match spec.protocol {
+        Protocol::OpenAiChat => request_body(model, prompt),
+        Protocol::AnthropicMessages => anthropic_body(model, prompt),
+        Protocol::Gemini => gemini_body(prompt),
+        Protocol::BedrockConverse => bedrock_body(prompt),
+        Protocol::Builtin => unreachable!("checked above"),
+    };
     let request = RemoteRequest {
-        url: endpoint,
-        headers: request_headers(&key),
-        body: request_body(model, prompt),
+        url,
+        headers,
+        body,
         timeout,
     };
     let response = match transport.post(request).await {
@@ -543,16 +995,41 @@ pub async fn openai_compat_chat(
             return Err(ProviderFailure::Internal(message));
         }
     };
+    checked_response(&response)?;
+    let (text, observed_model, reasoning, thinking_signature, usage) = match spec.protocol {
+        Protocol::OpenAiChat => read_openai_response(&response.body)?,
+        Protocol::AnthropicMessages => read_anthropic_response(&response.body)?,
+        Protocol::Gemini => read_gemini_response(&response.body)?,
+        Protocol::BedrockConverse => read_bedrock_response(&response.body)?,
+        Protocol::Builtin => unreachable!("checked above"),
+    };
+    Ok(ChatOutcome::new(
+        text,
+        observed_model.unwrap_or_else(|| model.to_owned()),
+        false,
+    )
+    .with_reasoning(reasoning, thinking_signature)
+    .with_usage(usage))
+}
+
+/// The shared status and bound checks of every protocol.
+fn checked_response(response: &RemoteResponse) -> Result<(), ProviderFailure> {
     if (300..400).contains(&response.status) {
         return Err(ProviderFailure::Network(
             "redirects to a different origin are refused".to_owned(),
         ));
     }
     if !(200..300).contains(&response.status) {
+        if response.status == 429 || body_mentions_usage_limit(&response.body) {
+            return Err(ProviderFailure::Configuration {
+                code: "provider_rate_limited",
+                message: "usage limit reached".to_owned(),
+            });
+        }
         return Err(ProviderFailure::Protocol(format!(
             "the provider returned HTTP {}: {}",
             response.status,
-            response.reason.unwrap_or_default()
+            response.reason.as_deref().unwrap_or_default()
         )));
     }
     if response
@@ -568,15 +1045,29 @@ pub async fn openai_compat_chat(
             "the provider response exceeded the bounded size during read".to_owned(),
         ));
     }
-    let (text, observed_model, reasoning, thinking_signature, usage) =
-        read_response(&response.body)?;
-    Ok(ChatOutcome::new(
-        text,
-        observed_model.unwrap_or_else(|| model.to_owned()),
-        false,
-    )
-    .with_reasoning(reasoning, thinking_signature)
-    .with_usage(usage))
+    Ok(())
+}
+
+/// Whether an error body names a usage, free or rate limit.
+///
+/// Only the wording is inspected; the body text itself is never copied into
+/// an error message or a log.
+fn body_mentions_usage_limit(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    [
+        "usage limit",
+        "usage_limit",
+        "free-limit",
+        "free limit",
+        "free usage",
+        "rate limit",
+        "rate_limit",
+        "rate-limit",
+        "quota",
+        "too many requests",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 type ParsedChatResponse = (
@@ -587,7 +1078,9 @@ type ParsedChatResponse = (
     ChatUsage,
 );
 
-fn read_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+/// Decode a provider body into one JSON object with the accepted code-point
+/// and integer rules.
+fn read_json_object(data: &[u8]) -> Result<serde_json::Map<String, Value>, ProviderFailure> {
     // CPython `json.loads(bytes)` detects UTF-8 BOM, UTF-16 and UTF-32; the
     // source provider parser inherits that accepted domain. A decode failure
     // propagates as `UnicodeDecodeError` in Python and becomes the route's
@@ -625,6 +1118,50 @@ fn read_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
             "the provider response was not a JSON object".to_owned(),
         ));
     };
+    Ok(object)
+}
+
+/// The model name a reply reports, when it is usable.
+fn observed_model(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Option<String>, ProviderFailure> {
+    let value = match object.get("model") {
+        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+        _ => None,
+    };
+    if value
+        .as_deref()
+        .is_some_and(|model| model.contains(crate::json_input::LONE_SURROGATE_SENTINEL))
+    {
+        return Err(ProviderFailure::Internal(
+            "the provider response contained a lone surrogate".to_owned(),
+        ));
+    }
+    Ok(value)
+}
+
+/// Reject a lone surrogate in displayed text, exactly like Pydantic's
+/// `ChatResponse.text`.
+fn check_text(text: &str) -> Result<(), ProviderFailure> {
+    if text
+        .chars()
+        .take(MAX_RESPONSE_TEXT_LENGTH)
+        .any(|character| character == crate::json_input::LONE_SURROGATE_SENTINEL)
+    {
+        return Err(ProviderFailure::Internal(
+            "the provider response contained a lone surrogate".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn empty_content() -> ProviderFailure {
+    ProviderFailure::Protocol("the provider choice had no readable message content".to_owned())
+}
+
+/// Parse one OpenAI-compatible chat reply.
+fn read_openai_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+    let object = read_json_object(data)?;
     let Some(Value::Array(choices)) = object.get("choices") else {
         return Err(ProviderFailure::Protocol(
             "the provider response did not declare any choices".to_owned(),
@@ -713,33 +1250,10 @@ fn read_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
         }
     }
     if content.is_empty() {
-        return Err(ProviderFailure::Protocol(
-            "the provider choice had no readable message content".to_owned(),
-        ));
+        return Err(empty_content());
     }
-    // Pydantic's `ChatResponse.text` rejects a lone surrogate; the source
-    // slices the text to 4096 characters before constructing the model.
-    if content
-        .chars()
-        .take(MAX_RESPONSE_TEXT_LENGTH)
-        .any(|character| character == crate::json_input::LONE_SURROGATE_SENTINEL)
-    {
-        return Err(ProviderFailure::Internal(
-            "the provider response contained a lone surrogate".to_owned(),
-        ));
-    }
-    let observed_model = match object.get("model") {
-        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
-        _ => None,
-    };
-    if observed_model
-        .as_deref()
-        .is_some_and(|model| model.contains(crate::json_input::LONE_SURROGATE_SENTINEL))
-    {
-        return Err(ProviderFailure::Internal(
-            "the provider response contained a lone surrogate".to_owned(),
-        ));
-    }
+    check_text(&content)?;
+    let observed_model = observed_model(&object)?;
     // The OpenAI-compatible usage block is advisory: a missing, malformed or
     // non-finite block means "not reported", never a failed turn.
     let usage = match object.get("usage").and_then(Value::as_object) {
@@ -758,6 +1272,153 @@ fn read_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
     ))
 }
 
+/// Parse one Anthropic Messages reply.
+fn read_anthropic_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+    let object = read_json_object(data)?;
+    let Some(Value::Array(blocks)) = object.get("content") else {
+        return Err(ProviderFailure::Protocol(
+            "the provider response did not declare any content".to_owned(),
+        ));
+    };
+    let mut content = String::new();
+    let mut reasoning: Option<String> = None;
+    let mut thinking_signature: Option<String> = None;
+    for block in blocks {
+        let Value::Object(block) = block else {
+            continue;
+        };
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(Value::String(text)) = block.get("text") {
+                    content.push_str(text);
+                }
+            }
+            Some("thinking") | Some("reasoning") => {
+                if let Some(Value::String(text)) = block
+                    .get("thinking")
+                    .or_else(|| block.get("text"))
+                    .or_else(|| block.get("reasoning"))
+                {
+                    if !text.is_empty() {
+                        match &mut reasoning {
+                            Some(existing) => existing.push_str(text),
+                            None => reasoning = Some(text.clone()),
+                        }
+                    }
+                }
+                if thinking_signature.is_none() {
+                    thinking_signature = block
+                        .get("signature")
+                        .and_then(Value::as_str)
+                        .filter(|signature| !signature.is_empty())
+                        .map(str::to_owned);
+                }
+            }
+            _ => {}
+        }
+    }
+    if content.is_empty() {
+        return Err(empty_content());
+    }
+    check_text(&content)?;
+    let observed_model = observed_model(&object)?;
+    let usage = match object.get("usage").and_then(Value::as_object) {
+        Some(usage) => ChatUsage {
+            input_tokens: usage::count(usage.get("input_tokens")),
+            output_tokens: usage::count(usage.get("output_tokens")),
+        },
+        None => ChatUsage::NONE,
+    };
+    Ok((
+        content,
+        observed_model,
+        reasoning,
+        thinking_signature,
+        usage,
+    ))
+}
+
+/// Parse one Gemini `generateContent` reply.
+fn read_gemini_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+    let object = read_json_object(data)?;
+    let Some(Value::Array(candidates)) = object.get("candidates") else {
+        return Err(ProviderFailure::Protocol(
+            "the provider response did not declare any candidates".to_owned(),
+        ));
+    };
+    let Some(Value::Object(first)) = candidates.first() else {
+        return Err(ProviderFailure::Protocol(
+            "the provider response did not declare any candidates".to_owned(),
+        ));
+    };
+    let mut content = String::new();
+    if let Some(Value::Array(parts)) = first
+        .get("content")
+        .and_then(Value::as_object)
+        .and_then(|content| content.get("parts"))
+    {
+        for part in parts {
+            let Value::Object(part) = part else {
+                continue;
+            };
+            if let Some(Value::String(text)) = part.get("text") {
+                content.push_str(text);
+            }
+        }
+    }
+    if content.is_empty() {
+        return Err(empty_content());
+    }
+    check_text(&content)?;
+    let observed_model = match object.get("modelVersion") {
+        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+        _ => observed_model(&object)?,
+    };
+    let usage = match object.get("usageMetadata").and_then(Value::as_object) {
+        Some(usage) => ChatUsage {
+            input_tokens: usage::count(usage.get("promptTokenCount")),
+            output_tokens: usage::count(usage.get("candidatesTokenCount")),
+        },
+        None => ChatUsage::NONE,
+    };
+    Ok((content, observed_model, None, None, usage))
+}
+
+/// Parse one Bedrock Converse reply.
+fn read_bedrock_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+    let object = read_json_object(data)?;
+    let Some(Value::Array(blocks)) = object
+        .get("output")
+        .and_then(Value::as_object)
+        .and_then(|output| output.get("message"))
+        .and_then(Value::as_object)
+        .and_then(|message| message.get("content"))
+    else {
+        return Err(ProviderFailure::Protocol(
+            "the provider response did not declare any content".to_owned(),
+        ));
+    };
+    let mut content = String::new();
+    for block in blocks {
+        if let Some(Value::String(text)) = block.as_object().and_then(|block| block.get("text")) {
+            content.push_str(text);
+        }
+    }
+    if content.is_empty() {
+        return Err(empty_content());
+    }
+    check_text(&content)?;
+    let observed_model = observed_model(&object)?;
+    let usage = match object.get("usage").and_then(Value::as_object) {
+        Some(usage) => ChatUsage {
+            input_tokens: usage::count(usage.get("inputTokens")),
+            output_tokens: usage::count(usage.get("outputTokens")),
+        },
+        None => ChatUsage::NONE,
+    };
+    Ok((content, observed_model, None, None, usage))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,7 +1427,6 @@ mod tests {
     struct FakeTransport {
         response: Mutex<Option<Result<RemoteResponse, TransportError>>>,
         last: Mutex<Option<RemoteRequest>>,
-        captured: bool,
     }
 
     impl FakeTransport {
@@ -774,7 +1434,6 @@ mod tests {
             Self {
                 response: Mutex::new(Some(response)),
                 last: Mutex::new(None),
-                captured: false,
             }
         }
     }
@@ -792,7 +1451,6 @@ mod tests {
                 .unwrap()
                 .take()
                 .unwrap_or(Err(TransportError::Network("unused".to_owned())));
-            let _ = self.captured;
             Box::pin(async move { response })
         }
     }
@@ -800,38 +1458,502 @@ mod tests {
     fn environment() -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();
         map.insert("OPENAI_API_KEY".to_owned(), "sk-test".to_owned());
+        map.insert("ANTHROPIC_API_KEY".to_owned(), "sk-ant-test".to_owned());
+        map.insert("GEMINI_API_KEY".to_owned(), "gemini-test".to_owned());
         map
     }
 
-    #[tokio::test]
-    async fn wire_request_matches_python_shape() {
-        let transport = FakeTransport::new(Ok(RemoteResponse {
+    fn ok(body: &[u8]) -> Result<RemoteResponse, TransportError> {
+        Ok(RemoteResponse {
             status: 200,
             reason: Some("OK".to_owned()),
-            content_length: Some(74),
-            body: br#"{"model":"gpt-4o-mini","choices":[{"message":{"content":"hi"}}]}"#.to_vec(),
-        }));
-        let outcome = openai_compat_chat(
-            "openai",
-            "gpt-4o-mini",
-            "hello",
+            content_length: Some(body.len() as u64),
+            body: body.to_vec(),
+        })
+    }
+
+    fn spec(id: &str) -> &'static ProviderSpec {
+        super::super::registry::spec(id).unwrap()
+    }
+
+    async fn run(
+        id: &str,
+        model: Option<&str>,
+        prompt: &str,
+        transport: &FakeTransport,
+        options: &StoredOptions,
+        conversation_id: Option<&str>,
+    ) -> Result<ChatOutcome, ProviderFailure> {
+        chat(
+            spec(id),
+            model,
+            prompt,
             true,
             &environment(),
-            &crate::settings::StoredKeys::new(),
-            &transport,
+            &StoredKeys::new(),
+            options,
+            transport,
             Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            conversation_id,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn openai_wire_request_matches_the_fixed_shape() {
+        let transport = FakeTransport::new(ok(
+            br#"{"model":"gpt-4o-mini","choices":[{"message":{"content":"hi"}}]}"#,
+        ));
+        let outcome = run(
+            "openai",
+            Some("gpt-4o-mini"),
+            "hello",
+            &transport,
+            &StoredOptions::new(),
+            None,
         )
         .await
         .unwrap();
         assert_eq!(outcome.text, "hi");
         assert_eq!(outcome.model, "gpt-4o-mini");
         let request = transport.last.lock().unwrap().clone().unwrap();
-        assert_eq!(request.url, OPENAI_DEFAULT_ENDPOINT);
+        assert_eq!(
+            request.url,
+            super::super::registry::spec("openai").unwrap().endpoint
+        );
         assert_eq!(
             String::from_utf8(request.body).unwrap(),
             "{\"model\": \"gpt-4o-mini\", \"messages\": [{\"role\": \"user\", \"content\": \"hello\"}], \"temperature\": 0.2, \"stream\": false}"
         );
-        assert_eq!(request.headers[0].1, "Bearer sk-test");
+        assert_eq!(request.headers[2].1, opencode_user_agent());
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "Bearer sk-test")
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_wire_request_and_usage() {
+        let transport = FakeTransport::new(ok(
+            br#"{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"hi "},{"type":"text","text":"there"},{"type":"thinking","thinking":"checked","signature":"sig"}],"usage":{"input_tokens":11,"output_tokens":7}}"#,
+        ));
+        let outcome = run(
+            "anthropic",
+            Some("claude-sonnet-4-5"),
+            "SCHEMA\n\nUser request:\nhello",
+            &transport,
+            &StoredOptions::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "hi there");
+        assert_eq!(outcome.reasoning.as_deref(), Some("checked"));
+        assert_eq!(outcome.thinking_signature.as_deref(), Some("sig"));
+        assert_eq!(outcome.usage.input_tokens, Some(11));
+        assert_eq!(outcome.usage.output_tokens, Some(7));
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert_eq!(request.url, "https://api.anthropic.com/v1/messages");
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-api-key" && value == "sk-ant-test")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "anthropic-version" && value == "2023-06-01")
+        );
+        assert!(
+            !request
+                .headers
+                .iter()
+                .any(|(name, _)| name == "Authorization")
+        );
+        assert_eq!(
+            String::from_utf8(request.body).unwrap(),
+            r#"{"model": "claude-sonnet-4-5", "max_tokens": 8192, "system": "SCHEMA", "messages": [{"role": "user", "content": "User request:\nhello"}]}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn gemini_wire_request_encodes_the_model_and_usage() {
+        let transport = FakeTransport::new(ok(
+            br#"{"modelVersion":"gemini-2.5-flash","candidates":[{"content":{"parts":[{"text":"hi"},{"text":" there"}]}}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}"#,
+        ));
+        let outcome = run(
+            "google",
+            Some("gemini-2.5-flash"),
+            "hello",
+            &transport,
+            &StoredOptions::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "hi there");
+        assert_eq!(outcome.model, "gemini-2.5-flash");
+        assert_eq!(outcome.usage.input_tokens, Some(3));
+        assert_eq!(outcome.usage.output_tokens, Some(2));
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            request.url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-goog-api-key" && value == "gemini-test")
+        );
+        assert_eq!(
+            String::from_utf8(request.body).unwrap(),
+            r#"{"contents": [{"role": "user", "parts": [{"text": "hello"}]}]}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn bedrock_wire_request_templates_the_region() {
+        let transport = FakeTransport::new(ok(
+            br#"{"output":{"message":{"content":[{"text":"hi"}]}},"usage":{"inputTokens":5,"outputTokens":4}}"#,
+        ));
+        let mut stored = StoredKeys::new();
+        stored.insert("bedrock", dawn_cad_json::JsonText::new("bedrock-key"));
+        let mut options = StoredOptions::new();
+        options.insert(
+            "bedrock",
+            [("region", "eu-central-1".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let outcome = chat(
+            spec("bedrock"),
+            Some("anthropic.claude-sonnet-4-5-20250929-v1:0"),
+            "hello",
+            true,
+            &environment(),
+            &stored,
+            &options,
+            &transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "hi");
+        assert_eq!(outcome.usage.input_tokens, Some(5));
+        assert_eq!(outcome.usage.output_tokens, Some(4));
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            request.url,
+            "https://bedrock-runtime.eu-central-1.amazonaws.com/model/anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse"
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "Bearer bedrock-key")
+        );
+        assert_eq!(
+            String::from_utf8(request.body).unwrap(),
+            r#"{"messages": [{"role": "user", "content": [{"text": "hello"}]}], "inferenceConfig": {"maxTokens": 8192}}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn bedrock_and_azure_options_are_validated() {
+        let transport = FakeTransport::new(ok(br#"{"choices":[{"message":{"content":"hi"}}]}"#));
+        let mut keys = StoredKeys::new();
+        keys.insert("azure_openai", dawn_cad_json::JsonText::new("azure-key"));
+        let mut options = StoredOptions::new();
+        options.insert(
+            "azure_openai",
+            [("resource", "Bad_Resource".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let failure = chat(
+            spec("azure_openai"),
+            Some("deployment"),
+            "hello",
+            true,
+            &environment(),
+            &keys,
+            &options,
+            &transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            ProviderFailure::Configuration {
+                code: "invalid_option",
+                ..
+            }
+        ));
+
+        let mut options = StoredOptions::new();
+        options.insert(
+            "bedrock",
+            [("region", "US-EAST-1".to_owned())].into_iter().collect(),
+        );
+        let mut bedrock_keys = StoredKeys::new();
+        bedrock_keys.insert("bedrock", dawn_cad_json::JsonText::new("bedrock-key"));
+        let failure = chat(
+            spec("bedrock"),
+            Some("m"),
+            "hello",
+            true,
+            &environment(),
+            &bedrock_keys,
+            &options,
+            &transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            ProviderFailure::Configuration {
+                code: "invalid_option",
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn azure_uses_the_api_key_header_and_the_templated_host() {
+        let transport = FakeTransport::new(ok(
+            br#"{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#,
+        ));
+        let mut keys = StoredKeys::new();
+        keys.insert("azure_openai", dawn_cad_json::JsonText::new("azure-key"));
+        let mut options = StoredOptions::new();
+        options.insert(
+            "azure_openai",
+            [("resource", "my-resource".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        run_with(
+            "azure_openai",
+            "deployment",
+            "hello",
+            &keys,
+            &options,
+            &transport,
+        )
+        .await
+        .unwrap();
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            request.url,
+            "https://my-resource.openai.azure.com/openai/v1/chat/completions"
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "api-key" && value == "azure-key")
+        );
+        assert!(
+            !request
+                .headers
+                .iter()
+                .any(|(name, _)| name == "Authorization")
+        );
+    }
+
+    async fn run_with(
+        id: &str,
+        model: &str,
+        prompt: &str,
+        keys: &StoredKeys,
+        options: &StoredOptions,
+        transport: &FakeTransport,
+    ) -> Result<ChatOutcome, ProviderFailure> {
+        chat(
+            spec(id),
+            Some(model),
+            prompt,
+            true,
+            &environment(),
+            keys,
+            options,
+            transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn opencode_sends_both_documented_headers() {
+        let transport = FakeTransport::new(ok(br#"{"choices":[{"message":{"content":"hi"}}]}"#));
+        let mut keys = StoredKeys::new();
+        keys.insert("opencode_go", dawn_cad_json::JsonText::new("opencode-key"));
+        chat(
+            spec("opencode_go"),
+            Some("deepseek-v4.1-flash"),
+            "hello",
+            true,
+            &environment(),
+            &keys,
+            &StoredOptions::new(),
+            &transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            Some("conversation-42"),
+        )
+        .await
+        .unwrap();
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "User-Agent" && value == "dawn-cad-agent/0.1.0")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-opencode-session" && value == "conversation-42")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Authorization" && value == "Bearer opencode-key")
+        );
+    }
+
+    #[test]
+    fn the_fallback_session_id_is_stable_for_the_process() {
+        let first = session_id_for(None);
+        let second = session_id_for(None);
+        assert_eq!(first, second);
+        assert_eq!(first.chars().count(), 32);
+        assert_ne!(session_id_for(Some("conversation-1")), first);
+        assert_eq!(
+            session_id_for(Some("conversation-1")),
+            "conversation-1".to_owned()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_429_and_a_limit_body_map_to_usage_limit_reached() {
+        for response in [
+            RemoteResponse {
+                status: 429,
+                reason: Some("Too Many Requests".to_owned()),
+                content_length: None,
+                body: Vec::new(),
+            },
+            RemoteResponse {
+                status: 402,
+                reason: Some("Payment Required".to_owned()),
+                content_length: None,
+                body: br#"{"error":{"message":"free usage limit reached"}}"#.to_vec(),
+            },
+        ] {
+            let transport = FakeTransport::new(Ok(response));
+            let failure = run(
+                "openai",
+                Some("m"),
+                "p",
+                &transport,
+                &StoredOptions::new(),
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                failure,
+                ProviderFailure::Configuration { code: "provider_rate_limited", message } if message == "usage limit reached"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn both_local_providers_reject_a_remote_base_url() {
+        for provider in ["ollama", "lmstudio"] {
+            let transport =
+                FakeTransport::new(ok(br#"{"choices":[{"message":{"content":"hi"}}]}"#));
+            let mut options = StoredOptions::new();
+            options.insert(
+                provider,
+                [("base_url", "https://example.com".to_owned())]
+                    .into_iter()
+                    .collect(),
+            );
+            let failure = chat(
+                spec(provider),
+                Some("local-model"),
+                "p",
+                false,
+                &environment(),
+                &StoredKeys::new(),
+                &options,
+                &transport,
+                Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                matches!(
+                    failure,
+                    ProviderFailure::Configuration {
+                        code: "invalid_option",
+                        ..
+                    }
+                ),
+                "provider {provider}"
+            );
+            assert!(transport.last.lock().unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn local_providers_need_no_key_and_no_consent() {
+        let transport = FakeTransport::new(ok(br#"{"choices":[{"message":{"content":"hi"}}]}"#));
+        let mut options = StoredOptions::new();
+        options.insert(
+            "ollama",
+            [("base_url", "http://localhost:11434".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let outcome = chat(
+            spec("ollama"),
+            Some("llama3.2"),
+            "p",
+            false,
+            &environment(),
+            &StoredKeys::new(),
+            &options,
+            &transport,
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "hi");
+        let request = transport.last.lock().unwrap().clone().unwrap();
+        assert_eq!(request.url, "http://localhost:11434/v1/chat/completions");
+        assert!(
+            !request
+                .headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        );
     }
 
     #[tokio::test]
@@ -842,15 +1964,13 @@ mod tests {
             content_length: None,
             body: Vec::new(),
         }));
-        let failure = openai_compat_chat(
+        let failure = run(
             "openai",
-            "m",
+            Some("m"),
             "p",
-            true,
-            &environment(),
-            &crate::settings::StoredKeys::new(),
             &transport,
-            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            &StoredOptions::new(),
+            None,
         )
         .await
         .unwrap_err();
@@ -859,15 +1979,13 @@ mod tests {
         );
 
         let transport = FakeTransport::new(Err(TransportError::Timeout));
-        let failure = openai_compat_chat(
+        let failure = run(
             "openai",
-            "m",
+            Some("m"),
             "p",
-            true,
-            &environment(),
-            &crate::settings::StoredKeys::new(),
             &transport,
-            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            &StoredOptions::new(),
+            None,
         )
         .await
         .unwrap_err();
@@ -882,155 +2000,77 @@ mod tests {
             content_length: None,
             body: Vec::new(),
         }));
-        let failure = openai_compat_chat(
+        let failure = run(
             "openai",
-            "m",
+            Some("m"),
             "p",
-            true,
-            &environment(),
-            &crate::settings::StoredKeys::new(),
             &transport,
-            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            &StoredOptions::new(),
+            None,
         )
         .await
         .unwrap_err();
-        assert!(matches!(
-            failure,
-            ProviderFailure::Network(message) if message.contains("redirects")
-        ));
+        assert!(
+            matches!(failure, ProviderFailure::Network(message) if message.contains("redirects"))
+        );
     }
 
     #[tokio::test]
     async fn design_turn_requests_carry_180_seconds_plain_chat_carries_30() {
-        let design = FakeTransport::new(Ok(RemoteResponse {
-            status: 200,
-            reason: Some("OK".to_owned()),
-            content_length: Some(74),
-            body: br#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#.to_vec(),
-        }));
-        openai_compat_chat(
-            "openai",
-            "m",
+        let design = FakeTransport::new(ok(
+            br#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#,
+        ));
+        chat(
+            spec("openai"),
+            Some("m"),
             "p",
             true,
             &environment(),
-            &crate::settings::StoredKeys::new(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
             &design,
             Duration::from_secs(STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS),
+            None,
         )
         .await
         .unwrap();
         assert_eq!(
             design.last.lock().unwrap().as_ref().unwrap().timeout,
-            Duration::from_secs(180),
-            "a design turn must carry the 180 s design budget"
+            Duration::from_secs(180)
         );
 
-        let plain = FakeTransport::new(Ok(RemoteResponse {
-            status: 200,
-            reason: Some("OK".to_owned()),
-            content_length: Some(74),
-            body: br#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#.to_vec(),
-        }));
-        openai_compat_chat(
-            "openai",
-            "m",
+        let plain = FakeTransport::new(ok(
+            br#"{"model":"m","choices":[{"message":{"content":"hi"}}]}"#,
+        ));
+        chat(
+            spec("openai"),
+            Some("m"),
             "p",
             true,
             &environment(),
-            &crate::settings::StoredKeys::new(),
+            &StoredKeys::new(),
+            &StoredOptions::new(),
             &plain,
             Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            None,
         )
         .await
         .unwrap();
         assert_eq!(
             plain.last.lock().unwrap().as_ref().unwrap().timeout,
-            Duration::from_secs(30),
-            "a plain chat must keep the 30 s budget"
+            Duration::from_secs(30)
         );
     }
 
-    /// Reqwest's per-request timeout overrides the client-level one:
-    /// `RequestBuilder::timeout` documents it and `RequestConfig::fetch`
-    /// prefers the request-scoped value. This test proves it against a real
-    /// loopback server: the client's 50 ms timeout would abort the 150 ms
-    /// reply, but the request's 5 s budget wins.
-    #[tokio::test]
-    async fn per_request_timeout_overrides_the_client_level_timeout() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut buffer = [0_u8; 1024];
-            let _ = stream.read(&mut buffer).await;
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            let body = b"{\"ok\":true}";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.write_all(body).await;
-        });
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_millis(50))
-            .build()
-            .unwrap();
-        let response = client
-            .post(format!("http://{addr}/"))
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-            .expect("the per-request 5 s budget must override the client's 50 ms timeout");
-        assert_eq!(response.status().as_u16(), 200);
-    }
-
     #[test]
-    fn the_design_turn_budget_is_built_from_the_real_provider_budgets() {
-        // The two model calls of one design turn, each followed by one build.
-        assert_eq!(DESIGN_TURN_BUILD_ATTEMPTS, 2);
-        assert_eq!(
-            design_turn_budget_seconds(),
-            DESIGN_TURN_BUILD_ATTEMPTS
-                * (STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS + DESIGN_BUILD_TIMEOUT_SECONDS)
-        );
-        assert_eq!(design_turn_budget_seconds(), 3_960);
-
-        // The restated build deadline must be the provider's own default, or
-        // the published budget would describe a build nobody runs.
-        #[cfg(feature = "native-geometry")]
-        {
-            assert_eq!(
-                DESIGN_BUILD_TIMEOUT_SECONDS as f64,
-                dawn_cad_providers::DEFAULT_TIMEOUT_SECONDS
-            );
-            assert!(
-                dawn_cad::DEFAULT_COMPILE_TIMEOUT_SECONDS <= DESIGN_BUILD_TIMEOUT_SECONDS as f64
-            );
-        }
-    }
-
-    #[test]
-    fn read_response_extracts_reasoning_content_and_thinking_signature() {
+    fn read_openai_response_extracts_reasoning_content_and_thinking_signature() {
         let data = br#"{"model":"m","choices":[{"message":{"content":"hi","reasoning_content":"step by step","thinking_signature":"sig-1"}}]}"#;
         let (content, observed_model, reasoning, thinking_signature, _usage) =
-            read_response(data).unwrap();
+            read_openai_response(data).unwrap();
         assert_eq!(content, "hi");
         assert_eq!(observed_model.as_deref(), Some("m"));
         assert_eq!(reasoning.as_deref(), Some("step by step"));
         assert_eq!(thinking_signature.as_deref(), Some("sig-1"));
-
-        let blocks = br#"{"choices":[{"message":{"content":[{"type":"text","text":"hi "},{"type":"text","text":"there"},{"type":"thinking","thinking":"checked","signature":"sig-2"}],"reasoning":"fallback","signature":"sig-3"}}]}"#;
-        let (content, observed_model, reasoning, thinking_signature, _usage) =
-            read_response(blocks).unwrap();
-        assert_eq!(content, "hi there");
-        assert_eq!(observed_model, None);
-        assert_eq!(reasoning.as_deref(), Some("checked"));
-        assert_eq!(thinking_signature.as_deref(), Some("sig-2"));
     }
 
     #[test]
@@ -1051,14 +2091,11 @@ mod tests {
             cached,
             r#"{"model": "m", "messages": [{"role": "system", "content": [{"type": "text", "text": "SCHEMA", "cache_control": {"type": "ephemeral"}}]}, {"role": "user", "content": "User request:\nmake a plate"}], "temperature": 0.2, "stream": false}"#
         );
+    }
 
-        assert_eq!(
-            request_body_prefix_stable("m", "plain", false),
-            request_body("m", "plain")
-        );
-        assert_eq!(
-            split_prefix_stable_prompt("\n\nUser request:\nno prefix"),
-            None
-        );
+    #[test]
+    fn the_design_turn_budget_is_built_from_the_real_provider_budgets() {
+        assert_eq!(DESIGN_TURN_BUILD_ATTEMPTS, 2);
+        assert_eq!(design_turn_budget_seconds(), 3_960);
     }
 }

@@ -13,9 +13,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use dawn_cad_studio::providers::registry;
 use dawn_cad_studio::providers::remote::{
-    HttpTransport, OPENAI_DEFAULT_ENDPOINT, OPENROUTER_DEFAULT_ENDPOINT, RemoteRequest,
-    RemoteResponse, TransportError,
+    HttpTransport, RemoteRequest, RemoteResponse, TransportError,
 };
 
 use common::{RequestSpec, TOKEN, TestServer};
@@ -153,8 +153,11 @@ async fn another_provider_continues_the_completed_exchange_with_exact_history() 
 
     let requests = transport.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].url, OPENAI_DEFAULT_ENDPOINT);
-    assert_eq!(requests[1].url, OPENROUTER_DEFAULT_ENDPOINT);
+    assert_eq!(requests[0].url, registry::spec("openai").unwrap().endpoint);
+    assert_eq!(
+        requests[1].url,
+        registry::spec("openrouter").unwrap().endpoint
+    );
 
     // The first provider never saw context it did not receive.
     let first_prompt = wire_content(&requests[0]);

@@ -343,7 +343,7 @@ async fn provider_failures_stay_inside_the_envelope() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn local_and_static_cli_lists_need_no_consent() {
+async fn local_and_static_lists_need_no_consent() {
     let mock = Arc::new(MockCatalogTransport::default());
     let (server, _work) = catalog_server(mock.clone(), HashMap::new()).await;
 
@@ -356,145 +356,25 @@ async fn local_and_static_cli_lists_need_no_consent() {
     assert_eq!(body["models"][0]["id"], "deterministic-paraphrase-v1");
     assert_eq!(body["models"][0]["free"], true);
 
-    let response = get_models(server.addr, "claude_code", "").await;
-    assert_eq!(response.status, 200);
-    let body = response.json();
-    assert_eq!(body["source"], "static");
-    assert!(
-        body["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|model| model["id"] == "sonnet")
-    );
-
-    let response = get_models(server.addr, "codex_cli", "").await;
-    assert_eq!(response.status, 200);
-    let body = response.json();
-    assert_eq!(body["source"], "static");
-    assert!(body["error"].as_str().unwrap().contains("not installed"));
-    assert!(
-        body["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|model| model["id"] == "default")
-    );
-
-    // `codex` is the historical alias and answers under the canonical id.
-    let response = get_models(server.addr, "codex", "").await;
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json()["provider"], "codex_cli");
+    // A registry row with a static suggestion list answers without consent
+    // and without a key, because it opens no connection.
+    for provider in ["zhipu", "minimax", "bedrock"] {
+        let response = get_models(server.addr, provider, "").await;
+        assert_eq!(response.status, 200, "provider {provider}");
+        let body = response.json();
+        assert_eq!(body["source"], "static", "provider {provider}");
+        assert!(
+            !body["models"].as_array().unwrap().is_empty(),
+            "provider {provider}"
+        );
+        assert!(body.get("error").is_none(), "provider {provider}");
+    }
 
     assert!(mock.requests().is_empty());
     server.stop().await;
 }
 
-#[cfg(unix)]
-fn write_fake_codex(directory: &std::path::Path, script: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = directory.join("codex");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_models_come_from_the_installed_cli_metadata() {
-    let work = tempfile::tempdir().unwrap();
-    let bin = work.path().join("bin");
-    let home = work.path().join("home");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
-    let marker = work.path().join("unexpected-call");
-    write_fake_codex(
-        &bin,
-        &format!(
-            "#!/bin/sh\n\
-             if [ -n \"${{DAWN_CAD_STUDIO_TOKEN:-}}\" ]; then exit 8; fi\n\
-             if [ \"${{1:-}}\" = \"debug\" ] && [ \"${{2:-}}\" = \"models\" ] && [ \"${{3:-}}\" = \"--bundled\" ]; then\n\
-               cat <<'JSON'\n\
-             {{\"models\":[\
-             {{\"slug\":\"gpt-6.1-sol\",\"display_name\":\"GPT-6.1-Sol\",\"context_window\":272000,\"visibility\":\"list\"}},\
-             {{\"slug\":\"hidden-model\",\"display_name\":\"Hidden\",\"visibility\":\"hide\"}},\
-             {{\"slug\":\"gpt-5.6\",\"display_name\":\"GPT-5.6\",\"context_window\":200000,\"visibility\":\"list\"}}]}}\n\
-             JSON\n\
-               exit 0\n\
-             fi\n\
-             touch '{}'\n\
-             exit 9\n",
-            marker.display()
-        ),
-    );
-    let mut environ = HashMap::new();
-    environ.insert(
-        "PATH".to_owned(),
-        format!("{}:/usr/bin:/bin", bin.display()),
-    );
-    environ.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
-    environ.insert(
-        "DAWN_CAD_STUDIO_TOKEN".to_owned(),
-        "must-not-reach-the-model-metadata".to_owned(),
-    );
-    let (server, _work) = catalog_server(Arc::new(MockCatalogTransport::default()), environ).await;
-
-    // Listing local CLI metadata is not remote egress, so it needs no
-    // consent flag.
-    let response = get_models(server.addr, "codex_cli", "").await;
-    assert_eq!(response.status, 200, "{}", response.body_text());
-    let body = response.json();
-    assert_eq!(body["source"], "cli");
-    assert!(body.get("error").is_none(), "{body}");
-    let ids: Vec<&str> = body["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, vec!["default", "gpt-6.1-sol", "gpt-5.6"]);
-    assert_eq!(body["models"][1]["name"], "GPT-6.1-Sol");
-    assert_eq!(body["models"][1]["context_length"], 272_000);
-    assert!(!marker.exists(), "the CLI was asked for something else");
-    assert!(
-        !response
-            .body_text()
-            .contains("must-not-reach-the-model-metadata")
-    );
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_without_model_metadata_reports_only_the_honest_default() {
-    let work = tempfile::tempdir().unwrap();
-    let bin = work.path().join("bin");
-    let home = work.path().join("home");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
-    write_fake_codex(&bin, "#!/bin/sh\nexit 1\n");
-    let mut environ = HashMap::new();
-    environ.insert("PATH".to_owned(), bin.to_string_lossy().into_owned());
-    environ.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
-    let (server, _work) = catalog_server(Arc::new(MockCatalogTransport::default()), environ).await;
-
-    let response = get_models(server.addr, "codex_cli", "").await;
-    assert_eq!(response.status, 200, "{}", response.body_text());
-    let body = response.json();
-    assert_eq!(body["source"], "static");
-    assert_eq!(body["models"].as_array().unwrap().len(), 1);
-    assert_eq!(body["models"][0]["id"], "default");
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .contains("did not report model metadata"),
-        "{body}"
-    );
-    server.stop().await;
-}
-
-async fn start_openai_mock() -> (std::net::SocketAddr, tokio::task::JoinHandle<String>) {
+async fn start_local_mock() -> (std::net::SocketAddr, tokio::task::JoinHandle<String>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -523,26 +403,38 @@ async fn start_openai_mock() -> (std::net::SocketAddr, tokio::task::JoinHandle<S
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn openai_compatible_endpoint_uses_the_production_get_path() {
-    let (mock_addr, request) = start_openai_mock().await;
-    let mut environ = HashMap::new();
-    environ.insert(
-        "OPENAI_API_KEY".to_owned(),
-        "sk-synthetic-loopback-key".to_owned(),
-    );
-    environ.insert("OPENAI_BASE_URL".to_owned(), format!("http://{mock_addr}"));
+async fn local_provider_uses_the_production_get_path() {
+    let (mock_addr, request) = start_local_mock().await;
     // No transport injection: the service builds the production reqwest
-    // transport and this test proves its bounded GET path.
+    // transport and this test proves its bounded loopback GET path.
     let (server, _work) = catalog_server(
         Arc::new(dawn_cad_studio::providers::remote::ReqwestTransport::new().unwrap()),
-        environ,
+        HashMap::new(),
     )
     .await;
 
-    let response = get_models(server.addr, "openai", "?allow_remote=true").await;
+    // Store the loopback base URL through the settings route.
+    let mut spec = RequestSpec::default();
+    spec.headers
+        .push(("Authorization".to_owned(), format!("Bearer {TOKEN}")));
+    spec.headers
+        .push(("content-type".to_owned(), "application/json".to_owned()));
+    spec.body = Some(
+        serde_json::to_vec(&serde_json::json!({
+            "provider": "ollama",
+            "api_key": null,
+            "options": {"base_url": format!("http://{mock_addr}")}
+        }))
+        .unwrap(),
+    );
+    let response = common::request(server.addr, "POST", "/api/studio/settings", spec).await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+
+    // A local listing needs no consent: it never leaves this machine.
+    let response = get_models(server.addr, "ollama", "").await;
     assert_eq!(response.status, 200, "{}", response.body_text());
     let body = response.json();
-    assert_eq!(body["source"], "openai");
+    assert_eq!(body["source"], "ollama");
     assert_eq!(body["models"][0]["id"], "mock-model");
     assert_eq!(body["models"][0]["name"], "Mock Model");
 
@@ -550,9 +442,9 @@ async fn openai_compatible_endpoint_uses_the_production_get_path() {
     let mut lines = request.lines();
     assert_eq!(lines.next(), Some("GET /v1/models HTTP/1.1"));
     assert!(
-        request.lines().any(
-            |line| line.eq_ignore_ascii_case("authorization: Bearer sk-synthetic-loopback-key")
-        )
+        !request
+            .lines()
+            .any(|line| line.to_ascii_lowercase().starts_with("authorization:"))
     );
     server.stop().await;
 }

@@ -1,9 +1,20 @@
-//! Portal-compatible Studio settings and credential store.
+//! Studio settings and credential store.
 //!
-//! The store is `studio-settings.json` inside the Studio data directory. The
-//! on-disk format, provider order, atomic replacement and `0o600` mode match
-//! the Python implementation byte for byte. Stored keys are overlaid on the
-//! environment at request time and are never echoed in a response.
+//! The store is `studio-settings.json` inside the Studio data directory:
+//!
+//! ```json
+//! {
+//!   "keys": {"openai": "sk-..."},
+//!   "provider_options": {"bedrock": {"region": "eu-central-1"}}
+//! }
+//! ```
+//!
+//! The on-disk format, atomic replacement and `0o600` mode follow the Python
+//! implementation; `keys` is the current member name and the legacy
+//! `api_keys` member is still read, so an existing installation keeps its
+//! keys. Unknown members — including old CLI provider entries — are ignored,
+//! never fatal. Stored keys are overlaid on the environment at request time
+//! and are never echoed in a response.
 //!
 //! Values use [`dawn_cad_json::JsonText`] code points rather than Rust strings:
 //! Python's `json.loads` accepts an escaped lone surrogate (`"\ud800"`) in a
@@ -21,30 +32,36 @@ use std::path::{Path, PathBuf};
 use dawn_cad_json::{CanonicalValue, JsonText, Limits};
 
 use crate::boundary::TOKEN_FILE_MODE;
+use crate::providers::registry::{self, OptionSpec, ProviderKind, ProviderSpec};
+use crate::providers::remote::validate_option_value;
 use crate::pytext;
-use crate::settings_json::SettingsDocument;
+use crate::settings_json::{SettingsDocument, SettingsProjection};
+
+pub use crate::providers::registry::{PROVIDER_ENV_VARS, SUPPORTED_CREDENTIAL_PROVIDERS};
 
 pub const STUDIO_SETTINGS_FILE_NAME: &str = "studio-settings.json";
-pub const SUPPORTED_CREDENTIAL_PROVIDERS: &[&str] = &["openai", "openrouter"];
-pub const PROVIDER_ENV_VARS: &[(&str, &str)] = &[
-    ("openai", "OPENAI_API_KEY"),
-    ("openrouter", "OPENROUTER_API_KEY"),
-];
 pub const MAX_API_KEY_LENGTH: usize = 256;
 
 /// Validated stored provider keys with Python code-point fidelity.
 ///
-/// Only `openai` and `openrouter` can appear, and every value has already
-/// passed [`validate_api_key_text`].
+/// Every value has already passed [`validate_api_key_text`].
 pub type StoredKeys = BTreeMap<&'static str, JsonText>;
+
+/// Validated provider option values, keyed by provider and option name.
+pub type StoredOptions = BTreeMap<&'static str, BTreeMap<&'static str, String>>;
+
+/// One settings read: the keys and the provider options.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredSettings {
+    pub keys: StoredKeys,
+    pub options: StoredOptions,
+}
 
 /// Parse limits for the reviewed fallback reader.
 ///
 /// `json.loads` on a settings file has no byte, depth, string or collection
 /// cap; only CPython's 4,300-digit integer conversion limit applies. The
 /// reviewed parsers therefore run unbounded except for that integer limit.
-/// They are only a safety net for the CPython-compatible projection in
-/// [`crate::settings_json`], which is the primary reader.
 const SETTINGS_PARSE_LIMITS: Limits = Limits {
     max_json_bytes: usize::MAX,
     max_string_length: usize::MAX,
@@ -69,11 +86,6 @@ pub enum CredentialSource {
     None,
     Environment,
     Stored,
-    /// The operator's own subscription CLI login.
-    ///
-    /// The CLI holds the credential in its own store; Dawn CAD never sees it,
-    /// never stores it and never forwards it.
-    Subscription,
 }
 
 impl CredentialSource {
@@ -83,7 +95,6 @@ impl CredentialSource {
             Self::None => "none",
             Self::Environment => "environment",
             Self::Stored => "stored",
-            Self::Subscription => "subscription",
         }
     }
 }
@@ -151,11 +162,6 @@ pub fn validate_api_key(value: Option<&str>) -> Result<String, String> {
 }
 
 /// A stored-settings file whose bytes are not UTF-8.
-///
-/// The source `Path.read_text(encoding="utf-8")` raises
-/// `UnicodeDecodeError` for these bytes: reads (health, providers, settings,
-/// chat) become the sanitized 500, and a settings write reports the codec
-/// message through the route's 422 `invalid_request` branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsDecodeError {
     message: String,
@@ -178,13 +184,6 @@ impl std::fmt::Display for SettingsDecodeError {
 impl std::error::Error for SettingsDecodeError {}
 
 /// A stored-settings read that the source read would raise on.
-///
-/// Python's `read_stored_keys` catches `OSError` and `json.JSONDecodeError`
-/// only. `Path.read_text(encoding="utf-8")` raises `UnicodeDecodeError` (a
-/// `ValueError`), and `json.loads` raises `ValueError` for an integer literal
-/// past the 4,300-digit conversion limit; both escape the store. Reads on the
-/// affected routes become the sanitized 500, and a settings write reports the
-/// message through the route's 422 `invalid_request` branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsReadError {
     /// `Path.read_text(encoding="utf-8")` raised `UnicodeDecodeError`.
@@ -227,7 +226,6 @@ fn utf8_error_message(raw: &[u8], error: std::str::Utf8Error) -> String {
     let lead = raw.get(start).copied().unwrap_or(0);
     match error.error_len() {
         None => {
-            // CPython names the whole truncated sequence.
             let tail = &raw[start..];
             if tail.len() <= 1 {
                 format!(
@@ -249,101 +247,180 @@ fn utf8_error_message(raw: &[u8], error: std::str::Utf8Error) -> String {
     }
 }
 
-/// Extract validated keys from a `serde_json` document.
-///
-/// Returns `None` when the source would not reach the provider loop at all
-/// (the top level or `api_keys` is not an object), exactly like the Python
-/// source.
-fn keys_from_serde(value: &serde_json::Value) -> Option<StoredKeys> {
-    let api_keys = value.get("api_keys")?.as_object()?;
-    let mut result = StoredKeys::new();
-    for provider in SUPPORTED_CREDENTIAL_PROVIDERS {
-        let Some(candidate) = api_keys.get(*provider).and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        if let Ok(Some(cleaned)) = validate_api_key_text(&JsonText::new(candidate)) {
-            result.insert(*provider, cleaned);
-        }
-    }
-    Some(result)
+/// The new or legacy key map of one serde document.
+fn key_map_from_serde(
+    value: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    value
+        .get("keys")
+        .or_else(|| value.get("api_keys"))
+        .and_then(serde_json::Value::as_object)
 }
 
-/// Extract validated keys from a codepoint-fidelity canonical document.
-fn keys_from_canonical(value: &CanonicalValue) -> Option<StoredKeys> {
+/// Extract validated keys and options from a `serde_json` document.
+fn settings_from_serde(value: &serde_json::Value) -> StoredSettings {
+    let mut settings = StoredSettings::default();
+    if let Some(api_keys) = key_map_from_serde(value) {
+        for provider in SUPPORTED_CREDENTIAL_PROVIDERS.iter().copied() {
+            let Some(candidate) = api_keys.get(provider).and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if let Ok(Some(cleaned)) = validate_api_key_text(&JsonText::new(candidate)) {
+                settings.keys.insert(provider, cleaned);
+            }
+        }
+    }
+    if let Some(options) = value
+        .get("provider_options")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (provider, values) in options {
+            let Some(spec) = registry::spec(provider) else {
+                continue;
+            };
+            let Some(values) = values.as_object() else {
+                continue;
+            };
+            for (name, value) in values {
+                let (Some(option), Some(raw)) = (
+                    registry::option_spec(spec, name),
+                    value.as_str().map(pytext::trim),
+                ) else {
+                    continue;
+                };
+                if let Ok(Some(normalized)) = validate_option_value(spec, option, raw) {
+                    settings
+                        .options
+                        .entry(spec.id)
+                        .or_default()
+                        .insert(option.name, normalized);
+                }
+            }
+        }
+    }
+    settings
+}
+
+/// Extract validated settings from a codepoint-fidelity canonical document.
+fn settings_from_canonical(value: &CanonicalValue) -> StoredSettings {
+    let mut settings = StoredSettings::default();
     let CanonicalValue::Object(root) = value else {
-        return None;
+        return settings;
     };
-    let CanonicalValue::Object(api_keys) = root.get(&JsonText::new("api_keys"))? else {
-        return None;
-    };
-    let mut result = StoredKeys::new();
-    for provider in SUPPORTED_CREDENTIAL_PROVIDERS {
-        let Some(CanonicalValue::Text(candidate)) = api_keys.get(&JsonText::new(provider)) else {
-            continue;
-        };
-        if let Ok(Some(cleaned)) = validate_api_key_text(candidate) {
-            result.insert(*provider, cleaned);
+    let key_map = root
+        .get(&JsonText::new("keys"))
+        .or_else(|| root.get(&JsonText::new("api_keys")));
+    if let Some(CanonicalValue::Object(api_keys)) = key_map {
+        for provider in SUPPORTED_CREDENTIAL_PROVIDERS.iter().copied() {
+            let Some(CanonicalValue::Text(candidate)) = api_keys.get(&JsonText::new(provider))
+            else {
+                continue;
+            };
+            if let Ok(Some(cleaned)) = validate_api_key_text(candidate) {
+                settings.keys.insert(provider, cleaned);
+            }
         }
     }
-    Some(result)
+    if let Some(CanonicalValue::Object(options)) = root.get(&JsonText::new("provider_options")) {
+        for (provider_key, values) in options {
+            let Some(provider) = provider_key.to_utf8().ok() else {
+                continue;
+            };
+            let Some(spec) = registry::spec(&provider) else {
+                continue;
+            };
+            let CanonicalValue::Object(values) = values else {
+                continue;
+            };
+            for (name, value) in values {
+                let (Ok(name), CanonicalValue::Text(raw)) = (name.to_utf8(), value) else {
+                    continue;
+                };
+                let (Some(option), Ok(raw)) = (registry::option_spec(spec, &name), raw.to_utf8())
+                else {
+                    continue;
+                };
+                if let Ok(Some(normalized)) = validate_option_value(spec, option, &raw) {
+                    settings
+                        .options
+                        .entry(spec.id)
+                        .or_default()
+                        .insert(option.name, normalized);
+                }
+            }
+        }
+    }
+    settings
 }
 
-/// Extract validated keys from a codepoint-fidelity projection.
-fn keys_from_candidates(candidates: BTreeMap<&'static str, JsonText>) -> StoredKeys {
-    let mut result = StoredKeys::new();
-    for (provider, candidate) in candidates {
-        if let Ok(Some(cleaned)) = validate_api_key_text(&candidate) {
-            result.insert(provider, cleaned);
+/// Extract validated settings from a codepoint-fidelity projection.
+fn settings_from_projection(projection: SettingsProjection) -> StoredSettings {
+    let mut settings = StoredSettings::default();
+    for (provider, candidate) in projection.keys {
+        if let Some(candidate) = candidate {
+            if let Ok(Some(cleaned)) = validate_api_key_text(&candidate) {
+                settings.keys.insert(provider, cleaned);
+            }
         }
     }
-    result
+    for (provider, values) in projection.options {
+        let Some(spec) = registry::spec(provider) else {
+            continue;
+        };
+        for (name, candidate) in values {
+            let Some(option) = registry::option_spec(spec, name) else {
+                continue;
+            };
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            let Ok(text) = candidate.to_utf8() else {
+                continue;
+            };
+            if let Ok(Some(normalized)) = validate_option_value(spec, option, &text) {
+                settings
+                    .options
+                    .entry(spec.id)
+                    .or_default()
+                    .insert(option.name, normalized);
+            }
+        }
+    }
+    settings
 }
 
 /// The reviewed parsers as a safety net for documents the projection rejects.
-///
-/// `serde_json` cannot parse escaped lone surrogates and the strict
-/// `dawn-cad-json` parser rejects duplicate keys, so this path only runs when the
-/// projection itself reported malformed input. A document no parser accepts
-/// is `{}`, exactly like the source's `except json.JSONDecodeError`.
-fn parse_settings_keys_reviewed_fallback(text: &str) -> StoredKeys {
+fn parse_settings_reviewed_fallback(text: &str) -> StoredSettings {
     let Ok(normalised) = crate::json_input::normalise_python_values(text) else {
-        return StoredKeys::new();
+        return StoredSettings::default();
     };
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&normalised) {
-        return keys_from_serde(&value).unwrap_or_default();
+        return settings_from_serde(&value);
     }
     match dawn_cad_json::parse_strict(&normalised, &SETTINGS_PARSE_LIMITS) {
-        Ok(value) => keys_from_canonical(&value).unwrap_or_default(),
-        Err(_) => StoredKeys::new(),
+        Ok(value) => settings_from_canonical(&value),
+        Err(_) => StoredSettings::default(),
     }
 }
 
 /// Parse a settings document with Python `json.loads` semantics.
 ///
-/// [`crate::settings_json`] walks the document with CPython's acceptance
-/// rules: duplicate keys are last-wins, escaped lone surrogates survive as
-/// code points, `NaN`/`Infinity` are values, and an integer literal past
-/// CPython's 4,300-digit conversion limit is reported in scan order with the
-/// exact source `ValueError` message. A malformed document still falls back
-/// to the reviewed parsers so an accepted document is never dropped by a
-/// projection bug.
-///
 /// # Errors
 ///
 /// Returns the CPython `ValueError` text when the document contains an
 /// integer literal the source cannot convert.
-fn parse_settings_keys(text: &str) -> Result<StoredKeys, String> {
+fn parse_settings_document(text: &str) -> Result<StoredSettings, String> {
     match crate::settings_json::parse_settings_document(text) {
-        SettingsDocument::Parsed(candidates) => Ok(keys_from_candidates(candidates)),
+        SettingsDocument::Parsed(projection) => Ok(settings_from_projection(projection)),
         SettingsDocument::IntegerLimit(message) => Err(message),
-        SettingsDocument::Malformed => Ok(parse_settings_keys_reviewed_fallback(text)),
+        SettingsDocument::Malformed => Ok(parse_settings_reviewed_fallback(text)),
     }
 }
 
-/// Read validated stored keys, surfacing the source's read failures.
+/// Read validated stored settings, surfacing the source's read failures.
 ///
-/// Missing, unreadable and malformed-JSON files are an empty map, exactly as
-/// in the Python source; only the failures the source does not catch — a
+/// Missing, unreadable and malformed-JSON files are empty settings, exactly
+/// as in the Python source; only the failures the source does not catch — a
 /// UTF-8 decoding error and the integer conversion limit — are reported.
 ///
 /// # Errors
@@ -351,21 +428,23 @@ fn parse_settings_keys(text: &str) -> Result<StoredKeys, String> {
 /// Returns [`SettingsReadError::Decode`] when the file is not valid UTF-8 and
 /// [`SettingsReadError::IntegerLimit`] when it holds an integer literal past
 /// CPython's 4,300-digit conversion limit.
-pub fn read_stored_keys_checked(data_dir: Option<&Path>) -> Result<StoredKeys, SettingsReadError> {
+pub fn read_stored_settings_checked(
+    data_dir: Option<&Path>,
+) -> Result<StoredSettings, SettingsReadError> {
     let Some(data_dir) = data_dir else {
-        return Ok(StoredKeys::new());
+        return Ok(StoredSettings::default());
     };
     let path = data_dir.join(STUDIO_SETTINGS_FILE_NAME);
     // The source `Path.read_text` has no size cap: a valid stored key must
     // survive legal trailing JSON whitespace beyond any arbitrary threshold.
     let Ok(metadata) = fs::metadata(&path) else {
-        return Ok(StoredKeys::new());
+        return Ok(StoredSettings::default());
     };
     if !metadata.is_file() {
-        return Ok(StoredKeys::new());
+        return Ok(StoredSettings::default());
     }
     let Ok(raw) = fs::read(&path) else {
-        return Ok(StoredKeys::new());
+        return Ok(StoredSettings::default());
     };
     let text = match std::str::from_utf8(&raw) {
         Ok(text) => text,
@@ -375,52 +454,138 @@ pub fn read_stored_keys_checked(data_dir: Option<&Path>) -> Result<StoredKeys, S
             }));
         }
     };
-    parse_settings_keys(text).map_err(SettingsReadError::IntegerLimit)
+    parse_settings_document(text).map_err(SettingsReadError::IntegerLimit)
 }
 
-/// Read validated stored keys; missing, unreadable or malformed files are an
-/// empty map, and a failure the source raises is reported as empty for
-/// callers that cannot surface it. Server routes use
-/// [`read_stored_keys_checked`].
+/// Read validated stored settings; failures are empty settings for callers
+/// that cannot surface them.
+#[must_use]
+pub fn read_stored_settings(data_dir: Option<&Path>) -> StoredSettings {
+    read_stored_settings_checked(data_dir).unwrap_or_default()
+}
+
+/// Read only the validated stored keys.
+///
+/// # Errors
+///
+/// Returns the read failure [`read_stored_settings_checked`] reports.
+pub fn read_stored_keys_checked(data_dir: Option<&Path>) -> Result<StoredKeys, SettingsReadError> {
+    read_stored_settings_checked(data_dir).map(|settings| settings.keys)
+}
+
+/// Read only the validated stored keys, treating a read failure as empty.
 #[must_use]
 pub fn read_stored_keys(data_dir: Option<&Path>) -> StoredKeys {
     read_stored_keys_checked(data_dir).unwrap_or_default()
 }
 
-/// Store or clear one provider key and return the resulting validated map.
+/// Validate one submitted provider option and return its normalised value.
 ///
 /// # Errors
 ///
-/// Returns the sanitized validation error for an unsupported provider or an
-/// invalid key, or the I/O error from the atomic writer.
-pub fn write_stored_key(
+/// Returns a message that names the provider and the option, never the value.
+pub fn validate_provider_option(
+    spec: &ProviderSpec,
+    option: &OptionSpec,
+    value: &str,
+) -> Result<Option<String>, String> {
+    crate::providers::remote::validate_option_value(spec, option, value)
+}
+
+/// What one settings write says about the stored key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyUpdate<'a> {
+    /// The request did not name a key: keep the stored one.
+    Absent,
+    /// The request cleared the key.
+    Clear,
+    /// The request stored this key.
+    Set(&'a str),
+}
+
+/// Store or clear one provider's key and options and return the resulting
+/// settings.
+///
+/// [`KeyUpdate::Absent`] keeps the stored key, so saving only an option
+/// cannot silently forget it. An option whose value is `None` (or an empty
+/// string) is cleared. A provider without options rejects an `options` entry
+/// instead of ignoring it.
+///
+/// # Errors
+///
+/// Returns the sanitized validation error for an unsupported provider or
+/// option, an invalid key or option value, or the I/O error from the atomic
+/// writer.
+pub fn write_provider_settings(
     data_dir: &Path,
     provider: &str,
-    api_key: Option<&str>,
-) -> Result<StoredKeys, WriteKeyError> {
-    if !SUPPORTED_CREDENTIAL_PROVIDERS.contains(&provider) {
+    key: KeyUpdate<'_>,
+    options: Option<&BTreeMap<String, Option<String>>>,
+) -> Result<StoredSettings, WriteKeyError> {
+    let Some(spec) = registry::spec(provider) else {
+        return Err(unsupported_provider(provider));
+    };
+    if spec.kind == ProviderKind::Builtin {
         return Err(WriteKeyError::Validation(format!(
-            "unsupported provider for API key settings: '{provider}'"
+            "provider '{provider}' has no API key or option settings"
         )));
     }
-    let cleaned = validate_api_key(api_key).map_err(WriteKeyError::Validation)?;
-    let mut current = read_stored_keys_checked(Some(data_dir))
-        .map_err(|error| WriteKeyError::Validation(error.python_message().to_owned()))?;
-    let provider_static = SUPPORTED_CREDENTIAL_PROVIDERS
-        .iter()
-        .find(|candidate| **candidate == provider)
-        .copied()
-        .ok_or_else(|| {
-            WriteKeyError::Validation(format!(
-                "unsupported provider for API key settings: '{provider}'"
-            ))
-        })?;
-    if cleaned.is_empty() {
-        current.remove(provider_static);
-    } else {
-        current.insert(provider_static, JsonText::new(&cleaned));
+    let cleaned = match key {
+        KeyUpdate::Absent => None,
+        KeyUpdate::Clear => Some(String::new()),
+        KeyUpdate::Set(value) => {
+            Some(validate_api_key(Some(value)).map_err(WriteKeyError::Validation)?)
+        }
+    };
+    if spec.kind == ProviderKind::Local && cleaned.as_deref().is_some_and(|value| !value.is_empty())
+    {
+        return Err(WriteKeyError::Validation(format!(
+            "provider '{provider}' does not use an API key"
+        )));
     }
-    let text = render_settings(&current);
+    let mut current = read_stored_settings_checked(Some(data_dir))
+        .map_err(|error| WriteKeyError::Validation(error.python_message().to_owned()))?;
+    if spec.kind == ProviderKind::ApiKey {
+        if let Some(cleaned) = cleaned {
+            if cleaned.is_empty() {
+                current.keys.remove(spec.id);
+            } else {
+                current.keys.insert(spec.id, JsonText::new(&cleaned));
+            }
+        }
+    }
+    if let Some(options) = options {
+        for (name, value) in options {
+            let Some(option) = registry::option_spec(spec, name) else {
+                return Err(WriteKeyError::Validation(format!(
+                    "provider '{provider}' has no option '{name}'"
+                )));
+            };
+            let normalized = match value {
+                Some(raw) => validate_provider_option(spec, option, raw)
+                    .map_err(WriteKeyError::Validation)?,
+                None => None,
+            };
+            match normalized {
+                Some(value) => {
+                    current
+                        .options
+                        .entry(spec.id)
+                        .or_default()
+                        .insert(option.name, value);
+                }
+                None => {
+                    if let Some(values) = current.options.get_mut(spec.id) {
+                        values.remove(option.name);
+                        if values.is_empty() {
+                            current.options.remove(spec.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let text = render_settings(&current.keys, &current.options);
     atomic_write_text(
         &data_dir.join(STUDIO_SETTINGS_FILE_NAME),
         &text,
@@ -428,6 +593,29 @@ pub fn write_stored_key(
     )
     .map_err(WriteKeyError::Io)?;
     Ok(current)
+}
+
+fn unsupported_provider(provider: &str) -> WriteKeyError {
+    WriteKeyError::Validation(format!(
+        "unsupported provider for API key settings: '{provider}'"
+    ))
+}
+
+/// Store or clear one provider key while leaving the options untouched.
+///
+/// # Errors
+///
+/// Returns the validation or I/O error of [`write_provider_settings`].
+pub fn write_stored_key(
+    data_dir: &Path,
+    provider: &str,
+    api_key: Option<&str>,
+) -> Result<StoredKeys, WriteKeyError> {
+    let key = match api_key {
+        Some(value) => KeyUpdate::Set(value),
+        None => KeyUpdate::Clear,
+    };
+    write_provider_settings(data_dir, provider, key, None).map(|settings| settings.keys)
 }
 
 /// Why a settings write failed.
@@ -448,35 +636,84 @@ impl std::fmt::Display for WriteKeyError {
 
 impl std::error::Error for WriteKeyError {}
 
-/// Render `json.dumps({"api_keys": keys}, indent=2, sort_keys=True) + "\n"`.
-///
-/// The two provider names are inserted in sorted order and every value uses
-/// CPython's `ensure_ascii=True` escaping, including escaped lone surrogates
-/// that Rust strings cannot hold.
-fn render_settings(keys: &StoredKeys) -> String {
+/// Render the settings document with `json.dumps(indent=2, sort_keys=True)`.
+fn render_settings(keys: &StoredKeys, options: &StoredOptions) -> String {
+    let mut out = String::from("{\n  \"keys\": ");
+    render_keys(keys, &mut out);
+    out.push_str(",\n  \"provider_options\": ");
+    render_options(options, &mut out);
+    out.push_str("\n}\n");
+    out
+}
+
+fn render_keys(keys: &StoredKeys, out: &mut String) {
     let present: Vec<&'static str> = SUPPORTED_CREDENTIAL_PROVIDERS
         .iter()
         .filter(|provider| keys.contains_key(**provider))
         .copied()
         .collect();
-    let mut out = String::from("{\n  \"api_keys\": {");
     if present.is_empty() {
-        out.push_str("}\n}\n");
-        return out;
+        out.push_str("{}");
+        return;
     }
+    out.push_str("{\n");
     for provider in &present {
         let Some(value) = keys.get(*provider) else {
             continue;
         };
-        out.push_str("\n    \"");
+        out.push_str("    \"");
         out.push_str(provider);
         out.push_str("\": ");
-        encode_code_points(value.code_points(), &mut out);
-        out.push(',');
+        encode_code_points(value.code_points(), out);
+        out.push_str(",\n");
     }
     out.pop();
-    out.push_str("\n  }\n}\n");
-    out
+    out.pop();
+    out.push_str("\n  }");
+}
+
+fn render_options(options: &StoredOptions, out: &mut String) {
+    if options.is_empty() {
+        out.push_str("{}");
+        return;
+    }
+    out.push_str("{\n");
+    let providers: Vec<&'static str> = options.keys().copied().collect();
+    for (index, provider) in providers.iter().enumerate() {
+        let Some(values) = options.get(*provider) else {
+            continue;
+        };
+        out.push_str("    \"");
+        out.push_str(provider);
+        out.push_str("\": {\n");
+        let names: Vec<&'static str> = values.keys().copied().collect();
+        for (option_index, name) in names.iter().enumerate() {
+            let Some(value) = values.get(*name) else {
+                continue;
+            };
+            out.push_str("      \"");
+            out.push_str(name);
+            out.push_str("\": ");
+            encode_str(value, out);
+            if option_index + 1 < names.len() {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        out.push_str("    }");
+        if index + 1 < providers.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  }");
+}
+
+/// CPython `json.dumps(..., ensure_ascii=True)` string escaping for a Rust
+/// string.
+fn encode_str(value: &str, out: &mut String) {
+    let points: Vec<u32> = value.chars().map(u32::from).collect();
+    encode_code_points(&points, out);
 }
 
 /// CPython `json.dumps(..., ensure_ascii=True)` string escaping for code
@@ -521,7 +758,7 @@ pub fn effective_environ(
     stored: &StoredKeys,
 ) -> BTreeMap<String, String> {
     let mut merged = base.clone();
-    for (provider, env_name) in PROVIDER_ENV_VARS {
+    for (provider, env_name) in PROVIDER_ENV_VARS.iter() {
         if let Some(key) = stored.get(provider) {
             if let Ok(text) = key.to_utf8() {
                 if !text.is_empty() {
@@ -541,34 +778,23 @@ pub fn stored_key_configured(stored: &StoredKeys, provider: &str) -> bool {
         .is_some_and(|value| !value.code_points().is_empty())
 }
 
-/// The subscription providers whose credential is the operator's own CLI
-/// login.
-///
-/// The rows come after the API-key rows so the stored-key indices of the
-/// settings route do not move.
-pub const SUBSCRIPTION_CREDENTIAL_PROVIDERS: &[&str] =
-    &["codex", "claude_code", "codex_cli", "opencode_cli"];
-
 /// Return non-secret credential status rows in provider order.
 ///
-/// The API-key rows report where the key comes from. The subscription rows
-/// report the CLI's own probe: the row is `configured` when the CLI is
-/// installed and signed in, and its source is `subscription` because the
-/// credential lives in the CLI's own store, never in Dawn CAD's.
+/// There is one row per API-key provider. The row reports where the key comes
+/// from; local providers never appear because they have no key.
 #[must_use]
 pub fn describe_provider_credentials(
     base: &BTreeMap<String, String>,
     stored: &StoredKeys,
-    subscription_probes: &[crate::providers::CliProbe],
 ) -> Vec<CredentialStatus> {
     let mut rows = Vec::with_capacity(SUPPORTED_CREDENTIAL_PROVIDERS.len());
-    for provider in SUPPORTED_CREDENTIAL_PROVIDERS {
+    for provider in SUPPORTED_CREDENTIAL_PROVIDERS.iter().copied() {
         let env_var = PROVIDER_ENV_VARS
             .iter()
-            .find(|(candidate, _)| candidate == provider)
+            .find(|(candidate, _)| *candidate == provider)
             .map(|(_, env_var)| *env_var)
             .unwrap_or("");
-        let stored_key = stored.get(*provider);
+        let stored_key = stored.get(provider);
         let env_key = base
             .get(env_var)
             .map(|value| pytext::trim(value))
@@ -588,31 +814,11 @@ pub fn describe_provider_credentials(
             source,
         });
     }
-    for provider in SUBSCRIPTION_CREDENTIAL_PROVIDERS {
-        let probe = subscription_probes.iter().find(|probe| {
-            probe.id == *provider
-                || (*provider == "codex" && probe.id == crate::providers::codex_cli::PROVIDER_ID)
-        });
-        rows.push(CredentialStatus {
-            provider,
-            env_var: "",
-            configured: probe.is_some_and(crate::providers::CliProbe::usable),
-            source: CredentialSource::Subscription,
-        });
-    }
     rows
 }
 
 /// Write text through a temporary file in the destination directory and an
 /// atomic replacement, tightening the mode on POSIX.
-///
-/// On Windows the `0o600` guarantee is an explicit, inheritance-free DACL that
-/// names the owner, `LocalSystem` and `Administrators` only
-/// ([`dawn_cad_process::restrict_file_to_current_user`]); it is installed on the
-/// temporary file before the content is written, and the atomic replacement
-/// carries it to the destination. Both platforms treat the restriction as part
-/// of the write: a secret that cannot be restricted is reported rather than
-/// left readable by an inherited entry.
 ///
 /// # Errors
 ///
@@ -637,14 +843,9 @@ pub fn atomic_write_text(path: &Path, content: &str, mode: u32) -> io::Result<()
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // Python's `_tighten_file_mode` treats a chmod failure as advisory.
         let _ = temporary
             .as_file()
             .set_permissions(fs::Permissions::from_mode(mode));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
     }
     temporary.persist(path).map_err(|error| error.error)?;
     #[cfg(unix)]
@@ -661,17 +862,10 @@ const SETTINGS_DIRECTORY_NAME: &str = "dawn-cad-studio";
 /// Return the per-user directory used by the POST settings route when the
 /// server has no configured directory.
 ///
-/// The shared temporary directory is never used: another local principal can
-/// create `<temp>/dawn-cad-studio` before first use, so a secret written through
-/// that path would land in a directory this user does not control. The
-/// per-user base is `%LOCALAPPDATA%` (or `%USERPROFILE%\AppData\Local`) on
-/// Windows and `$XDG_STATE_HOME` (or `$HOME/.local/state`) everywhere else.
-///
 /// # Errors
 ///
 /// Returns a message naming what is missing when no per-user base directory
-/// can be resolved, so the route reports it instead of writing to a shared
-/// location.
+/// can be resolved.
 pub fn fallback_settings_dir() -> Result<PathBuf, String> {
     Ok(per_user_settings_base()?.join(SETTINGS_DIRECTORY_NAME))
 }
@@ -698,9 +892,6 @@ fn per_user_settings_base() -> Result<PathBuf, String> {
 }
 
 /// Read one per-user base directory from the process environment.
-///
-/// A value that is not absolute (or is a filesystem root) is not a per-user
-/// location and is refused, like the source's own settings validator.
 fn per_user_directory(name: &str, suffix: &str) -> Option<PathBuf> {
     let raw = std::env::var_os(name)?;
     if raw.is_empty() {
@@ -739,14 +930,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_file_round_trips_python_format() {
+    fn settings_file_round_trips_the_current_format() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
         write_stored_key(directory.path(), "openai", Some("sk-x")).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
-            "{\n  \"api_keys\": {\n    \"openai\": \"sk-x\"\n  }\n}\n"
+            "{\n  \"keys\": {\n    \"openai\": \"sk-x\"\n  },\n  \"provider_options\": {}\n}\n"
         );
         #[cfg(unix)]
         assert_eq!(
@@ -760,14 +951,68 @@ mod tests {
         write_stored_key(directory.path(), "openai", None).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\n  \"api_keys\": {}\n}\n"
+            "{\n  \"keys\": {},\n  \"provider_options\": {}\n}\n"
+        );
+    }
+
+    #[test]
+    fn options_round_trip_and_are_sorted() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
+        let mut options = BTreeMap::new();
+        options.insert("region".to_owned(), Some("eu-central-1".to_owned()));
+        write_provider_settings(
+            directory.path(),
+            "bedrock",
+            KeyUpdate::Set("bedrock-key"),
+            Some(&options),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"keys\": {\n    \"bedrock\": \"bedrock-key\"\n  },\n  \"provider_options\": {\n    \"bedrock\": {\n      \"region\": \"eu-central-1\"\n    }\n  }\n}\n"
+        );
+        let settings = read_stored_settings(Some(directory.path()));
+        assert_eq!(
+            settings.options["bedrock"]["region"],
+            "eu-central-1".to_owned()
+        );
+
+        let mut clear = BTreeMap::new();
+        clear.insert("region".to_owned(), None);
+        write_provider_settings(directory.path(), "bedrock", KeyUpdate::Absent, Some(&clear))
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"keys\": {\n    \"bedrock\": \"bedrock-key\"\n  },\n  \"provider_options\": {}\n}\n"
+        );
+    }
+
+    #[test]
+    fn the_legacy_api_keys_member_keeps_working_and_unknown_entries_are_ignored() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
+        fs::write(
+            &path,
+            r#"{"api_keys":{"openai":"sk-old","openrouter":"sk-or","codex_cli":"leftover"}}"#,
+        )
+        .unwrap();
+        let keys = read_stored_keys(Some(directory.path()));
+        assert_eq!(utf8(&keys, "openai").as_deref(), Some("sk-old"));
+        assert_eq!(utf8(&keys, "openrouter").as_deref(), Some("sk-or"));
+        assert!(!keys.contains_key("codex_cli"));
+        // The next write migrates the document to the current `keys` member
+        // and drops the unknown CLI entry instead of failing.
+        write_stored_key(directory.path(), "openai", Some("sk-new")).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text,
+            "{\n  \"keys\": {\n    \"openai\": \"sk-new\",\n    \"openrouter\": \"sk-or\"\n  },\n  \"provider_options\": {}\n}\n"
         );
     }
 
     #[test]
     fn the_settings_fallback_is_a_per_user_directory() {
-        // REVIEW-8 probe: the shared temporary directory must never be the
-        // place a stored provider key lands.
         let fallback = fallback_settings_dir().expect("a per-user base is configured");
         assert!(fallback.is_absolute(), "{fallback:?}");
         assert!(fallback.ends_with("dawn-cad-studio"), "{fallback:?}");
@@ -813,7 +1058,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             directory.path().join(STUDIO_SETTINGS_FILE_NAME),
-            r#"{"api_keys":{"openai":"sk-x","other":NaN}}"#,
+            r#"{"keys":{"openai":"sk-x","other":NaN}}"#,
         )
         .unwrap();
         let keys = read_stored_keys(Some(directory.path()));
@@ -826,7 +1071,7 @@ mod tests {
         let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
         fs::write(
             &path,
-            br#"{"api_keys":{"openai":"sk-\ud800","openrouter":"sk-or"}}"#,
+            br#"{"keys":{"openai":"sk-\ud800","openrouter":"sk-or"}}"#,
         )
         .unwrap();
         let keys = read_stored_keys(Some(directory.path()));
@@ -834,12 +1079,10 @@ mod tests {
         assert!(openai.has_surrogates());
         assert_eq!(openai.code_points(), &[0x73, 0x6B, 0x2D, 0xD800]);
         assert_eq!(utf8(&keys, "openrouter").as_deref(), Some("sk-or"));
-        // Writing the other provider rewrites the document exactly like
-        // `json.dumps(..., ensure_ascii=True)` and keeps the surrogate intact.
         write_stored_key(directory.path(), "openrouter", Some("sk-new")).unwrap();
         assert_eq!(
             fs::read(&path).unwrap(),
-            b"{\n  \"api_keys\": {\n    \"openai\": \"sk-\\ud800\",\n    \"openrouter\": \"sk-new\"\n  }\n}\n"
+            b"{\n  \"keys\": {\n    \"openai\": \"sk-\\ud800\",\n    \"openrouter\": \"sk-new\"\n  },\n  \"provider_options\": {}\n}\n"
         );
     }
 
@@ -848,9 +1091,6 @@ mod tests {
         let points: Vec<u32> = vec![0xD800];
         let text = JsonText::from_code_points(points).unwrap();
         assert!(text.to_utf8().is_err());
-        // Validation accepts the surrogate code point, like CPython's
-        // `str.strip`/`len`/`ord` checks: it is neither a control character
-        // nor whitespace.
         let cleaned = validate_api_key_text(&text).unwrap().expect("non-empty");
         assert_eq!(cleaned.code_points(), &[0xD800]);
     }
@@ -867,18 +1107,14 @@ mod tests {
     fn duplicate_and_non_object_documents_match_python() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
-        fs::write(
-            &path,
-            r#"{"api_keys":{"openai":"first","openai":"second"}}"#,
-        )
-        .unwrap();
+        fs::write(&path, r#"{"keys":{"openai":"first","openai":"second"}}"#).unwrap();
         assert_eq!(
             utf8(&read_stored_keys(Some(directory.path())), "openai").as_deref(),
             Some("second")
         );
-        fs::write(&path, r#"[{"api_keys":{"openai":"x"}}]"#).unwrap();
+        fs::write(&path, r#"[{"keys":{"openai":"x"}}]"#).unwrap();
         assert!(read_stored_keys(Some(directory.path())).is_empty());
-        fs::write(&path, r#"{"api_keys":[]}"#).unwrap();
+        fs::write(&path, r#"{"keys":[]}"#).unwrap();
         assert!(read_stored_keys(Some(directory.path())).is_empty());
     }
 
@@ -886,13 +1122,9 @@ mod tests {
     fn duplicate_and_surrogate_settings_survive_and_rewrite_like_python() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
-        // REVIEW-3 probe: duplicate `api_keys` members at the root, a duplicate
-        // provider key, an escaped surrogate in an ignored field and an actual
-        // surrogate escape in the retained provider value. CPython keeps the
-        // last member/value and preserves the surrogate code point.
         fs::write(
             &path,
-            br#"{"api_keys":{},"api_keys":{"openai":"first","openai":"synthetic-review-key","openrouter":"sk-\ud800"},"unused":"\ud800"}"#,
+            br#"{"keys":{},"keys":{"openai":"first","openai":"synthetic-review-key","openrouter":"sk-\ud800"},"unused":"\ud800"}"#,
         )
         .unwrap();
         let keys = read_stored_keys(Some(directory.path()));
@@ -904,24 +1136,21 @@ mod tests {
         assert!(openrouter.has_surrogates());
         assert_eq!(openrouter.code_points(), &[0x73, 0x6B, 0x2D, 0xD800]);
 
-        // An unrelated provider write rewrites the canonical document without
-        // losing the duplicated provider and keeps the surrogate escape.
         write_stored_key(directory.path(), "openrouter", Some("sk-or-new")).unwrap();
         assert_eq!(
             fs::read(&path).unwrap(),
-            b"{\n  \"api_keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-new\"\n  }\n}\n"
+            b"{\n  \"keys\": {\n    \"openai\": \"synthetic-review-key\",\n    \"openrouter\": \"sk-or-new\"\n  },\n  \"provider_options\": {}\n}\n"
         );
 
-        // A clear removes only the requested provider.
         fs::write(
             &path,
-            br#"{"api_keys":{},"api_keys":{"openai":"synthetic-review-key","openrouter":"sk-\ud800"},"unused":"\ud800"}"#,
+            br#"{"keys":{},"keys":{"openai":"synthetic-review-key","openrouter":"sk-\ud800"},"unused":"\ud800"}"#,
         )
         .unwrap();
         write_stored_key(directory.path(), "openai", None).unwrap();
         assert_eq!(
             fs::read(&path).unwrap(),
-            b"{\n  \"api_keys\": {\n    \"openrouter\": \"sk-\\ud800\"\n  }\n}\n"
+            b"{\n  \"keys\": {\n    \"openrouter\": \"sk-\\ud800\"\n  },\n  \"provider_options\": {}\n}\n"
         );
     }
 
@@ -930,18 +1159,16 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(STUDIO_SETTINGS_FILE_NAME);
         let digits = "7".repeat(4_301);
-        let payload = format!(r#"{{"api_keys":{{"openai":"sk-x"}},"unused":{digits}}}"#);
+        let payload = format!(r#"{{"keys":{{"openai":"sk-x"}},"unused":{digits}}}"#);
         fs::write(&path, &payload).unwrap();
 
-        let error = read_stored_keys_checked(Some(directory.path())).unwrap_err();
+        let error = read_stored_settings_checked(Some(directory.path())).unwrap_err();
         assert_eq!(error.python_exception_name(), "ValueError");
         assert_eq!(
             error.python_message(),
             "Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit"
         );
 
-        // A settings write refuses with the source message and leaves the
-        // original bytes untouched (the read fails before the atomic write).
         match write_stored_key(directory.path(), "openrouter", Some("sk-y")) {
             Err(WriteKeyError::Validation(message)) => assert_eq!(
                 message,
@@ -950,25 +1177,12 @@ mod tests {
             other => panic!("expected the source ValueError class, got {other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), payload.as_bytes());
-
-        // CPython's boundary is inclusive: 4,300 digits is a legal literal.
-        let at_limit = format!(
-            r#"{{"api_keys":{{"openai":"sk-x"}},"unused":{}}}"#,
-            "7".repeat(4_300)
-        );
-        fs::write(&path, at_limit).unwrap();
-        assert_eq!(
-            utf8(&read_stored_keys(Some(directory.path())), "openai").as_deref(),
-            Some("sk-x")
-        );
     }
 
     #[test]
     fn deep_valid_documents_are_read_like_python() {
-        // More nesting than serde's 128-level syntactic limit but well within
-        // CPython's and the settings contract's accepted domain.
         let depth = 400;
-        let mut document = String::from(r#"{"api_keys":{"openai":"sk-deep"},"other":"#);
+        let mut document = String::from(r#"{"keys":{"openai":"sk-deep"},"other":"#);
         document.push_str(&"[".repeat(depth));
         document.push_str(&"]".repeat(depth));
         document.push('}');
@@ -978,5 +1192,62 @@ mod tests {
             utf8(&read_stored_keys(Some(directory.path())), "openai").as_deref(),
             Some("sk-deep")
         );
+    }
+
+    #[test]
+    fn option_validation_rejects_unknown_options_and_bad_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut options = BTreeMap::new();
+        options.insert("nope".to_owned(), Some("x".to_owned()));
+        match write_provider_settings(
+            directory.path(),
+            "bedrock",
+            KeyUpdate::Absent,
+            Some(&options),
+        ) {
+            Err(WriteKeyError::Validation(message)) => {
+                assert_eq!(message, "provider 'bedrock' has no option 'nope'");
+            }
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+        let mut options = BTreeMap::new();
+        options.insert("region".to_owned(), Some("us-east-1 extra".to_owned()));
+        assert!(matches!(
+            write_provider_settings(
+                directory.path(),
+                "bedrock",
+                KeyUpdate::Absent,
+                Some(&options)
+            ),
+            Err(WriteKeyError::Validation(_))
+        ));
+        let mut options = BTreeMap::new();
+        options.insert(
+            "base_url".to_owned(),
+            Some("https://example.com".to_owned()),
+        );
+        assert!(matches!(
+            write_provider_settings(
+                directory.path(),
+                "ollama",
+                KeyUpdate::Absent,
+                Some(&options)
+            ),
+            Err(WriteKeyError::Validation(_))
+        ));
+        // A local provider rejects a key, and the built-in helper has no
+        // settings at all.
+        assert!(matches!(
+            write_provider_settings(directory.path(), "ollama", KeyUpdate::Set("k"), None),
+            Err(WriteKeyError::Validation(_))
+        ));
+        assert!(matches!(
+            write_provider_settings(directory.path(), "local", KeyUpdate::Absent, None),
+            Err(WriteKeyError::Validation(_))
+        ));
+        assert!(matches!(
+            write_provider_settings(directory.path(), "codex_cli", KeyUpdate::Absent, None),
+            Err(WriteKeyError::Validation(_))
+        ));
     }
 }

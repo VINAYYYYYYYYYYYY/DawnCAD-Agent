@@ -9,9 +9,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use dawn_cad_studio::providers::local::DEFAULT_LOCAL_MODEL;
+use dawn_cad_studio::providers::registry;
 use dawn_cad_studio::providers::remote::{
-    HttpTransport, OPENAI_DEFAULT_ENDPOINT, OPENROUTER_DEFAULT_ENDPOINT, RemoteRequest,
-    RemoteResponse, TransportError,
+    HttpTransport, RemoteRequest, RemoteResponse, TransportError,
 };
 
 use common::{RequestSpec, TOKEN, TestServer};
@@ -180,15 +180,14 @@ async fn remote_success_captures_the_exact_wire_request() {
     );
     let requests = transport.requests();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].url, OPENAI_DEFAULT_ENDPOINT);
+    assert_eq!(requests[0].url, registry::spec("openai").unwrap().endpoint);
     assert_eq!(
         String::from_utf8(requests[0].body.clone()).unwrap(),
         "{\"model\": \"gpt-4o-mini\", \"messages\": [{\"role\": \"user\", \"content\": \"b\\u00f8ks\"}], \"temperature\": 0.2, \"stream\": false}"
     );
-    assert_eq!(
-        requests[0].headers[0].1,
-        "Bearer sk-corpus-synthetic-not-a-live-credential-0001"
-    );
+    assert!(requests[0].headers.iter().any(|(name, value)| {
+        name == "Authorization" && value == "Bearer sk-corpus-synthetic-not-a-live-credential-0001"
+    }));
     server.stop().await;
 }
 
@@ -488,30 +487,30 @@ async fn provider_response_dto_validation_matches_the_source() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_needs_consent_and_openrouter_uses_the_fixed_endpoint() {
+async fn removed_cli_id_is_refused_and_openrouter_uses_the_fixed_endpoint() {
+    // API-key providers wave (2026-11-10): the CLI routes are gone. The
+    // oracle's `codex` case is re-baselined here: a saved CLI id is a 422
+    // that names the removal and asks for an API-key provider, never a
+    // subprocess and never a generic enum error.
     let (server, transport, _work) = remote_server().await;
-    // The Codex CLI route is a subscription route now. The test environment
-    // publishes no PATH, so no CLI is installed and the route reports the
-    // provider as unavailable instead of sending anything.
-    let response = chat(
-        server.addr,
-        serde_json::json!({"provider":"codex","prompt":"hello","allow_remote":true}),
-    )
-    .await;
-    assert_eq!(response.status, 503);
-    assert_eq!(response.json()["code"], "provider_unavailable");
+    for provider in ["codex", "codex_cli", "claude_code", "opencode_cli", "dsh"] {
+        let response = chat(
+            server.addr,
+            serde_json::json!({"provider":provider,"prompt":"hello","allow_remote":true}),
+        )
+        .await;
+        assert_eq!(response.status, 422, "provider {provider}");
+        assert_eq!(response.json()["code"], "invalid_request");
+        assert!(
+            response.json()["details"][0]
+                .as_str()
+                .is_some_and(|detail| detail.contains("CLI provider")
+                    && detail.contains("choose an API-key provider")),
+            "provider {provider}: {}",
+            response.body_text()
+        );
+    }
     assert!(transport.requests().is_empty());
-
-    let response = chat(
-        server.addr,
-        serde_json::json!({"provider":"codex","prompt":"hello"}),
-    )
-    .await;
-    assert_eq!(response.status, 400);
-    assert_eq!(
-        response.json()["details"][0],
-        "provider=codex requires allow_remote=true at request time"
-    );
 
     transport.push(Ok(RemoteResponse {
         status: 200,
@@ -526,7 +525,10 @@ async fn codex_needs_consent_and_openrouter_uses_the_fixed_endpoint() {
     .await;
     assert_eq!(response.status, 200);
     assert_eq!(response.json()["model"], "or-model");
-    assert_eq!(transport.requests()[0].url, OPENROUTER_DEFAULT_ENDPOINT);
+    assert_eq!(
+        transport.requests()[0].url,
+        registry::spec("openrouter").unwrap().endpoint
+    );
     server.stop().await;
 }
 

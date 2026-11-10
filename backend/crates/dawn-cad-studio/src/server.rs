@@ -61,20 +61,21 @@ use crate::geometry_backend::{
 };
 use crate::integrations::build_registry;
 use crate::json::Json;
+use crate::providers::registry::ProviderKind;
 use crate::providers::remote::{HttpTransport, ReqwestTransport};
 use crate::providers::{
     ChatOutcome, PROVIDER_IDS, ProviderFailure, STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS,
     STUDIO_REQUEST_TIMEOUT_SECONDS, any_remote_route_available, dispatch, list_provider_records,
-    probe_subscription_clis_cached,
 };
 use crate::pytext;
 use crate::schemas::{
-    ChatRequest, MAX_MODEL_ID_LENGTH, RequestParseError, UpdateProviderKeyRequest, parse_json_body,
-    valid_design_id, validate_chat, validate_settings,
+    ApiKeyField, ChatRequest, MAX_MODEL_ID_LENGTH, RequestParseError, UpdateSettingsRequest,
+    parse_json_body, valid_design_id, validate_chat, validate_settings,
 };
 use crate::settings::{
-    CredentialStatus, StoredKeys, WriteKeyError, describe_provider_credentials, effective_environ,
-    fallback_settings_dir, read_stored_keys_checked, write_stored_key,
+    CredentialStatus, KeyUpdate, StoredKeys, StoredOptions, WriteKeyError,
+    describe_provider_credentials, effective_environ, fallback_settings_dir,
+    read_stored_settings_checked, write_provider_settings,
 };
 use crate::static_files::{
     STATIC_HTML_CSP, StaticLookup, StaticRoot, cache_control_for, is_html_asset,
@@ -349,9 +350,16 @@ impl State {
     /// source's `effective_environ` + credential status per request.
     fn environ_and_stored(
         &self,
-    ) -> Result<(BTreeMap<String, String>, StoredKeys), crate::settings::SettingsReadError> {
-        let stored = read_stored_keys_checked(Some(&self.data_dir))?;
-        Ok((effective_environ(&self.base_environ(), &stored), stored))
+    ) -> Result<
+        (BTreeMap<String, String>, StoredKeys, StoredOptions),
+        crate::settings::SettingsReadError,
+    > {
+        let settings = read_stored_settings_checked(Some(&self.data_dir))?;
+        Ok((
+            effective_environ(&self.base_environ(), &settings.keys),
+            settings.keys,
+            settings.options,
+        ))
     }
 }
 
@@ -1180,7 +1188,7 @@ where
 }
 
 async fn health(state: &State) -> OutResponse {
-    let (environ, stored) = match state.environ_and_stored() {
+    let (environ, stored, _options) = match state.environ_and_stored() {
         Ok(value) => value,
         Err(error) => {
             eprintln!(
@@ -1202,18 +1210,13 @@ async fn health(state: &State) -> OutResponse {
         .iter()
         .map(|id| Json::String((*id).to_owned()))
         .collect();
-    // `offline` is an evidence-backed answer, not an API-key check: a
-    // signed-in subscription CLI makes a remote turn possible even with no
-    // stored key, so the CLI verdicts take part in the decision. The cached
-    // probe never holds this liveness route open for a CLI.
-    let clis = probe_subscription_clis_cached(&environ).await;
     let body = Json::object(vec![
         ("status", Json::String("ok".to_owned())),
         ("service", Json::String(SERVICE_NAME.to_owned())),
         ("version", Json::String(STUDIO_VERSION.to_owned())),
         (
             "offline",
-            Json::Bool(!any_remote_route_available(&environ, &stored, &clis)),
+            Json::Bool(!any_remote_route_available(&environ, &stored)),
         ),
         // The backend's own worst-case design-turn wall time, computed from
         // the real provider budgets (2 model calls + 2 builds). A client
@@ -1297,7 +1300,7 @@ fn integration_json(row: &crate::integrations::IntegrationRecord) -> Json {
 }
 
 async fn providers_response(state: &State) -> OutResponse {
-    let (environ, stored) = match state.environ_and_stored() {
+    let (environ, stored, options) = match state.environ_and_stored() {
         Ok(value) => value,
         Err(error) => {
             eprintln!(
@@ -1307,8 +1310,7 @@ async fn providers_response(state: &State) -> OutResponse {
             return internal_error();
         }
     };
-    let clis = probe_subscription_clis_cached(&environ).await;
-    let records = list_provider_records(&environ, &stored, &clis);
+    let records = list_provider_records(&environ, &stored, &options);
     json_response(
         StatusCode::OK,
         &Json::object(vec![(
@@ -1319,6 +1321,31 @@ async fn providers_response(state: &State) -> OutResponse {
 }
 
 fn provider_json(record: &crate::providers::ProviderRecord) -> Json {
+    let options = record
+        .options
+        .iter()
+        .map(|option| {
+            Json::object(vec![
+                ("name", Json::String(option.name.to_owned())),
+                ("label", Json::String(option.label.to_owned())),
+                (
+                    "value",
+                    match &option.value {
+                        Some(value) => Json::String(value.clone()),
+                        None => Json::Null,
+                    },
+                ),
+                ("required", Json::Bool(option.required)),
+                (
+                    "placeholder",
+                    match option.placeholder {
+                        Some(value) => Json::String(value.to_owned()),
+                        None => Json::Null,
+                    },
+                ),
+            ])
+        })
+        .collect();
     Json::object(vec![
         ("id", Json::String(record.id.to_owned())),
         ("name", Json::String(record.name.to_owned())),
@@ -1345,6 +1372,29 @@ fn provider_json(record: &crate::providers::ProviderRecord) -> Json {
                 None => Json::Null,
             },
         ),
+        ("kind", Json::String(record.kind.to_owned())),
+        (
+            "key_env",
+            match record.key_env {
+                Some(value) => Json::String(value.to_owned()),
+                None => Json::Null,
+            },
+        ),
+        (
+            "key_url",
+            match record.key_url {
+                Some(value) => Json::String(value.to_owned()),
+                None => Json::Null,
+            },
+        ),
+        ("options", Json::Array(options)),
+        (
+            "default_model",
+            match record.default_model {
+                Some(value) => Json::String(value.to_owned()),
+                None => Json::Null,
+            },
+        ),
     ])
 }
 
@@ -1363,7 +1413,7 @@ async fn provider_models_route(
     let Some(provider_id) = provider_id else {
         return not_found();
     };
-    let (environ, stored) = match state.environ_and_stored() {
+    let (environ, stored, options) = match state.environ_and_stored() {
         Ok(value) => value,
         Err(error) => {
             eprintln!(
@@ -1380,6 +1430,7 @@ async fn provider_models_route(
         allow_remote,
         &environ,
         &stored,
+        &options,
         state.transport.as_ref(),
     )
     .await
@@ -1401,7 +1452,7 @@ async fn settings_get(state: &State) -> OutResponse {
     settings_body(state, &state.base_environ()).await
 }
 
-async fn settings_post(state: Arc<State>, request: UpdateProviderKeyRequest) -> OutResponse {
+async fn settings_post(state: Arc<State>, request: UpdateSettingsRequest) -> OutResponse {
     let data_dir = if state.data_dir.as_os_str().is_empty() {
         let fallback = match fallback_settings_dir() {
             Ok(directory) => directory,
@@ -1426,10 +1477,16 @@ async fn settings_post(state: Arc<State>, request: UpdateProviderKeyRequest) -> 
     } else {
         state.data_dir.clone()
     };
-    match write_stored_key(
+    let key = match &request.api_key {
+        ApiKeyField::Absent => KeyUpdate::Absent,
+        ApiKeyField::Clear => KeyUpdate::Clear,
+        ApiKeyField::Set(value) => KeyUpdate::Set(value),
+    };
+    match write_provider_settings(
         &data_dir,
         request.provider.as_str(),
-        request.api_key.as_deref(),
+        key,
+        request.options.as_ref(),
     ) {
         Ok(_) => {}
         Err(WriteKeyError::Validation(message)) => {
@@ -1446,8 +1503,8 @@ async fn settings_post(state: Arc<State>, request: UpdateProviderKeyRequest) -> 
 }
 
 async fn settings_body(state: &State, base: &BTreeMap<String, String>) -> OutResponse {
-    let stored = match read_stored_keys_checked(Some(&state.data_dir)) {
-        Ok(stored) => stored,
+    let settings = match read_stored_settings_checked(Some(&state.data_dir)) {
+        Ok(settings) => settings,
         Err(error) => {
             eprintln!(
                 "unhandled studio failure: {}",
@@ -1456,10 +1513,9 @@ async fn settings_body(state: &State, base: &BTreeMap<String, String>) -> OutRes
             return internal_error();
         }
     };
-    let environ = effective_environ(base, &stored);
-    let clis = probe_subscription_clis_cached(&environ).await;
-    let credentials = describe_provider_credentials(base, &stored, &clis);
-    let providers = list_provider_records(&environ, &stored, &clis);
+    let environ = effective_environ(base, &settings.keys);
+    let credentials = describe_provider_credentials(base, &settings.keys);
+    let providers = list_provider_records(&environ, &settings.keys, &settings.options);
     let body = Json::object(vec![
         (
             "credentials",
@@ -1471,7 +1527,7 @@ async fn settings_body(state: &State, base: &BTreeMap<String, String>) -> OutRes
         ),
         (
             "offline",
-            Json::Bool(!any_remote_route_available(&environ, &stored, &clis)),
+            Json::Bool(!any_remote_route_available(&environ, &settings.keys)),
         ),
     ]);
     json_response(StatusCode::OK, &body)
@@ -1666,7 +1722,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 )],
             ));
         }
-        if request.provider == crate::schemas::ProviderId::Local {
+        if request.provider.spec().kind == ProviderKind::Builtin {
             return sorted(FlatError::new(
                 400,
                 "edit_requires_model",
@@ -1682,7 +1738,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         }
     }
 
-    let (environ, stored) = match state.environ_and_stored() {
+    let (environ, stored, stored_options) = match state.environ_and_stored() {
         Ok(value) => value,
         Err(error) => {
             eprintln!(
@@ -1742,20 +1798,22 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
     // edit turn is always a design turn.
     let is_remote_design_request = parsed_is_design_request
         || base.is_some()
-        || (request.provider != crate::schemas::ProviderId::Local
+        || (request.provider.spec().kind != ProviderKind::Builtin
             && request.cad_provider.is_some());
 
     let (outcome, turn) =
-        if is_remote_design_request && request.provider != crate::schemas::ProviderId::Local {
+        if is_remote_design_request && request.provider.spec().kind != ProviderKind::Builtin {
             let Some(backend) = state.backend.clone() else {
                 return geometry_unavailable("no geometry worker is attached to this studio");
             };
             let transport = Arc::clone(&state.transport);
             let environ = environ.clone();
             let stored = stored.clone();
+            let stored_options = stored_options.clone();
             let provider = request.provider;
             let model = request.model.clone();
             let allow_remote = request.allow_remote;
+            let conversation_id = request.conversation_id.clone();
             // The design path is the only caller that selects the longer
             // remote budget: the first call and the single repair call both
             // get it. A client cannot choose it; the route decides.
@@ -1763,8 +1821,10 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             let call = move |prompt: String| {
                 let environ = environ.clone();
                 let stored = stored.clone();
+                let stored_options = stored_options.clone();
                 let transport = Arc::clone(&transport);
                 let model = model.clone();
+                let conversation_id = conversation_id.clone();
                 async move {
                     dispatch(
                         provider,
@@ -1773,8 +1833,10 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                         allow_remote,
                         &environ,
                         &stored,
+                        &stored_options,
                         transport.as_ref(),
                         timeout,
+                        conversation_id.as_deref(),
                     )
                     .await
                 }
@@ -1830,10 +1892,10 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 }
             }
         } else {
-            // Only a remote/subscription dispatch receives prior context.
+            // Only a remote dispatch receives prior context.
             // The local deterministic helper keeps the latest prompt alone,
             // and an empty history keeps the plain prompt bytes unchanged.
-            let dispatch_prompt = if request.provider == crate::schemas::ProviderId::Local {
+            let dispatch_prompt = if request.provider.spec().kind == ProviderKind::Builtin {
                 request.prompt.clone()
             } else {
                 crate::context::compose_chat_prompt(&request.prompt, &request.history)
@@ -1845,8 +1907,10 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 request.allow_remote,
                 &environ,
                 &stored,
+                &stored_options,
                 state.transport.as_ref(),
                 Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+                request.conversation_id.as_deref(),
             )
             .await
             {

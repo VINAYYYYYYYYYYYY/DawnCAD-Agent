@@ -3,7 +3,7 @@
 //! The chat route accepts prior completed messages from the same
 //! conversation. The provider layer takes one prompt string, so this module
 //! serialises that history as one compact JSON array and prepends a labelled,
-//! untrusted-data block to the prompt of a remote/subscription dispatch.
+//! untrusted-data block to the prompt of a remote dispatch.
 //!
 //! History is *not* appended to the current request: every existing prompt
 //! builder keeps the current `User request:` as the last section, so the

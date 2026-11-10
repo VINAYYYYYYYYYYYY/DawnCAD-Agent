@@ -19,8 +19,9 @@ use std::sync::{Arc, Mutex};
 
 use dawn_cad_studio::geometry_backend::GeometryBackend;
 use dawn_cad_studio::native_geometry::NativeGeometryBackend;
+use dawn_cad_studio::providers::registry;
 use dawn_cad_studio::providers::remote::{
-    HttpTransport, OPENROUTER_DEFAULT_ENDPOINT, RemoteRequest, RemoteResponse, TransportError,
+    HttpTransport, RemoteRequest, RemoteResponse, TransportError,
 };
 
 use common::{RequestSpec, TOKEN, TestServer};
@@ -288,7 +289,7 @@ async fn a_model_authored_plate_builds_on_opencascade_and_freecad() {
     let requests = transport.requests();
     assert_eq!(requests.len(), if freecad { 2 } else { 1 });
     for request in &requests {
-        assert_eq!(request.url, OPENROUTER_DEFAULT_ENDPOINT);
+        assert_eq!(request.url, registry::spec("openrouter").unwrap().endpoint);
         let body = String::from_utf8(request.body.clone()).unwrap();
         assert!(
             body.contains("When no template matches, author a ConstructionScript"),

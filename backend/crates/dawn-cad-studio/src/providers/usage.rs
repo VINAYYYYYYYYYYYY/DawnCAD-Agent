@@ -63,22 +63,6 @@ pub(crate) fn count(value: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// The sum of every count that is present.
-///
-/// Claude Code reports one billable input count as three fields; the sum is
-/// the input count only when at least one of them is present.
-#[must_use]
-pub(crate) fn sum<I>(values: I) -> Option<u64>
-where
-    I: IntoIterator<Item = Option<u64>>,
-{
-    let mut total: Option<u64> = None;
-    for value in values.into_iter().flatten() {
-        total = Some(total.unwrap_or(0).saturating_add(value));
-    }
-    total
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,11 +111,5 @@ mod tests {
         assert_eq!(count(Some(&Value::from("12"))), None);
         assert_eq!(count(Some(&Value::Null)), None);
         assert_eq!(count(None), None);
-    }
-
-    #[test]
-    fn the_claude_input_is_the_sum_of_the_present_fields() {
-        assert_eq!(sum([Some(1), Some(2), None]), Some(3));
-        assert_eq!(sum([None, None, None]), None);
     }
 }

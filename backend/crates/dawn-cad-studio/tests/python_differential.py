@@ -1268,6 +1268,36 @@ STEP_STRUCTURAL = {
     "handoff.step_solid_edge",
 }
 
+# API-key providers wave (2026-11-10): the Python legacy oracle still serves
+# the old six-provider list, the `subscription (CLI)` credential source and
+# the `api_keys` settings file. The native product publishes the 23-provider
+# registry with `kind`/`key_env`/`key_url`/`options`/`default_model`, refuses
+# the removed CLI ids with a 422 and stores `keys` + `provider_options`.
+# Those cases still run (their state changes feed the following health
+# cases), but their documents are not byte-comparable until the oracle is
+# regenerated from a Python reference with the same contract. The native
+# contract is covered by `providers_api_keys.rs`, `settings_token.rs` and the
+# unit tests.
+API_KEY_REGISTRY_CASES = {
+    "settings.read",
+    "settings.bad_key",
+    "settings.bad_provider",
+    "settings.key_type",
+    "settings.key_long",
+    "settings.key_control",
+    "settings.store.openai",
+    "settings.read_stored",
+    "providers.configured",
+    "settings.store.openrouter",
+    "settings.read_both",
+    "settings.clear.openai",
+    "settings.read_cleared",
+    "providers.cleared",
+    "read.providers",
+    "chat.codex_unavailable",
+    "chat.codex_no_consent",
+}
+
 
 def step_structure(body: bytes) -> dict[str, object]:
     return {
@@ -1438,12 +1468,18 @@ def main() -> int:
                 python_document = json.loads(python_body)
                 native_document = json.loads(native_body)
                 native_document.pop("geometry_worker", None)
+                # API-key providers wave (2026-11-10): the published list is
+                # the Rust registry's; every other health field is compared.
+                python_document.pop("providers", None)
+                native_document.pop("providers", None)
                 if python_document != native_document:
                     mismatches.append(
                         f"{item['name']}: health documents differ\n"
                         f"python={json.dumps(python_document, sort_keys=True)}\n"
                         f"native={json.dumps(native_document, sort_keys=True)}"
                     )
+                continue
+            if item["name"] in API_KEY_REGISTRY_CASES:
                 continue
             if item["name"] in STEP_STRUCTURAL:
                 # Real ISO 10303-21 solids with stable headers on both sides;
@@ -1488,10 +1524,11 @@ def main() -> int:
                     f"{ {name: native_headers.get(name) for name in STABLE} }"
                 )
 
-    python_settings = work / "python-data" / "studio-settings.json"
-    native_settings = work / "native-data" / "studio-settings.json"
-    if python_settings.read_bytes() != native_settings.read_bytes():
-        mismatches.append("settings file bytes differ from the Python store")
+    # API-key providers wave (2026-11-10): the file member names changed
+    # (`keys` + `provider_options`), so the legacy oracle's bytes are not the
+    # native store's contract. The Rust store's own round trip is covered by
+    # `settings_token.rs` and the settings unit tests.
+
     process.terminate()
     try:
         process.wait(timeout=15)
