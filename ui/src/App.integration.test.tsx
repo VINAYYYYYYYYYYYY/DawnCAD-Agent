@@ -11,6 +11,7 @@ import { useJournal } from './state/journal';
 import { usePreferences } from './state/preferences';
 import { useRouting } from './state/routing';
 import { useSession } from './state/session';
+import { useToasts } from './components/shared/Toast';
 
 const chatApi = vi.hoisted(() => ({ sendChat: vi.fn() }));
 const queryApi = vi.hoisted(() => ({
@@ -24,31 +25,53 @@ vi.mock('./state/queries', () => {
   const providers = [
     {
       id: 'local',
-      name: 'Local helper',
+      name: 'Local Deterministic Helper',
+      kind: 'builtin',
       configured: true,
       notes: 'Template-only local helper.',
-      available: true,
+      available: null,
       reason: null,
-      source: 'none',
+      source: null,
+      key_env: null,
+      key_url: null,
+      options: [],
+      default_model: null,
     },
     {
       id: 'openai',
-      name: 'OpenAI (Chat Completions)',
+      name: 'OpenAI',
+      kind: 'api_key',
       configured: true,
       notes: 'API-key route.',
-      available: true,
+      available: null,
       reason: null,
       source: 'stored',
+      key_env: 'OPENAI_API_KEY',
+      key_url: 'https://platform.openai.com/api-keys',
+      options: [],
+      default_model: 'gpt-5-mini',
     },
     {
-      // A subscription row gives the AI providers section its probe refresh action.
-      id: 'codex_cli',
-      name: 'Codex CLI',
+      id: 'ollama',
+      name: 'Ollama (local)',
+      kind: 'local',
       configured: true,
-      notes: 'CLI sign-in.',
-      available: true,
+      notes: 'Runs on this machine.',
+      available: null,
       reason: null,
-      source: 'subscription (CLI)',
+      source: null,
+      key_env: null,
+      key_url: null,
+      options: [
+        {
+          name: 'base_url',
+          label: 'Base URL',
+          value: 'http://127.0.0.1:11434',
+          required: false,
+          placeholder: 'http://127.0.0.1:11434',
+        },
+      ],
+      default_model: null,
     },
   ];
   const cad = [
@@ -69,8 +92,6 @@ vi.mock('./state/queries', () => {
     isFetching: false,
     error: null,
     dataUpdatedAt: 0,
-    probePending: false,
-    probeTimedOut: false,
     refetch: queryApi.refetch,
     refreshProviders: queryApi.refreshProviders,
   });
@@ -208,6 +229,7 @@ beforeEach(() => {
   useDesigns.getState().clear();
   useRouting.getState().reset();
   usePreferences.setState({ startup: 'restore', localHistory: false });
+  useToasts.getState().clear();
   useConversations.setState({
     items: [],
     activeId: null,
@@ -422,18 +444,31 @@ describe('destructive confirmation ownership', () => {
   });
 });
 
-describe('provider readiness refresh', () => {
-  it('reloads both the provider probes and the settings rows from AI providers', async () => {
+describe('AI providers settings', () => {
+  it('lists the configured providers and hides the unconfigured ones', async () => {
     seedConversation();
-    queryApi.refetch.mockClear();
-    queryApi.refreshProviders.mockClear();
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     await user.click(screen.getByRole('button', { name: 'AI providers' }));
-    await user.click(await screen.findByRole('button', { name: 'Check again' }));
-    expect(queryApi.refreshProviders).toHaveBeenCalledTimes(1);
-    expect(queryApi.refetch).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('heading', { name: 'Model labs' })).toBeInTheDocument();
+    expect(screen.getByText('OpenAI')).toBeInTheDocument();
+    expect(screen.queryByText('Show all providers')).toBeNull();
+  });
+
+  it('migrates a saved CLI provider once and shows the one-time notice', async () => {
+    seedConversation();
+    usePreferences.setState({
+      providerId: 'codex_cli',
+      providerMigrationDone: false,
+    });
+    render(<App />);
+    expect(
+      await screen.findByText('CLI providers were removed. Choose an API-key provider.'),
+    ).toBeInTheDocument();
+    expect(usePreferences.getState().providerId).toBe('openai');
+    expect(useRouting.getState().providerId).toBe('openai');
+    expect(usePreferences.getState().providerMigrationDone).toBe(true);
   });
 });
 

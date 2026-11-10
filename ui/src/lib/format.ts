@@ -149,7 +149,7 @@ export function formatMeasuredBy(
   return `measured by ${measuredByValue(provider, version)}`;
 }
 
-/** `claude_code · sonnet`; only the parts the backend reported. */
+/** `anthropic · claude-sonnet-4-5`; only the parts the backend reported. */
 export function formatProviderModel(
   provider: string | null | undefined,
   model: string | null | undefined,

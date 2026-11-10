@@ -157,7 +157,7 @@ function message(
     role,
     text,
     createdAt: '2026-11-03T12:00:00Z',
-    provider: 'codex_cli',
+    provider: 'openai',
     model: 'gpt-5',
     usage: null,
     designId: null,
@@ -437,49 +437,49 @@ describe('conversation history assembly', () => {
     });
   });
 
-  it('continues context across Codex → Claude → Codex and includes both prior outputs', async () => {
+  it('continues context across OpenAI → Anthropic → OpenAI and includes both prior outputs', async () => {
     const id = setConversationMessages([]);
-    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setProvider('openai');
     useRouting.getState().setModel('gpt-5');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Codex says 60 mm.' }),
+      response({ provider: 'openai', model: 'gpt-5', text: 'OpenAI says 60 mm.' }),
     );
     await expect(useChatTurns.getState().sendTurn(id, 'Size the plate.')).resolves.toBe(true);
 
-    useRouting.getState().setProvider('claude_code');
+    useRouting.getState().setProvider('anthropic');
     expect(useRouting.getState().consentProviderId).toBeNull();
     useRouting.getState().setModel('sonnet');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'claude_code', model: 'sonnet', text: 'Claude agrees: 60 mm.' }),
+      response({ provider: 'anthropic', model: 'sonnet', text: 'Anthropic agrees: 60 mm.' }),
     );
     await expect(useChatTurns.getState().sendTurn(id, 'Keep that height.')).resolves.toBe(true);
 
-    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setProvider('openai');
     useRouting.getState().setModel('gpt-5');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Confirmed.' }),
+      response({ provider: 'openai', model: 'gpt-5', text: 'Confirmed.' }),
     );
     await expect(useChatTurns.getState().sendTurn(id, 'Confirm both answers.')).resolves.toBe(true);
 
     expect(sendChatMock.mock.calls[1]?.[0]).toMatchObject({
-      provider: 'claude_code',
+      provider: 'anthropic',
       prompt: 'Keep that height.',
       history: [
         { role: 'user', content: 'Size the plate.' },
-        { role: 'assistant', content: 'Codex says 60 mm.' },
+        { role: 'assistant', content: 'OpenAI says 60 mm.' },
       ],
     });
     expect(sendChatMock.mock.calls[2]?.[0]).toMatchObject({
-      provider: 'codex_cli',
+      provider: 'openai',
       prompt: 'Confirm both answers.',
       history: [
         { role: 'user', content: 'Size the plate.' },
-        { role: 'assistant', content: 'Codex says 60 mm.' },
+        { role: 'assistant', content: 'OpenAI says 60 mm.' },
         { role: 'user', content: 'Keep that height.' },
-        { role: 'assistant', content: 'Claude agrees: 60 mm.' },
+        { role: 'assistant', content: 'Anthropic agrees: 60 mm.' },
       ],
     });
   });
@@ -503,10 +503,10 @@ describe('conversation history assembly', () => {
       loading: false,
       storageError: null,
     });
-    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setProvider('openai');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Next answer' }),
+      response({ provider: 'openai', model: 'gpt-5', text: 'Next answer' }),
     );
 
     await useChatTurns.getState().sendTurn(active.id, 'New question');
@@ -588,10 +588,10 @@ describe('conversation history assembly', () => {
       message('user', 'Memory question'),
       message('assistant', 'Memory answer'),
     ]);
-    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setProvider('openai');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Memory follow-up' }),
+      response({ provider: 'openai', model: 'gpt-5', text: 'Memory follow-up' }),
     );
 
     await useChatTurns.getState().sendTurn(id, 'Follow up');
@@ -607,7 +607,7 @@ describe('conversation history assembly', () => {
       message('user', 'Prior question'),
       message('assistant', 'Prior answer'),
     ]);
-    useRouting.getState().setProvider('codex_cli');
+    useRouting.getState().setProvider('openai');
     useRouting.getState().grantConsent();
     sendChatMock.mockRejectedValueOnce(
       new ApiError({ kind: 'network', code: 'network', message: 'offline' }),
@@ -626,11 +626,11 @@ describe('conversation history assembly', () => {
     useConversations.getState().addMessage(id, {
       role: 'user',
       text: 'Unrelated later message',
-      provider: 'codex_cli',
+      provider: 'openai',
       model: 'gpt-5',
     });
     sendChatMock.mockResolvedValueOnce(
-      response({ provider: 'codex_cli', model: 'gpt-5', text: 'Recovered.' }),
+      response({ provider: 'openai', model: 'gpt-5', text: 'Recovered.' }),
     );
     await expect(
       useChatTurns.getState().retryFailure(id, row!.id),
@@ -652,10 +652,10 @@ describe('conversation history assembly', () => {
       message('user', 'Original question', { id: 'user-original' }),
       message('assistant', 'Original answer', { id: 'assistant-original' }),
     ]);
-    useRouting.getState().setProvider('claude_code');
+    useRouting.getState().setProvider('anthropic');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValue(
-      response({ provider: 'claude_code', model: 'sonnet', text: 'A second answer.' }),
+      response({ provider: 'anthropic', model: 'sonnet', text: 'A second answer.' }),
     );
 
     await expect(
@@ -717,10 +717,10 @@ describe('conversation history assembly', () => {
       message('user', 'Second question', { id: 'second-user' }),
       message('assistant', 'Second answer', { id: 'second-answer' }),
     ]);
-    useRouting.getState().setProvider('claude_code');
+    useRouting.getState().setProvider('anthropic');
     useRouting.getState().grantConsent();
     sendChatMock.mockResolvedValueOnce(response({
-      provider: 'claude_code', model: 'sonnet', text: 'Revised first answer',
+      provider: 'anthropic', model: 'sonnet', text: 'Revised first answer',
     }));
 
     await expect(useChatTurns.getState().retryMessage(id, 'first-answer')).resolves.toBe(true);
@@ -734,7 +734,7 @@ describe('conversation history assembly', () => {
       { role: 'assistant', content: 'Second answer' },
     ]);
     sendChatMock.mockResolvedValueOnce(response({
-      provider: 'claude_code', model: 'sonnet', text: 'Another first answer',
+      provider: 'anthropic', model: 'sonnet', text: 'Another first answer',
     }));
     await expect(useChatTurns.getState().retryMessage(id, retried.id)).resolves.toBe(true);
     expect(sendChatMock.mock.calls[1]?.[0].prompt).toBe('First question');

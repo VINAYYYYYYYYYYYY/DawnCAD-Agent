@@ -21,8 +21,8 @@ const SETTINGS: SettingsResponse = {
   offline: false,
   credentials: [
     {
-      provider: 'openai',
-      env_var: 'OPENAI_API_KEY',
+      provider: 'anthropic',
+      env_var: 'ANTHROPIC_API_KEY',
       configured: true,
       source: 'stored',
     },
@@ -33,48 +33,126 @@ const SETTINGS: SettingsResponse = {
       source: 'environment',
     },
     {
-      provider: 'codex',
-      env_var: '',
-      configured: true,
-      source: 'subscription',
+      provider: 'opencode_go',
+      env_var: 'OPENCODE_API_KEY',
+      configured: false,
+      source: 'none',
     },
   ],
   providers: [
     {
-      id: 'local',
-      name: 'Local helper',
-      configured: true,
-      notes: 'The local helper is template-only.',
-      available: true,
+      id: 'opencode_go',
+      name: 'OpenCode Go',
+      kind: 'api_key',
+      configured: false,
+      notes: 'OpenCode Go subscription.',
+      available: null,
       reason: null,
       source: null,
+      key_env: 'OPENCODE_API_KEY',
+      key_url: 'https://opencode.ai/console',
+      options: [],
+      default_model: 'deepseek-v4.1-flash',
+    },
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      kind: 'api_key',
+      configured: true,
+      notes: 'Remote provider notes, verbatim.',
+      available: null,
+      reason: null,
+      source: 'stored',
+      key_env: 'ANTHROPIC_API_KEY',
+      key_url: 'https://console.anthropic.com/settings/keys',
+      options: [],
+      default_model: 'claude-sonnet-4-5',
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      configured: true,
-      notes: 'Remote provider notes, verbatim.',
-      available: true,
-      reason: null,
-      source: 'stored',
-    },
-    {
-      id: 'openrouter',
-      name: 'OpenRouter',
+      kind: 'api_key',
       configured: true,
       notes: '',
       available: null,
       reason: null,
       source: 'environment',
+      key_env: 'OPENAI_API_KEY',
+      key_url: 'https://platform.openai.com/api-keys',
+      options: [],
+      default_model: 'gpt-5-mini',
     },
     {
-      id: 'codex',
-      name: 'Codex CLI',
+      id: 'openrouter',
+      name: 'OpenRouter',
+      kind: 'api_key',
       configured: true,
       notes: '',
-      available: true,
+      available: null,
       reason: null,
-      source: 'subscription (CLI)',
+      source: 'environment',
+      key_env: 'OPENROUTER_API_KEY',
+      key_url: 'https://openrouter.ai/keys',
+      options: [],
+      default_model: null,
+    },
+    {
+      id: 'bedrock',
+      name: 'Amazon Bedrock',
+      kind: 'api_key',
+      configured: false,
+      notes: 'Bedrock API key plus a region.',
+      available: null,
+      reason: null,
+      source: null,
+      key_env: 'AWS_BEARER_TOKEN_BEDROCK',
+      key_url: 'https://console.aws.amazon.com/bedrock/',
+      options: [
+        {
+          name: 'region',
+          label: 'Region',
+          value: 'us-east-1',
+          required: false,
+          placeholder: 'us-east-1',
+        },
+      ],
+      default_model: 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+    },
+    {
+      id: 'ollama',
+      name: 'Ollama (local)',
+      kind: 'local',
+      configured: true,
+      notes: 'Runs on this machine.',
+      available: null,
+      reason: null,
+      source: null,
+      key_env: null,
+      key_url: null,
+      options: [
+        {
+          name: 'base_url',
+          label: 'Base URL',
+          value: 'http://127.0.0.1:11434',
+          required: false,
+          placeholder: 'http://127.0.0.1:11434',
+        },
+      ],
+      default_model: null,
+    },
+    {
+      id: 'local',
+      name: 'Local Deterministic Helper',
+      kind: 'builtin',
+      configured: true,
+      notes: 'The local helper is template-only.',
+      available: null,
+      reason: null,
+      source: null,
+      key_env: null,
+      key_url: null,
+      options: [],
+      default_model: null,
     },
   ],
 };
@@ -103,6 +181,7 @@ const BASE_PROPS: SettingsDialogProps = {
   onRefreshSettings: () => undefined,
   onSaveKey: async () => undefined,
   onClearKey: async () => undefined,
+  onSaveOptions: async () => undefined,
   cadProviders: [
     {
       id: 'freecad',
@@ -285,18 +364,65 @@ describe('SettingsDialog appearance and keyboard', () => {
   });
 });
 
-describe('SettingsDialog keys and provider status', () => {
+describe('SettingsDialog provider list', () => {
+  it('groups providers and keeps unconfigured ones behind Show all providers', async () => {
+    const user = userEvent.setup();
+    renderSettings({ section: 'models' });
+    expect(screen.getByRole('heading', { name: 'Model labs' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gateways & clouds' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'On this machine' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'OpenCode' })).toBeNull();
+    expect(providerCard('anthropic')).toBeInTheDocument();
+    expect(document.querySelector('[data-provider="opencode_go"]')).toBeNull();
+    expect(document.querySelector('[data-provider="bedrock"]')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show all providers' }));
+    expect(screen.getByRole('heading', { name: 'OpenCode' })).toBeInTheDocument();
+    expect(providerCard('opencode_go')).toBeInTheDocument();
+    expect(providerCard('bedrock')).toBeInTheDocument();
+  });
+
+  it('filters the provider list by name and environment variable', async () => {
+    renderSettings({ section: 'models' });
+    const search = screen.getByRole('searchbox', { name: 'Search providers' });
+    await userEvent.type(search, 'bedrock');
+    expect(providerCard('bedrock')).toBeInTheDocument();
+    expect(document.querySelector('[data-provider="anthropic"]')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Gateways & clouds' })).toBeInTheDocument();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, 'ANTHROPIC_API_KEY');
+    expect(providerCard('anthropic')).toBeInTheDocument();
+    expect(document.querySelector('[data-provider="openai"]')).toBeNull();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, 'no-such-provider');
+    expect(screen.getByText(/No provider matches/)).toBeInTheDocument();
+  });
+
+  it('shows the env-var hint, key source and Get a key link', () => {
+    renderSettings({ section: 'models' });
+    const anthropic = providerCard('anthropic');
+    expect(within(anthropic).getByText('ANTHROPIC_API_KEY')).toBeInTheDocument();
+    expect(
+      within(anthropic).getByText('Key stored in Studio settings (ANTHROPIC_API_KEY)'),
+    ).toBeInTheDocument();
+    const link = within(anthropic).getByRole('link', { name: /Get a key/ });
+    expect(link).toHaveAttribute('href', 'https://console.anthropic.com/settings/keys');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
   it('clears the key field immediately and never echoes the secret after save', async () => {
     const onSaveKey = vi.fn(async () => undefined);
     renderSettings({ section: 'models', onSaveKey });
-    const card = providerCard('openai');
-    const input = within(card).getByLabelText('API key for OpenAI');
+    const card = providerCard('anthropic');
+    const input = within(card).getByLabelText('API key for Anthropic');
     const secret = 'sk-test-secret-value-123';
     await userEvent.type(input, secret);
     await userEvent.click(within(card).getByRole('button', { name: 'Save key' }));
 
     expect(input).toHaveValue('');
-    await waitFor(() => expect(onSaveKey).toHaveBeenCalledWith('openai', secret));
+    await waitFor(() => expect(onSaveKey).toHaveBeenCalledWith('anthropic', secret));
     expectSecretAbsent(secret);
     expect(within(card).getByRole('status').textContent).toMatch(/Key saved/);
   });
@@ -313,8 +439,8 @@ describe('SettingsDialog keys and provider status', () => {
       });
     });
     renderSettings({ section: 'models', onSaveKey });
-    const card = providerCard('openai');
-    const input = within(card).getByLabelText('API key for OpenAI');
+    const card = providerCard('anthropic');
+    const input = within(card).getByLabelText('API key for Anthropic');
     await userEvent.type(input, secret);
     await userEvent.click(within(card).getByRole('button', { name: 'Save key' }));
 
@@ -328,8 +454,8 @@ describe('SettingsDialog keys and provider status', () => {
 
   it('reveals the key only while the field is being edited', async () => {
     renderSettings({ section: 'models' });
-    const card = providerCard('openai');
-    const input = within(card).getByLabelText('API key for OpenAI');
+    const card = providerCard('anthropic');
+    const input = within(card).getByLabelText('API key for Anthropic');
     await userEvent.type(input, 'sk-show-me');
     expect(input).toHaveAttribute('type', 'password');
     await userEvent.click(within(card).getByRole('button', { name: 'Show key' }));
@@ -340,125 +466,76 @@ describe('SettingsDialog keys and provider status', () => {
 
   it('shows the real credential source and disables clearing an environment key', () => {
     renderSettings({ section: 'models' });
-    const openai = providerCard('openai');
+    const anthropic = providerCard('anthropic');
     const openrouter = providerCard('openrouter');
-    expect(within(openai).getByText('Key stored in Studio settings (OPENAI_API_KEY)')).toBeInTheDocument();
+    expect(
+      within(anthropic).getByText('Key stored in Studio settings (ANTHROPIC_API_KEY)'),
+    ).toBeInTheDocument();
     expect(
       within(openrouter).getByText('Key loaded from the environment (OPENROUTER_API_KEY)'),
     ).toBeInTheDocument();
-    expect(
-      within(openrouter).getByText(/Remove it there to clear it/),
-    ).toBeInTheDocument();
+    expect(within(openrouter).getByText(/Remove it there to clear it/)).toBeInTheDocument();
     expect(within(openrouter).getByRole('button', { name: 'Clear key' })).toBeDisabled();
-    expect(within(openai).getByRole('button', { name: 'Clear key' })).toBeEnabled();
+    expect(within(anthropic).getByRole('button', { name: 'Clear key' })).toBeEnabled();
   });
 
   it('confirms before clearing a stored key', async () => {
     const onClearKey = vi.fn(async () => undefined);
     renderSettings({ section: 'models', onClearKey });
-    const card = providerCard('openai');
+    const card = providerCard('anthropic');
     await userEvent.click(within(card).getByRole('button', { name: 'Clear key' }));
-    const dialog = await screen.findByRole('alertdialog', { name: 'Clear the OpenAI API key?' });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Clear the Anthropic API key?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clear key' }));
-    await waitFor(() => expect(onClearKey).toHaveBeenCalledWith('openai'));
+    await waitFor(() => expect(onClearKey).toHaveBeenCalledWith('anthropic'));
   });
 
-  it('surfaces an actionable sign-in line for a signed-out subscription', () => {
-    renderSettings({
-      section: 'models',
-      providers: [
-        {
-          id: 'claude_code',
-          name: 'Claude Code CLI',
-          configured: true,
-          notes: '',
-          available: false,
-          reason:
-            'Claude Code CLI 2.1.319 is installed but reports that it is not signed in',
-          source: 'subscription (CLI)',
-        },
-      ],
-    });
-    expect(
-      screen.getByText(/is installed but reports that it is not signed in/),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(/Sign in with the Claude Code CLI/).length).toBeGreaterThan(0);
-  });
-
-  it('shows the live checking verdict instead of a stale settings row', () => {
-    renderSettings({
-      section: 'models',
-      providers: [
-        {
-          id: 'codex_cli',
-          name: 'Codex CLI',
-          configured: false,
-          notes: 'Uses the CLI sign-in.',
-          available: null,
-          reason: 'checking...',
-          source: 'subscription (CLI)',
-        },
-      ],
-    });
-    const card = providerCard('codex_cli');
-    expect(within(card).getByText('Checking…')).toBeInTheDocument();
-    expect(within(card).getByText(/never marked available before the probe answers/)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Check again' })).toBeInTheDocument();
-  });
-
-  it('folds codex into codex_cli and renders the subscription row once', () => {    renderSettings({ section: 'models' });
-    expect(providerCard('codex_cli')).toBeInTheDocument();
-    expect(document.querySelector('[data-provider="codex"]')).toBeNull();
-    expect(screen.getByText(/Uses the CLI's own sign-in session/)).toBeInTheDocument();
-  });
-
-  it('auto-loads a subscription catalogue without egress consent', async () => {
-    vi.mocked(listModels).mockResolvedValue({
-      provider: 'claude_code',
-      source: 'static',
-      models: [
-        { id: 'default', name: 'Claude Code default', free: false },
-        { id: 'sonnet', name: 'Claude Sonnet (alias)', free: false },
-      ],
-    });
-    renderSettings({
-      section: 'models',
-      providers: [
-        {
-          id: 'claude_code',
-          name: 'Claude Code CLI',
-          configured: true,
-          notes: '',
-          available: true,
-          reason: 'Claude Code CLI 2.1.319 is installed and signed in',
-          source: 'subscription (CLI)',
-        },
-      ],
-    });
-    const card = providerCard('claude_code');
-    const details = card.querySelector<HTMLDetailsElement>(
-      'details.settings-provider__disclosure',
-    );
-    if (!details) throw new Error('the provider disclosure is missing');
-    details.open = true;
-    fireEvent(details, new Event('toggle'));
-    await waitFor(() => expect(listModels).toHaveBeenCalledWith('claude_code', false));
+  it('saves a provider option through the same settings callback', async () => {
+    const onSaveOptions = vi.fn(async () => undefined);
+    renderSettings({ section: 'models', onSaveOptions });
+    await userEvent.click(screen.getByRole('button', { name: 'Show all providers' }));
+    const card = providerCard('bedrock');
+    const region = within(card).getByLabelText('Region for Amazon Bedrock');
+    expect(region).toHaveValue('us-east-1');
+    await userEvent.clear(region);
+    await userEvent.type(region, 'eu-west-1');
+    await userEvent.click(within(card).getByRole('button', { name: 'Save options' }));
     await waitFor(() =>
-      expect(within(card).getAllByText(/2 models · source static/).length).toBeGreaterThan(0),
+      expect(onSaveOptions).toHaveBeenCalledWith('bedrock', { region: 'eu-west-1' }),
+    );
+    expect(within(card).getByText('Options saved.')).toBeInTheDocument();
+  });
+
+  it('saves a local provider base URL without asking for a key', async () => {
+    const onSaveOptions = vi.fn(async () => undefined);
+    renderSettings({ section: 'models', onSaveOptions });
+    const card = providerCard('ollama');
+    expect(within(card).queryByLabelText('API key for Ollama (local)')).toBeNull();
+    const base = within(card).getByLabelText('Base URL for Ollama (local)');
+    await userEvent.clear(base);
+    await userEvent.type(base, 'http://127.0.0.1:11500');
+    await userEvent.click(within(card).getByRole('button', { name: 'Save options' }));
+    await waitFor(() =>
+      expect(onSaveOptions).toHaveBeenCalledWith('ollama', {
+        base_url: 'http://127.0.0.1:11500',
+      }),
     );
   });
 
   it('never fetches a remote model catalog until the provider consent box is ticked', async () => {
     vi.mocked(listModels).mockResolvedValue({
-      provider: 'openai',
+      provider: 'anthropic',
       source: 'network',
       models: [
-        { id: 'gpt-test', name: 'GPT Test', free: false, supports_tools: true },
-        { id: 'gpt-free', name: 'GPT Free', free: true, supports_tools: false },
+        { id: 'claude-test', name: 'Claude Test', free: false, supports_tools: true },
+        { id: 'claude-free', name: 'Claude Free', free: true, supports_tools: false },
       ],
     });
     renderSettings({ section: 'models' });
-    const card = providerCard('openai');
+    const card = providerCard('anthropic');
+    const details = card.querySelector<HTMLDetailsElement>('details.settings-provider__disclosure');
+    if (!details) throw new Error('the provider disclosure is missing');
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
     const load = within(card).getByRole('button', { name: 'Load models' });
     expect(load).toBeDisabled();
     expect(listModels).not.toHaveBeenCalled();
@@ -466,12 +543,12 @@ describe('SettingsDialog keys and provider status', () => {
     await userEvent.click(within(card).getByRole('checkbox'));
     expect(load).toBeEnabled();
     await userEvent.click(load);
-    await waitFor(() => expect(listModels).toHaveBeenCalledWith('openai', true));
+    await waitFor(() => expect(listModels).toHaveBeenCalledWith('anthropic', true));
     await waitFor(() =>
       expect(within(card).getAllByText(/2 models · source network/).length).toBeGreaterThan(0),
     );
-    expect(within(card).getByText('GPT Test')).toBeInTheDocument();
-    expect(within(card).getByText('gpt-test')).toBeInTheDocument();
+    expect(within(card).getByText('Claude Test')).toBeInTheDocument();
+    expect(within(card).getByText('claude-test')).toBeInTheDocument();
   });
 
   it('clears typed key text when the section is closed', async () => {
@@ -492,13 +569,13 @@ describe('SettingsDialog keys and provider status', () => {
       );
     }
     render(<Harness />);
-    const card = providerCard('openai');
-    await userEvent.type(within(card).getByLabelText('API key for OpenAI'), 'sk-close-me');
+    const card = providerCard('anthropic');
+    await userEvent.type(within(card).getByLabelText('API key for Anthropic'), 'sk-close-me');
     await userEvent.keyboard('{Escape}');
     await screen.findByRole('button', { name: 'Reopen' });
     await userEvent.click(screen.getByRole('button', { name: 'Reopen' }));
-    const reopened = providerCard('openai');
-    expect(within(reopened).getByLabelText('API key for OpenAI')).toHaveValue('');
+    const reopened = providerCard('anthropic');
+    expect(within(reopened).getByLabelText('API key for Anthropic')).toHaveValue('');
   });
 });
 

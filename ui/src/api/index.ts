@@ -27,9 +27,16 @@ export {
 export type { Connection, DawnCadBridge } from './connection';
 export { getHealth, probeHealth } from './health';
 export { listIntegrations } from './integrations';
-export { foldProviderRecords, listCadProviders, listModels, listProviders } from './providers';
-export { getSettings, saveProviderKey } from './settings';
-export type { CredentialProvider } from './settings';
+export { listCadProviders, listModels, listProviders } from './providers';
+export {
+  credentialForProvider,
+  getSettings,
+  providerRecordFor,
+  saveProviderKey,
+  saveProviderOptions,
+  saveProviderSettings,
+} from './settings';
+export type { CredentialProvider, ProviderOptionValues } from './settings';
 export { CHAT_TIMEOUT_FALLBACK_MS, sendChat } from './chat';
 export type { ChatOptions } from './chat';
 export { getArtifact, getDrawing, getSection } from './design';

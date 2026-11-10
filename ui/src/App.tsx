@@ -19,7 +19,7 @@ import {
 import { getHealth } from './api/health';
 import { importStep } from './api/import';
 import { previewPrimitive } from './api/preview';
-import { saveProviderKey } from './api/settings';
+import { saveProviderKey, saveProviderOptions } from './api/settings';
 import { formatApiError } from './api/errors';
 import { pageOrigin } from './api/connection';
 import type {
@@ -40,7 +40,7 @@ import { copyText } from './lib/clipboard';
 import { conversationArchive } from './lib/conversationExport';
 import { prefersReducedMotion } from './lib/motion';
 import { shortId } from './lib/ids';
-import { providerDisplayName } from './lib/providerNames';
+import { isLocalProviderId, providerDisplayName } from './lib/providerNames';
 import { providerReadiness } from './lib/providerReadiness';
 import { modelCatalogNeedsConsent } from './lib/modelCatalog';
 import {
@@ -144,11 +144,15 @@ export default function App() {
   const started = useRef(false);
   const welcomeChecked = useRef(false);
   const startupApplied = useRef(false);
+  const providerMigrationChecked = useRef(false);
+  const providerRestored = useRef(false);
   /** Whether there were no conversations when the store loaded (first run). */
   const emptyAtLoad = useRef<boolean | null>(null);
   const [route, setRoute] = useState<ShellRoute>('chat');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
+  /** The provider a “Set up…” action asked the AI-providers screen to open. */
+  const [settingsProviderFocus, setSettingsProviderFocus] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportDesignId, setExportDesignId] = useState<string | null>(null);
@@ -271,7 +275,7 @@ export default function App() {
     settingsOpen || (exportOpen && primitiveHandoff !== null),
   );
   const consentGranted =
-    providerId !== null && providerId !== 'local' && consentProviderId === providerId;
+    providerId !== null && !isLocalProviderId(providerId) && consentProviderId === providerId;
   const modelsQuery = useModelsQuery(
     providerId,
     consentGranted,
@@ -288,11 +292,7 @@ export default function App() {
       ? null
       : (providers.find((provider) => provider.id === providerId) ?? null);
   const selectedProviderReadiness =
-    selectedProvider === null
-      ? null
-      : providerReadiness(selectedProvider, {
-          probeTimedOut: providersQuery.probeTimedOut,
-        });
+    selectedProvider === null ? null : providerReadiness(selectedProvider);
 
   useEffect(() => {
     if (started.current) return;
@@ -315,6 +315,37 @@ export default function App() {
     if (boot !== 'ready') return;
     wakeJournal();
   }, [boot]);
+
+  // One-time, quiet migration of a saved CLI provider id. The notice is the
+  // only visible trace: the replacement itself is chosen from real records.
+  useEffect(() => {
+    if (boot !== 'ready' || providers.length === 0 || providerMigrationChecked.current) return;
+    providerMigrationChecked.current = true;
+    const { providerId: migratedId, migrated } =
+      usePreferences.getState().migrateLegacyProvider(providers);
+    if (!migrated) return;
+    if (migratedId !== null) {
+      setProvider(migratedId);
+      const record = providers.find((provider) => provider.id === migratedId) ?? null;
+      const remembered = usePreferences.getState().defaultModels[migratedId];
+      setModel(remembered ?? record?.default_model ?? null);
+    }
+    toastInfo('CLI providers were removed. Choose an API-key provider.');
+  }, [boot, providers]);
+
+  // Resume the last provider choice once the registry is available.
+  useEffect(() => {
+    if (boot !== 'ready' || providers.length === 0 || providerRestored.current) return;
+    providerRestored.current = true;
+    if (providerId !== null) return;
+    const saved = usePreferences.getState().providerId;
+    if (saved === null) return;
+    const record = providers.find((provider) => provider.id === saved) ?? null;
+    if (record === null) return;
+    setProvider(saved);
+    const remembered = usePreferences.getState().defaultModels[saved];
+    setModel(remembered ?? record.default_model ?? null);
+  }, [boot, providerId, providers]);
 
   useEffect(() => {
     if (route !== 'logs') {
@@ -414,19 +445,19 @@ export default function App() {
       : null;
   const failures = conversation ? (failuresByConversation[conversation.id] ?? []) : [];
 
-  const openSettings = (section: SettingsSection = 'general'): void => {
+  const openSettings = (
+    section: SettingsSection = 'general',
+    providerFocus: string | null = null,
+  ): void => {
+    setSettingsProviderFocus(providerFocus);
     setSettingsSection(section);
     setSettingsOpen(true);
   };
 
-  /** A refresh reloads both the settings rows and the live provider probes. */
+  /** Refresh the saved settings rows and the live provider registry together. */
   const refreshSettingsAndProviders = (): void => {
-    void providersQuery.refreshProviders();
+    void providersQuery.refetch();
     void settingsQuery.refetch();
-  };
-
-  const refreshProviders = (): void => {
-    void providersQuery.refreshProviders();
   };
 
   const navigate = (next: ShellRoute): void => {
@@ -703,16 +734,25 @@ export default function App() {
     }
   };
 
-  const saveKey = async (provider: 'openai' | 'openrouter', key: string): Promise<void> => {
+  const saveKey = async (provider: string, key: string): Promise<void> => {
     await saveProviderKey(provider, key);
     await Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
     toastSuccess('Key saved');
   };
 
-  const clearKey = async (provider: 'openai' | 'openrouter'): Promise<void> => {
+  const clearKey = async (provider: string): Promise<void> => {
     await saveProviderKey(provider, null);
     await Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
     toastSuccess('Key cleared');
+  };
+
+  const saveOptions = async (
+    provider: string,
+    options: Record<string, string | null>,
+  ): Promise<void> => {
+    await saveProviderOptions(provider, options);
+    await Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
+    toastSuccess('Provider options saved');
   };
 
   const disconnect = (): void => {
@@ -750,8 +790,10 @@ export default function App() {
 
   const changeProvider = (id: string): void => {
     setProvider(id);
+    usePreferences.getState().setProvider(id);
+    const record = providers.find((provider) => provider.id === id) ?? null;
     const remembered = usePreferences.getState().defaultModels[id];
-    if (remembered) setModel(remembered);
+    setModel(remembered ?? record?.default_model ?? null);
   };
 
   const changeModel = (id: string | null): void => {
@@ -784,7 +826,7 @@ export default function App() {
 
   const reloadModels = (): void => {
     if (providerId === null) return;
-    if (providerId !== 'local' && !consentGranted) {
+    if (!isLocalProviderId(providerId) && !consentGranted) {
       toastInfo(
         'Consent required',
         'Grant this provider consent before loading its remote model catalogue.',
@@ -1073,26 +1115,8 @@ export default function App() {
           message={`${configuredProvider.name}: ${reason}${
             selectedProviderReadiness.guidance ? ` ${selectedProviderReadiness.guidance}` : ''
           }`}
-          actionLabel="Check again"
-          onAction={refreshSettingsAndProviders}
-          secondaryActionLabel="Open provider settings"
-          onSecondaryAction={() => openSettings('models')}
-        />
-      ),
-    });
-  } else if (
-    boot === 'ready' &&
-    configuredProvider !== null &&
-    selectedProviderReadiness?.kind === 'pending-timeout'
-  ) {
-    banners.push({
-      key: 'provider-check-slow',
-      node: (
-        <Banner
-          tone="info"
-          message={`${configuredProvider.name} is still being checked. You can send; the backend reports the real failure if the CLI is not ready.`}
-          actionLabel="Check again"
-          onAction={refreshSettingsAndProviders}
+          actionLabel="Open provider settings"
+          onAction={() => openSettings('models', configuredProvider.id)}
         />
       ),
     });
@@ -1100,7 +1124,7 @@ export default function App() {
   if (
     boot === 'ready' &&
     providerId !== null &&
-    providerId !== 'local' &&
+    !isLocalProviderId(providerId) &&
     !consentGranted &&
     conversation !== null &&
     conversation.draft.trim().length > 0
@@ -1236,7 +1260,7 @@ export default function App() {
     onCadProviderChange: setCadProvider,
     cadLoading: cadQuery.isLoading,
     cadError,
-    consentRequired: providerId !== null && providerId !== 'local',
+    consentRequired: providerId !== null && !isLocalProviderId(providerId),
     consentGranted,
     onConsentChange: changeConsent,
     offline: health?.offline ?? false,
@@ -1255,12 +1279,9 @@ export default function App() {
     onImportStep: (file) => void runImport(file),
     importing,
     importError,
-    onOpenProviderSettings: () => openSettings('models'),
+    onOpenProviderSettings: (provider) => openSettings('models', provider),
     stopping: conversationStopping,
     cadPickerOpenToken,
-    providersProbeTimedOut: providersQuery.probeTimedOut,
-    providersRefreshing: providersQuery.isFetching,
-    onRefreshProviders: refreshProviders,
   };
 
   const paletteActions: PaletteAction[] = [
@@ -1649,7 +1670,10 @@ export default function App() {
 
       <SettingsDialog
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open);
+          if (!open) setSettingsProviderFocus(null);
+        }}
         section={settingsSection}
         onSectionChange={setSettingsSection}
         health={health}
@@ -1659,11 +1683,11 @@ export default function App() {
         settingsLoading={settingsQuery.isLoading}
         settingsError={settingsError}
         onRefreshSettings={refreshSettingsAndProviders}
-        providersLoading={providersQuery.isFetching}
-        providersProbeTimedOut={providersQuery.probeTimedOut}
         providers={providers}
         onSaveKey={saveKey}
         onClearKey={clearKey}
+        onSaveOptions={saveOptions}
+        focusProviderId={settingsProviderFocus}
         cadProviders={cadProviders}
         cadLoading={cadQuery.isLoading}
         cadError={cadError}
@@ -1817,9 +1841,6 @@ export default function App() {
           modelsLoading={modelsQuery.isLoading}
           modelsError={modelsError}
           onReloadModels={reloadModels}
-          providersProbeTimedOut={providersQuery.probeTimedOut}
-          providersRefreshing={providersQuery.isFetching}
-          onRefreshProviders={refreshProviders}
           onSaveKey={saveKey}
           onClearKey={clearKey}
           consentProviderId={consentProviderId}

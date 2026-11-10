@@ -223,26 +223,86 @@ describe('chat response', () => {
 });
 
 describe('settings, models and journal', () => {
-  it('parses provider availability as null, never available', () => {
+  it('parses provider kind, key hints, options and default model', () => {
     const parsed = parseSettings({
       credentials: [
-        { provider: 'openai', env_var: 'OPENAI_API_KEY', configured: false, source: 'none' },
+        { provider: 'anthropic', env_var: 'ANTHROPIC_API_KEY', configured: false, source: 'none' },
       ],
       providers: [
         {
+          id: 'bedrock',
+          name: 'Amazon Bedrock',
+          kind: 'api_key',
+          configured: false,
+          notes: '',
+          available: null,
+          reason: null,
+          source: null,
+          key_env: 'AWS_BEARER_TOKEN_BEDROCK',
+          key_url: 'https://console.aws.amazon.com/bedrock/',
+          options: [
+            {
+              name: 'region',
+              label: 'Region',
+              value: null,
+              required: false,
+              placeholder: 'us-east-1',
+            },
+          ],
+          default_model: 'anthropic.claude-sonnet-4-5-20250929-v1:0',
+        },
+        {
           id: 'local',
-          name: 'Local helper',
+          name: 'Local Deterministic Helper',
+          kind: 'builtin',
           configured: true,
           notes: '',
           available: null,
           reason: null,
           source: null,
+          key_env: null,
+          key_url: null,
+          options: [],
+          default_model: null,
         },
       ],
       offline: true,
     });
-    expect(parsed.providers[0]?.available).toBeNull();
+    expect(parsed.providers[0]?.kind).toBe('api_key');
+    expect(parsed.providers[0]?.key_env).toBe('AWS_BEARER_TOKEN_BEDROCK');
+    expect(parsed.providers[0]?.options[0]?.name).toBe('region');
+    expect(parsed.providers[0]?.default_model).toContain('claude-sonnet');
+    expect(parsed.providers[1]?.available).toBeNull();
     expect(parsed.credentials[0]?.source).toBe('none');
+  });
+
+  it('refuses an unknown provider kind and the removed subscription source', () => {
+    const record = {
+      id: 'x',
+      name: 'X',
+      kind: 'subscription',
+      configured: false,
+      notes: '',
+      available: null,
+      reason: null,
+      source: null,
+      key_env: null,
+      key_url: null,
+      options: [],
+      default_model: null,
+    };
+    expect(() =>
+      parseSettings({ credentials: [], providers: [record], offline: true }),
+    ).toThrow(ValidationError);
+    expect(() =>
+      parseSettings({
+        credentials: [
+          { provider: 'x', env_var: 'X_KEY', configured: true, source: 'subscription' },
+        ],
+        providers: [{ ...record, kind: 'api_key' }],
+        offline: false,
+      }),
+    ).toThrow(ValidationError);
   });
 
   it('parses a model catalog with optional fields', () => {
@@ -310,7 +370,7 @@ describe('request guards', () => {
 
 describe('chat history request guards', () => {
   const base: ChatRequest = {
-    provider: 'codex_cli',
+    provider: 'anthropic',
     prompt: 'Make the upright 60 mm tall.',
     allow_remote: true,
   };
@@ -324,15 +384,15 @@ describe('chat history request guards', () => {
     expect(
       assertChatRequest({
         ...base,
-        model: 'gpt-5',
+        model: 'claude-sonnet-4-5',
         cad_provider: 'freecad',
         history,
       }),
     ).toEqual({
-      provider: 'codex_cli',
+      provider: 'anthropic',
       prompt: 'Make the upright 60 mm tall.',
       allow_remote: true,
-      model: 'gpt-5',
+      model: 'claude-sonnet-4-5',
       cad_provider: 'freecad',
       history,
     });
@@ -340,7 +400,7 @@ describe('chat history request guards', () => {
 
   it('omits an explicit empty history instead of sending it', () => {
     expect(assertChatRequest({ ...base, history: [] })).toEqual({
-      provider: 'codex_cli',
+      provider: 'anthropic',
       prompt: 'Make the upright 60 mm tall.',
       allow_remote: true,
     });

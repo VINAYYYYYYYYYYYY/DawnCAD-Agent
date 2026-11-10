@@ -5,6 +5,8 @@
 
 import { create } from 'zustand';
 
+import type { ProviderRecord } from '../api/types';
+import { isLegacyChatProviderId } from '../lib/ids';
 import { applyMotion } from '../lib/motion';
 import type { MotionPreference } from '../lib/motion';
 
@@ -30,6 +32,10 @@ export interface PreferencesState {
   startup: StartupPreference;
   /** Last model chosen per provider. Model ids are public; no secret. */
   defaultModels: Readonly<Record<string, string>>;
+  /** The last chat provider chosen, so a restart resumes the same route. */
+  providerId: string | null;
+  /** Whether the one-time removal of CLI provider ids has run. */
+  providerMigrationDone: boolean;
   sendShortcut: SendShortcut;
   chatTextSize: ChatTextSize;
   showTimestamps: boolean;
@@ -50,6 +56,11 @@ export interface PreferencesState {
   setLocalHistory(enabled: boolean): void;
   setStartup(startup: StartupPreference): void;
   rememberModel(providerId: string, modelId: string | null): void;
+  setProvider(providerId: string | null): void;
+  migrateLegacyProvider(providers: readonly ProviderRecord[]): {
+    providerId: string | null;
+    migrated: boolean;
+  };
   setSendShortcut(shortcut: SendShortcut): void;
   setChatTextSize(size: ChatTextSize): void;
   setShowTimestamps(show: boolean): void;
@@ -69,6 +80,8 @@ interface PersistedPreferences {
   localHistory: boolean;
   startup: StartupPreference;
   defaultModels: Record<string, string>;
+  providerId: string | null;
+  providerMigrationDone: boolean;
   sendShortcut: SendShortcut;
   chatTextSize: ChatTextSize;
   showTimestamps: boolean;
@@ -87,6 +100,8 @@ const DEFAULTS: PersistedPreferences = {
   localHistory: true,
   startup: 'new',
   defaultModels: {},
+  providerId: null,
+  providerMigrationDone: false,
   sendShortcut: 'enter',
   chatTextSize: 'default',
   showTimestamps: false,
@@ -152,6 +167,14 @@ function readPersisted(): PersistedPreferences {
           : DEFAULTS.localHistory,
       startup: isStartup(record['startup']) ? record['startup'] : DEFAULTS.startup,
       defaultModels: readDefaultModels(record['defaultModels']),
+      providerId:
+        typeof record['providerId'] === 'string' && record['providerId'].length > 0
+          ? record['providerId']
+          : DEFAULTS.providerId,
+      providerMigrationDone:
+        typeof record['providerMigrationDone'] === 'boolean'
+          ? record['providerMigrationDone']
+          : DEFAULTS.providerMigrationDone,
       sendShortcut: record['sendShortcut'] === 'mod-enter' ? 'mod-enter' : DEFAULTS.sendShortcut,
       chatTextSize: record['chatTextSize'] === 'small' || record['chatTextSize'] === 'large'
         ? record['chatTextSize'] : DEFAULTS.chatTextSize,
@@ -235,6 +258,23 @@ export function installSystemThemeListener(): void {
 
 const initial = readPersisted();
 
+/**
+ * Resolve a removed CLI provider id to one the product still has: the first
+ * configured API-key provider, else OpenCode Go, else the local helper.
+ */
+export function resolveLegacyProvider(
+  legacyId: string,
+  providers: readonly ProviderRecord[],
+): string {
+  if (!isLegacyChatProviderId(legacyId)) return legacyId;
+  const firstConfigured = providers.find(
+    (provider) => provider.kind === 'api_key' && provider.configured,
+  );
+  if (firstConfigured) return firstConfigured.id;
+  if (providers.some((provider) => provider.id === 'opencode_go')) return 'opencode_go';
+  return 'local';
+}
+
 function persistCurrent(): void {
   const state = usePreferences.getState();
   writePersisted({
@@ -246,6 +286,8 @@ function persistCurrent(): void {
     localHistory: state.localHistory,
     startup: state.startup,
     defaultModels: { ...state.defaultModels },
+    providerId: state.providerId,
+    providerMigrationDone: state.providerMigrationDone,
     sendShortcut: state.sendShortcut,
     chatTextSize: state.chatTextSize,
     showTimestamps: state.showTimestamps,
@@ -301,6 +343,29 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
     set({ defaultModels });
     persistCurrent();
   },
+  setProvider: (providerId) => {
+    set({ providerId });
+    persistCurrent();
+  },
+  migrateLegacyProvider: (providers) => {
+    if (get().providerMigrationDone) {
+      return { providerId: get().providerId, migrated: false };
+    }
+    const current = get().providerId;
+    const legacy = current !== null && isLegacyChatProviderId(current);
+    const providerId = legacy && current !== null
+      ? resolveLegacyProvider(current, providers)
+      : current;
+    // Stale model choices keyed by a removed id cannot mean anything for a
+    // new provider; drop them without inventing a replacement.
+    const defaultModels = { ...get().defaultModels };
+    for (const key of Object.keys(defaultModels)) {
+      if (isLegacyChatProviderId(key)) delete defaultModels[key];
+    }
+    set({ providerId, defaultModels, providerMigrationDone: true });
+    persistCurrent();
+    return { providerId, migrated: legacy && providerId !== current };
+  },
   setSendShortcut: (sendShortcut) => {
     set({ sendShortcut });
     persistCurrent();
@@ -333,7 +398,12 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
     persistCurrent();
   },
   reset: () => {
-    set({ ...DEFAULTS, localHistory: get().localHistory });
+    set({
+      ...DEFAULTS,
+      providerId: null,
+      providerMigrationDone: true,
+      localHistory: get().localHistory,
+    });
     persistCurrent();
     applyAppearance();
   },

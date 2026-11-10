@@ -207,11 +207,16 @@ describe('Onboarding stub', () => {
           {
             id: 'local',
             name: 'Local helper',
+            kind: 'builtin',
             configured: true,
             notes: '',
             available: null,
             reason: null,
             source: null,
+            key_env: null,
+            key_url: null,
+            options: [],
+            default_model: null,
           },
         ]}
         selectedProviderId="local"
@@ -454,11 +459,16 @@ describe('SettingsDialog stub', () => {
             {
               id: 'openai',
               name: 'OpenAI',
+              kind: 'api_key',
               configured: true,
               notes: '',
-              available: true,
+              available: null,
               reason: null,
               source: 'stored',
+              key_env: 'OPENAI_API_KEY',
+              key_url: null,
+              options: [],
+              default_model: 'gpt-5-mini',
             },
           ],
         }}

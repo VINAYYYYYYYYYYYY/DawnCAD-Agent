@@ -2,33 +2,15 @@ import { BUDGETS, apiRequest, queryString } from './client';
 import { assertChatProvider, parseCadProviders, parseModelCatalog, parseProviders } from './validators';
 import type { CadProviderRecord, ModelCatalog, ProviderRecord } from './types';
 
-/**
- * Fold the historical `codex` route into `codex_cli` so the same route is
- * never listed twice (SPEC §10.5). Both ids are accepted by the backend.
- */
-export function foldProviderRecords(records: readonly ProviderRecord[]): ProviderRecord[] {
-  const hasCodexCli = records.some((record) => record.id === 'codex_cli');
-  const folded: ProviderRecord[] = [];
-  for (const record of records) {
-    if (record.id === 'codex') {
-      if (!hasCodexCli) folded.push({ ...record, id: 'codex_cli' });
-      continue;
-    }
-    folded.push(record);
-  }
-  return folded;
-}
-
 /** `GET /providers`, the chat provider registry. */
 export async function listProviders(
   signal?: AbortSignal | undefined,
 ): Promise<ProviderRecord[]> {
-  const records = await apiRequest('/api/studio/providers', {
+  return apiRequest('/api/studio/providers', {
     timeoutMs: BUDGETS.boot,
     parse: parseProviders,
     signal,
   });
-  return foldProviderRecords(records);
 }
 
 /**

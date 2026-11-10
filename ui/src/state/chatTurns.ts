@@ -24,6 +24,7 @@ import {
   isDesignId,
   unicodeLength,
 } from '../lib/ids';
+import { isLocalProviderId } from '../lib/providerNames';
 import { useConversations } from './conversations';
 import type { ChatMessage } from './conversations';
 import { useDesigns } from './designs';
@@ -133,7 +134,7 @@ function buildContext(): TurnRequestContext | null {
   const routing = useRouting.getState();
   if (routing.providerId === null) return null;
   const allowRemote = allowRemoteFor(routing);
-  if (routing.providerId !== 'local' && !allowRemote) return null;
+  if (!isLocalProviderId(routing.providerId) && !allowRemote) return null;
   if (routing.baseDesignId !== null && !isDesignId(routing.baseDesignId)) return null;
   if (routing.baseDesignId !== null && routing.providerId === 'local') return null;
   if (routing.baseDesignId !== null && routing.cadProviderId === null) return null;
@@ -291,7 +292,7 @@ function turnBlocked(
   if (prompt.trim().length === 0) return true;
   if (!useConversations.getState().items.some((item) => item.id === conversationId)) return true;
   if (
-    context.providerId !== 'local' &&
+    !isLocalProviderId(context.providerId) &&
     useRouting.getState().consentProviderId !== context.providerId
   ) {
     return true;
@@ -333,7 +334,7 @@ async function runTurn(
   if (!conversation) return false;
   // The user's consent is checked against the live routing, not a stale flag.
   if (
-    context.providerId !== 'local' &&
+    !isLocalProviderId(context.providerId) &&
     useRouting.getState().consentProviderId !== context.providerId
   ) {
     return false;

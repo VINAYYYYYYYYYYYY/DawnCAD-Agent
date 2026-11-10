@@ -20,6 +20,7 @@ import type {
   SettingsResponse,
 } from '../../api/types';
 import { EM_DASH, formatCount } from '../../lib/format';
+import { isLocalProviderId } from '../../lib/providerNames';
 import { providerReadiness } from '../../lib/providerReadiness';
 import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
 import type { OnboardingProps } from './Onboarding';
@@ -52,9 +53,6 @@ export interface WelcomeFlowProps extends OnboardingProps {
   modelsLoading?: boolean;
   modelsError?: string | null;
   onReloadModels?(): void;
-  providersProbeTimedOut?: boolean;
-  providersRefreshing?: boolean;
-  onRefreshProviders?(): void;
   onSaveKey?(provider: CredentialProvider, apiKey: string): Promise<void>;
   onClearKey?(provider: CredentialProvider): Promise<void>;
   consentProviderId?: string | null;
@@ -78,10 +76,6 @@ function normalizeStep(value: number | undefined): WelcomeStep {
   return Math.min(4, Math.max(0, Math.trunc(value))) as WelcomeStep;
 }
 
-function isCredentialProvider(value: string): value is CredentialProvider {
-  return value === 'openai' || value === 'openrouter';
-}
-
 function credentialSentence(settings: SettingsResponse | null, providerId: string): string {
   const source = settings?.credentials.find((record) => record.provider === providerId)?.source;
   switch (source) {
@@ -89,8 +83,6 @@ function credentialSentence(settings: SettingsResponse | null, providerId: strin
       return 'Key stored by the backend.';
     case 'environment':
       return 'Set in the backend environment; remove it there.';
-    case 'subscription':
-      return "Uses the CLI's own sign-in. Dawn CAD never sees or stores the credential.";
     case 'none':
       return 'No credential is reported for this provider.';
     default:
@@ -102,16 +94,9 @@ function providerCheck(
   provider: ProviderRecord | null,
   models: readonly ModelRow[] | undefined,
   modelsError: string | null,
-  probeTimedOut: boolean,
 ): { status: CheckStatus; detail: string } {
   if (!provider) return { status: 'failed', detail: 'No provider is selected.' };
-  const readiness = providerReadiness(provider, { probeTimedOut });
-  if (readiness.pending) {
-    return {
-      status: 'skipped',
-      detail: `${provider.name} is still being checked. You can continue; Send is not blocked while the probe runs.`,
-    };
-  }
+  const readiness = providerReadiness(provider);
   if (readiness.blocked) {
     return {
       status: 'failed',
@@ -155,9 +140,6 @@ export function WelcomeFlow({
   modelsLoading = false,
   modelsError = null,
   onReloadModels,
-  providersProbeTimedOut = false,
-  providersRefreshing = false,
-  onRefreshProviders,
   onSaveKey,
   onClearKey,
   consentProviderId = null,
@@ -190,16 +172,16 @@ export function WelcomeFlow({
       ? null
       : providers.find((provider) => provider.id === selectedProviderId) ?? null;
   const keyProvider =
-    selectedProviderId !== null && isCredentialProvider(selectedProviderId)
-      ? selectedProviderId
+    selectedProvider !== null && selectedProvider.kind === 'api_key'
+      ? selectedProvider.id
       : null;
   const credentialSource = keyProvider
     ? settings?.credentials.find((record) => record.provider === keyProvider)?.source ?? 'none'
     : 'none';
   const consentGranted =
     selectedProviderId !== null && consentProviderId === selectedProviderId;
-  const consentRequired = selectedProviderId !== null && selectedProviderId !== 'local';
-  const needsModel = selectedProviderId === 'openai' || selectedProviderId === 'openrouter';
+  const consentRequired =
+    selectedProviderId !== null && !isLocalProviderId(selectedProviderId);
 
   useEffect(() => {
     bodyRef.current?.focus();
@@ -214,14 +196,13 @@ export function WelcomeFlow({
 
   useEffect(() => {
     if (selectedProviderId !== null || providers.length === 0) return;
-    const candidate = providers.find(
-      (provider) => provider.configured && provider.available === true,
-    );
+    const candidate =
+      providers.find((provider) => provider.configured && provider.kind === 'api_key') ??
+      providers.find((provider) => provider.configured && provider.kind === 'local');
     if (candidate) onChooseProvider(candidate.id);
   }, [onChooseProvider, providers, selectedProviderId]);
 
   const consentReady = onConsentChange === undefined || !consentRequired || consentGranted;
-  const modelReady = !needsModel || onModelChange === undefined || modelId !== null;
   const cadReady =
     cadProviders === undefined || onCadProviderChange === undefined || cadSkipped || cadProviderId !== null;
 
@@ -238,16 +219,9 @@ export function WelcomeFlow({
       }
     : { status: 'failed', detail: 'No health response has been received.' };
 
-  const providerTest = providerCheck(
-    selectedProvider,
-    models,
-    modelsError,
-    providersProbeTimedOut,
-  );
+  const providerTest = providerCheck(selectedProvider, models, modelsError);
   const selectedProviderReadiness =
-    selectedProvider === null
-      ? null
-      : providerReadiness(selectedProvider, { probeTimedOut: providersProbeTimedOut });
+    selectedProvider === null ? null : providerReadiness(selectedProvider);
 
   const selectedCad =
     cadProviderId === null
@@ -282,8 +256,6 @@ export function WelcomeFlow({
       }${selectedProviderReadiness.guidance ? ` ${selectedProviderReadiness.guidance}` : ''}`;
     } else if (!consentReady) {
       continueReason = `Grant consent for ${selectedProvider.name} before continuing.`;
-    } else if (!modelReady) {
-      continueReason = `Choose a model for ${selectedProvider.name} before continuing.`;
     }
   }
   if (step === 2 && !cadReady) {
@@ -379,8 +351,8 @@ export function WelcomeFlow({
       consent:
         selectedProviderId === null
           ? EM_DASH
-          : selectedProviderId === 'local'
-            ? 'Not required (local helper)'
+          : isLocalProviderId(selectedProviderId)
+            ? 'Not required (local provider)'
             : onConsentChange === undefined
               ? 'Requested in the composer'
               : consentGranted
@@ -555,38 +527,23 @@ export function WelcomeFlow({
                     <>
                       <div className="welcome-inline">
                         <span className="welcome-note">
-                          A checking row is a live probe; it is never marked available before the
-                          CLI answers.
+                          Configured providers appear first. A provider without a key stays
+                          selectable so you can add one here or in Settings.
                         </span>
-                        {onRefreshProviders ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={providersRefreshing}
-                            leadingIcon={<RefreshCw size={14} strokeWidth={1.5} />}
-                            onClick={onRefreshProviders}
-                          >
-                            Check again
-                          </Button>
-                        ) : null}
                       </div>
                       <div className="welcome-rows" role="radiogroup" aria-label="Chat provider">
-                      {providers.map((provider) => {
-                        const readiness = providerReadiness(provider, {
-                          probeTimedOut: providersProbeTimedOut,
-                        });
-                        // Not-configured rows remain selectable so their key
-                        // and sign-in controls stay reachable in the wizard.
-                        const blocked =
-                          readiness.blocked &&
-                          readiness.kind !== 'unconfigured' &&
-                          readiness.kind !== 'unprobed';
+                      {[...providers].sort((left, right) => {
+                        const rank = (provider: ProviderRecord): number =>
+                          provider.configured ? 0 : 1;
+                        return rank(left) - rank(right);
+                      }).map((provider) => {
+                        const readiness = providerReadiness(provider);
                         return (
                           <label
                             key={provider.id}
                             className="welcome-row"
                             data-selected={provider.id === selectedProviderId ? 'true' : 'false'}
-                            data-unavailable={blocked ? 'true' : 'false'}
+                            data-unavailable="false"
                           >
                             <input
                               className="visually-hidden"
@@ -594,7 +551,6 @@ export function WelcomeFlow({
                               name={groupName}
                               value={provider.id}
                               checked={provider.id === selectedProviderId}
-                              disabled={blocked}
                               onChange={() => onChooseProvider(provider.id)}
                             />
                             <span className="welcome-row__main">

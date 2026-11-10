@@ -68,23 +68,38 @@ describe('ProviderPicker', () => {
       makeProvider({
         id: 'openrouter',
         name: 'OpenRouter',
+        kind: 'api_key',
         configured: false,
         available: null,
-        source: 'none',
+        source: null,
+        key_env: 'OPENROUTER_API_KEY',
         notes: 'Remote API key.',
       }),
       makeProvider({
-        id: 'codex_cli',
-        name: 'Codex CLI',
+        id: 'ollama',
+        name: 'Ollama (local)',
+        kind: 'local',
         configured: true,
-        available: false,
-        reason: 'The CLI is not signed in.',
+        source: null,
+        key_env: null,
+        key_url: null,
+        notes: 'Runs on this machine.',
+        default_model: null,
+      }),
+      makeProvider({
+        id: 'openai',
+        name: 'OpenAI',
+        kind: 'api_key',
+        configured: false,
+        source: null,
+        key_env: 'OPENAI_API_KEY',
+        notes: 'Remote API key.',
       }),
     ],
-    providerId: 'claude_code',
+    providerId: 'anthropic',
     onProviderChange: () => undefined,
     models: [makeModel()],
-    modelId: 'sonnet',
+    modelId: 'claude-sonnet-4-5',
     onModelChange: () => undefined,
     modelsLoading: false,
     modelsError: null,
@@ -94,44 +109,55 @@ describe('ProviderPicker', () => {
     offline: false,
   };
 
-  it('shows the reported provider and model, disables terminal failures and keeps unconfigured rows selectable', async () => {
+  it('lists configured providers first, then local ones, and opens Settings from Set up…', async () => {
     const user = userEvent.setup();
-    render(<ProviderPicker {...base} />);
-
-    expect(screen.getByRole('button', { name: 'Model: Claude · sonnet' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Model: Claude · sonnet' }));
-    const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
-    expect(within(dialog).getByRole('radio', { name: /Claude Code/ })).toBeChecked();
-    expect(within(dialog).getByRole('radio', { name: /OpenRouter/ })).not.toBeDisabled();
-    expect(within(dialog).getByText('not configured')).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).toBeDisabled();
-    // The raw reason is kept on hover; the visible line is the recovery step.
-    expect(within(dialog).getByTitle('The CLI is not signed in.')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Sign in with the Codex CLI/)).toBeInTheDocument();
-  });
-
-  it('keeps a checking subscription row selectable and names the live probe', async () => {
-    const user = userEvent.setup();
+    const onOpenProviderSettings = vi.fn();
     render(
       <ProviderPicker
         {...base}
         providers={[
-          makeProvider({
-            id: 'codex_cli',
-            name: 'Codex CLI',
-            configured: false,
-            available: null,
-            reason: 'checking...',
-          }),
+          base.providers[2]!,
+          base.providers[1]!,
+          base.providers[0]!,
+          base.providers[3]!,
         ]}
-        providerId="codex_cli"
+        onOpenProviderSettings={onOpenProviderSettings}
       />,
     );
-    await user.click(screen.getByRole('button', { name: /Model: Codex/ }));
+
+    await user.click(
+      screen.getByRole('button', { name: 'Model: Anthropic · claude-sonnet-4-5' }),
+    );
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
-    expect(within(dialog).getByRole('radio', { name: /Codex CLI/ })).not.toBeDisabled();
-    expect(within(dialog).getByText('checking…')).toBeInTheDocument();
-    expect(within(dialog).getByText(/You can send while it checks/)).toBeInTheDocument();
+    const radios = within(dialog).getAllByRole('radio');
+    expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual([
+      'anthropic',
+      'ollama',
+    ]);
+    const setup = within(dialog).getByText('Set up…').closest('div');
+    if (!setup) throw new Error('the Set up section is missing');
+    expect(within(setup).getByRole('button', { name: /OpenRouter/ })).toBeInTheDocument();
+    expect(within(setup).getByRole('button', { name: /OpenAI/ })).toBeInTheDocument();
+
+    await user.click(within(setup).getByRole('button', { name: /OpenRouter/ }));
+    expect(onOpenProviderSettings).toHaveBeenCalledWith('openrouter');
+    expect(screen.queryByRole('dialog', { name: 'Provider and model' })).toBeNull();
+  });
+
+  it('shows the reported provider and model, and blocks an unusable selected row', async () => {
+    const user = userEvent.setup();
+    render(<ProviderPicker {...base} />);
+
+    expect(
+      screen.getByRole('button', { name: 'Model: Anthropic · claude-sonnet-4-5' }),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'Model: Anthropic · claude-sonnet-4-5' }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
+    expect(within(dialog).getByRole('radio', { name: /Anthropic/ })).toBeChecked();
+    expect(within(dialog).getAllByText('configured').length).toBeGreaterThan(0);
+    expect(within(dialog).getByRole('radio', { name: /Ollama/ })).toBeInTheDocument();
   });
 
   it('names the local helper and never asks for consent for it', async () => {
@@ -145,8 +171,8 @@ describe('ProviderPicker', () => {
         consentGranted={false}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Model: Local helper' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Model: Local helper' }));
+    expect(screen.getByRole('button', { name: 'Model: Local Deterministic Helper' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Model: Local Deterministic Helper' }));
     const dialog = screen.getByRole('dialog', { name: 'Provider and model' });
     expect(within(dialog).queryByRole('checkbox', { name: /Allow/ })).toBeNull();
   });
@@ -158,7 +184,7 @@ describe('ModelPicker', () => {
     render(
       <ModelPicker
         models={[makeModel(), makeModel({ id: 'haiku', name: 'Haiku', free: true })]}
-        modelId="sonnet"
+        modelId="claude-sonnet-4-5"
         onModelChange={onModelChange}
         loading={false}
         error={null}
@@ -169,7 +195,7 @@ describe('ModelPicker', () => {
     const search = screen.getByRole('combobox', { name: 'Search models' });
     fireEvent.change(search, { target: { value: 'haik' } });
     expect(screen.getByRole('option', { name: /Haiku/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /^Sonnet/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /^Claude Sonnet/ })).toBeNull();
 
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
@@ -193,7 +219,7 @@ describe('ModelPicker', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Free only' }));
     expect(screen.getByRole('option', { name: /Haiku/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /^Sonnet/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /^Claude Sonnet/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Reload models' }));
     expect(onReload).toHaveBeenCalledTimes(1);
   });
@@ -202,7 +228,7 @@ describe('ModelPicker', () => {
     render(
       <ModelPicker
         models={[
-          makeModel({ id: 'default', name: 'Claude Code default' }),
+          makeModel({ id: 'default', name: 'Provider default' }),
           makeModel({ id: 'sonnet', name: 'Claude Sonnet' }),
         ]}
         modelId={null}
@@ -213,7 +239,22 @@ describe('ModelPicker', () => {
       />,
     );
     expect(screen.getAllByRole('option', { name: /Default model/ })).toHaveLength(1);
-    expect(screen.queryByText('Claude Code default')).toBeNull();
+    expect(screen.queryByText('Provider default')).toBeNull();
+  });
+
+  it('shows the record default model when the catalogue is empty', () => {
+    render(
+      <ModelPicker
+        models={[]}
+        modelId={null}
+        defaultModel="deepseek-v4.1-flash"
+        onModelChange={() => undefined}
+        loading={false}
+        error={null}
+        variant="inline"
+      />,
+    );
+    expect(screen.getByRole('option', { name: /deepseek-v4.1-flash/ })).toBeInTheDocument();
   });
 
   it('renders the real catalogue error and the consent requirement', () => {

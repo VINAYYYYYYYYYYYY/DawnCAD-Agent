@@ -44,18 +44,40 @@ export interface IntegrationRecord {
   notes: string;
 }
 
+export type ProviderKind = 'builtin' | 'api_key' | 'local';
+
+/** Where a stored key came from; `null` on a provider means no key. */
+export type ProviderSource = 'environment' | 'stored' | null;
+
+export interface ProviderOption {
+  name: string;
+  label: string;
+  value: string | null;
+  required: boolean;
+  placeholder: string | null;
+}
+
 export interface ProviderRecord {
   id: string;
   name: string;
+  kind: ProviderKind;
   configured: boolean;
   notes: string;
-  /** `null` means not probed — never "available". */
+  /** `null` means no probe reported availability — never "available". */
   available: boolean | null;
   reason: string | null;
-  source: string | null;
+  source: ProviderSource;
+  /** The environment variable that can supply the key, when one exists. */
+  key_env: string | null;
+  /** Where the user can create a key, when the provider offers one. */
+  key_url: string | null;
+  /** Per-provider settings, e.g. Bedrock's region or Ollama's base URL. */
+  options: ProviderOption[];
+  /** A sensible model to use before/without a fetched catalogue. */
+  default_model: string | null;
 }
 
-export type CredentialSource = 'none' | 'environment' | 'stored' | 'subscription';
+export type CredentialSource = 'none' | 'environment' | 'stored';
 
 export interface CredentialStatus {
   provider: string;

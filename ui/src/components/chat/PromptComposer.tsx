@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import { formatCount } from '../../lib/format';
-import { providerDisplayName } from '../../lib/providerNames';
+import { providerDisplayName, isLocalProviderId } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
@@ -38,10 +38,6 @@ export interface PromptComposerProps extends ComposerProps {
   stopping?: boolean;
   /** Increment to open the CAD picker (the empty-state Choose action). */
   cadPickerOpenToken?: number | undefined;
-  /** The bounded provider probe window elapsed while a row still checks. */
-  providersProbeTimedOut?: boolean;
-  providersRefreshing?: boolean;
-  onRefreshProviders?: (() => void) | undefined;
 }
 
 /**
@@ -83,9 +79,6 @@ export function PromptComposer({
   importError: importErrorProp = null,
   onOpenProviderSettings,
   cadPickerOpenToken,
-  providersProbeTimedOut = false,
-  providersRefreshing = false,
-  onRefreshProviders,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -101,11 +94,7 @@ export function PromptComposer({
   const sendShortcut = usePreferences((state) => state.sendShortcut);
   const overLimit = Array.from(draft).length > MAX_PROMPT_LENGTH;
   const provider = providerId === null ? null : providers.find((item) => item.id === providerId) ?? null;
-  const readiness =
-    provider === null
-      ? null
-      : providerReadiness(provider, { probeTimedOut: providersProbeTimedOut });
-  const needsModel = providerId === 'openai' || providerId === 'openrouter';
+  const readiness = provider === null ? null : providerReadiness(provider);
   const focusProblem =
     focusError ??
     (focusHasControlCharacters(reviseFocus)
@@ -126,8 +115,6 @@ export function PromptComposer({
     }`;
   } else if (consentRequired && !consentGranted) {
     localReason = `Allow sharing with ${providerDisplayName(providerId)} before sending.`;
-  } else if (needsModel && modelId === null) {
-    localReason = `Choose a model for ${providerDisplayName(providerId)} before sending.`;
   } else if (revise && !isDesignId(revise.designId)) {
     localReason = 'The active design id is invalid. Open the design again.';
   } else if (revise && providerId === 'local') {
@@ -209,6 +196,9 @@ export function PromptComposer({
     }
     if (providerId === 'local') {
       return 'Local helper · current message only. Nothing is sent remotely.';
+    }
+    if (isLocalProviderId(providerId)) {
+      return `${providerDisplayName(providerId)} · runs on this machine; nothing is sent remotely.`;
     }
     if (consentRequired && consentGranted) {
       return `Sharing this message and recent context with ${providerDisplayName(providerId)}.`;
@@ -342,9 +332,6 @@ export function PromptComposer({
               offline={offline}
               disabled={sending}
               onOpenProviderSettings={onOpenProviderSettings}
-              providersProbeTimedOut={providersProbeTimedOut}
-              providersRefreshing={providersRefreshing}
-              onRefreshProviders={onRefreshProviders}
             />
             <CadPicker
               cadProviders={cadProviders}
@@ -470,22 +457,6 @@ export function PromptComposer({
             role="status"
           >
             {blockedReason}
-          </p>
-        ) : null}
-
-        {!sending && (readiness?.kind === 'pending' || readiness?.kind === 'pending-timeout') ? (
-          <p className="chat-provider-pending" role="status">
-            {readiness.guidance}
-            {onRefreshProviders ? (
-              <button
-                type="button"
-                className="chat-consent-status__revoke"
-                disabled={providersRefreshing}
-                onClick={onRefreshProviders}
-              >
-                Check again
-              </button>
-            ) : null}
           </p>
         ) : null}
 

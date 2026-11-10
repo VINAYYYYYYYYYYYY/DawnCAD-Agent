@@ -21,17 +21,49 @@ export function isChatHistoryRole(value: unknown): value is ChatHistoryRole {
   return value === 'user' || value === 'assistant';
 }
 
-/** Chat providers. `codex` is the historical alias of `codex_cli`. */
+/**
+ * Chat providers: every id the backend registry can report. The registry is
+ * authoritative, but these guards keep a request from naming a route the
+ * product removed (the CLI ids are listed separately as legacy values).
+ */
 export const CHAT_PROVIDER_IDS = [
   'local',
+  'opencode_go',
+  'opencode_zen',
+  'anthropic',
   'openai',
+  'google',
+  'bedrock',
+  'vercel',
   'openrouter',
-  'claude_code',
-  'codex_cli',
-  'opencode_cli',
+  'deepseek',
+  'xai',
+  'mistral',
+  'groq',
+  'azure_openai',
+  'together',
+  'fireworks',
+  'cerebras',
+  'moonshot',
+  'zhipu',
+  'qwen',
+  'minimax',
+  'ollama',
+  'lmstudio',
 ] as const;
 
 export type ChatProviderId = (typeof CHAT_PROVIDER_IDS)[number];
+
+/** Provider ids the CLI integrations used; a saved preference may name one. */
+export const LEGACY_CHAT_PROVIDER_IDS = [
+  'codex',
+  'codex_cli',
+  'claude_code',
+  'opencode_cli',
+  'dsh',
+] as const;
+
+export type LegacyChatProviderId = (typeof LEGACY_CHAT_PROVIDER_IDS)[number];
 
 /** CAD providers, the closed ADR-0011 set. */
 export const CAD_PROVIDER_IDS = ['opencascade', 'freecad', 'solidedge'] as const;
@@ -59,9 +91,9 @@ export function isChatProviderId(value: string): value is ChatProviderId {
   return (CHAT_PROVIDER_IDS as readonly string[]).includes(value);
 }
 
-/** Fold the historical `codex` id into `codex_cli`; every other id is kept. */
-export function foldChatProviderId(value: string): string {
-  return value === 'codex' ? 'codex_cli' : value;
+/** Whether a saved id names one of the removed CLI providers. */
+export function isLegacyChatProviderId(value: string): value is LegacyChatProviderId {
+  return (LEGACY_CHAT_PROVIDER_IDS as readonly string[]).includes(value);
 }
 
 export function isCadProviderId(value: string): value is CadProviderId {

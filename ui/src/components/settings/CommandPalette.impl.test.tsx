@@ -152,8 +152,8 @@ describe('CommandPalette', () => {
 
   it('reports no matches for the typed query', async () => {
     renderPalette();
-    await userEvent.type(screen.getByRole('combobox'), 'zzzz');
-    expect(screen.getByText('No matches for “zzzz”.')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('combobox'), 'xxxx');
+    expect(screen.getByText('No matches for “xxxx”.')).toBeInTheDocument();
     expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 

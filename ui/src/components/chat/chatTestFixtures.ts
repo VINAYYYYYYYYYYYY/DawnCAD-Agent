@@ -93,8 +93,8 @@ export function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
     role: 'assistant',
     text: 'Here is a 60 × 45 × 40 mm bracket.',
     createdAt: '2026-11-03T14:32:00Z',
-    provider: 'claude_code',
-    model: 'sonnet',
+    provider: 'anthropic',
+    model: 'claude-sonnet-4-5',
     usage: { input_tokens: 1_284, output_tokens: 96 },
     designId: null,
     elapsedMs: 1_200,
@@ -107,29 +107,34 @@ export function makeConversation(overrides: Partial<ConversationRecord> = {}): C
   return {
     ...newConversationRecord(),
     title: 'L-bracket · 200 N',
-    provider: 'claude_code',
-    model: 'sonnet',
+    provider: 'anthropic',
+    model: 'claude-sonnet-4-5',
     ...overrides,
   };
 }
 
 export function makeProvider(overrides: Partial<ProviderRecord> = {}): ProviderRecord {
   return {
-    id: 'claude_code',
-    name: 'Claude Code',
+    id: 'anthropic',
+    name: 'Anthropic',
+    kind: 'api_key',
     configured: true,
-    notes: 'Uses the CLI sign-in.',
-    available: true,
+    notes: 'Remote API key.',
+    available: null,
     reason: null,
-    source: 'subscription (CLI)',
+    source: 'stored',
+    key_env: 'ANTHROPIC_API_KEY',
+    key_url: 'https://console.anthropic.com/settings/keys',
+    options: [],
+    default_model: 'claude-sonnet-4-5',
     ...overrides,
   };
 }
 
 export function makeModel(overrides: Partial<ModelRow> = {}): ModelRow {
   return {
-    id: 'sonnet',
-    name: 'Sonnet',
+    id: 'claude-sonnet-4-5',
+    name: 'Claude Sonnet 4.5',
     free: false,
     ...overrides,
   };
@@ -160,10 +165,10 @@ export const COMPOSER_PROPS: ComposerProps = {
   sending: false,
   elapsedMs: null,
   providers: [makeProvider()],
-  providerId: 'claude_code',
+  providerId: 'anthropic',
   onProviderChange: () => undefined,
   models: [makeModel()],
-  modelId: 'sonnet',
+  modelId: 'claude-sonnet-4-5',
   onModelChange: () => undefined,
   modelsLoading: false,
   modelsError: null,
@@ -211,7 +216,7 @@ export const ONBOARDING_PROPS: OnboardingProps = {
     offline: false,
   },
   providers: [makeProvider()],
-  selectedProviderId: 'claude_code',
+  selectedProviderId: 'anthropic',
   onChooseProvider: () => undefined,
   onNewChat: () => undefined,
   onOpenSettings: () => undefined,
