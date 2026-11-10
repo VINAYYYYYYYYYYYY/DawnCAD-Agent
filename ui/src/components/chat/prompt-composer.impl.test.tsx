@@ -239,15 +239,14 @@ describe('PromptComposer', () => {
     expect(onImportStep).toHaveBeenCalledWith(step);
   });
 
-  it('shows Stop and the honest backend note while a turn is in flight', async () => {
+  it('shows Stop but no second working indicator while a turn is in flight', async () => {
     const user = userEvent.setup();
     const onStop = vi.fn();
     render(<PromptComposer {...COMPOSER_PROPS} sending elapsedMs={42_000} onStop={onStop} />);
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-    expect(screen.getByText('Working… 0:42')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Stop ends this window’s wait; the backend may still finish the build./),
-    ).toBeInTheDocument();
+    // The thread's working row is the one progress indicator; the composer has none.
+    expect(screen.queryByText(/Working…/)).toBeNull();
+    expect(document.querySelector('.chat-composer__working')).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Message Dawn CAD' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Stop' }));
     expect(onStop).toHaveBeenCalledTimes(1);

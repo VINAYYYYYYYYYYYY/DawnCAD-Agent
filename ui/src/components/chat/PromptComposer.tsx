@@ -2,13 +2,12 @@ import { ArrowUp, CheckCircle2, Square, Upload, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
-import { formatCount, formatTimer } from '../../lib/format';
+import { formatCount } from '../../lib/format';
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
 import type { ComposerProps } from './Composer';
-import { useTurnElapsedMs } from './conversationSupport';
 import { CadPicker } from '../pickers/CadPicker';
 import { ConsentControl } from '../pickers/ConsentControl';
 import { ProviderPicker } from '../pickers/ProviderPicker';
@@ -55,7 +54,6 @@ export function PromptComposer({
   onSend,
   onStop,
   sending,
-  elapsedMs,
   providers,
   providerId,
   onProviderChange,
@@ -84,7 +82,6 @@ export function PromptComposer({
   importing = false,
   importError: importErrorProp = null,
   onOpenProviderSettings,
-  stopping = false,
   cadPickerOpenToken,
   providersProbeTimedOut = false,
   providersRefreshing = false,
@@ -99,7 +96,6 @@ export function PromptComposer({
   const [focusError, setFocusError] = useState<string | null>(null);
   const [localImportError, setLocalImportError] = useState<string | null>(null);
   const importError = importErrorProp ?? localImportError;
-  const displayElapsed = useTurnElapsedMs(sending, elapsedMs);
 
   const trimmed = draft.trim();
   const sendShortcut = usePreferences((state) => state.sendShortcut);
@@ -493,37 +489,10 @@ export function PromptComposer({
           </p>
         ) : null}
 
-        {sending ? (
-          <div className="chat-composer__working">
-            <span className="chat-dots" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-            <span>{stoppingLabel(stopping, displayElapsed)}</span>
-            {stopping ? (
-              <span className="chat-composer__working-note">
-                Waiting for the backend. A build that already started may still finish.
-              </span>
-            ) : (
-              <span className="chat-composer__working-note">
-                Stop ends this window’s wait; the backend may still finish the build.
-              </span>
-            )}
-            <span className="visually-hidden" role="status">
-              {stopping ? 'Stopping' : 'Working'}
-            </span>
-          </div>
-        ) : null}
-
         <p className="visually-hidden" id={helpId}>
           {RECENT_CONTEXT_SUMMARY}
         </p>
       </div>
     </div>
   );
-}
-
-function stoppingLabel(stopping: boolean, elapsedMs: number | null): string {
-  return `${stopping ? 'Stopping…' : 'Working…'} ${formatTimer(elapsedMs)}`;
 }
