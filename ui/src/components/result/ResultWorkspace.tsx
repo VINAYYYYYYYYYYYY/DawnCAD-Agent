@@ -101,6 +101,7 @@ export function ResultWorkspace({
     [designIds, activeDesignId, designs, facts, design],
   );
 
+  const [sectionEnabled, setSectionEnabled] = useState(true);
   const [plane, setPlane] = useState<SectionPlane>('XZ');
   const [midplane, setMidplane] = useState(true);
   const [offsetMm, setOffsetMm] = useState(0);
@@ -140,12 +141,12 @@ export function ResultWorkspace({
 
   const sharedSection = useMemo(
     () =>
-      design && !midplane
+      sectionEnabled && design && !midplane
         ? { plane, offsetMm, midplane: false }
-        : design && midplane && resolved && resolved.design_id === design.design_id && resolved.plane === plane
+        : sectionEnabled && design && midplane && resolved && resolved.design_id === design.design_id && resolved.plane === plane
           ? { plane, offsetMm: resolved.offset_mm, midplane: true }
           : null,
-    [design, midplane, plane, offsetMm, resolved],
+    [sectionEnabled, design, midplane, plane, offsetMm, resolved],
   );
 
   return (
@@ -172,7 +173,7 @@ export function ResultWorkspace({
 
       <TabsPrimitive.Root
         value={tab}
-        onValueChange={(next) => onTabChange(next as ResultTab)}
+        onValueChange={(next) => { if (next === 'section') setSectionEnabled(true); onTabChange(next as ResultTab); }}
         className="result-panel__tabs-root"
       >
         <TabsPrimitive.List className="result-panel__tabs" aria-label="Result panel">
@@ -244,6 +245,7 @@ export function ResultWorkspace({
                   offsetMm={offsetMm}
                   onOffsetChange={changeOffset}
                   onResolved={reportSection}
+                  onClose={() => { setSectionEnabled(false); setResolved(null); onTabChange('3d'); }}
                 />
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="data" className="result-panel__tab">

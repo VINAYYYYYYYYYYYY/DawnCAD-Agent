@@ -22,6 +22,8 @@ function fakeHandle() {
     fit: vi.fn(),
     resetView: vi.fn(),
     setStandardView: vi.fn(),
+    setNavigationMode: vi.fn(),
+    setProjection: vi.fn(),
     orbitBy: vi.fn(),
     zoomBy: vi.fn(),
     setRenderMode: vi.fn(),
@@ -98,7 +100,7 @@ describe('the 3D result viewer', () => {
       { x: 10, y: 0, z: 0 },
     );
     expect(screen.getAllByText('10.00 mm').length).toBeGreaterThan(0);
-    expect(screen.getByText(/point-to-point on the imported mesh/)).toBeInTheDocument();
+    expect(screen.getByText(/point-to-point on the imported mesh.*X 10.00 mm, Y 0.00 mm, Z 0.00 mm/)).toBeInTheDocument();
   });
 
   it('fits and uses the standard-view menu through the scene handle', async () => {
@@ -110,6 +112,19 @@ describe('the 3D result viewer', () => {
     expect(handle.setStandardView).toHaveBeenCalledWith('front');
     await userEvent.click(screen.getByRole('button', { name: 'Reset view' }));
     expect(handle.resetView).toHaveBeenCalled();
+  });
+
+
+  it('changes navigation and projection from the view menu', async () => {
+    render(<View3D design={makeDesign()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Standard view' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Trackpad/ }));
+    expect(handle.setNavigationMode).toHaveBeenCalledWith('trackpad');
+    await userEvent.click(screen.getByRole('button', { name: 'Standard view' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Orthographic/ }));
+    expect(handle.setProjection).toHaveBeenCalledWith('orthographic');
+    await userEvent.click(screen.getByRole('button', { name: 'Top view' }));
+    expect(handle.setStandardView).toHaveBeenCalledWith('top');
   });
 
   it('turns a third pick into a new measurement', async () => {

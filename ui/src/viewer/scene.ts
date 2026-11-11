@@ -29,6 +29,8 @@ import {
   MeshLambertMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
+  OrthographicCamera,
+  Plane,
   PlaneGeometry,
   Raycaster,
   Scene,
@@ -59,6 +61,8 @@ import { isPickGesture } from './measure';
 import type { Point3 } from './measure';
 
 export type RenderMode = 'clay' | 'flat';
+export type NavigationMode = 'mouse' | 'trackpad';
+export type Projection = 'perspective' | 'orthographic';
 
 export interface ViewerMesh {
   positions: readonly number[];
@@ -90,6 +94,8 @@ export interface ViewerHandle {
   fit(): void;
   resetView(): void;
   setStandardView(view: StandardView): void;
+  setNavigationMode(mode: NavigationMode): void;
+  setProjection(projection: Projection): void;
   orbitBy(deltaTheta: number, deltaPhi: number): void;
   zoomBy(factor: number): void;
   setRenderMode(mode: RenderMode): void;
@@ -186,7 +192,11 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   const limits = cameraLimits(mesh.bounds);
   const sphereRadius = diagonal / 2;
 
-  const camera = new PerspectiveCamera(VIEWER_FOV_DEG, 1, 0.1, 1000);
+  const perspective = new PerspectiveCamera(VIEWER_FOV_DEG, 1, 0.1, 1000);
+  const orthographic = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
+  let camera: PerspectiveCamera | OrthographicCamera = perspective;
+  let navigationMode: NavigationMode = 'mouse';
+  let animation = 0;
   camera.up.set(0, 0, 1);
 
   const ambient = new AmbientLight(new Color(1, 1, 1), 1.05);
@@ -243,6 +253,14 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     camera.up.set(0, 0, 1);
     camera.near = Math.max(state.radius * 0.001, 1e-4);
     camera.far = Math.max(state.radius * 20, diagonal * 8);
+    if (camera instanceof OrthographicCamera) {
+      const aspect = size().width / size().height;
+      const halfHeight = state.radius * Math.tan((VIEWER_FOV_DEG * Math.PI) / 360);
+      camera.left = -halfHeight * aspect;
+      camera.right = halfHeight * aspect;
+      camera.top = halfHeight;
+      camera.bottom = -halfHeight;
+    }
     camera.updateProjectionMatrix();
     camera.lookAt(state.target.x, state.target.y, state.target.z);
     camera.updateMatrixWorld();
@@ -251,18 +269,19 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   function resize(): void {
     const next = size();
     renderer.setSize(next.width, next.height, false);
-    camera.aspect = next.width / next.height;
-    camera.updateProjectionMatrix();
+    perspective.aspect = next.width / next.height;
+    applyCamera();
     render();
     notifyCamera();
   }
 
   function fit(): void {
+    cancelAnimationFrame(animation);
     state = {
       ...state,
       target: center,
       radius: clampRadius(
-        fitRadius(sphereRadius, VIEWER_FOV_DEG, camera.aspect || 1, FIT_MARGIN),
+        fitRadius(sphereRadius, VIEWER_FOV_DEG, perspective.aspect || 1, FIT_MARGIN),
         limits,
       ),
     };
@@ -277,11 +296,30 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   }
 
   function setStandardView(view: StandardView): void {
-    state = { ...state, ...standardAngles(view) };
-    fit();
+    cancelAnimationFrame(animation);
+    const start = state;
+    const angles = standardAngles(view);
+    const end = { ...state, ...angles, target: center, radius: clampRadius(fitRadius(sphereRadius, VIEWER_FOV_DEG, perspective.aspect || 1, FIT_MARGIN), limits) };
+    if (typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      state = end; applyCamera(); render(); notifyCamera(); return;
+    }
+    const durationToken = tokenValue(canvas, '--motion-base');
+    const duration = durationToken.endsWith('ms') ? parseFloat(durationToken) : durationToken.endsWith('s') ? parseFloat(durationToken) * 1000 : 200;
+    if (!Number.isFinite(duration) || duration <= 0) { state = end; applyCamera(); render(); notifyCamera(); return; }
+    const started = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / duration);
+      const eased = t * (2 - t);
+      const delta = Math.atan2(Math.sin(end.theta - start.theta), Math.cos(end.theta - start.theta));
+      state = { theta: start.theta + delta * eased, phi: start.phi + (end.phi - start.phi) * eased, radius: start.radius + (end.radius - start.radius) * eased, target: { x: start.target.x + (end.target.x - start.target.x) * eased, y: start.target.y + (end.target.y - start.target.y) * eased, z: start.target.z + (end.target.z - start.target.z) * eased } };
+      applyCamera(); render(); notifyCamera();
+      if (t < 1) animation = requestAnimationFrame(tick);
+    };
+    animation = requestAnimationFrame(tick);
   }
 
   function orbitBy(deltaTheta: number, deltaPhi: number): void {
+    cancelAnimationFrame(animation);
     state = orbit(state, deltaTheta, deltaPhi);
     applyCamera();
     render();
@@ -289,6 +327,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   }
 
   function zoomBy(factor: number): void {
+    cancelAnimationFrame(animation);
     state = zoom(state, factor, limits);
     applyCamera();
     render();
@@ -296,6 +335,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   }
 
   function panBy(dx: number, dy: number): void {
+    cancelAnimationFrame(animation);
     const { height } = size();
     const worldPerPixel =
       (2 * state.radius * Math.tan((VIEWER_FOV_DEG * Math.PI) / 360)) / Math.max(1, height);
@@ -551,7 +591,11 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     raycaster.setFromCamera(pointer, camera);
     const hit = raycaster.intersectObject(faceMesh, false)[0];
     if (!hit) return null;
-    return { x: hit.point.x, y: hit.point.y, z: hit.point.z };
+    if (!hit.face) return null;
+    const positions = meshGeometry.getAttribute('position');
+    const vertices = [hit.face.a, hit.face.b, hit.face.c].map((index) => new Vector3().fromBufferAttribute(positions, index).applyMatrix4(faceMesh!.matrixWorld));
+    const nearest = vertices.reduce((best, vertex) => vertex.distanceToSquared(hit.point) < best.distanceToSquared(hit.point) ? vertex : best);
+    return { x: nearest.x, y: nearest.y, z: nearest.z };
   }
 
   function project(point: Point3): { x: number; y: number } | null {
@@ -571,7 +615,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   let dragging = false;
 
   function onPointerDown(event: PointerEvent): void {
-    if (event.button !== 0 && event.button !== 1) return;
+    if (event.button !== 0 && event.button !== 1 && !(navigationMode === 'trackpad' && event.button === 2)) return;
     event.preventDefault();
     canvas.focus({ preventScroll: true });
     activePointer = event.pointerId;
@@ -579,7 +623,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     downY = event.clientY;
     lastX = event.clientX;
     lastY = event.clientY;
-    panning = event.button === 1 || event.shiftKey;
+    panning = (event.shiftKey && (navigationMode === 'trackpad' || event.button === 1)) || (navigationMode === 'trackpad' && event.button === 2);
     dragging = false;
     try {
       canvas.setPointerCapture(event.pointerId);
@@ -600,7 +644,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     lastX = event.clientX;
     lastY = event.clientY;
     if (panning) panBy(dx, dy);
-    else orbitBy(-dx * 0.008, -dy * 0.008);
+    else if (navigationMode === 'trackpad' || event.buttons === 4) orbitBy(-dx * 0.008, -dy * 0.008);
   }
 
   function finishPointer(event: PointerEvent): void {
@@ -629,7 +673,21 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     // A browser wheel notch is ~100 px; this gives exactly 1.2× per notch and
     // proportional, unsmoothed motion on a trackpad.
     const factor = Math.pow(1.2, -event.deltaY / 100);
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) { zoomBy(factor); return; }
+    const pointer = new Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new Raycaster();
+    ray.setFromCamera(pointer, camera);
+    const plane = new Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()), new Vector3(state.target.x, state.target.y, state.target.z));
+    const before = ray.ray.intersectPlane(plane, new Vector3());
     zoomBy(Number.isFinite(factor) && factor > 0 ? factor : 1);
+    ray.setFromCamera(pointer, camera);
+    const after = ray.ray.intersectPlane(plane, new Vector3());
+    if (before && after) {
+      const delta = before.sub(after);
+      state = { ...state, target: { x: state.target.x + delta.x, y: state.target.y + delta.y, z: state.target.z + delta.z } };
+      applyCamera(); render(); notifyCamera();
+    }
   }
 
   function onContextLost(event: Event): void {
@@ -637,6 +695,8 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     options.onContextLost?.('The WebGL context was lost while rendering this view.');
   }
 
+  const onContextMenu = (event: Event) => event.preventDefault();
+  canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', finishPointer);
@@ -672,6 +732,8 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     fit,
     resetView,
     setStandardView,
+    setNavigationMode(mode) { navigationMode = mode; },
+    setProjection(projection) { camera = projection === 'orthographic' ? orthographic : perspective; applyCamera(); render(); notifyCamera(); },
     orbitBy,
     zoomBy,
     setRenderMode(mode) {
@@ -715,6 +777,8 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     pick,
     project,
     dispose() {
+      cancelAnimationFrame(animation);
+      canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', finishPointer);

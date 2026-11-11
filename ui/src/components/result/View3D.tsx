@@ -23,7 +23,7 @@ import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
 import { ORBIT_KEY_RADIANS, ZOOM_STEP } from '../../viewer/camera';
-import type { RenderMode, ViewerHandle } from '../../viewer/scene';
+import type { NavigationMode, Projection, RenderMode, ViewerHandle } from '../../viewer/scene';
 import { createViewerScene } from '../../viewer/scene';
 import { distanceBetween, formatMeasurement, midpoint } from '../../viewer/measure';
 import type { Point3 } from '../../viewer/measure';
@@ -70,6 +70,11 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [renderMode, setRenderMode] = useState<RenderMode>('clay');
+  const [navigation, setNavigation] = useState<NavigationMode>('mouse');
+  const [projection, setProjection] = useState<Projection>('perspective');
+  const [showHint, setShowHint] = useState(() => {
+    try { return localStorage.getItem('dawn-viewport-hint') !== 'dismissed'; } catch { return true; }
+  });
   const [grid, setGrid] = useState(true);
   const [axes, setAxes] = useState(true);
   const [edges, setEdges] = useState(true);
@@ -132,7 +137,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
       setMeasurement(next);
       setLabelPos(viewer.project(center));
       setMeasureHint(
-        `${next.label} — point-to-point on the imported mesh. Not a checked dimension.`,
+        `${next.label} — point-to-point on the imported mesh (display mesh tessellation, not exact B-Rep). X ${formatMeasurement(point.x - first.x)}, Y ${formatMeasurement(point.y - first.y)}, Z ${formatMeasurement(point.z - first.z)}.`,
       );
       return;
     }
@@ -179,6 +184,8 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
         },
       });
       viewerRef.current = handle;
+      if (navigation !== 'mouse') handle.setNavigationMode(navigation);
+      if (projection !== 'perspective') handle.setProjection(projection);
       setStatus('ready');
     } catch (reason) {
       viewerRef.current = null;
@@ -276,10 +283,10 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
         // Only a real measurement cancellation belongs to the canvas. With
         // no measurement active, Escape must bubble to the shell so the
         // narrow result overlay can close.
-        if (!measureActive) return;
+        if (!measureActive && !measurement && picksRef.current.length === 0) return;
         event.stopPropagation();
-        setMeasureActive(false);
-        clearMeasurement();
+        if (measureActive) setMeasureActive(false);
+        else clearMeasurement();
         break;
       default:
         return;
@@ -322,7 +329,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
           className="view3d__canvas"
           tabIndex={0}
           role="img"
-          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Drag to orbit; Shift plus drag or middle drag pans; the wheel zooms; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; F fits the model; M measures.`}
+          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Middle drag orbits; Shift plus middle drag pans; the wheel zooms toward the pointer; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; F fits the model; M measures.`}
           onKeyDown={onKeyDown}
         />
         {status === 'loading' ? (
@@ -346,6 +353,20 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
             </Button>
           </div>
         ) : null}
+        {showHint && status === 'ready' ? (
+          <div className="view3d__gesture-hint" role="note">
+            {navigation === 'mouse' ? 'Middle drag to orbit · Shift + middle drag to pan' : 'Left drag to orbit · Shift + left drag or right drag to pan'} · wheel to zoom toward the cursor.
+            <Button size="sm" variant="ghost" onClick={() => {
+              setShowHint(false);
+              try { localStorage.setItem('dawn-viewport-hint', 'dismissed'); } catch { /* Storage may be unavailable. */ }
+            }}>Dismiss</Button>
+          </div>
+        ) : null}
+        <div className="view3d__cube" role="group" aria-label="View cube">
+          {(['top', 'front', 'right', 'iso'] as const).map((name) => (
+            <button key={name} type="button" disabled={disabled} onClick={() => viewerRef.current?.setStandardView(name)} aria-label={`${name === 'iso' ? 'Isometric' : name[0]?.toUpperCase() + name.slice(1)} view`}>{name === 'iso' ? 'Iso' : name[0]?.toUpperCase() + name.slice(1)}</button>
+          ))}
+        </div>
         {axes && status === 'ready' ? (
           <div className="view3d__axes-legend" aria-hidden="true">
             <span className="view3d__axis view3d__axis--x">X</span>
@@ -496,6 +517,20 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
                   {viewName === 'iso' ? 'Isometric' : viewName[0]?.toUpperCase() + viewName.slice(1)}
                 </DropdownMenu.Item>
               ))}
+              <DropdownMenu.Separator className="menu-separator" />
+              <DropdownMenu.Label className="menu-label">Navigation</DropdownMenu.Label>
+              {(['mouse', 'trackpad'] as const).map((mode) => (
+                <DropdownMenu.CheckboxItem key={mode} className="menu-item" checked={navigation === mode} onSelect={() => { setNavigation(mode); viewerRef.current?.setNavigationMode(mode); }}>
+                  {navigation === mode ? '✓ ' : ''}{mode === 'mouse' ? 'Middle-button mouse' : 'Trackpad / one-button'}
+                </DropdownMenu.CheckboxItem>
+              ))}
+              <DropdownMenu.Label className="menu-label">Projection</DropdownMenu.Label>
+              {(['perspective', 'orthographic'] as const).map((mode) => (
+                <DropdownMenu.CheckboxItem key={mode} className="menu-item" checked={projection === mode} onSelect={() => { setProjection(mode); viewerRef.current?.setProjection(mode); }}>
+                  {projection === mode ? '✓ ' : ''}{mode === 'perspective' ? 'Perspective' : 'Orthographic'}
+                </DropdownMenu.CheckboxItem>
+              ))}
+              <DropdownMenu.Item className="menu-item" onSelect={() => setShowHint(true)}>Gesture help</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
