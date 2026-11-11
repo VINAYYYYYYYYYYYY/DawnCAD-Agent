@@ -28,6 +28,9 @@ dev = [
 where = ["src"]
 include = ["dawn_cad_agent_freecad*"]
 
+[tool.setuptools.package-data]
+dawn_cad_agent_freecad = ["*.FCMacro"]
+
 [tool.pytest.ini_options]
 minversion = "8.3"
 addopts = ["-ra", "--strict-config", "--strict-markers"]

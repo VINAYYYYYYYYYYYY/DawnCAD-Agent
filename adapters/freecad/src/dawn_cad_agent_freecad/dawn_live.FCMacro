@@ -1,0 +1,21 @@
+"""Fixed entry point for Dawn's live build in the FreeCAD GUI."""
+import os
+import sys
+import traceback
+from pathlib import Path
+
+import FreeCAD
+
+try:
+    for entry in os.environ.get("DAWN_CAD_FREECAD_SYS_PATH", "").split(os.pathsep):
+        if entry:
+            sys.path.insert(0, entry)
+            abi = f"cp{sys.version_info.major}{sys.version_info.minor}{sys.abiflags}"
+            bundled = Path(entry).parent / f"site-packages-{abi}"
+            if bundled.is_dir():
+                sys.path.insert(0, str(bundled))
+    from dawn_cad_agent_freecad.cad.gui_live import build_live
+
+    build_live(Path(os.environ["DAWN_CAD_LIVE_SCRIPT"]), os.environ["DAWN_CAD_LIVE_LABEL"])
+except Exception:
+    FreeCAD.Console.PrintError("Dawn live build failed:\n" + traceback.format_exc() + "\n")
