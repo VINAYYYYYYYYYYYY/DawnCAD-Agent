@@ -842,3 +842,197 @@ async fn the_focus_is_bounded_trimmed_and_free_of_control_characters() {
 
     server.stop().await;
 }
+
+// ---------------------------------------------------------------------------
+// Part revision turns: only the named parts change, and the turn suggests
+// knock-on changes for the others
+// ---------------------------------------------------------------------------
+
+/// A three-part stack: a 100 mm base plate, a 20 mm post on it and a 40 mm
+/// cap on the post, placed in the assembly.
+const STACK_SCRIPT: &str = r#"{"summary":"post stack","components":[{"name":"base","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":100,"height":100,"x":-50,"y":-50},{"op":"extrude","length":10}]},{"name":"post","steps":[{"op":"sketch","plane":"XY","profile":"circle","diameter":20},{"op":"extrude","length":50}]},{"name":"cap","steps":[{"op":"sketch","plane":"XY","profile":"circle","diameter":40},{"op":"extrude","length":10}]}],"assembly":[{"op":"place","component":"base"},{"op":"place","component":"post","x":0,"y":0,"z":10},{"op":"place","component":"cap","x":0,"y":0,"z":60}]}"#;
+
+fn seed_stack(store: &StubStore) -> String {
+    let design_id = hex_digest("seeded post stack");
+    store
+        .scripts
+        .lock()
+        .unwrap()
+        .insert(design_id.clone(), STACK_SCRIPT.to_owned());
+    design_id
+}
+
+fn part_turn(base: &str, parts: &[&str], prompt: &str) -> Value {
+    let mut body = edit_turn(base, None);
+    body["prompt"] = Value::String(prompt.to_owned());
+    body["parts"] = serde_json::json!(parts);
+    body
+}
+
+fn component<'a>(script: &'a Value, name: &str) -> &'a Value {
+    script["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["name"] == name)
+        .unwrap_or_else(|| panic!("component {name}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_revision_changes_only_that_part_and_suggests_for_the_others() {
+    let (server, store, transport, _work) = start().await;
+    let base_id = seed_stack(&store);
+    transport.push_reply(
+        "```json\n{\"component\":{\"name\":\"post\",\"steps\":[{\"op\":\"sketch\",\"plane\":\"XY\",\"profile\":\"circle\",\"diameter\":24},{\"op\":\"extrude\",\"length\":50}]}}\n```",
+        Some((30, 10)),
+    );
+    transport.push_reply(
+        "```json\n{\"suggestions\":[{\"part\":\"cap\",\"change\":\"bore the cap seat to 24 mm\",\"reason\":\"the post is now 24 mm\"},{\"part\":\"post\",\"change\":\"x\",\"reason\":\"just revised\"},{\"part\":\"ghost\",\"change\":\"y\",\"reason\":\"unknown\"}]}\n```",
+        Some((20, 8)),
+    );
+    let response = chat(
+        &server,
+        part_turn(&base_id, &["post"], "make the post 24 mm"),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    let new_id = body["design"]["design_id"].as_str().expect("a new design");
+    assert!(
+        body["text"]
+            .as_str()
+            .unwrap()
+            .contains("Revised post; the other 2 parts are unchanged"),
+        "{body}"
+    );
+
+    let before: Value = serde_json::from_str(STACK_SCRIPT).unwrap();
+    let after: Value = serde_json::from_str(&store.stored_script(new_id).unwrap()).unwrap();
+    assert_eq!(component(&after, "post")["steps"][0]["diameter"], 24.0);
+    for name in ["base", "cap"] {
+        assert_eq!(
+            component(&after, name),
+            component(&before, name),
+            "{name} unchanged"
+        );
+    }
+    assert_eq!(
+        after["assembly"], before["assembly"],
+        "placements unchanged"
+    );
+
+    let suggestions = body["suggestions"].as_array().expect("suggestions");
+    assert_eq!(suggestions.len(), 1, "{suggestions:?}");
+    assert_eq!(suggestions[0]["part"], "cap");
+    assert_eq!(suggestions[0]["source"], "model");
+
+    let journaled: Vec<Value> = store
+        .journal
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event["event_type"] == "design.suggestions")
+        .cloned()
+        .collect();
+    assert_eq!(journaled.len(), 1, "one design.suggestions event");
+    assert_eq!(journaled[0]["payload"]["design_id"], new_id);
+    assert_eq!(journaled[0]["payload"]["suggestions"][0]["part"], "cap");
+
+    let prompts = transport.prompts();
+    assert_eq!(prompts.len(), 2, "one revision call and one impact review");
+    assert!(prompts[0].contains("make the post 24 mm"));
+    assert!(
+        prompts[0].contains("\"diameter\":20"),
+        "the current component rides along"
+    );
+    assert!(prompts[0].contains("cap"), "the other parts ride along");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_that_cannot_be_authored_builds_nothing_and_is_named() {
+    let (server, store, transport, _work) = start().await;
+    let base_id = seed_stack(&store);
+    transport.push_reply("I cannot do that.", None);
+    transport.push_reply("Still no JSON.", None);
+    let calls = store.design_calls();
+    let response = chat(
+        &server,
+        part_turn(&base_id, &["cap"], "make the cap hexagonal"),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    assert!(body["design"].is_null(), "{body}");
+    let text = body["text"].as_str().unwrap();
+    assert!(text.contains("part 'cap' could not be authored"), "{text}");
+    assert_eq!(store.design_calls(), calls, "nothing was built");
+    assert_eq!(transport.prompts().len(), 2, "one call and one repair");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revision_that_runs_into_another_part_suggests_a_fit_change() {
+    let (server, store, transport, _work) = start().await;
+    let base_id = seed_stack(&store);
+    // The post grows from 50 to 70 mm, so it now runs 20 mm into the cap.
+    transport.push_reply(
+        "```json\n{\"component\":{\"name\":\"post\",\"steps\":[{\"op\":\"sketch\",\"plane\":\"XY\",\"profile\":\"circle\",\"diameter\":20},{\"op\":\"extrude\",\"length\":70}]}}\n```",
+        None,
+    );
+    transport.push_reply("```json\n{\"suggestions\":[]}\n```", None);
+    // (The impact review answers no suggestions; the fit check still finds one.)
+    let response = chat(
+        &server,
+        part_turn(&base_id, &["post"], "make the post 70 mm long"),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let body = response.json();
+    let suggestions = body["suggestions"].as_array().expect("suggestions");
+    let fit: Vec<&Value> = suggestions
+        .iter()
+        .filter(|s| s["source"] == "fit")
+        .collect();
+    assert_eq!(fit.len(), 1, "{suggestions:?}");
+    assert_eq!(fit[0]["part"], "cap", "the other part of the new clash");
+    assert!(
+        fit[0]["change"]
+            .as_str()
+            .unwrap()
+            .starts_with("Make room for post"),
+        "{fit:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_concrete_review_suggestion_replaces_the_generic_fit_one_for_that_part() {
+    let (server, store, transport, _work) = start().await;
+    let base_id = seed_stack(&store);
+    transport.push_reply(
+        "```json\n{\"component\":{\"name\":\"post\",\"steps\":[{\"op\":\"sketch\",\"plane\":\"XY\",\"profile\":\"circle\",\"diameter\":20},{\"op\":\"extrude\",\"length\":70}]}}\n```",
+        None,
+    );
+    transport.push_reply(
+        "```json\n{\"suggestions\":[{\"part\":\"cap\",\"change\":\"move the cap up 20 mm to z 80\",\"reason\":\"the post is 20 mm longer\"}]}\n```",
+        None,
+    );
+    let response = chat(
+        &server,
+        part_turn(&base_id, &["post"], "make the post 70 mm long"),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let suggestions = response.json()["suggestions"].as_array().cloned().unwrap();
+    assert_eq!(suggestions.len(), 1, "{suggestions:?}");
+    assert_eq!(suggestions[0]["source"], "model");
+    assert_eq!(suggestions[0]["change"], "move the cap up 20 mm to z 80");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_part_name_is_refused_before_any_call() {
+    let (server, store, transport, _work) = start().await;
+    let base_id = seed_stack(&store);
+    let response = chat(&server, part_turn(&base_id, &["wheel"], "make it bigger")).await;
+    assert_eq!(response.status, 400, "{}", response.body_text());
+    assert!(response.body_text().contains("wheel"));
+    assert!(transport.prompts().is_empty());
+}

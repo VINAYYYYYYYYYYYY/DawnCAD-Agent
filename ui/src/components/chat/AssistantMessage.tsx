@@ -13,7 +13,9 @@ import { usePreferences } from '../../state/preferences';
 import type { ChatMessage } from '../../state/conversations';
 import { useCopyFeedback } from './clipboard';
 import { DesignCard } from './DesignCard';
+import { SuggestionList } from './SuggestionList';
 import { CadMark } from '../shared/BrandMarks';
+import { useConversations } from '../../state/conversations';
 
 export interface AssistantMessageProps {
   message: ChatMessage;
@@ -53,6 +55,7 @@ export function AssistantMessage({
   entering = false,
 }: AssistantMessageProps) {
   const { copied, copy } = useCopyFeedback();
+  const conversationId = useConversations((state) => state.activeId);
   const showTimestamps = usePreferences((state) => state.showTimestamps);
   const chip = providerChipLabel(message);
   const duration = formatDuration(message.elapsedMs);
@@ -110,6 +113,16 @@ export function AssistantMessage({
             onExport={onOpenExport}
             onRevise={onRevise}
             onOpenSection={onOpenSection}
+          />
+        ) : null}
+
+        {design && conversationId && message.designId && (message.suggestions?.length ?? 0) > 0 ? (
+          <SuggestionList
+            conversationId={conversationId}
+            messageId={message.id}
+            designId={message.designId}
+            suggestions={message.suggestions ?? []}
+            dismissed={message.dismissedSuggestions ?? []}
           />
         ) : null}
 

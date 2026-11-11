@@ -43,6 +43,7 @@ export interface TurnRequestContext {
   cadProviderId: string | null;
   baseDesignId: string | null;
   focus: string | null;
+  parts: string[];
   allowRemote: boolean;
 }
 
@@ -149,6 +150,7 @@ function buildContext(): TurnRequestContext | null {
     cadProviderId: routing.cadProviderId,
     baseDesignId: routing.baseDesignId,
     focus: routing.focus,
+    parts: routing.parts,
     allowRemote,
   };
 }
@@ -324,6 +326,7 @@ function requestFrom(
   if (context.cadProviderId !== null) request.cad_provider = context.cadProviderId;
   if (context.baseDesignId !== null) {
     request.base_design_id = context.baseDesignId;
+    if (context.parts.length) request.parts = context.parts;
     const focus = context.focus?.trim();
     if (focus) request.focus = focus;
   }
@@ -470,6 +473,7 @@ async function runTurn(
       elapsedMs,
       cancelled: false,
       offline: response.offline,
+      ...(response.suggestions ? { suggestions: response.suggestions } : {}),
       ...(replyToMessageId ? { replyToMessageId } : {}),
     });
     const routing = useRouting.getState();

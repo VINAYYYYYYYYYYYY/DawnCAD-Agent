@@ -21,6 +21,8 @@ export interface RoutingState {
   /** The stored design an edit turn revises (ADR-0012). */
   baseDesignId: string | null;
   focus: string | null;
+  parts: string[];
+  setParts(parts: string[]): void;
   setProvider(providerId: string | null): void;
   setModel(modelId: string | null): void;
   grantConsent(): void;
@@ -40,6 +42,8 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   cadProviderId: null,
   baseDesignId: null,
   focus: null,
+  parts: [],
+  setParts: (parts) => set({ parts }),
 
   setProvider: (providerId) => {
     const previous = get().providerId;
@@ -68,11 +72,11 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   },
 
   beginEdit: (baseDesignId, focus = null) =>
-    set({ baseDesignId, focus: focus && focus.trim().length > 0 ? focus.trim() : null }),
+    set({ baseDesignId, focus: focus && focus.trim().length > 0 ? focus.trim() : null, parts: [] }),
 
   setFocus: (focus) => set({ focus: focus && focus.length > 0 ? focus : null }),
 
-  clearEdit: () => set({ baseDesignId: null, focus: null }),
+  clearEdit: () => set({ baseDesignId: null, focus: null, parts: [] }),
 
   reset: () =>
     set({
@@ -82,6 +86,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       cadProviderId: null,
       baseDesignId: null,
       focus: null,
+      parts: [],
     }),
 }));
 

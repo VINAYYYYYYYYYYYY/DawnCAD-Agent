@@ -136,6 +136,8 @@ pub struct DesignTurn {
     pub model: Option<String>,
     /// The token counts every model call of this turn reported, summed.
     pub usage: ChatUsage,
+    /// Suggestions for other parts after a revision.
+    pub suggestions: Vec<assembly::Suggestion>,
 }
 
 /// The stored design one edit turn revises (ADR-0012).
@@ -1791,6 +1793,7 @@ pub async fn local_design_turn(
         missing: parsed.missing.clone(),
         model: None,
         usage: ChatUsage::NONE,
+        suggestions: Vec::new(),
     };
     if let Some(intent) = parsed.intent.clone() {
         let _ = finish_design(backend, &intent, cad_provider, &mut turn).await;
@@ -1831,6 +1834,10 @@ pub enum CallPurpose {
     PlanRepair,
     Part,
     PartRepair,
+    /// Revise an existing component.
+    PartRevision,
+    /// Review downstream effects of a revision.
+    ImpactReview,
     SelfCheck,
 }
 
@@ -1845,6 +1852,8 @@ impl CallPurpose {
             Self::PlanRepair => "plan_repair",
             Self::Part => "part",
             Self::PartRepair => "part_repair",
+            Self::PartRevision => "part_revision",
+            Self::ImpactReview => "impact_review",
             Self::SelfCheck => "self_check",
         }
     }
@@ -1937,6 +1946,7 @@ where
             missing: Vec::new(),
             model: Some(first.model.clone()),
             usage,
+            suggestions: Vec::new(),
         });
     }
     if base.is_none() {
@@ -1994,6 +2004,7 @@ where
                     missing: Vec::new(),
                     model: Some(repair.model.clone()),
                     usage,
+                    suggestions: Vec::new(),
                 });
             }
             intent_reply = repair.reply.clone();
@@ -2009,6 +2020,7 @@ where
                         missing: Vec::new(),
                         model: Some(repair.model.clone()),
                         usage,
+                        suggestions: Vec::new(),
                     });
                 }
             }
@@ -2022,6 +2034,7 @@ where
         missing: Vec::new(),
         model: Some(first.model.clone()),
         usage,
+        suggestions: Vec::new(),
     };
     if let Some(intent) = &intent {
         let count = assembly::script_component_count(intent);
@@ -2155,6 +2168,7 @@ where
         missing: Vec::new(),
         model: Some(repair.model.clone()),
         usage: ChatUsage::NONE,
+        suggestions: Vec::new(),
     };
     if !has_design_candidate(&repair.reply) {
         // The repaired reply asks for values instead of a design: the honest
@@ -2308,6 +2322,215 @@ async fn finish_design(
 // Assemblies, part by part
 // ---------------------------------------------------------------------------
 
+/// Revise named components without re-authoring the rest of the assembly.
+///
+/// # Errors
+/// Returns a provider or geometry backend failure.
+pub async fn part_revision_turn<F, Fut>(
+    backend: &dyn GeometryBackend,
+    prompt: &str,
+    cad_provider: Option<&str>,
+    base: &BaseDesign,
+    parts: &[String],
+    mut call: F,
+) -> Result<DesignTurn, DesignTurnError>
+where
+    F: FnMut(String, CallPurpose) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    let script: Value = serde_json::from_str(&base.script).unwrap_or_default();
+    let mut intent = if script.get("script").is_some() {
+        script
+    } else {
+        serde_json::json!({"script": script})
+    };
+    let mut turn = DesignTurn {
+        design_requested: true,
+        ..DesignTurn::default()
+    };
+    let components = intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    // A part toggled twice is revised once.
+    let mut unique: Vec<String> = Vec::with_capacity(parts.len());
+    for name in parts {
+        if !unique.contains(name) {
+            unique.push(name.clone());
+        }
+    }
+    let parts = unique.as_slice();
+    let mut authored = Vec::new();
+    for chunk in parts.chunks(assembly::PART_CALL_CONCURRENCY) {
+        let mut futures = Vec::new();
+        for name in chunk {
+            let Some(index) = components
+                .iter()
+                .position(|component| component.get("name").and_then(Value::as_str) == Some(name))
+            else {
+                turn.text = format!("No part was built: unknown part '{name}'.");
+                return Ok(turn);
+            };
+            let question = assembly::part_revision_prompt(&intent, name, prompt);
+            let future = call(question.clone(), CallPurpose::PartRevision);
+            futures.push(async move { (index, name, question, future.await) });
+        }
+        let mut repairs = Vec::new();
+        for (index, name, question, reply) in join_all(futures).await {
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(error) => {
+                    turn.text = format!(
+                        "No part was built: part '{name}' could not be authored ({}).",
+                        error.envelope_code()
+                    );
+                    return Ok(turn);
+                }
+            };
+            turn.usage = turn.usage.merge(reply.usage);
+            turn.model = Some(reply.model.clone());
+            match validate_revision_component(backend, &reply.reply, name).await {
+                Ok(component) => authored.push((index, component)),
+                Err(error) => {
+                    let repair = call(
+                        format!(
+                            "{question}\nThe previous answer was refused: {error}. Correct it. Previous answer: {}",
+                            reply.reply
+                        ),
+                        CallPurpose::PartRepair,
+                    );
+                    repairs.push(async move { (index, name, repair.await) });
+                }
+            }
+        }
+        for (index, name, reply) in join_all(repairs).await {
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(error) => {
+                    turn.text = format!(
+                        "No part was built: part '{name}' could not be authored ({}).",
+                        error.envelope_code()
+                    );
+                    return Ok(turn);
+                }
+            };
+            turn.usage = turn.usage.merge(reply.usage);
+            turn.model = Some(reply.model.clone());
+            match validate_revision_component(backend, &reply.reply, name).await {
+                Ok(component) => authored.push((index, component)),
+                Err(error) => {
+                    turn.text = format!(
+                        "No part was built: part '{name}' could not be authored ({error})."
+                    );
+                    return Ok(turn);
+                }
+            }
+        }
+    }
+    let base_fit = assembly::script_fit_results(&intent);
+    let base_intent = intent.clone();
+    for (index, component) in authored {
+        intent["script"]["components"][index] = component;
+    }
+    match validate_reply(backend, &intent.to_string()).await {
+        Ok(_) => {}
+        Err(error) => {
+            turn.text = format!("No part was built: the revised assembly was refused ({error}).");
+            return Ok(turn);
+        }
+    };
+    let names = if parts.len() == 1 {
+        parts[0].clone()
+    } else {
+        format!(
+            "{} and {}",
+            parts[..parts.len() - 1].join(", "),
+            parts[parts.len() - 1]
+        )
+    };
+    let unchanged = components.len().saturating_sub(parts.len());
+    let success_text = format!(
+        "Revised {names}; the other {unchanged} {} unchanged.",
+        if unchanged == 1 {
+            "part is"
+        } else {
+            "parts are"
+        }
+    );
+    finish_design(backend, &intent, cad_provider, &mut turn).await?;
+    if turn.design.is_some() {
+        turn.text = join_text(&[&success_text, &turn.text]);
+        let revised_fit = assembly::script_fit_results(&intent);
+        for fit in &revised_fit {
+            if base_fit
+                .iter()
+                .any(|old| old.kind == fit.kind && old.parts == fit.parts)
+            {
+                continue;
+            }
+            if let Some(other) = fit.parts.iter().find(|name| !parts.contains(name)) {
+                let revised = fit
+                    .parts
+                    .iter()
+                    .find(|name| *name != other)
+                    .cloned()
+                    .unwrap_or_default();
+                turn.suggestions.push(assembly::Suggestion {
+                    part: other.clone(),
+                    change: format!(
+                        "Make room for {revised}, which now runs into {other}: add a hole or seat for it, or move {other}"
+                    ),
+                    reason: fit.message.chars().take(300).collect(),
+                    source: "fit",
+                });
+            }
+        }
+        if components.len() > 1 {
+            let names: Vec<String> = components
+                .iter()
+                .filter_map(|component| {
+                    component
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect();
+            if let Ok(review) = call(
+                assembly::impact_review_prompt(&base_intent, &intent, parts, &revised_fit),
+                CallPurpose::ImpactReview,
+            )
+            .await
+            {
+                turn.usage = turn.usage.merge(review.usage);
+                let reviewed = assembly::impact_suggestions(&review.reply, &names, parts);
+                // The review saw the fit results: where it names a concrete
+                // change for a part, it replaces the generic fit suggestion.
+                turn.suggestions.retain(|fit| {
+                    !reviewed
+                        .iter()
+                        .any(|suggestion| suggestion.part == fit.part)
+                });
+                turn.suggestions.extend(reviewed);
+            }
+        }
+    }
+    Ok(turn)
+}
+
+async fn validate_revision_component(
+    backend: &dyn GeometryBackend,
+    reply: &str,
+    name: &str,
+) -> Result<Value, String> {
+    let component = assembly::part_component(reply, name)?;
+    let text =
+        serde_json::json!({"script": {"summary": name, "components": [component]}}).to_string();
+    let intent = validate_reply(backend, &text).await?;
+    assembly::validated_component(&intent)
+        .ok_or_else(|| "the validated part held no component".to_owned())
+}
+
 /// The latest turn time at which another round of part calls may start.
 ///
 /// A round is at most one provider call long, and the final build must still
@@ -2425,6 +2648,7 @@ where
         missing: Vec::new(),
         model: Some(model),
         usage,
+        suggestions: Vec::new(),
     };
     let plan = match plan {
         Ok(plan) => plan,
@@ -2634,6 +2858,7 @@ where
         missing: Vec::new(),
         model: Some(model),
         usage,
+        suggestions: Vec::new(),
     };
     let build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
     if matches!(build, BuildOutcome::Built(_))
@@ -2782,6 +3007,7 @@ where
         missing: Vec::new(),
         model: turn.model.clone(),
         usage: ChatUsage::NONE,
+        suggestions: Vec::new(),
     };
     match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
         BuildOutcome::Built(design) => {

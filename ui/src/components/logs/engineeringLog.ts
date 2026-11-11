@@ -51,6 +51,7 @@ export interface BuildEntry {
   warnings: string[];
   files: LoggedFile[];
   material: string | null;
+  suggestions: { part: string; change: string; reason: string }[];
 }
 
 export interface LoggedCall {
@@ -187,6 +188,7 @@ export function deriveEngineeringLog(events: readonly JournalEvent[]): Engineeri
           warnings: [],
           files: [],
           material: text(payload, 'material'),
+          suggestions: [],
         };
         builds.set(entry.key, entry);
         open.set(designId, entry.key);
@@ -258,6 +260,16 @@ export function deriveEngineeringLog(events: readonly JournalEvent[]): Engineeri
         entry.checks = checksOf(payload?.['checks']);
         entry.warnings.push(...stringsOf(payload?.['warnings']));
         entry.result = payload?.['verified'] === true ? 'verified' : 'not_verified';
+        break;
+      }
+      case 'design.suggestions': {
+        const entry = buildFor(event);
+        if (!entry || !Array.isArray(payload?.['suggestions'])) break;
+        entry.suggestions = payload['suggestions'].flatMap((value: unknown) => {
+          const row = obj(value);
+          const part = text(row, 'part'); const change = text(row, 'change'); const reason = text(row, 'reason');
+          return part && change && reason ? [{ part, change, reason }] : [];
+        });
         break;
       }
       case 'provider.call': {

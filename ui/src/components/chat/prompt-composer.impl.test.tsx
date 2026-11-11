@@ -19,6 +19,14 @@ function fileInput(): HTMLInputElement {
 }
 
 describe('PromptComposer', () => {
+  it('shows selectable parts in revise mode', async () => {
+    const onTogglePart = vi.fn();
+    render(<PromptComposer {...COMPOSER_PROPS} revise={{ designId: DESIGN_ID, label: 'Assembly' }} reviseParts={['base', 'nut']} selectedParts={['base']} onTogglePart={onTogglePart} />);
+    expect(screen.getByRole('button', { name: 'base' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'nut' })).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(screen.getByRole('button', { name: 'nut' }));
+    expect(onTogglePart).toHaveBeenCalledWith('nut');
+  });
   it('changes the reasoning chip and disables it for unsupported providers', async () => {
     usePreferences.getState().reset();
     const provider = makeProvider({ id: 'openai', reasoning_supported: true });

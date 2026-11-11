@@ -1,4 +1,5 @@
 import { useWorkspaces } from './state/workspaces';
+import { prepareBase, STALE_DESIGN_DETAIL } from './state/reviseBase';
 import { selectionCount, useSelection } from './state/selection';
 import { Dialog } from './components/shared/Dialog';
 import { ShortcutsSection } from './components/settings/ShortcutsSection';
@@ -104,7 +105,7 @@ import type { ExportReceipt } from './components/exports/export-types';
 import { Confirm } from './components/shared/Confirm';
 import { LazyBoundary } from './components/shared/LazyBoundary';
 import { Skeleton } from './components/shared/Skeleton';
-import { ToastHost, toastError, toastInfo, toastSuccess } from './components/shared/Toast';
+import { ToastHost, toastError, toastInfo, toastSuccess, toastWarning } from './components/shared/Toast';
 import { APP_VERSION } from './lib/app';
 import type { ArtifactKind, ExportFormat } from './lib/ids';
 
@@ -256,6 +257,7 @@ export default function App() {
   const consentProviderId = useRouting((state) => state.consentProviderId);
   const cadProviderId = useRouting((state) => state.cadProviderId);
   const baseDesignId = useRouting((state) => state.baseDesignId);
+  const reviseParts = useRouting((state) => state.parts);
   const focus = useRouting((state) => state.focus);
   const setProvider = useRouting((state) => state.setProvider);
   const setModel = useRouting((state) => state.setModel);
@@ -901,8 +903,34 @@ export default function App() {
     );
   };
 
-  const reviseDesign = (designId: string): void => {
+  const reviseDesign = (designId: string, part?: string): void => {
     const owner = items.find((item) => item.designIds.includes(designId));
+    // Edits start from the conversation's approved model: approve a pending
+    // design first, and refuse an older one instead of silently editing the
+    // current model.
+    // A fresh preview is not always listed in the conversation's designs yet;
+    // the active conversation owns the workspace it came from.
+    const workspaceOwner = owner ?? conversation;
+    if (workspaceOwner) {
+      void prepareBase(workspaceOwner.id, designId)
+        .then((prepared) => {
+          if (prepared === 'stale') {
+            toastWarning('This design is no longer the current model', STALE_DESIGN_DETAIL);
+            return;
+          }
+          if (prepared === 'approved') toastInfo('Design approved', 'It is now the model you are revising.');
+          startRevise(designId, part, owner?.id ?? null);
+        })
+        .catch((error: unknown) =>
+          toastError('Revise could not start', error instanceof Error ? error.message : undefined),
+        );
+      return;
+    }
+    startRevise(designId, part, null);
+  };
+
+  const startRevise = (designId: string, part: string | undefined, ownerId: string | null): void => {
+    const owner = ownerId === null ? undefined : items.find((item) => item.id === ownerId);
     if (manualPanel !== null) {
       if (!owner) {
         toastInfo(
@@ -917,6 +945,12 @@ export default function App() {
       setRoute('chat');
     }
     beginEdit(designId);
+    if (part) {
+      useRouting.getState().setParts([part]);
+      const components = designs[designId]?.script.components;
+      const index = Array.isArray(components) ? components.findIndex((item: { name?: string }) => item.name === part) : -1;
+      if (index >= 0) useSelection.getState().select({ designId, id: `component-${index}`, kind: 'component' });
+    }
     focusElement('[data-composer-input]');
   };
 
@@ -1280,6 +1314,14 @@ export default function App() {
             designId: baseDesignId,
             label: designs[baseDesignId]?.label ?? `Design ${shortId(baseDesignId)}`,
           },
+    reviseParts: baseDesignId === null ? [] : (Array.isArray(designs[baseDesignId]?.script.components) ? (designs[baseDesignId]?.script.components as { name?: string }[]).map((part) => part.name).filter((name): name is string => typeof name === 'string') : []),
+    selectedParts: reviseParts,
+    onTogglePart: (part: string) => {
+      const names = Array.isArray(designs[baseDesignId ?? '']?.script.components) ? (designs[baseDesignId ?? '']?.script.components as { name?: string }[]) : [];
+      const index = names.findIndex((item) => item.name === part);
+      useRouting.getState().setParts(reviseParts.includes(part) ? reviseParts.filter((name) => name !== part) : [...reviseParts, part]);
+      if (baseDesignId && index >= 0) useSelection.getState().select({ designId: baseDesignId, id: `component-${index}`, kind: 'component' });
+    },
     reviseFocus: focus ?? '',
     onReviseFocusChange: setFocus,
     onClearRevise: clearRevise,

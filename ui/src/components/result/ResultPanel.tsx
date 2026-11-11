@@ -31,7 +31,7 @@ export interface ResultPanelProps {
   onClose(): void;
   onExport(format: ExportFormat): void;
   onDownloadArtifact(kind: ArtifactKind): void;
-  onRevise(designId: string): void;
+  onRevise(designId: string, part?: string): void;
   /** Set when the panel was opened for a design the session no longer holds. */
   missingDesignId: string | null;
   stepAvailable: boolean;

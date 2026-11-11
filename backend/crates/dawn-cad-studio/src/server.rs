@@ -2141,6 +2141,28 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         None => None,
     };
 
+    if let (Some(parts), Some(base)) = (&request.parts, &base) {
+        let script: Value = serde_json::from_str(&base.script).unwrap_or_default();
+        let components = script
+            .pointer("/script/components")
+            .or_else(|| script.get("components"))
+            .and_then(Value::as_array);
+        for part in parts {
+            if !components.is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("name").and_then(Value::as_str) == Some(part))
+            }) {
+                return sorted(FlatError::new(
+                    400,
+                    "unknown_part",
+                    "the selected part does not exist in the base design",
+                    vec![format!("unknown part: {part}")],
+                ));
+            }
+        }
+    }
+
     // The design hook: the worker owns the strict parser, so the front door
     // asks it whether the turn is a design request at all.
     let parsed = match state.backend.as_ref() {
@@ -2231,16 +2253,40 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 result
             }
         };
-        match chat_design::remote_design_turn_with_history(
-            backend.as_ref(),
-            &request.prompt,
-            request.cad_provider.as_deref(),
-            base.as_ref(),
-            &request.history,
-            call,
-        )
-        .await
-        {
+        let result = if let (Some(parts), Some(base)) = (&request.parts, &base) {
+            if parts.is_empty() {
+                chat_design::remote_design_turn_with_history(
+                    backend.as_ref(),
+                    &request.prompt,
+                    request.cad_provider.as_deref(),
+                    Some(base),
+                    &request.history,
+                    call,
+                )
+                .await
+            } else {
+                chat_design::part_revision_turn(
+                    backend.as_ref(),
+                    &request.prompt,
+                    request.cad_provider.as_deref(),
+                    base,
+                    parts,
+                    call,
+                )
+                .await
+            }
+        } else {
+            chat_design::remote_design_turn_with_history(
+                backend.as_ref(),
+                &request.prompt,
+                request.cad_provider.as_deref(),
+                base.as_ref(),
+                &request.history,
+                call,
+            )
+            .await
+        };
+        match result {
             Ok(turn) => {
                 let model = turn
                     .model
@@ -2429,7 +2475,33 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         }
     }
 
-    chat_success(&request, &outcome, turn.design.as_ref(), usage)
+    if request
+        .parts
+        .as_ref()
+        .is_some_and(|parts| !parts.is_empty())
+    {
+        if let (Some(backend), Some(design_id)) =
+            (state.backend.as_ref(), turn.design_id.as_deref())
+        {
+            let event = serde_json::json!({"event_type":"design.suggestions", "aggregate_id":chat_design::JOURNAL_AGGREGATE_ID, "payload":{"design_id":design_id,"suggestions":turn.suggestions}});
+            if let Err(error) = backend
+                .journal_append(
+                    &serde_json::to_vec(&event).unwrap_or_default(),
+                    Some("application/json"),
+                )
+                .await
+            {
+                eprintln!("suggestions could not be journalled: {error}");
+            }
+        }
+    }
+    chat_success(
+        &request,
+        &outcome,
+        turn.design.as_ref(),
+        usage,
+        &turn.suggestions,
+    )
 }
 
 /// The number of characters of the selected feature, when the turn named one.
@@ -2458,6 +2530,7 @@ fn chat_success(
     outcome: &ChatOutcome,
     design: Option<&Value>,
     usage: crate::providers::ChatUsage,
+    suggestions: &[crate::assembly::Suggestion],
 ) -> OutResponse {
     // `ChatResponse.model` is bounded to 256 characters. The Python route
     // constructs the response model, so a provider that names a longer model
@@ -2476,7 +2549,7 @@ fn chat_success(
         },
         None => Json::Null,
     };
-    let body = Json::object(vec![
+    let mut fields = vec![
         ("text", Json::String(text)),
         (
             "provider",
@@ -2486,7 +2559,16 @@ fn chat_success(
         ("offline", Json::Bool(outcome.offline)),
         ("design", design),
         ("usage", usage_json(usage)),
-    ]);
+    ];
+    // Only a part revision turn carries knock-on suggestions; every other
+    // turn keeps the response it always had.
+    if !suggestions.is_empty() {
+        fields.push((
+            "suggestions",
+            Json::Raw(serde_json::to_string(suggestions).unwrap_or_else(|_| "[]".to_owned())),
+        ));
+    }
+    let body = Json::object(fields);
     json_response(StatusCode::OK, &body)
 }
 

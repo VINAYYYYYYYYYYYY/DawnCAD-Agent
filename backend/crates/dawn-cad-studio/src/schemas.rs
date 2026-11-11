@@ -242,6 +242,8 @@ pub struct ChatRequest {
     /// Trimmed, at most [`MAX_FOCUS_LENGTH`] characters, and free of control
     /// characters other than newline. It is never journalled.
     pub focus: Option<String>,
+    /// Named components to revise, when this is a part revision.
+    pub parts: Option<Vec<String>>,
     /// The completed prior messages of this same conversation.
     ///
     /// The current `prompt` is excluded. The list is bounded to
@@ -633,6 +635,39 @@ fn optional_focus(map: &Map<String, Value>, name: &str, errors: &mut Errors) -> 
         return None;
     }
     Some(text)
+}
+
+fn parts_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<Vec<String>> {
+    let value = map.get("parts")?;
+    let Some(items) = value.as_array() else {
+        errors.push(
+            "body.parts".to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return None;
+    };
+    if items.len() > 64 {
+        errors.push(
+            "body.parts".to_owned(),
+            "too_long",
+            "At most 64 parts may be selected",
+        );
+    }
+    let mut parts = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item.as_str().map(str::trim) {
+            Some(name) if !name.is_empty() && name.chars().count() <= 64 => {
+                parts.push(name.to_owned())
+            }
+            _ => errors.push(
+                format!("body.parts.{index}"),
+                "value_error",
+                "Part names must be nonempty strings of at most 64 characters",
+            ),
+        }
+    }
+    Some(parts)
 }
 
 /// The optional prior conversation of a chat turn.
@@ -1120,6 +1155,14 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let cad_provider = optional_cad_provider(map, "cad_provider", &mut errors);
     let base_design_id = optional_plain_string(map, "base_design_id", &mut errors);
     let focus = optional_focus(map, "focus", &mut errors);
+    let parts = parts_field(map, &mut errors);
+    if parts.is_some() && base_design_id.is_none() {
+        errors.push(
+            "body.parts".to_owned(),
+            "value_error",
+            "Parts require base_design_id",
+        );
+    }
     let history = history_field(map, &mut errors);
     let reasoning = if map.contains_key("reasoning") {
         required_enum(
@@ -1153,6 +1196,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "cad_provider",
             "base_design_id",
             "focus",
+            "parts",
             "history",
             "reasoning",
         ],
@@ -1169,6 +1213,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             cad_provider,
             base_design_id,
             focus,
+            parts,
             history,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
@@ -1285,6 +1330,24 @@ pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateSettingsReque
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_parts_are_trimmed_bounded_and_require_a_base() {
+        let parse = |value: Value| validate_chat(value.as_object().unwrap());
+        let base = "a".repeat(64);
+        let request = parse(serde_json::json!({"provider":"local", "prompt":"x", "base_design_id":base, "parts":[" nut "]})).unwrap();
+        assert_eq!(request.parts, Some(vec!["nut".to_owned()]));
+        for parts in [
+            serde_json::json!([""]),
+            serde_json::json!(["x".repeat(65)]),
+            serde_json::json!(vec!["x"; 65]),
+        ] {
+            assert!(parse(serde_json::json!({"provider":"local", "prompt":"x", "base_design_id":base, "parts":parts})).is_err());
+        }
+        assert!(
+            parse(serde_json::json!({"provider":"local", "prompt":"x", "parts":["nut"]})).is_err()
+        );
+    }
 
     fn map(text: &str) -> Map<String, Value> {
         match serde_json::from_str(text).unwrap() {

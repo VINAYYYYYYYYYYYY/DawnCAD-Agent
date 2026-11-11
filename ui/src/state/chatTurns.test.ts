@@ -331,6 +331,7 @@ describe('chat turn orchestration', () => {
   it('sends a typed edit turn with base_design_id and focus, then clears edit mode', async () => {
     seedTurn();
     useRouting.getState().beginEdit(DESIGN_ID, '  the upright junction  ');
+    useRouting.getState().setParts(['base', 'nut']);
     sendChatMock.mockResolvedValue(response({ design: makeDesign({ design_id: 'e'.repeat(64) }) }));
 
     await useChatTurns.getState().sendTurn(useConversations.getState().items[0]!.id);
@@ -338,6 +339,7 @@ describe('chat turn orchestration', () => {
     expect(sendChatMock.mock.calls[0]?.[0]).toMatchObject({
       base_design_id: DESIGN_ID,
       focus: 'the upright junction',
+      parts: ['base', 'nut'],
       cad_provider: 'freecad',
     });
     expect(useRouting.getState().baseDesignId).toBeNull();

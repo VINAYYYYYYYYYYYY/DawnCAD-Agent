@@ -249,7 +249,7 @@ export function ResultWorkspace({
           ) : (
             <>
               <TabsPrimitive.Content value="model" className="result-panel__tab">
-                <ModelTree key={design.design_id} design={design} workspaceId={workspaceId ?? null} />
+                <ModelTree key={design.design_id} design={design} workspaceId={workspaceId ?? null} onRevisePart={(part) => onRevise(design.design_id, part)} />
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="3d" className="result-panel__tab">
                 <LazyBoundary label="3D viewer">

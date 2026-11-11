@@ -390,7 +390,9 @@ fn clipped_text(value: Option<&Value>, label: &str, limit: usize) -> Result<Stri
         Some(end) if end > limit / 2 => &cut[..end],
         _ => cut.as_str(),
     };
-    Ok(clipped.trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == ';').to_owned())
+    Ok(clipped
+        .trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .to_owned())
 }
 
 fn bounded_text(value: Option<&Value>, label: &str, limit: usize) -> Result<String, String> {
@@ -511,6 +513,262 @@ pub fn part_prompt(plan: &AssemblyPlan, index: usize, request: &str) -> String {
         lines.push(format!("PARTS PLACED ON IT: {}.", carried.join("; ")));
     }
     lines.join("\n")
+}
+
+/// Build the complete context for revising one existing assembly component.
+#[must_use]
+pub fn part_revision_prompt(intent: &Value, name: &str, request: &str) -> String {
+    let components = intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let assembly = intent
+        .pointer("/script/assembly")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let details: Vec<_> = components
+        .iter()
+        .map(|component| {
+            let part_name = component.get("name").and_then(Value::as_str).unwrap_or("");
+            let place = assembly.iter().find(|step| {
+                step.get("op").and_then(Value::as_str) == Some("place")
+                    && step.get("component").and_then(Value::as_str) == Some(part_name)
+            });
+            let at = ["x", "y", "z"].map(|axis| {
+                place
+                    .and_then(|step| step.get(axis))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            });
+            let bounds = part_geometry(component).map(|geometry| geometry.bounds.shifted(at));
+            (part_name, component, at, bounds)
+        })
+        .collect();
+    let mut lines = vec![
+        ASSEMBLY_PART_INSTRUCTION.to_owned(),
+        format!(
+            "ASSEMBLY: {}",
+            intent
+                .pointer("/script/summary")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        ),
+        "PARTS:".to_owned(),
+    ];
+    for (part, _, _, bounds) in &details {
+        lines.push(format!("- {part}: {}", box_text(*bounds)));
+    }
+    lines.push(format!("THE USER'S LATEST MESSAGE:\n{}", request.trim()));
+    if let Some((_, component, at, bounds)) = details.iter().find(|(part, _, _, _)| *part == name) {
+        lines.push(format!("REVISE THIS PART NOW: {name}\nCURRENT COMPONENT: {component}\nIT IS PLACED AT: {}, {}, {}", at[0], at[1], at[2]));
+        let nearby: Vec<_> = details
+            .iter()
+            .filter(|(other, _, _, other_bounds)| {
+                *other != name
+                    && bounds.zip(*other_bounds).is_some_and(|(a, b)| {
+                        (0..3).all(|i| {
+                            a.min[i] <= b.max[i] + TOUCH_MM && b.min[i] <= a.max[i] + TOUCH_MM
+                        })
+                    })
+            })
+            .map(|(other, _, _, bounds)| format!("{other}: {}", box_text(*bounds)))
+            .collect();
+        lines.push(format!(
+            "PARTS PLACED ON OR AROUND IT: {}",
+            if nearby.is_empty() {
+                "none".to_owned()
+            } else {
+                nearby.join("; ")
+            }
+        ));
+    }
+    lines.push("Keep every value the user did not ask to change. Answer with one fenced json block containing the revised component only.".to_owned());
+    if let Some(reference) = mechanism_reference(&[
+        request,
+        intent
+            .pointer("/script/summary")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    ]) {
+        lines.push(reference);
+    }
+    lines.join("\n")
+}
+
+/// A suggested change that awaits the user's approval.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Suggestion {
+    /// Part to change.
+    pub part: String,
+    /// Proposed change.
+    pub change: String,
+    /// Reason for the proposal.
+    pub reason: String,
+    /// Origin of the proposal.
+    pub source: &'static str,
+}
+
+/// Ask for possible knock-on changes with before and after context.
+#[must_use]
+pub fn impact_review_prompt(
+    base: &Value,
+    revised: &Value,
+    changed: &[String],
+    fits: &[FitResult],
+) -> String {
+    let summary = base
+        .pointer("/script/summary")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let component = |intent: &Value, name: &str| -> String {
+        intent
+            .pointer("/script/components")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .map_or_else(|| "null".to_owned(), Value::to_string)
+    };
+    let mut lines = vec![
+        IMPACT_REVIEW_INSTRUCTION.to_owned(),
+        String::new(),
+        format!("ASSEMBLY: {summary}"),
+        String::new(),
+        "CHANGED PARTS (before, then after, in each part's own coordinates):".to_owned(),
+    ];
+    for name in changed {
+        lines.push(format!("- {name} BEFORE: {}", component(base, name)));
+        lines.push(format!("  {name} AFTER:  {}", component(revised, name)));
+    }
+    lines.push(String::new());
+    lines.push("EVERY PART AS PLACED NOW (box in the assembly, mm):".to_owned());
+    lines.extend(placed_boxes(revised).into_iter().map(|(name, text)| {
+        let mark = if changed.contains(&name) {
+            " (changed)"
+        } else {
+            ""
+        };
+        format!("- {name}{mark}: {text}")
+    }));
+    lines.push(String::new());
+    if fits.is_empty() {
+        lines.push("FIT CHECK AFTER THE CHANGE: no overlaps.".to_owned());
+    } else {
+        lines.push("FIT CHECK AFTER THE CHANGE:".to_owned());
+        lines.extend(fits.iter().map(|fit| format!("- {}", fit.message)));
+    }
+    let texts = [summary];
+    if let Some(reference) = mechanism_reference(&texts) {
+        lines.push(String::new());
+        lines.push(reference);
+    }
+    lines.join("\n")
+}
+
+/// What the impact review is for and how it must answer.
+const IMPACT_REVIEW_INSTRUCTION: &str = "You are Dawn CAD, reviewing an assembly right after the user changed one or more of its parts. The changed parts are already rebuilt; the other parts are still exactly as before. Say which OTHER parts must change so the assembly still fits and works: a bore or seat that must follow a new shaft or spigot diameter, a part that must move because the part under it got taller or shorter, a clearance or thread that no longer matches, a hole pattern that must follow a moved feature. Each suggestion names one other part and one concrete change with numbers in mm (for example \"bore the nut to 52 mm\" or \"move the cup up 20 mm to z 230\"), and a short reason from the dimensions below. Do not suggest changes to the changed parts, cosmetic changes, or changes the dimensions do not call for; when nothing else must change, answer an empty list. Answer with one fenced json block: {\"suggestions\":[{\"part\":\"name\",\"change\":\"...\",\"reason\":\"...\"}]}, at most 8 entries.";
+
+/// A placed box as `x a..b, y a..b, z a..b mm`.
+fn box_text(bounds: Option<Aabb>) -> String {
+    bounds.map_or_else(
+        || "size not known".to_owned(),
+        |b| {
+            format!(
+                "x {:.1}..{:.1}, y {:.1}..{:.1}, z {:.1}..{:.1} mm",
+                b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
+            )
+        },
+    )
+}
+
+/// Each part's placed box as `x a..b, y a..b, z a..b mm`, in script order.
+fn placed_boxes(intent: &Value) -> Vec<(String, String)> {
+    let components = intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let assembly = intent
+        .pointer("/script/assembly")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    components
+        .iter()
+        .map(|component| {
+            let name = component
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let place = assembly.iter().find(|step| {
+                step.get("op").and_then(Value::as_str) == Some("place")
+                    && step.get("component").and_then(Value::as_str) == Some(name.as_str())
+            });
+            let at = ["x", "y", "z"].map(|axis| {
+                place
+                    .and_then(|step| step.get(axis))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            });
+            let text =
+                box_text(part_geometry(component).map(|geometry| geometry.bounds.shifted(at)));
+            (name, text)
+        })
+        .collect()
+}
+
+/// Parse and filter model suggestions to known, untouched parts.
+#[must_use]
+pub fn impact_suggestions(
+    reply: &str,
+    part_names: &[String],
+    revised: &[String],
+) -> Vec<Suggestion> {
+    let Some(block) = crate::chat_design::extract_design_json_block(reply) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&block) else {
+        return Vec::new();
+    };
+    let Some(rows) = value.get("suggestions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Suggestion> = Vec::new();
+    for row in rows {
+        let (Some(part), Some(change), Some(reason)) = (
+            row.get("part").and_then(Value::as_str),
+            row.get("change").and_then(Value::as_str),
+            row.get("reason").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let part = part.trim();
+        let change = change.trim();
+        let reason = reason.trim();
+        if !part_names.iter().any(|name| name == part)
+            || revised.iter().any(|name| name == part)
+            || out.iter().any(|entry| entry.part == part)
+            || change.is_empty()
+            || reason.is_empty()
+        {
+            continue;
+        }
+        out.push(Suggestion {
+            part: part.to_owned(),
+            change: change.chars().take(300).collect(),
+            reason: reason.chars().take(300).collect(),
+            source: "model",
+        });
+        if out.len() == 8 {
+            break;
+        }
+    }
+    out
 }
 
 /// The prompt that asks for one part again, with the reason it was refused.
@@ -1970,11 +2228,22 @@ mod tests {
         assert!(plan.summary.chars().count() <= MAX_PLAN_SUMMARY_CHARS);
         assert!(long.starts_with(&plan.summary));
         assert!(!plan.summary.ends_with([',', ' ']));
-        assert!(long[plan.summary.len()..].starts_with([',', ' ']), "cut at a word");
-        assert!(plan.material.as_deref().is_some_and(|m| m.chars().count() <= MAX_PLAN_MATERIAL_CHARS));
+        assert!(
+            long[plan.summary.len()..].starts_with([',', ' ']),
+            "cut at a word"
+        );
+        assert!(
+            plan.material
+                .as_deref()
+                .is_some_and(|m| m.chars().count() <= MAX_PLAN_MATERIAL_CHARS)
+        );
         let error = parse_plan(&json!({"summary": "x", "parts": parts(65)})).unwrap_err();
         assert!(error.contains("not 65"));
-        assert!(parse_plan(&json!({"summary": "  ", "parts": parts(3)})).unwrap_err().contains("summary"));
+        assert!(
+            parse_plan(&json!({"summary": "  ", "parts": parts(3)}))
+                .unwrap_err()
+                .contains("summary")
+        );
     }
 
     #[test]
@@ -1992,6 +2261,35 @@ mod tests {
         assert!(
             base(json!([{"name": "a", "spec": "s"}, {"name": "a", "spec": "s", "place": {"on": "a"}}, {"name": "c", "spec": "s", "place": {"on": "a"}}]))
                 .contains("two parts are named 'a'")
+        );
+    }
+
+    #[test]
+    fn revision_prompt_includes_rules_component_and_request() {
+        let intent = json!({"script": {"summary": "test assembly", "components": [{"name":"shaft", "steps": []}]}});
+        let prompt = part_revision_prompt(&intent, "shaft", "make it wider");
+        assert!(prompt.contains(ASSEMBLY_PART_INSTRUCTION));
+        assert!(prompt.contains("CURRENT COMPONENT:"));
+        assert!(prompt.contains("make it wider"));
+    }
+
+    #[test]
+    fn impact_filters_invalid_and_caps_results() {
+        let names: Vec<String> = (0..12).map(|i| format!("part{i}")).collect();
+        let mut rows = vec![
+            json!({"part":"unknown","change":"x","reason":"y"}),
+            json!({"part":"part0","change":"x","reason":"y"}),
+        ];
+        rows.extend((1..12).map(|i| json!({"part":format!("part{i}"),"change":"x","reason":"y"})));
+        rows.insert(3, json!({"part":"part1","change":"x","reason":"y"}));
+        let reply = format!("```json\n{}\n```", json!({"suggestions":rows}));
+        let result = impact_suggestions(&reply, &names, &["part0".to_owned()]);
+        assert_eq!(result.len(), 8);
+        assert_eq!(result[0].part, "part1");
+        assert!(
+            !result
+                .iter()
+                .any(|s| s.part == "part0" || s.part == "unknown")
         );
     }
 

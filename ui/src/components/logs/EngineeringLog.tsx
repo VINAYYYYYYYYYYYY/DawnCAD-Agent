@@ -166,6 +166,8 @@ function BuildCard({ entry }: { entry: BuildEntry }) {
         </ul>
       ) : null}
 
+      {entry.suggestions.length > 0 ? <div><strong>Suggested changes</strong><ul>{entry.suggestions.map((suggestion, index) => <li key={index}>{suggestion.part}: {suggestion.change} — {suggestion.reason}</li>)}</ul></div> : null}
+
       {entry.files.length > 0 ? (
         <p className="eng-files">
           <FileBox size={13} aria-hidden="true" />

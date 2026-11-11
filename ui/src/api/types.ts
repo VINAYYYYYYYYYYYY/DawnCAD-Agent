@@ -242,16 +242,20 @@ export interface ChatRequest {
   conversation_id?: string;
   cad_provider?: string;
   base_design_id?: string;
+  parts?: string[];
   focus?: string;
   /** Optional bounded suffix of completed exchanges from this conversation. */
   history?: ChatHistoryMessage[];
 }
+
+export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }
 
 export interface ChatResponse {
   text: string;
   provider: string;
   model: string | null;
   offline: boolean;
+  suggestions?: Suggestion[];
   design: DesignResult | null;
   usage: ChatUsage | null;
 }

@@ -12,7 +12,7 @@ import { formatTimestamp, formatUsage, truncate } from '../lib/format';
 import { newId } from '../lib/ids';
 import { nowIso, dayBucket, relativeTime } from '../lib/time';
 import type { DayBucket } from '../lib/time';
-import type { ChatUsage, DesignResult } from '../api/types';
+import type { ChatUsage, DesignResult, Suggestion } from '../api/types';
 import {
   clearConversations as clearStored,
   deleteConversation as deleteStored,
@@ -38,6 +38,8 @@ export interface ChatMessage {
   /** The backend's `offline` flag for this turn, when it reported one. */
   offline?: boolean | null;
   /** The user row this assistant response answers, including older-turn retries. */
+  suggestions?: Suggestion[];
+  dismissedSuggestions?: number[];
   replyToMessageId?: string;
 }
 
@@ -75,6 +77,8 @@ export interface NewMessageInput {
   elapsedMs?: number | null;
   cancelled?: boolean;
   offline?: boolean | null;
+  suggestions?: Suggestion[];
+  dismissedSuggestions?: number[];
   replyToMessageId?: string;
 }
 
@@ -94,6 +98,7 @@ function newMessage(input: NewMessageInput): ChatMessage {
     elapsedMs: input.elapsedMs ?? null,
     cancelled: input.cancelled ?? false,
     offline: input.offline ?? null,
+    ...(input.suggestions ? { suggestions: input.suggestions } : {}),
     ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
   };
 }
@@ -132,6 +137,7 @@ export interface ConversationsState {
   clearAll(): Promise<void>;
   setActive(id: string | null): void;
   addMessage(id: string, input: NewMessageInput): ChatMessage | null;
+  dismissSuggestion(id: string, messageId: string, index: number): void;
   setDraft(id: string, draft: string): void;
   setProviderModel(id: string, provider: string | null, model: string | null): void;
   setCadProvider(id: string, cadProvider: string | null): void;
@@ -299,6 +305,15 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
     }));
     if (changed) persist(changed);
     return changed ? message : null;
+  },
+
+  dismissSuggestion: (id, messageId, index) => {
+    let changed: ConversationRecord | null = null;
+    set((state) => ({ items: replace(state.items, id, (record) => {
+      changed = { ...record, messages: record.messages.map((message) => message.id === messageId ? { ...message, dismissedSuggestions: [...(message.dismissedSuggestions ?? []), index] } : message) };
+      return changed;
+    }) }));
+    if (changed) persist(changed);
   },
 
   setDraft: (id, draft) => {

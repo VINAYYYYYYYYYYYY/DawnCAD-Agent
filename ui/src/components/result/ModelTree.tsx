@@ -80,7 +80,7 @@ export function parameterError(key: string, value: string): string | null {
   if (['x', 'y', 'z'].includes(key)) return Math.abs(n) <= 5000 ? null : 'Use a value between −5000 and 5000 mm.';
   return n >= 0.001 && n <= 5000 ? null : 'Use a value from 0.001 to 5000 mm.';
 }
-export function ModelTree({ design, workspaceId }: { design: DesignResult; workspaceId: string | null }) {
+export function ModelTree({ design, workspaceId, onRevisePart }: { design: DesignResult; workspaceId: string | null; onRevisePart?(part: string): void }) {
   const root = useMemo(() => modelNodes(design.script), [design.script]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['assembly', ...root.children.map((n) => n.id)]));
   const [query, setQuery] = useState('');
@@ -153,6 +153,7 @@ export function ModelTree({ design, workspaceId }: { design: DesignResult; works
           : <span className="model-tree__chevron" aria-hidden="true" />}
         <Icon className="model-tree__icon" size={14} strokeWidth={1.5} aria-hidden="true" />
         <span className="model-tree__label">{node.label}</span>
+        {node.kind === 'component' && onRevisePart ? <button type="button" onClick={(event) => { event.stopPropagation(); onRevisePart(node.label); }}>Revise this part</button> : null}
         {node.kind === 'component' ? <span className="model-tree__meta">{node.children.length} {node.children.length === 1 ? 'feature' : 'features'}</span> : null}
       </div>;
     })}</div>

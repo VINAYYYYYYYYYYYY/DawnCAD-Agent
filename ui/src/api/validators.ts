@@ -671,6 +671,13 @@ export function parseChatResponse(value: unknown): ChatResponse {
         ? null
         : parseDesignResult(design, `${path}.design`),
     usage: parseUsage(field(record, 'usage', path), `${path}.usage`),
+    ...(record.suggestions === undefined ? {} : { suggestions: asArray(record.suggestions, `${path}.suggestions`).map((entry, index) => {
+      const rowPath = `${path}.suggestions[${index}]`;
+      const row = asObject(entry, rowPath);
+      const source = requireString(row, 'source', rowPath);
+      if (source !== 'fit' && source !== 'model') return fail(`${rowPath}.source`, 'expected fit or model');
+      return { part: requireString(row, 'part', rowPath), change: requireString(row, 'change', rowPath), reason: requireString(row, 'reason', rowPath), source };
+    }) }),
   };
 }
 
@@ -976,6 +983,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'conversation_id',
     'cad_provider',
     'base_design_id',
+    'parts',
     'focus',
     'history',
     'reasoning',
@@ -1007,6 +1015,10 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   }
   if (request.base_design_id !== undefined) {
     payload.base_design_id = assertDesignId(request.base_design_id, 'base design id');
+  }
+  if (request.parts !== undefined) {
+    if (!request.base_design_id || !Array.isArray(request.parts) || request.parts.length > 64 || request.parts.some (part => typeof part !== 'string' || !part.trim() || Array.from(part.trim()).length > 64)) invalid('parts require a base design and valid part names');
+    payload.parts = request.parts.map((part) => part.trim());
   }
   const focus = assertFocus(request.focus);
   if (focus !== undefined) payload.focus = focus;

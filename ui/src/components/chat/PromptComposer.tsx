@@ -1,4 +1,4 @@
-import { ArrowUp, CheckCircle2, Square, Upload, X } from 'lucide-react';
+import { ArrowUp, Check, CheckCircle2, Square, Upload, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
@@ -29,6 +29,9 @@ export interface ComposerReviseState {
 
 export interface PromptComposerProps extends ComposerProps {
   revise?: ComposerReviseState | null;
+  reviseParts?: string[];
+  selectedParts?: string[];
+  onTogglePart?(part: string): void;
   reviseFocus?: string;
   onReviseFocusChange?(value: string): void;
   onClearRevise?(): void;
@@ -72,6 +75,9 @@ export function PromptComposer({
   disabledReason,
   banner,
   revise = null,
+  reviseParts = [],
+  selectedParts = [],
+  onTogglePart,
   reviseFocus = '',
   onReviseFocusChange,
   onClearRevise,
@@ -245,6 +251,32 @@ export function PromptComposer({
                 </button>
               ) : null}
             </div>
+            {reviseParts.length >= 2 ? (
+              <div className="chat-revise__parts" role="group" aria-label="Parts to revise">
+                <span className="chat-revise__label">
+                  {selectedParts.length === 0
+                    ? 'Parts to revise: none picked, the whole design is revised'
+                    : `Parts to revise: ${selectedParts.length} of ${reviseParts.length}; the others stay as built`}
+                </span>
+                <div className="chat-revise__part-list">
+                  {reviseParts.map((part) => {
+                    const on = selectedParts.includes(part);
+                    return (
+                      <button
+                        key={part}
+                        type="button"
+                        className="chat-revise__part"
+                        aria-pressed={on}
+                        onClick={() => onTogglePart?.(part)}
+                      >
+                        {on ? <Check size={12} aria-hidden="true" /> : null}
+                        {part}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             {onReviseFocusChange ? (
               <div className="chat-revise__focus">
                 <label className="chat-revise__label" htmlFor={focusId}>
