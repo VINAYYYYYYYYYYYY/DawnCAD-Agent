@@ -76,7 +76,10 @@ def test_driver_exports_named_bodies_and_step_parts(tmp_path: Path, fuse: bool) 
     )
     data = json.loads(inspected.read_text())
     assert data["bodies"] == [["base", 0.0, True], ["column", 10.0, True], ["screw", 30.0, True]]
-    assert sorted(data["solids"]) == [["base", 0.0], ["column", 10.0], ["screw", 30.0]]
+    # A fused pair is one solid named after its members, never two
+    # overlapping copies; unfused parts stay separate named solids.
+    expected = [["base + column", 0.0], ["screw", 30.0]] if fuse else [["base", 0.0], ["column", 10.0], ["screw", 30.0]]
+    assert sorted(data["solids"]) == expected
     assert any(label == "base + column" for label, _ in data["features"]) == fuse
     assert all(not visible for label, visible in data["features"] if label == "Assembly")
     assert result["measurement"]["volume_mm3"] == pytest.approx(1500)

@@ -436,7 +436,7 @@ def test_a_fused_script_still_exports_the_joined_result(
     )
     result, part, document = _run(monkeypatch, tmp_path, script)
 
-    assert len(part.exported) == 2
+    assert len(part.exported) == 1  # the fused result, not its two members
     exported = document.Objects[-1].Shape
     assert exported.ShapeType == "Solid"
     assert exported.Volume == pytest.approx(1_000.0)
@@ -476,7 +476,7 @@ def test_a_partial_fuse_keeps_every_placed_body_it_did_not_join(
     )
     result, part, document = _run(monkeypatch, tmp_path, script)
 
-    assert len(part.exported) == 3
+    assert len(part.exported) == 2  # the fused pair and the free part
     exported = document.Objects[-1].Shape
     assert exported.ShapeType == "Compound"
     assert len(exported.Solids) == 2

@@ -163,7 +163,7 @@ def run(
                 modules,
                 document,
                 target,
-                list(session._bodies.values()),
+                session.step_parts(),
                 request,
                 workspace=workspace,
                 max_artifact_bytes=max_artifact_bytes,
@@ -285,6 +285,21 @@ class _Session:
         shapes = [_shape_of(result) for result in self._joined_results]
         shapes.extend(_shape_of(body) for body in remaining)
         return self._occurrence_assembly(shapes)
+
+    def step_parts(self) -> list[FreeCADObject]:
+        """The objects the named STEP carries, one solid each.
+
+        Every placed body that no join used is its own named part; each
+        ``fuse`` or ``compound`` result stands in for the bodies it joined, so
+        the STEP never holds overlapping copies of fused material. A design
+        with no named bodies falls back to the plain export target.
+        """
+        bodies = list(self._bodies.values())
+        if not self._joined:
+            return bodies
+        parts = list(self._joined_results)
+        parts.extend(body for body in bodies if id(body) not in self._joined_member_ids)
+        return parts
 
     def _occurrence_shapes(self) -> list[FreeCADObject]:
         shapes: list[FreeCADObject] = []
