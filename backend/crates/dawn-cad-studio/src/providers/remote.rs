@@ -1262,6 +1262,42 @@ pub async fn chat_with_reasoning(
     conversation_id: Option<&str>,
     reasoning: Reasoning,
 ) -> Result<ChatOutcome, ProviderFailure> {
+    chat_with_limits(
+        spec,
+        model,
+        prompt,
+        allow_remote,
+        environ,
+        stored,
+        stored_options,
+        transport,
+        timeout,
+        conversation_id,
+        reasoning,
+        None,
+    )
+    .await
+}
+
+/// Send a chat request with an optional output token limit.
+///
+/// # Errors
+/// Returns the provider failure when the request fails.
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_with_limits(
+    spec: &'static ProviderSpec,
+    model: Option<&str>,
+    prompt: &str,
+    allow_remote: bool,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
+    transport: &dyn HttpTransport,
+    timeout: Duration,
+    conversation_id: Option<&str>,
+    reasoning: Reasoning,
+    max_tokens: Option<u32>,
+) -> Result<ChatOutcome, ProviderFailure> {
     if spec.protocol == Protocol::Builtin {
         return Err(ProviderFailure::Internal(
             "the built-in provider has no remote protocol".to_owned(),
@@ -1301,6 +1337,7 @@ pub async fn chat_with_reasoning(
         Protocol::BedrockConverse => bedrock_body(prompt),
         Protocol::Builtin => unreachable!("checked above"),
     };
+    let body = apply_output_cap(body, spec.protocol, max_tokens);
     let request = RemoteRequest {
         url,
         headers,
@@ -1326,8 +1363,12 @@ pub async fn chat_with_reasoning(
     };
     checked_response(&response)?;
     let (text, observed_model, reasoning, thinking_signature, usage) = match spec.protocol {
-        Protocol::OpenAiChat => read_openai_response(&response.body)?,
-        Protocol::AnthropicMessages => read_anthropic_response(&response.body)?,
+        Protocol::OpenAiChat => {
+            read_openai_response_with_cap(&response.body, max_tokens.is_some())?
+        }
+        Protocol::AnthropicMessages => {
+            read_anthropic_response_with_cap(&response.body, max_tokens.is_some())?
+        }
         Protocol::Gemini => read_gemini_response(&response.body)?,
         Protocol::BedrockConverse => read_bedrock_response(&response.body)?,
         Protocol::Builtin => unreachable!("checked above"),
@@ -1339,6 +1380,36 @@ pub async fn chat_with_reasoning(
     )
     .with_reasoning(reasoning, thinking_signature)
     .with_usage(usage))
+}
+
+fn apply_output_cap(body: Vec<u8>, protocol: Protocol, max_tokens: Option<u32>) -> Vec<u8> {
+    let Some(max_tokens) = max_tokens else {
+        return body;
+    };
+    // Every body is built as a JSON object here; one that is not is sent
+    // unchanged rather than failing the call.
+    let Ok(Value::Object(mut value)) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    // Merge into a nested config object, keeping what is already there
+    // (Gemini's thinkingConfig lives beside maxOutputTokens).
+    let mut nested = |section: &str, key: &str| {
+        let entry = value
+            .entry(section.to_owned())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Value::Object(map) = entry {
+            map.insert(key.to_owned(), max_tokens.into());
+        }
+    };
+    match protocol {
+        Protocol::OpenAiChat | Protocol::AnthropicMessages => {
+            value.insert("max_tokens".to_owned(), max_tokens.into());
+        }
+        Protocol::Gemini => nested("generationConfig", "maxOutputTokens"),
+        Protocol::BedrockConverse => nested("inferenceConfig", "maxTokens"),
+        Protocol::Builtin => {}
+    }
+    serde_json::to_vec(&Value::Object(value)).unwrap_or(body)
 }
 
 /// The shared status and bound checks of every protocol.
@@ -1505,7 +1576,15 @@ fn empty_content() -> ProviderFailure {
 }
 
 /// Parse one OpenAI-compatible chat reply.
+#[cfg(test)]
 fn read_openai_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+    read_openai_response_with_cap(data, true)
+}
+
+fn read_openai_response_with_cap(
+    data: &[u8],
+    capped: bool,
+) -> Result<ParsedChatResponse, ProviderFailure> {
     let object = read_json_object(data)?;
     let Some(Value::Array(choices)) = object.get("choices") else {
         return Err(ProviderFailure::Protocol(
@@ -1594,6 +1673,9 @@ fn read_openai_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailu
             });
         }
     }
+    if capped && first.get("finish_reason").and_then(Value::as_str) == Some("length") {
+        content = "The part reply was cut off by the output limit.".to_owned();
+    }
     if content.is_empty() {
         return Err(empty_content());
     }
@@ -1623,7 +1705,10 @@ fn read_openai_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailu
 }
 
 /// Parse one Anthropic Messages reply.
-fn read_anthropic_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailure> {
+fn read_anthropic_response_with_cap(
+    data: &[u8],
+    capped: bool,
+) -> Result<ParsedChatResponse, ProviderFailure> {
     let object = read_json_object(data)?;
     let Some(Value::Array(blocks)) = object.get("content") else {
         return Err(ProviderFailure::Protocol(
@@ -1666,6 +1751,9 @@ fn read_anthropic_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFa
             }
             _ => {}
         }
+    }
+    if capped && object.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
+        content = "The part reply was cut off by the output limit.".to_owned();
     }
     if content.is_empty() {
         return Err(empty_content());
@@ -2413,6 +2501,45 @@ mod tests {
             plain.last.lock().unwrap().as_ref().unwrap().timeout,
             Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn output_caps_use_provider_fields() {
+        let openai = apply_output_cap(
+            request_body("model", "hello"),
+            Protocol::OpenAiChat,
+            Some(16_000),
+        );
+        let anthropic = apply_output_cap(
+            anthropic_body("model", "hello"),
+            Protocol::AnthropicMessages,
+            Some(8_000),
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&openai).unwrap()["max_tokens"],
+            16_000
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&anthropic).unwrap()["max_tokens"],
+            8_000
+        );
+    }
+
+    #[test]
+    fn a_gemini_cap_keeps_the_thinking_config() {
+        let body = br#"{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}"#.to_vec();
+        let capped = apply_output_cap(body, Protocol::Gemini, Some(16_000));
+        let value: Value = serde_json::from_slice(&capped).unwrap();
+        assert_eq!(value["generationConfig"]["maxOutputTokens"], 16_000);
+        assert_eq!(value["generationConfig"]["thinkingConfig"]["thinkingBudget"], 0);
+        assert_eq!(apply_output_cap(b"not json".to_vec(), Protocol::OpenAiChat, Some(1)), b"not json");
+    }
+
+    #[test]
+    fn length_finish_is_a_refused_reply_even_if_empty() {
+        let data = br#"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#;
+        let (text, ..) = read_openai_response(data).unwrap();
+        assert!(text.contains("cut off"));
     }
 
     #[test]

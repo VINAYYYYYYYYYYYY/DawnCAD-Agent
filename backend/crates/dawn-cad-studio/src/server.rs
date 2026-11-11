@@ -2222,7 +2222,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                     records,
                     payload: serde_json::json!({"turn_id": turn_id, "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model, "reasoning": format!("{level:?}").to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
                 };
-                let result = crate::providers::dispatch_with_reasoning(
+                let result = crate::providers::dispatch_with_limits(
                     provider,
                     model.as_deref(),
                     &prompt,
@@ -2234,6 +2234,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                     timeout,
                     conversation_id.as_deref(),
                     level,
+                    purpose.output_cap(),
                 )
                 .await;
                 match &result {
@@ -2448,6 +2449,11 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
     // The token counts of the turn are every call's counts: the design call
     // and the one repair call when a design path spent it.
     let usage = turn.usage.merge(outcome.usage);
+    // Only the harness's own no-build sentence is journaled, with any quoted
+    // model text removed: the journal never stores replies.
+    let no_build_reason = (turn.design_requested && turn.design_id.is_none())
+        .then(|| chat_design::no_build_reason(&turn.text))
+        .flatten();
     if let Some(backend) = state.backend.as_ref() {
         flush_calls(backend.as_ref(), &call_records).await;
         if let Err(error) = chat_design::append_chat_turn(
@@ -2463,7 +2469,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 design_requested: turn.design_requested,
                 cad_provider: request.cad_provider.as_deref(),
                 missing: &turn.missing,
-                failure: None,
+                failure: no_build_reason.as_deref(),
                 base_design_id: request.base_design_id.as_deref(),
                 focus_chars: focus_chars(&request),
                 usage,

@@ -967,6 +967,15 @@ async fn a_part_that_cannot_be_authored_builds_nothing_and_is_named() {
     assert!(text.contains("part 'cap' could not be authored"), "{text}");
     assert_eq!(store.design_calls(), calls, "nothing was built");
     assert_eq!(transport.prompts().len(), 2, "one call and one repair");
+    let payloads = store.journal_payloads();
+    let failure = payloads.last().unwrap()["failure"]
+        .as_str()
+        .expect("failure recorded");
+    assert!(
+        failure.contains("part 'cap' could not be authored"),
+        "{failure}"
+    );
+    assert!(failure.chars().count() <= 500);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

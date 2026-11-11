@@ -294,13 +294,49 @@ pub async fn dispatch_with_reasoning(
     conversation_id: Option<&str>,
     reasoning: remote::Reasoning,
 ) -> Result<ChatOutcome, ProviderFailure> {
+    dispatch_with_limits(
+        provider,
+        model,
+        prompt,
+        allow_remote,
+        environ,
+        stored,
+        stored_options,
+        transport,
+        timeout,
+        conversation_id,
+        reasoning,
+        None,
+    )
+    .await
+}
+
+/// Dispatch a chat call with an optional output token limit.
+///
+/// # Errors
+/// Returns the typed provider failure.
+#[allow(clippy::too_many_arguments)]
+pub async fn dispatch_with_limits(
+    provider: ProviderId,
+    model: Option<&str>,
+    prompt: &str,
+    allow_remote: bool,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
+    transport: &dyn HttpTransport,
+    timeout: std::time::Duration,
+    conversation_id: Option<&str>,
+    reasoning: remote::Reasoning,
+    max_tokens: Option<u32>,
+) -> Result<ChatOutcome, ProviderFailure> {
     let spec = provider.spec();
     if spec.kind == ProviderKind::Builtin {
         return local::local_chat(prompt, model);
     }
     let prompt: Cow<'_, str> =
         Cow::Owned(dawn_cad_runtime::gateway::redact::redact_secrets(prompt).0);
-    remote::chat_with_reasoning(
+    remote::chat_with_limits(
         spec,
         model,
         prompt.as_ref(),
@@ -312,6 +348,7 @@ pub async fn dispatch_with_reasoning(
         timeout,
         conversation_id,
         reasoning,
+        max_tokens,
     )
     .await
 }

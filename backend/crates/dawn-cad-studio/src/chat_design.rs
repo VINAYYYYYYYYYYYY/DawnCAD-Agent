@@ -1726,7 +1726,10 @@ pub async fn append_chat_turn(
         ),
     );
     if let Some(failure) = record.failure {
-        payload.insert("failure".to_owned(), Value::String(failure.to_owned()));
+        payload.insert(
+            "failure".to_owned(),
+            Value::String(failure.chars().take(500).collect()),
+        );
     }
     if let Some(base_design_id) = record.base_design_id {
         payload.insert(
@@ -1874,6 +1877,16 @@ impl CallPurpose {
             Some(_) if own == Reasoning::Low => Reasoning::Low,
             Some(level) => level,
             None => own,
+        }
+    }
+
+    /// Maximum output tokens for bounded part-level calls.
+    #[must_use]
+    pub fn output_cap(self) -> Option<u32> {
+        match self {
+            Self::Part | Self::PartRepair | Self::PartRevision => Some(16_000),
+            Self::SelfCheck | Self::ImpactReview => Some(8_000),
+            _ => None,
         }
     }
 
@@ -3088,6 +3101,25 @@ async fn author_part(
     Ok(component)
 }
 
+/// The harness's "No part was built: ..." sentence from a turn's text, with
+/// every quoted model reply ("it said: ...") cut out, for the journal. `None`
+/// when the turn has no such sentence (a clarifying question, for one).
+#[must_use]
+pub fn no_build_reason(text: &str) -> Option<String> {
+    let start = text.find("No part was built")?;
+    let mut reason = String::new();
+    let mut rest = &text[start..];
+    while let Some(said) = rest.find("it said:") {
+        reason.push_str(rest[..said].trim_end_matches([' ', ';', ',']));
+        reason.push_str(" (reply not recorded)");
+        let after = &rest[said..];
+        let end = after.find([';', ')']).unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    reason.push_str(rest);
+    Some(reason.chars().take(500).collect())
+}
+
 /// Append a measured provider call without its prompt or response.
 pub async fn append_provider_call(
     backend: &dyn GeometryBackend,
@@ -3409,6 +3441,16 @@ mod tests {
     }
 
     #[test]
+    fn the_no_build_reason_keeps_the_harness_sentence_only() {
+        assert_eq!(no_build_reason("What thickness do you want?"), None);
+        let text = "Here is my plan. No part was built: 1 of 3 parts could not be authored: part 'cap': the reply held no JSON block; it said: I think the cap should; part 'nut': bad.";
+        let reason = no_build_reason(text).unwrap();
+        assert!(reason.starts_with("No part was built: 1 of 3 parts"), "{reason}");
+        assert!(!reason.contains("I think"), "{reason}");
+        assert!(reason.contains("part 'nut': bad."), "{reason}");
+    }
+
+    #[test]
     fn purpose_routes_reasoning() {
         use crate::providers::remote::Reasoning;
         use CallPurpose::*;
@@ -3421,9 +3463,15 @@ mod tests {
             PlanRepair,
             Part,
             PartRepair,
+            PartRevision,
+            ImpactReview,
             SelfCheck,
         ] {
             assert_eq!(purpose.reasoning(), Reasoning::Low);
+            assert_eq!(
+                purpose.effective_reasoning(Some(Reasoning::Off)),
+                Reasoning::Off
+            );
             assert_eq!(
                 purpose.effective_reasoning(Some(Reasoning::High)),
                 Reasoning::Low,
