@@ -34,6 +34,7 @@ from dawn_cad_agent_freecad.cad.runtime import (
     FreeCADObject,
     freecad_session,
     load_sketcher,
+    load_step_exporter,
 )
 from dawn_cad_agent_freecad.contracts import (
     ARTIFACT_DIRECTORY,
@@ -162,6 +163,7 @@ def run(
                 modules,
                 document,
                 target,
+                list(session._bodies.values()),
                 request,
                 workspace=workspace,
                 max_artifact_bytes=max_artifact_bytes,
@@ -299,7 +301,10 @@ class _Session:
         if not callable(make):
             raise FreeCADOperationError("the Part module cannot make a compound")
         self._primitive("Assembly", make(list(shapes)))
-        return self._require_feature()
+        helper = self._require_feature()
+        if hasattr(helper, "Visibility"):
+            helper.Visibility = False
+        return helper
 
     def improve(self) -> None:
         """Change the pad only when a completed solve reported a real stress."""
@@ -681,6 +686,7 @@ class _Session:
                 raise FreeCADOperationError("the shape cannot be fused")
             fused = fuse(other)
         self._primitive("Assembly", fused)
+        self._require_feature().Label = " + ".join(arguments["components"])
         self._joined = True
         self._joined_results.append(self._require_feature())
 
@@ -691,6 +697,8 @@ class _Session:
         if not callable(make):
             raise FreeCADOperationError("the Part module cannot make a compound")
         self._primitive("Compound", make(shapes))
+        if hasattr(self._require_feature(), "Visibility"):
+            self._require_feature().Visibility = False
         self._joined = True
         self._joined_results.append(self._require_feature())
 
@@ -1209,6 +1217,7 @@ def _export_all(
     modules: FreeCADModules,
     document: FreeCADObject,
     target: FreeCADObject,
+    bodies: Sequence[FreeCADObject],
     request: DesignRequest,
     *,
     workspace: Path,
@@ -1223,6 +1232,9 @@ def _export_all(
         try:
             if export_format == "fcstd":
                 document.saveAs(str(target_path))
+            elif export_format == "step" and bodies:
+                # Import uses the headless STEPCAF writer and retains object labels.
+                load_step_exporter().export(list(bodies), str(target_path))
             else:
                 modules.part.export([target], str(target_path))
         except Exception as error:

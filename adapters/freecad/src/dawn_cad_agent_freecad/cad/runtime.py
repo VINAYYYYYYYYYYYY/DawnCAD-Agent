@@ -171,6 +171,11 @@ def freecad_session(
         _restore_loader_path(introduced)
 
 
+def load_step_exporter() -> ModuleType:
+    """Load FreeCAD's headless, name-preserving STEP exporter after FreeCAD."""
+    return _import_module("Import", [])
+
+
 def load_sketcher() -> FreeCADObject:
     """Import Sketcher after FreeCAD itself has already been loaded."""
     return _import_module("Sketcher", [])

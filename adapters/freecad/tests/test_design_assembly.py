@@ -1,10 +1,8 @@
 """A place-only assembly exports its placed occurrences, not its tip feature.
 
-These tests drive ``design.run`` with the same fake FreeCAD modules the rest of
-this suite uses. They pin the export target: the finished body of every placed
-component, with its placement, is what STEP, FCStd, and the measurement
-describe. A ``fuse`` step still exports its own joined result, and a script
-with no placement still exports its tip feature.
+These tests drive ``design.run`` with fake FreeCAD modules. STEP receives each
+named body, while the measurement target preserves the assembly and fuse
+semantics independently.
 """
 
 from __future__ import annotations
@@ -280,6 +278,7 @@ def _run(
     modules = _Modules(part, document)
     monkeypatch.setattr(design, "freecad_session", modules.session)
     monkeypatch.setattr(design, "load_sketcher", lambda: _Sketcher())
+    monkeypatch.setattr(design, "load_step_exporter", lambda: part)
     calls = compile_construction(script)
     outcome = design.run(
         design.parse_request(
@@ -362,8 +361,8 @@ def test_a_place_only_assembly_exports_every_placed_body(
 ) -> None:
     result, part, document = _run(monkeypatch, tmp_path, _place_only_two())
 
-    assert len(part.exported) == 1
-    exported = part.exported[0]
+    assert len(part.exported) == 2
+    exported = document.Objects[-1].Shape
     assert exported.ShapeType == "Compound"
     assert len(exported.Solids) == 2
     assert exported.Volume == pytest.approx(1_000.0)
@@ -437,8 +436,8 @@ def test_a_fused_script_still_exports_the_joined_result(
     )
     result, part, document = _run(monkeypatch, tmp_path, script)
 
-    assert len(part.exported) == 1
-    exported = part.exported[0]
+    assert len(part.exported) == 2
+    exported = document.Objects[-1].Shape
     assert exported.ShapeType == "Solid"
     assert exported.Volume == pytest.approx(1_000.0)
     # Only the fuse created the "Assembly" feature; no occurrence compound was
@@ -475,10 +474,10 @@ def test_a_partial_fuse_keeps_every_placed_body_it_did_not_join(
             ],
         }
     )
-    result, part, _document = _run(monkeypatch, tmp_path, script)
+    result, part, document = _run(monkeypatch, tmp_path, script)
 
-    assert len(part.exported) == 1
-    exported = part.exported[0]
+    assert len(part.exported) == 3
+    exported = document.Objects[-1].Shape
     assert exported.ShapeType == "Compound"
     assert len(exported.Solids) == 2
     assert exported.Volume == pytest.approx(1_500.0)
