@@ -6,7 +6,7 @@ describe('model tree', () => {
   it('preserves components, steps and assembly operations', () => {
     const root = modelNodes({ components: [{ name: 'plate', steps: [{ op: 'sketch', profile: 'circle', diameter: 8 }, { op: 'extrude', length: 4 }] }], assembly: [{ op: 'place', component: 'plate' }] });
     expect(root.children[0]?.children.map((n) => n.label)).toEqual(['Sketch circle ⌀8', 'Extrude 4']);
-    expect(root.children[1]?.label).toBe('place plate');
+    expect(root.children[1]?.label).toBe('Place plate at (0, 0, 0 mm)');
   });
   it('validates dimensions, coordinates and angles', () => {
     expect(parameterError('width', '0')).not.toBeNull();

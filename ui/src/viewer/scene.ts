@@ -100,6 +100,10 @@ export interface ViewerHandle {
   zoomBy(factor: number): void;
   setRenderMode(mode: RenderMode): void;
   setSelected?(selected: boolean): void;
+  /** Tint these triangle ranges (`[first triangle, count]`) as selected. */
+  setHighlightRanges?(ranges: readonly (readonly [number, number])[] | null): void;
+  /** The index of the triangle under the pointer, or null. */
+  pickTriangle?(clientX: number, clientY: number): number | null;
   setGrid(visible: boolean): void;
   setAxes(visible: boolean): void;
   setEdges(visible: boolean): void;
@@ -358,6 +362,47 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   }
 
   let selected = false;
+  let highlightRanges: readonly (readonly [number, number])[] | null = null;
+  let highlightMaterial: MeshStandardMaterial | MeshLambertMaterial | null = null;
+
+  /**
+   * Split the mesh into geometry groups so the selected part's triangles draw
+   * with the accent material and the rest with the normal one. Without
+   * ranges the mesh is one group and one material again.
+   */
+  function applyHighlight(): void {
+    if (!faceMesh || !faceMaterial) return;
+    meshGeometry.clearGroups();
+    highlightMaterial?.dispose();
+    highlightMaterial = null;
+    const total = (meshGeometry.getIndex()?.count ?? 0) / 3;
+    if (!highlightRanges || highlightRanges.length === 0 || total === 0) {
+      faceMaterial.dispose();
+      faceMaterial = faceMaterialFor(renderMode);
+      faceMesh.material = faceMaterial;
+      return;
+    }
+    const wasSelected = selected;
+    selected = true;
+    highlightMaterial = faceMaterialFor(renderMode);
+    selected = wasSelected;
+    // The other parts go neutral while one is selected, so the accent never
+    // has to compete with the clay colour.
+    faceMaterial.dispose();
+    faceMaterial = faceMaterialFor('flat');
+    const ranges = [...highlightRanges].sort((a, b) => a[0] - b[0]);
+    let cursor = 0;
+    for (const [first, count] of ranges) {
+      const start = Math.max(cursor, Math.min(first, total));
+      const end = Math.min(total, first + count);
+      if (start > cursor) meshGeometry.addGroup(cursor * 3, (start - cursor) * 3, 0);
+      if (end > start) meshGeometry.addGroup(start * 3, (end - start) * 3, 1);
+      cursor = Math.max(cursor, end);
+    }
+    if (cursor < total) meshGeometry.addGroup(cursor * 3, (total - cursor) * 3, 0);
+    faceMesh.material = [faceMaterial, highlightMaterial];
+  }
+
   function faceMaterialFor(mode: RenderMode): MeshStandardMaterial | MeshLambertMaterial {
     if (mode === 'flat') {
       return new MeshLambertMaterial({
@@ -400,6 +445,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     faceMaterial = faceMaterialFor(renderMode);
     faceMesh = new Mesh(meshGeometry, faceMaterial);
     root.add(faceMesh);
+    applyHighlight();
     buildEdges();
   }
 
@@ -749,8 +795,27 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
         faceMaterial = faceMaterialFor(mode);
         faceMesh = new Mesh(meshGeometry, faceMaterial);
         root.add(faceMesh);
+        applyHighlight();
       }
       render();
+    },
+    setHighlightRanges(ranges) {
+      highlightRanges = ranges && ranges.length > 0 ? ranges : null;
+      applyHighlight();
+      render();
+    },
+    pickTriangle(clientX, clientY) {
+      if (!faceMesh) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const pointer = new Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      const raycaster = new Raycaster();
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObject(faceMesh, false)[0];
+      return hit && typeof hit.faceIndex === 'number' ? hit.faceIndex : null;
     },
     setSelected(value) {
       if (selected === value) return;
@@ -759,6 +824,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
         faceMaterial.dispose();
         faceMaterial = faceMaterialFor(renderMode);
         faceMesh.material = faceMaterial;
+        applyHighlight();
       }
       render();
     },

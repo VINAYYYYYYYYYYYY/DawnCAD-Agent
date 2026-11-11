@@ -12,6 +12,7 @@ import {
   makeEvent,
   makeSection,
 } from './result-fixtures';
+import * as designApi from '../../api/design';
 import { ResultWorkspace } from './ResultWorkspace';
 import type { ResultTab } from './ResultPanel';
 import { clearDrawingCache } from './useDrawing';
@@ -23,6 +24,7 @@ const scene = vi.hoisted(() => ({ createViewerScene: vi.fn() }));
 vi.mock('../../api/design', () => ({
   getDrawing: api.getDrawing,
   getSection: api.getSection,
+  getDesign: vi.fn(() => new Promise(() => undefined)),
 }));
 vi.mock('../../viewer/scene', () => ({ createViewerScene: scene.createViewerScene }));
 
@@ -165,7 +167,8 @@ describe('the result workspace', () => {
     expect(screen.getByRole('button', { name: 'Open playground' })).toBeInTheDocument();
   });
 
-  it('shows the dashed missing-design state instead of a fake model', () => {
+  it('shows the missing-design state when the backend cannot reload it, never a fake model', async () => {
+    vi.mocked(designApi.getDesign).mockRejectedValueOnce(new Error('404 design_not_found'));
     render(
       <Harness
         design={null}
@@ -176,8 +179,8 @@ describe('the result workspace', () => {
         journalEvents={[]}
       />,
     );
-    expect(screen.getByText('Design not available in this session')).toBeInTheDocument();
-    expect(screen.getByText(/no route that reloads a design by id/)).toBeInTheDocument();
+    expect(await screen.findByText('Design not available in this session')).toBeInTheDocument();
+    expect(screen.getByText(/could not be loaded from the backend \(404 design_not_found\)/)).toBeInTheDocument();
   });
 
   it('mounts the 3D viewer on the 3D tab', () => {

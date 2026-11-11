@@ -72,6 +72,7 @@ import type {
   SectionResponse,
   SettingsResponse,
   WorkerState,
+  DesignViewParts,
 } from './types';
 
 export class ValidationError extends Error {
@@ -560,7 +561,34 @@ function parseDesignView(value: unknown): DesignView {
     bounds: bounds(field(record, 'bounds', path), `${path}.bounds`),
     solids: requireInteger(record, 'solids', path),
     warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+    ...viewParts(record, path),
   };
+}
+
+/** The optional part runs; a malformed value is dropped, never trusted. */
+function viewParts(record: Record<string, unknown>, path: string): { parts?: DesignViewParts } {
+  const raw = record['parts'];
+  if (raw === undefined || raw === null) return {};
+  const parts = asObject(raw, `${path}.parts`);
+  const names = stringArray(field(parts, 'names', `${path}.parts`), `${path}.parts.names`);
+  const runsValue = parts['runs'];
+  if (!Array.isArray(runsValue)) return {};
+  const runs: [number, number][] = [];
+  for (const run of runsValue) {
+    if (
+      !Array.isArray(run) ||
+      run.length !== 2 ||
+      !Number.isInteger(run[0]) ||
+      !Number.isInteger(run[1]) ||
+      (run[0] as number) < -1 ||
+      (run[0] as number) >= names.length ||
+      (run[1] as number) < 1
+    ) {
+      return {};
+    }
+    runs.push([run[0] as number, run[1] as number]);
+  }
+  return { parts: { names, runs } };
 }
 
 function parseArtifacts(value: unknown): DesignArtifacts {

@@ -12,10 +12,10 @@ import {
   SquareDashed,
   TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
-import type { DesignResult } from '../../api/types';
+import type { DesignResult, DesignViewParts } from '../../api/types';
 import { formatCount, formatDimension, formatMeasuredBy } from '../../lib/format';
 import type { SectionPlane } from '../../lib/ids';
 import { cadDisplayName } from '../../lib/providerNames';
@@ -107,7 +107,17 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   cameraChangeRef.current = () => publishLabel(measurementRef.current);
 
   tapRef.current = (clientX, clientY) => {
-    if (!measureActive) return;
+    if (!measureActive) {
+      // A click on the model selects its part; a click on empty space clears.
+      const parts = design.view.parts;
+      if (!parts) return;
+      const triangle = viewerRef.current?.pickTriangle?.(clientX, clientY) ?? null;
+      const part = triangle === null ? null : partAtTriangle(parts, triangle);
+      useSelection
+        .getState()
+        .select(part === null ? null : { designId: design.design_id, id: `component-${part}`, kind: 'component' });
+      return;
+    }
     const viewer = viewerRef.current;
     if (!viewer) return;
     const point = viewer.pick(clientX, clientY);
@@ -207,6 +217,17 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   useEffect(() => {
     viewerRef.current?.setSelected?.(selected);
   }, [selected, status, renderMode]);
+
+  // A multi-part design carries which part each run of triangles belongs to:
+  // the selected part (or the part of a selected feature) is tinted.
+  const selectedPart = selectedPartIndex(selection, design.design_id);
+  const highlight = useMemo(
+    () => (selectedPart === null ? null : partRanges(design.view.parts, selectedPart)),
+    [design.view.parts, selectedPart],
+  );
+  useEffect(() => {
+    viewerRef.current?.setHighlightRanges?.(highlight);
+  }, [highlight, status, renderMode]);
 
   useEffect(() => {
     viewerRef.current?.setRenderMode(renderMode);
@@ -549,4 +570,36 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
       </div>
     </div>
   );
+}
+
+/** The part index a selection points at: a part, or the part of a feature. */
+export function selectedPartIndex(
+  selection: { designId: string; id: string } | null,
+  designId: string,
+): number | null {
+  if (!selection || selection.designId !== designId) return null;
+  const match = /^component-(\d+)/.exec(selection.id);
+  return match ? Number(match[1]) : null;
+}
+
+/** The `[first triangle, count]` ranges of one part. */
+export function partRanges(parts: DesignViewParts | undefined, part: number): [number, number][] | null {
+  if (!parts) return null;
+  const ranges: [number, number][] = [];
+  let at = 0;
+  for (const [index, count] of parts.runs) {
+    if (index === part) ranges.push([at, count]);
+    at += count;
+  }
+  return ranges.length > 0 ? ranges : null;
+}
+
+/** The part a triangle belongs to, or null when no part holds it. */
+export function partAtTriangle(parts: DesignViewParts, triangle: number): number | null {
+  let at = 0;
+  for (const [index, count] of parts.runs) {
+    if (triangle < at + count) return index >= 0 ? index : null;
+    at += count;
+  }
+  return null;
 }

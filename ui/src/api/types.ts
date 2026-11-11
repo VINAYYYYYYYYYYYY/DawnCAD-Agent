@@ -170,6 +170,17 @@ export interface DesignView {
   bounds: Bounds;
   solids: number;
   warnings: string[];
+  /**
+   * Which part each run of triangles belongs to, for selection and highlight
+   * only: `runs` is `[part index, triangle count]` in mesh order, with -1 for
+   * triangles no part's analytic box holds. Absent for a single-part design.
+   */
+  parts?: DesignViewParts;
+}
+
+export interface DesignViewParts {
+  names: string[];
+  runs: [number, number][];
 }
 
 export interface DesignArtifacts {

@@ -218,6 +218,18 @@ fn view_document(outcome: &DesignOutcome) -> Value {
         "solids".to_owned(),
         Value::Number(Number::from(outcome.view_solids)),
     );
+    // Which part each run of triangles belongs to, for selection and
+    // highlight in the viewer; absent for a single-part design.
+    if let Some(parts) = crate::assembly::triangle_part_runs(
+        &serde_json::json!({"script": to_response_value(&outcome.script)}),
+        &outcome.view.positions,
+        &outcome.view.indices,
+    ) {
+        map.insert(
+            "parts".to_owned(),
+            serde_json::to_value(parts).expect("part runs serialize"),
+        );
+    }
     map.insert(
         "warnings".to_owned(),
         Value::Array(

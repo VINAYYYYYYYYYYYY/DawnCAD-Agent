@@ -2,6 +2,7 @@ import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Box, FileX2, X } from 'lucide-react';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { getDesign } from '../../api/design';
 import type { DesignResult, JournalEvent, SectionResponse } from '../../api/types';
 import type { ArtifactKind, SectionPlane } from '../../lib/ids';
 import { shortId } from '../../lib/ids';
@@ -107,6 +108,24 @@ export function ResultWorkspace({
   );
 
   const [sectionEnabled, setSectionEnabled] = useState(true);
+  // A design from the journal (a build in another session or the Builds
+  // screen) is fetched by id, so opening it shows the model, not a dead end.
+  const [reload, setReload] = useState<{ id: string | null; state: 'idle' | 'loading' | 'failed'; error: string | null }>({ id: null, state: 'idle', error: null });
+  useEffect(() => {
+    if (!missingDesignId) return;
+    let cancelled = false;
+    setReload({ id: missingDesignId, state: 'loading', error: null });
+    getDesign(missingDesignId)
+      .then((loaded) => {
+        if (!cancelled) useDesigns.getState().put(loaded);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setReload({ id: missingDesignId, state: 'failed', error: error instanceof Error ? error.message : null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [missingDesignId]);
   const [plane, setPlane] = useState<SectionPlane>('XZ');
   const [midplane, setMidplane] = useState(true);
   const [offsetMm, setOffsetMm] = useState(0);
@@ -204,11 +223,15 @@ export function ResultWorkspace({
         <div className="result-panel__body">
           {!design ? (
             missingDesignId ? (
-              <EmptyState
-                icon={FileX2}
-                title="Design not available in this session"
-                description={`${shortId(missingDesignId)} is not held in this session. The backend has no route that reloads a design by id; its journal events remain.`}
-              />
+              reload.id === missingDesignId && reload.state === 'loading' ? (
+                <EmptyState icon={Box} title="Loading the design" description={`Fetching ${shortId(missingDesignId)} from the backend.`} />
+              ) : (
+                <EmptyState
+                  icon={FileX2}
+                  title="Design not available in this session"
+                  description={`${shortId(missingDesignId)} could not be loaded from the backend${reload.error ? ` (${reload.error})` : ''}; its journal events remain.`}
+                />
+              )
             ) : (
               <EmptyState
                 icon={Box}

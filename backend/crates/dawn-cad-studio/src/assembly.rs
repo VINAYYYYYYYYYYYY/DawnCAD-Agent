@@ -1274,14 +1274,32 @@ pub fn script_fit_notes(intent: &Value) -> Vec<String> {
 
 #[must_use]
 pub fn script_fit_results(intent: &Value) -> Vec<FitResult> {
-    let Some(components) = intent
-        .pointer("/script/components")
-        .and_then(Value::as_array)
-    else {
+    let Some(parts) = placed_parts(intent) else {
         return Vec::new();
     };
+    named_fit_results(
+        &parts.names,
+        &parts.fuse,
+        &parts.geometry,
+        &parts.translations,
+    )
+}
+
+/// The named parts of a validated multi-part script, with their analytic
+/// shapes, `place` translations and fuse groups.
+struct PlacedParts {
+    names: Vec<String>,
+    geometry: Vec<PartGeometry>,
+    translations: Vec<[f64; 3]>,
+    fuse: Vec<Vec<String>>,
+}
+
+fn placed_parts(intent: &Value) -> Option<PlacedParts> {
+    let components = intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)?;
     if components.len() < 2 {
-        return Vec::new();
+        return None;
     }
     let assembly = intent
         .pointer("/script/assembly")
@@ -1319,7 +1337,138 @@ pub fn script_fit_results(intent: &Value) -> Vec<FitResult> {
                 .collect()
         })
         .collect();
-    named_fit_results(&names, &fuse, &geometry, &translations)
+    Some(PlacedParts {
+        names,
+        geometry,
+        translations,
+        fuse,
+    })
+}
+
+/// Which part each run of display-mesh triangles belongs to.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PartRuns {
+    /// The part names, in script order.
+    pub names: Vec<String>,
+    /// `[part index, triangle count]` in mesh order; index -1 when no part's
+    /// analytic box holds the triangle.
+    pub runs: Vec<(i64, usize)>,
+}
+
+/// Tag the display mesh's triangles with the parts of a multi-part script.
+///
+/// The mesh is the engine's STEP re-imported as one buffer, so it carries no
+/// part names. Each triangle goes to the part whose placed analytic box
+/// (revolve bands, extrudes) holds its centre most tightly; nested parts
+/// (a screw in a nut) resolve to the inner one. This is a display mapping
+/// for selection and highlight only, never a measurement.
+#[must_use]
+pub fn triangle_part_runs(intent: &Value, positions: &[f64], indices: &[u32]) -> Option<PartRuns> {
+    let parts = placed_parts(intent)?;
+    let placed: Vec<PartGeometry> = parts
+        .geometry
+        .iter()
+        .zip(&parts.translations)
+        .map(|(shape, by)| shape.shifted(*by))
+        .collect();
+    let point = |index: u32| -> Option<[f64; 3]> {
+        let at = usize::try_from(index).ok()? * 3;
+        Some([
+            *positions.get(at)?,
+            *positions.get(at + 1)?,
+            *positions.get(at + 2)?,
+        ])
+    };
+    // First tag every triangle by the tightest box that holds its centre.
+    let mut tags: Vec<i64> = Vec::with_capacity(indices.len() / 3);
+    for corners in indices.chunks_exact(3) {
+        let centre = match (point(corners[0]), point(corners[1]), point(corners[2])) {
+            (Some(a), Some(b), Some(c)) => [
+                (a[0] + b[0] + c[0]) / 3.0,
+                (a[1] + b[1] + c[1]) / 3.0,
+                (a[2] + b[2] + c[2]) / 3.0,
+            ],
+            _ => [f64::NAN; 3],
+        };
+        let mut best: (i64, f64) = (-1, f64::INFINITY);
+        for (index, part) in placed.iter().enumerate() {
+            for solid in &part.solids {
+                let inside = (0..3).all(|axis| {
+                    centre[axis] >= solid.min[axis] - TOUCH_MM
+                        && centre[axis] <= solid.max[axis] + TOUCH_MM
+                });
+                if !inside {
+                    continue;
+                }
+                let volume: f64 = (0..3)
+                    .map(|axis| (solid.max[axis] - solid.min[axis]).max(TOUCH_MM))
+                    .product();
+                if volume < best.1 {
+                    best = (i64::try_from(index).unwrap_or(-1), volume);
+                }
+            }
+        }
+        tags.push(best.0);
+    }
+    // The tessellation gives every CAD face its own vertices, so triangles
+    // that share a vertex belong to one face, and one face belongs to one
+    // part: each face takes the tag most of its triangles have. A cylinder
+    // bore whose chord centres dip into a neighbour's box stays whole.
+    let triangles = tags.len();
+    let mut parent: Vec<usize> = (0..triangles).collect();
+    fn root(parent: &mut [usize], mut at: usize) -> usize {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    }
+    let mut owner_of_vertex: std::collections::HashMap<u32, usize> =
+        std::collections::HashMap::new();
+    for (triangle, corners) in indices.chunks_exact(3).enumerate() {
+        for vertex in corners {
+            match owner_of_vertex.get(vertex) {
+                Some(&other) => {
+                    let (a, b) = (root(&mut parent, triangle), root(&mut parent, other));
+                    if a != b {
+                        parent[a] = b;
+                    }
+                }
+                None => {
+                    owner_of_vertex.insert(*vertex, triangle);
+                }
+            }
+        }
+    }
+    let mut votes: std::collections::HashMap<usize, std::collections::HashMap<i64, usize>> =
+        std::collections::HashMap::new();
+    for (triangle, tag) in tags.iter().enumerate() {
+        let face = root(&mut parent, triangle);
+        *votes.entry(face).or_default().entry(*tag).or_default() += 1;
+    }
+    let winner: std::collections::HashMap<usize, i64> = votes
+        .into_iter()
+        .map(|(face, counts)| {
+            let tag = counts
+                .into_iter()
+                .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+                .map_or(-1, |(tag, _)| tag);
+            (face, tag)
+        })
+        .collect();
+    let mut runs: Vec<(i64, usize)> = Vec::new();
+    for triangle in 0..triangles {
+        let face = root(&mut parent, triangle);
+        let tag = winner.get(&face).copied().unwrap_or(-1);
+        match runs.last_mut() {
+            Some((part, count)) if *part == tag => *count += 1,
+            _ => runs.push((tag, 1)),
+        }
+    }
+    Some(PartRuns {
+        names: parts.names,
+        runs,
+    })
 }
 
 /// The prompt that asks for a multi-part script again, as a plan.
@@ -2123,5 +2272,28 @@ mod tests {
         );
         let notes = overlap_notes(&plan, &geometry, &translations);
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn display_triangles_are_tagged_with_the_part_that_holds_them() {
+        let intent = json!({"script": {"components": [
+            {"name": "base", "steps": [{"op": "sketch", "profile": "rectangle", "width": 100, "height": 100, "x": -50, "y": -50}, {"op": "extrude", "length": 10}]},
+            {"name": "post", "steps": [{"op": "sketch", "profile": "circle", "diameter": 20}, {"op": "extrude", "length": 50}]}
+        ], "assembly": [
+            {"op": "place", "component": "base"},
+            {"op": "place", "component": "post", "z": 10}
+        ]}});
+        // Two triangles in the base slab, one high on the post, one far away.
+        let positions = [
+            -40.0, -40.0, 5.0, -30.0, -40.0, 5.0, -40.0, -30.0, 5.0, 30.0, 30.0, 5.0, 40.0, 30.0,
+            5.0, 30.0, 40.0, 5.0, 0.0, 0.0, 40.0, 5.0, 0.0, 40.0, 0.0, 5.0, 40.0, 500.0, 500.0,
+            500.0, 501.0, 500.0, 500.0, 500.0, 501.0, 500.0,
+        ];
+        let indices: Vec<u32> = (0..12).collect();
+        let runs = triangle_part_runs(&intent, &positions, &indices).expect("multi-part");
+        assert_eq!(runs.names, vec!["base".to_owned(), "post".to_owned()]);
+        assert_eq!(runs.runs, vec![(0, 2), (1, 1), (-1, 1)]);
+        let single = json!({"script": {"components": [{"name": "a", "steps": []}]}});
+        assert!(triangle_part_runs(&single, &positions, &indices).is_none());
     }
 }

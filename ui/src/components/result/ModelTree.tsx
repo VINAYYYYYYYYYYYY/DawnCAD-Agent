@@ -7,7 +7,9 @@ import { useSelection } from '../../state/selection';
 import { useWorkspaces } from '../../state/workspaces';
 import { useDesigns } from '../../state/designs';
 import { describeFeature } from '../chat/WorkspaceControls';
+import { ArrowUpFromLine, Box, Boxes, ChevronRight, CircleDot, Combine, Move, PenLine, RotateCw, Search, Spline, Square } from 'lucide-react';
 import { Button } from '../shared/Button';
+import { Input } from '../shared/Input';
 import { LazyBoundary } from '../shared/LazyBoundary';
 const View3D = lazy(async () => ({ default: (await import('./View3D')).View3D }));
 import '../../styles/model-tree.css';
@@ -25,9 +27,52 @@ export function modelNodes(script: Record<string, unknown>): Node {
     }) };
   });
   const assembly = Array.isArray(script.assembly) ? script.assembly : [];
-  assembly.forEach((item, index) => { const op = object(item); parts.push({ id: `assembly-${index}`, kind: 'feature', label: `${typeof op.op === 'string' ? op.op : 'Assembly operation'} ${typeof op.component === 'string' ? op.component : Array.isArray(op.components) ? op.components.join(', ') : ''}`, parameters: op, children: [] }); });
+  assembly.forEach((item, index) => { const op = object(item); parts.push({ id: `assembly-${index}`, kind: 'feature', label: assemblyLabel(op), parameters: op, children: [] }); });
   return { id: 'assembly', label: 'Assembly', kind: 'assembly', children: parts };
 }
+/** "Place base at (0, 0, 10 mm)" or "Fuse body, nut": the assembly step in words. */
+function assemblyLabel(op: Record<string, unknown>): string {
+  const coordinate = (key: string): string => (typeof op[key] === 'number' ? String(op[key]) : '0');
+  if (op.op === 'place' && typeof op.component === 'string') {
+    return `Place ${op.component} at (${coordinate('x')}, ${coordinate('y')}, ${coordinate('z')} mm)`;
+  }
+  const names = Array.isArray(op.components) ? op.components.filter((name) => typeof name === 'string').join(', ') : '';
+  if (op.op === 'fuse') return `Fuse ${names}`;
+  if (op.op === 'compound') return `Group ${names}`;
+  return typeof op.op === 'string' ? op.op : 'Assembly step';
+}
+
+const PARAMETER_LABELS: Record<string, string> = {
+  diameter: 'Diameter', width: 'Width', height: 'Height', length: 'Length', angle: 'Angle',
+  pitch: 'Pitch', x: 'X', y: 'Y', z: 'Z',
+};
+
+/** The fields an operation actually uses; the normalised script carries the rest as defaults. */
+const OPERATION_FIELDS: Record<string, readonly string[]> = {
+  sketch: ['profile', 'plane', 'width', 'height', 'diameter', 'x', 'y', 'points'],
+  extrude: ['length', 'reversed'],
+  pocket: ['length'],
+  revolve: ['angle'],
+  helix: ['diameter', 'pitch', 'length'],
+  place: ['component', 'x', 'y', 'z'],
+  fuse: ['components'],
+  compound: ['components'],
+};
+
+function relevantParameter(op: unknown, key: string, value: unknown): boolean {
+  if (key === 'op' || value === null || value === undefined) return false;
+  if (key === 'reversed' && value === false) return false;
+  const fields = typeof op === 'string' ? OPERATION_FIELDS[op] : undefined;
+  return fields ? fields.includes(key) : true;
+}
+
+function iconFor(node: Node) {
+  if (node.kind === 'assembly') return Boxes;
+  if (node.kind === 'component') return Box;
+  const op = typeof node.parameters?.op === 'string' ? node.parameters.op : '';
+  return { sketch: PenLine, extrude: ArrowUpFromLine, pocket: CircleDot, revolve: RotateCw, helix: Spline, place: Move, fuse: Combine }[op] ?? Square;
+}
+
 export function parameterError(key: string, value: string): string | null {
   if (!value.trim() || !Number.isFinite(Number(value))) return 'Enter a finite number.';
   const n = Number(value);
@@ -88,19 +133,45 @@ export function ModelTree({ design, workspaceId }: { design: DesignResult; works
     } catch (e) { setError(`${selected.label}: ${e instanceof Error ? e.message : 'Build failed.'}`); }
     finally { setBusy(false); }
   }
+  const resetValues = () => {
+    setValues(Object.fromEntries(Object.entries(selected?.parameters ?? {}).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, String(v)])));
+    setPreview(null);
+    setError(null);
+  };
   return <div className="model-tree">
-    <label>Search model <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or type" /></label>
-    {!design.verified && <p role="status">Design not verified{design.checks.some((c) => c.status === 'failed') ? ' · checks failed' : ''}. Feature-level status was not reported.</p>}
-    <div role="tree" aria-label="Model tree">{visible.map(({ node, level }, index) => <div key={node.id} role="treeitem" aria-level={level} aria-expanded={node.children.length ? term ? true : expanded.has(node.id) : undefined} aria-selected={selected?.id === node.id} tabIndex={index === 0 ? 0 : -1} className="model-tree__item" style={{ paddingInlineStart: `calc(var(--space-3) * ${level - 1})` }} onKeyDown={(e) => onKey(e, index, node)} onClick={() => select({ designId: design.design_id, id: node.id, kind: node.kind })}>
-      {node.children.length > 0 && <button type="button" tabIndex={-1} aria-label={`${expanded.has(node.id) ? 'Collapse' : 'Expand'} ${node.label}`} onClick={(e) => { e.stopPropagation(); toggle(node.id); }}>{term || expanded.has(node.id) ? '▾' : '▸'}</button>} {node.label}
-    </div>)}</div>
-    {selected?.kind === 'feature' && <section aria-label="Feature inspector"><h3>{selected.label}</h3>
-      {Object.entries(selected.parameters ?? {}).filter(([k]) => k !== 'op').map(([key, value]) => typeof value === 'number' ? <label key={key}>{key} ({key === 'angle' ? 'degrees' : 'mm'}) <input type="number" value={values[key] ?? ''} onChange={(e) => { setValues({ ...values, [key]: e.target.value }); setPreview(null); setError(null); }} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? `error-${key}` : undefined} />{errors[key] && <span id={`error-${key}`} role="alert">{errors[key]}</span>}</label> : <p key={key}>{key}: {typeof value === 'object' ? JSON.stringify(value) : String(value)}</p>)}
-      {dependents.length > 0 && <p>Later features affected: {dependents.map((n) => n.label).join(', ')}.</p>}
-      {editable && <div className="row"><Button size="sm" disabled={!valid || busy} onClick={() => void build(false)}>Preview</Button><Button size="sm" disabled={!valid || busy || !canApply} onClick={() => void build(true)}>Apply</Button><Button size="sm" disabled={busy} onClick={() => { setValues(Object.fromEntries(Object.entries(selected.parameters ?? {}).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, String(v)]))); setPreview(null); setError(null); }}>Cancel</Button></div>}
-      {editable && !canApply && <p>{pending ? 'Resolve the pending proposal before applying another edit.' : 'Apply is available for the approved workspace model.'}</p>}
-      {canApply && <p>Apply stages a proposal for approval; it does not change the committed model.</p>}
-      {error && <p role="alert">{error}</p>}{preview && <><p role="status">Preview {preview.verified ? 'built and verified' : 'built; not verified'}.</p><LazyBoundary label="Preview viewer"><View3D design={preview} /></LazyBoundary></>}
+    <div className="model-tree__search">
+      <Search size={14} strokeWidth={1.5} aria-hidden="true" />
+      <Input type="search" aria-label="Search model" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search parts and features" />
+    </div>
+    {!design.verified && <p className="model-tree__notice" role="status">Design not verified{design.checks.some((c) => c.status === 'failed') ? ' · checks failed' : ''}. The engine does not report which feature failed.</p>}
+    <div className="model-tree__list" role="tree" aria-label="Model tree">{visible.length === 0 ? <p className="model-tree__empty">Nothing matches “{query.trim()}”.</p> : visible.map(({ node, level }, index) => {
+      const Icon = iconFor(node);
+      const open = node.children.length > 0 && (term ? true : expanded.has(node.id));
+      return <div key={node.id} role="treeitem" aria-level={level} aria-expanded={node.children.length ? open : undefined} aria-selected={selected?.id === node.id} tabIndex={index === 0 ? 0 : -1} className="model-tree__item" data-kind={node.kind} style={{ paddingInlineStart: `calc(var(--space-4) + ${level - 1} * 16px)` }} onKeyDown={(e) => onKey(e, index, node)} onClick={() => select({ designId: design.design_id, id: node.id, kind: node.kind })}>
+        {node.children.length > 0
+          ? <button type="button" className="model-tree__chevron" tabIndex={-1} aria-label={`${open ? 'Collapse' : 'Expand'} ${node.label}`} data-open={open} onClick={(e) => { e.stopPropagation(); toggle(node.id); }}><ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" /></button>
+          : <span className="model-tree__chevron" aria-hidden="true" />}
+        <Icon className="model-tree__icon" size={14} strokeWidth={1.5} aria-hidden="true" />
+        <span className="model-tree__label">{node.label}</span>
+        {node.kind === 'component' ? <span className="model-tree__meta">{node.children.length} {node.children.length === 1 ? 'feature' : 'features'}</span> : null}
+      </div>;
+    })}</div>
+    {selected?.kind === 'feature' && <section className="model-inspector" aria-label="Feature inspector">
+      <header className="model-inspector__head"><span className="model-inspector__eyebrow">Feature</span><h3>{selected.label}</h3></header>
+      <div className="model-inspector__grid">
+        {Object.entries(selected.parameters ?? {}).filter(([key, value]) => relevantParameter(selected.parameters?.op, key, value)).map(([key, value]) => typeof value === 'number'
+          ? <Input key={key} label={`${PARAMETER_LABELS[key] ?? key} (${key === 'angle' ? '°' : 'mm'})`} type="number" mono value={values[key] ?? ''} error={errors[key] ?? null} readOnly={!editable} onChange={(e) => { setValues({ ...values, [key]: e.target.value }); setPreview(null); setError(null); }} />
+          : <div key={key} className="model-inspector__fact"><span>{PARAMETER_LABELS[key] ?? key}</span><span>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</span></div>)}
+      </div>
+      {dependents.length > 0 && <p className="model-inspector__note">Changing this also affects the later features of this part: {dependents.map((n) => n.label).join(', ')}.</p>}
+      {editable && <div className="model-inspector__actions">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={resetValues}>Cancel</Button>
+        <Button size="sm" disabled={!valid || busy} onClick={() => void build(false)}>Preview</Button>
+        <Button size="sm" variant="primary" disabled={!valid || busy || !canApply} onClick={() => void build(true)}>Apply</Button>
+      </div>}
+      {editable && <p className="model-inspector__note">{!canApply ? (pending ? 'Resolve the pending proposal before applying another edit.' : 'Apply works on the approved workspace model; Preview builds a copy without changing anything.') : 'Apply stages a proposal for your approval; the committed model does not change until you approve.'}</p>}
+      {error && <p className="model-inspector__error" role="alert">{error}</p>}
+      {preview && <><p className="model-inspector__note" role="status">Preview {preview.verified ? 'built and verified' : 'built; not verified'}.</p><LazyBoundary label="Preview viewer"><View3D design={preview} /></LazyBoundary></>}
     </section>}
   </div>;
 }
