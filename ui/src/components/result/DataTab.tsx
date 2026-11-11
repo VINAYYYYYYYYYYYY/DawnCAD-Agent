@@ -227,7 +227,9 @@ export function DataTab({ design }: DataTabProps) {
               </tr>
             </thead>
             <tbody>
-              {checks.map((check) => (
+              {(['passed', 'failed', 'not_reported'] as const).map((status) => (
+                <tr key={status}><th colSpan={6} scope="rowgroup">{status === 'passed' ? 'Pass' : status === 'failed' ? 'Fail' : 'Not run'}</th></tr>
+              )).flatMap((heading, index) => [heading, ...checks.filter((check) => check.status === (['passed', 'failed', 'not_reported'] as const)[index]).map((check) => (
                 <tr
                   key={check.id}
                   className={
@@ -238,7 +240,7 @@ export function DataTab({ design }: DataTabProps) {
                         : 'result-data__check'
                   }
                 >
-                  <th scope="row">{check.label}</th>
+                  <th scope="row">{check.label}<div>Engine check · {design.measured_by}</div></th>
                   <td className="mono">{formatCheckValue(check.expected, null)}</td>
                   <td className="mono">{formatCheckValue(check.measured, null)}</td>
                   <td className="mono">{formatNumber(check.tolerance)}</td>
@@ -257,9 +259,14 @@ export function DataTab({ design }: DataTabProps) {
                     </Badge>
                   </td>
                 </tr>
-              ))}
+              ))])}
             </tbody>
           </table>
+        )}
+        <h4>Warning</h4>
+        <p className="result-data__muted">Analytic fit checks use bounding boxes and inferred holes, not exact solids; results are advisory.</p>
+        {(design.fit ?? []).length === 0 ? <p className="result-data__muted">No fit warnings reported.</p> : (
+          <ul>{design.fit?.map((fit, index) => <li key={index}><strong>{fit.kind === 'overlap' ? 'Overlap' : 'Tight fit'}: {fit.parts.join(' / ')}</strong> · Analytic fit check · {fit.message}</li>)}</ul>
         )}
       </section>
 
@@ -290,8 +297,7 @@ export function DataTab({ design }: DataTabProps) {
           </div>
         </dl>
         <p className="result-data__declared-note">
-          The backend reports declared limits only. Dawn CAD computes no fits, GD&amp;T or tolerance
-          stacks.
+          The backend reports declared limits only. GD&amp;T and tolerance stacks are not analysed.
         </p>
       </section>
 

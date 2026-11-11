@@ -149,6 +149,12 @@ describe('design result', () => {
     expect(parsed.checks[0]?.status).toBe('passed');
   });
 
+  it('validates optional analytic fit results', () => {
+    const fit = { kind: 'overlap', parts: ['base', 'shaft'], region_mm: { min: [0, 0, 0], max: [1, 2, 3] }, message: 'Overlap' };
+    expect(parseDesignResult(design({ fit: [fit] })).fit).toEqual([fit]);
+    expect(() => parseDesignResult(design({ fit: [{ ...fit, parts: ['base'] }] }))).toThrow(ValidationError);
+  });
+
   it('refuses a malformed design rather than half-rendering it', () => {
     expect(() => parseDesignResult(design({ design_id: 'short' }))).toThrow(ValidationError);
     expect(() =>

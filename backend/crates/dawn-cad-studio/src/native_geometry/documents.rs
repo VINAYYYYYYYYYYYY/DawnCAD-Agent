@@ -52,6 +52,15 @@ pub fn design_document(outcome: &DesignOutcome) -> Value {
         "checks".to_owned(),
         Value::Array(outcome.checks.iter().map(check_document).collect()),
     );
+    let fit = crate::assembly::script_fit_results(
+        &serde_json::json!({"script": to_response_value(&outcome.script)}),
+    );
+    if !fit.is_empty() {
+        map.insert(
+            "fit".to_owned(),
+            serde_json::to_value(fit).expect("fit results serialize"),
+        );
+    }
     map.insert("verified".to_owned(), Value::Bool(outcome.verified));
     map.insert("view".to_owned(), view_document(outcome));
     map.insert("artifacts".to_owned(), artifacts_document(outcome));

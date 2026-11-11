@@ -1185,6 +1185,33 @@ pub fn named_overlap_notes(
     geometry: &[PartGeometry],
     translations: &[[f64; 3]],
 ) -> Vec<String> {
+    named_fit_results(names, fuse, geometry, translations)
+        .into_iter()
+        .map(|result| result.message)
+        .collect()
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct FitResult {
+    pub kind: &'static str,
+    pub parts: [String; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region_mm: Option<FitRegion>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct FitRegion {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+fn named_fit_results(
+    names: &[String],
+    fuse: &[Vec<String>],
+    geometry: &[PartGeometry],
+    translations: &[[f64; 3]],
+) -> Vec<FitResult> {
     let placed: Vec<PartGeometry> = geometry
         .iter()
         .zip(translations)
@@ -1204,8 +1231,17 @@ pub fn named_overlap_notes(
             if placed[i].bounds.intersection(placed[j].bounds).is_none() {
                 continue;
             }
-            if let Some(note) = pair_note(a_name, &placed[i], b_name, &placed[j]) {
-                notes.push(note);
+            if let Some((kind, region, message)) = pair_note(a_name, &placed[i], b_name, &placed[j])
+            {
+                notes.push(FitResult {
+                    kind,
+                    parts: [a_name.clone(), b_name.clone()],
+                    region_mm: region.map(|bounds| FitRegion {
+                        min: bounds.min,
+                        max: bounds.max,
+                    }),
+                    message,
+                });
                 if notes.len() >= MAX_OVERLAP_NOTES {
                     return notes;
                 }
@@ -1230,6 +1266,14 @@ pub fn script_component_count(intent: &Value) -> usize {
 /// its `fuse` steps; a part whose shape cannot be read is left out.
 #[must_use]
 pub fn script_fit_notes(intent: &Value) -> Vec<String> {
+    script_fit_results(intent)
+        .into_iter()
+        .map(|result| result.message)
+        .collect()
+}
+
+#[must_use]
+pub fn script_fit_results(intent: &Value) -> Vec<FitResult> {
     let Some(components) = intent
         .pointer("/script/components")
         .and_then(Value::as_array)
@@ -1275,7 +1319,7 @@ pub fn script_fit_notes(intent: &Value) -> Vec<String> {
                 .collect()
         })
         .collect();
-    named_overlap_notes(&names, &fuse, &geometry, &translations)
+    named_fit_results(&names, &fuse, &geometry, &translations)
 }
 
 /// The prompt that asks for a multi-part script again, as a plan.
@@ -1414,8 +1458,13 @@ pub fn present_features(component: &Value) -> Vec<String> {
         .collect()
 }
 
-fn pair_note(a_name: &str, a: &PartGeometry, b_name: &str, b: &PartGeometry) -> Option<String> {
-    let mut tight: Option<String> = None;
+fn pair_note(
+    a_name: &str,
+    a: &PartGeometry,
+    b_name: &str,
+    b: &PartGeometry,
+) -> Option<(&'static str, Option<Aabb>, String)> {
+    let mut tight = None;
     for (index_a, solid_a) in a.solids.iter().enumerate() {
         for (index_b, solid_b) in b.solids.iter().enumerate() {
             let Some(overlap) = solid_a.intersection(*solid_b) else {
@@ -1426,20 +1475,28 @@ fn pair_note(a_name: &str, a: &PartGeometry, b_name: &str, b: &PartGeometry) -> 
             match (through_a, through_b) {
                 (Some(Fit::Clear), _) | (_, Some(Fit::Clear)) => {}
                 (Some(Fit::Tight(hole, size)), _) => {
-                    tight.get_or_insert_with(|| tight_note(b_name, a_name, hole, size));
+                    tight.get_or_insert_with(|| {
+                        ("tight_fit", None, tight_note(b_name, a_name, hole, size))
+                    });
                 }
                 (_, Some(Fit::Tight(hole, size))) => {
-                    tight.get_or_insert_with(|| tight_note(a_name, b_name, hole, size));
+                    tight.get_or_insert_with(|| {
+                        ("tight_fit", None, tight_note(a_name, b_name, hole, size))
+                    });
                 }
                 (None, None) => {
-                    return Some(format!(
-                        "'{a_name}' and '{b_name}' overlap at x {:.1}..{:.1}, y {:.1}..{:.1}, z {:.1}..{:.1} mm, and neither has a hole there for the other to pass through.",
-                        overlap.min[0],
-                        overlap.max[0],
-                        overlap.min[1],
-                        overlap.max[1],
-                        overlap.min[2],
-                        overlap.max[2]
+                    return Some((
+                        "overlap",
+                        Some(overlap),
+                        format!(
+                            "'{a_name}' and '{b_name}' overlap at x {:.1}..{:.1}, y {:.1}..{:.1}, z {:.1}..{:.1} mm, and neither has a hole there for the other to pass through.",
+                            overlap.min[0],
+                            overlap.max[0],
+                            overlap.min[1],
+                            overlap.max[1],
+                            overlap.min[2],
+                            overlap.max[2]
+                        ),
                     ));
                 }
             }
@@ -2008,6 +2065,16 @@ mod tests {
             {"op": "place", "component": "top_pad", "x": 0, "y": 0, "z": 615}
         ]}});
         assert_eq!(script_component_count(&intent), 4);
+        let results = script_fit_results(&intent);
+        let collision = results
+            .iter()
+            .find(|result| result.parts == ["nut_body", "screw"])
+            .unwrap();
+        assert_eq!(collision.kind, "overlap");
+        assert!(collision.region_mm.is_some());
+        assert!(
+            script_fit_results(&json!({"script": {"components": [{"name": "one"}]}})).is_empty()
+        );
         let notes = script_fit_notes(&intent);
         assert!(
             notes

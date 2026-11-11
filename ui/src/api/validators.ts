@@ -591,6 +591,18 @@ export function parseDesignResult(value: unknown, path = 'design'): DesignResult
     checks: asArray(field(record, 'checks', path), `${path}.checks`).map((entry, index) =>
       parseCheck(entry, `${path}.checks[${index}]`),
     ),
+    ...(record.fit === undefined ? {} : { fit: asArray(record.fit, `${path}.fit`).map((entry, index) => {
+      const fitPath = `${path}.fit[${index}]`;
+      const fit = asObject(entry, fitPath);
+      const parts = stringArray(field(fit, 'parts', fitPath), `${fitPath}.parts`);
+      if (parts.length !== 2) fail(`${fitPath}.parts`, 'expected two part names');
+      return {
+        kind: enumString(field(fit, 'kind', fitPath), ['overlap', 'tight_fit'] as const, `${fitPath}.kind`),
+        parts: [parts[0]!, parts[1]!] as [string, string],
+        ...(fit.region_mm === undefined ? {} : { region_mm: bounds(fit.region_mm, `${fitPath}.region_mm`) }),
+        message: requireString(fit, 'message', fitPath),
+      };
+    }) }),
     verified: requireBoolean(record, 'verified', path),
     view: parseDesignView(field(record, 'view', path)),
     artifacts: parseArtifacts(field(record, 'artifacts', path)),

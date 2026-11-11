@@ -44,6 +44,23 @@ describe('the Export dialog', () => {
     expect(onExport).toHaveBeenCalledWith('stl');
   });
 
+  it('requires confirmation before exporting an unverified design', async () => {
+    const onExport = vi.fn();
+    renderExport({ design: { ...makeDesign(), verified: false }, onExport });
+    const button = screen.getByRole('button', { name: 'Export design' });
+    expect(button).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: /unverified/ }));
+    await userEvent.click(button);
+    expect(onExport).toHaveBeenCalledWith('step');
+  });
+
+  it('reports missing geometry and disables export', () => {
+    const design = makeDesign();
+    renderExport({ design: { ...design, view: { ...design.view, triangle_count: 0 } } });
+    expect(screen.getByText(/Missing display geometry/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export design' })).toBeDisabled();
+  });
+
   it('honours the format the Files tab asked for when it opens', () => {
     renderExport({ initialFormat: 'stl' });
     expect(screen.getByRole('radio', { name: 'STL' })).toBeChecked();
