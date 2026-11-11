@@ -22,13 +22,14 @@ use serde_json::{Map, Value, json};
 
 /// The fewest parts a plan may have; one or two parts stay a plain script.
 pub const MIN_PLAN_PARTS: usize = 3;
-/// The most parts a plan may have.
-pub const MAX_PLAN_PARTS: usize = 16;
+/// The most parts a plan may have: the design limit of 64 components.
+pub const MAX_PLAN_PARTS: usize = 64;
 /// The longest spec one part may carry, in characters.
 pub const MAX_PART_SPEC_CHARS: usize = 2_000;
-/// The longest plan summary, in characters.
+/// The longest plan summary, in characters; a longer one is cut at a word.
 pub const MAX_PLAN_SUMMARY_CHARS: usize = 400;
-/// The longest material text, the DesignIntent's own bound.
+/// The longest material text, the DesignIntent's own bound; a longer one is
+/// cut at a word.
 pub const MAX_PLAN_MATERIAL_CHARS: usize = 64;
 /// How many part calls run at the same time.
 pub const PART_CALL_CONCURRENCY: usize = 16;
@@ -174,10 +175,10 @@ pub fn parse_plan(value: &Value) -> Result<AssemblyPlan, String> {
     let Some(map) = value.as_object() else {
         return Err("assembly_plan must be an object".to_owned());
     };
-    let summary = bounded_text(map.get("summary"), "summary", MAX_PLAN_SUMMARY_CHARS)?;
+    let summary = clipped_text(map.get("summary"), "summary", MAX_PLAN_SUMMARY_CHARS)?;
     let material = match map.get("material") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(bounded_text(
+        Some(value) => Some(clipped_text(
             Some(value),
             "material",
             MAX_PLAN_MATERIAL_CHARS,
@@ -371,6 +372,25 @@ fn parse_place(
         inset,
         offset,
     })
+}
+
+/// Nonempty text, cut at the last word boundary within `limit` characters.
+/// Used for prose (summary, material) where a long answer should not refuse
+/// the whole plan.
+fn clipped_text(value: Option<&Value>, label: &str, limit: usize) -> Result<String, String> {
+    let text = value.and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if text.is_empty() {
+        return Err(format!("{label} must be nonempty text"));
+    }
+    if text.chars().count() <= limit {
+        return Ok(text.to_owned());
+    }
+    let cut: String = text.chars().take(limit).collect();
+    let clipped = match cut.rfind(char::is_whitespace) {
+        Some(end) if end > limit / 2 => &cut[..end],
+        _ => cut.as_str(),
+    };
+    Ok(clipped.trim_end_matches(|c: char| c.is_whitespace() || c == ',' || c == ';').to_owned())
 }
 
 fn bounded_text(value: Option<&Value>, label: &str, limit: usize) -> Result<String, String> {
@@ -1927,9 +1947,40 @@ mod tests {
     }
 
     #[test]
+    fn big_plans_and_long_prose_are_accepted() {
+        // The failing turn of 2026-11-11: a 24-part plan with a long summary
+        // was refused twice. Both are fine now; only the 64-part cap holds.
+        let parts = |count: usize| -> Value {
+            Value::Array(
+                (0..count)
+                    .map(|index| {
+                        if index == 0 {
+                            json!({"name": "p0", "spec": "base"})
+                        } else {
+                            json!({"name": format!("p{index}"), "spec": "part", "place": {"on": "p0"}})
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let long = "a five tonne screw jack with a cast body, ".repeat(20);
+        let plan = parse_plan(&json!({"summary": long, "material": "grey cast iron EN-GJL-250 for the body and C45 steel for the screw and the nut", "parts": parts(24)}))
+            .expect("24 parts and long prose are accepted");
+        assert_eq!(plan.parts.len(), 24);
+        assert!(plan.summary.chars().count() <= MAX_PLAN_SUMMARY_CHARS);
+        assert!(long.starts_with(&plan.summary));
+        assert!(!plan.summary.ends_with([',', ' ']));
+        assert!(long[plan.summary.len()..].starts_with([',', ' ']), "cut at a word");
+        assert!(plan.material.as_deref().is_some_and(|m| m.chars().count() <= MAX_PLAN_MATERIAL_CHARS));
+        let error = parse_plan(&json!({"summary": "x", "parts": parts(65)})).unwrap_err();
+        assert!(error.contains("not 65"));
+        assert!(parse_plan(&json!({"summary": "  ", "parts": parts(3)})).unwrap_err().contains("summary"));
+    }
+
+    #[test]
     fn plan_rules_name_the_problem() {
         let base = |parts: Value| parse_plan(&json!({"summary": "x", "parts": parts})).unwrap_err();
-        assert!(base(json!([{"name": "a", "spec": "s"}])).contains("3 to 16 parts"));
+        assert!(base(json!([{"name": "a", "spec": "s"}])).contains("3 to 64 parts"));
         assert!(
             base(json!([{"name": "a", "spec": "s"}, {"name": "b", "spec": "s", "place": {"on": "c"}}, {"name": "c", "spec": "s", "place": {"on": "a"}}]))
                 .contains("not an earlier part")
