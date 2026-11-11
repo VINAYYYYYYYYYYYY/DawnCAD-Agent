@@ -99,6 +99,7 @@ export interface ViewerHandle {
   orbitBy(deltaTheta: number, deltaPhi: number): void;
   zoomBy(factor: number): void;
   setRenderMode(mode: RenderMode): void;
+  setSelected?(selected: boolean): void;
   setGrid(visible: boolean): void;
   setAxes(visible: boolean): void;
   setEdges(visible: boolean): void;
@@ -356,10 +357,11 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     notifyCamera();
   }
 
+  let selected = false;
   function faceMaterialFor(mode: RenderMode): MeshStandardMaterial | MeshLambertMaterial {
     if (mode === 'flat') {
       return new MeshLambertMaterial({
-        color: tokenColor(canvas, '--drafting-pencil-face', 0xf1ead9),
+        color: tokenColor(canvas, selected ? '--accent' : '--drafting-pencil-face', 0xf1ead9),
         emissive: tokenColor(canvas, '--drafting-pencil-shade', 0xe4dcc7),
         emissiveIntensity: 0.12,
         polygonOffset: true,
@@ -368,7 +370,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       });
     }
     return new MeshStandardMaterial({
-      color: tokenColor(canvas, '--drafting-clay-face', 0xc98f6b),
+      color: tokenColor(canvas, selected ? '--accent' : '--drafting-clay-face', 0xc98f6b),
       roughness: 1,
       metalness: 0,
       emissive: tokenColor(canvas, '--drafting-clay-shade', 0xa96b4b),
@@ -747,6 +749,16 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
         faceMaterial = faceMaterialFor(mode);
         faceMesh = new Mesh(meshGeometry, faceMaterial);
         root.add(faceMesh);
+      }
+      render();
+    },
+    setSelected(value) {
+      if (selected === value) return;
+      selected = value;
+      if (faceMesh && faceMaterial) {
+        faceMaterial.dispose();
+        faceMaterial = faceMaterialFor(renderMode);
+        faceMesh.material = faceMaterial;
       }
       render();
     },

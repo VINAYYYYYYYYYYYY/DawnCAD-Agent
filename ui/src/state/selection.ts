@@ -1,7 +1,16 @@
 import { create } from 'zustand';
 
-export const useSelection = create<{ selected: string[] }>()(() => ({
-  selected: [],
+export interface ModelSelection {
+  designId: string;
+  id: string;
+  kind: 'assembly' | 'component' | 'feature';
+}
+interface SelectionState {
+  selection: ModelSelection | null;
+  select(selection: ModelSelection | null): void;
+}
+export const useSelection = create<SelectionState>()((set) => ({
+  selection: null,
+  select: (selection) => set({ selection }),
 }));
-
-export const selectionCount = (state: { selected: string[] }): number => state.selected.length;
+export const selectionCount = (state: SelectionState): number => state.selection ? 1 : 0;

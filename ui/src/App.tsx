@@ -1377,7 +1377,7 @@ export default function App() {
     onUndo: () => window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'undo' })),
     onRedo: () => window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'redo' })),
     onEscape: () => {
-      if (useSelection.getState().selected.length) { useSelection.setState({ selected: [] }); return; }
+      if (useSelection.getState().selection) { useSelection.getState().select(null); return; }
       if (narrow && panelOpen) {
         if (manualPanel) setManualPanel(null);
         else if (conversation) setPanelOpen(conversation.id, false);
@@ -1627,6 +1627,7 @@ export default function App() {
               <LazyBoundary label="Result panel">
                 <ResultWorkspace
                   design={panelDesign}
+                  workspaceId={manualPanel ? null : conversation?.id ?? null}
                   designs={designs}
                   designIds={panelDesignIds}
                   activeDesignId={panelDesignId}

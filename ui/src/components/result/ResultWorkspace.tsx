@@ -7,12 +7,14 @@ import type { ArtifactKind, SectionPlane } from '../../lib/ids';
 import { shortId } from '../../lib/ids';
 import { useDesigns } from '../../state/designs';
 import { useJournal } from '../../state/journal';
+import { useSelection } from '../../state/selection';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
 import { LazyBoundary } from '../shared/LazyBoundary';
 import type { ResultPanelProps, ResultTab } from './ResultPanel';
+import { ModelTree } from './ModelTree';
 import { DataTab } from './DataTab';
 import { DesignSwitcher } from './DesignSwitcher';
 import { FilesTab } from './FilesTab';
@@ -42,6 +44,7 @@ const Drawing2D = lazy(async () => {
 
 export interface ResultWorkspaceProps extends ResultPanelProps {
   /** Optional explicit directory; the design store is the default. */
+  workspaceId?: string | null | undefined;
   designs?: Readonly<Record<string, DesignResult>> | undefined;
   /** Optional explicit journal page; the shared journal store is the default. */
   journalEvents?: readonly JournalEvent[] | undefined;
@@ -53,6 +56,7 @@ export interface ResultWorkspaceProps extends ResultPanelProps {
 }
 
 const TABS: readonly { value: ResultTab; label: string }[] = [
+  { value: 'model', label: 'Model' },
   { value: '3d', label: '3D' },
   { value: '2d', label: '2D' },
   { value: 'section', label: 'Section' },
@@ -68,6 +72,7 @@ const TABS: readonly { value: ResultTab; label: string }[] = [
  */
 export function ResultWorkspace({
   design,
+  workspaceId,
   designIds,
   activeDesignId,
   onSelectDesign,
@@ -111,7 +116,14 @@ export function ResultWorkspace({
 
   useEffect(() => {
     setResolved(null);
+    useSelection.getState().select(null);
   }, [designId]);
+
+  useEffect(() => {
+    const clear = (event: KeyboardEvent) => { if (event.key === 'Escape') useSelection.getState().select(null); };
+    window.addEventListener('keydown', clear);
+    return () => window.removeEventListener('keydown', clear);
+  }, []);
 
   const changePlane = useCallback((next: SectionPlane) => {
     setPlane(next);
@@ -213,6 +225,9 @@ export function ResultWorkspace({
             )
           ) : (
             <>
+              <TabsPrimitive.Content value="model" className="result-panel__tab">
+                <ModelTree key={design.design_id} design={design} workspaceId={workspaceId ?? null} />
+              </TabsPrimitive.Content>
               <TabsPrimitive.Content value="3d" className="result-panel__tab">
                 <LazyBoundary label="3D viewer">
                   <View3D

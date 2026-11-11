@@ -68,3 +68,14 @@ export async function sendWorkspaceChat(id: string, request: ChatRequest, option
     },
   });
 }
+
+/** Build an edited feature and stage it for the existing approval flow. */
+export function editWorkspaceFeature(snapshot: WorkspaceSnapshot, provider: string, componentIndex: number, stepIndex: number, parameters: Record<string, number>): Promise<{ workspace: WorkspaceSnapshot; preview: DesignResult }> {
+  return apiRequest(path(snapshot.id), { method: 'POST', timeoutMs: BUDGETS.design,
+    body: { action: 'edit_feature', expected_revision: snapshot.revision, cad_provider: provider, component_index: componentIndex, step_index: stepIndex, parameters },
+    parse: (value) => {
+      const result = value as Record<string, unknown>;
+      return { workspace: parseWorkspace(result.workspace), preview: parseDesignResult(result.preview) };
+    },
+  });
+}
