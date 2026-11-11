@@ -179,6 +179,13 @@ export interface DesignArtifacts {
   native_kind: string | null;
 }
 
+export interface FitResult {
+  kind: 'overlap' | 'tight_fit';
+  parts: [string, string];
+  region_mm?: Bounds;
+  message: string;
+}
+
 export interface DesignResult {
   design_id: string;
   label: string;
@@ -188,6 +195,7 @@ export interface DesignResult {
   script: Record<string, unknown>;
   measured: DesignMeasured;
   checks: DesignCheck[];
+  fit?: FitResult[];
   verified: boolean;
   view: DesignView;
   artifacts: DesignArtifacts;

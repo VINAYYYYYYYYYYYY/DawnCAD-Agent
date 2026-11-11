@@ -4,6 +4,12 @@ import { makeDesign } from './result-fixtures';
 import { DataTab } from './DataTab';
 
 describe('the Data tab', () => {
+  it('shows analytic fit warnings with both part names', () => {
+    render(<DataTab design={makeDesign({ fit: [{ kind: 'overlap', parts: ['base', 'shaft'], message: 'Boxes overlap' }] })} />);
+    expect(screen.getByText(/Overlap: base \/ shaft/)).toBeInTheDocument();
+    expect(screen.getByText(/bounding boxes and inferred holes/)).toBeInTheDocument();
+  });
+
   it('renders only the measured and declared backend facts', () => {
     render(<DataTab design={makeDesign()} />);
     expect(screen.getByText('Verified')).toBeInTheDocument();
@@ -16,7 +22,7 @@ describe('the Data tab', () => {
     expect(screen.getAllByText('FreeCAD 1.1.4').length).toBeGreaterThan(0);
     expect(
       screen.getByText(
-        'The backend reports declared limits only. Dawn CAD computes no fits, GD&T or tolerance stacks.',
+        'The backend reports declared limits only. GD&T and tolerance stacks are not analysed.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/FEA/i)).toBeNull();

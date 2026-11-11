@@ -133,6 +133,7 @@ export function ExportWorkspace({
 }: ExportWorkspaceProps) {
   const [format, setFormat] = useState<ExportFormat>('step');
   const [pending, setPending] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [localReceipt, setLocalReceipt] = useState<ExportReceipt | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [lastFormat, setLastFormat] = useState<ExportFormat>('step');
@@ -140,15 +141,17 @@ export function ExportWorkspace({
   useEffect(() => {
     if (!open) return;
     setFormat(initialFormat);
+    setConfirmed(false);
     setLocalReceipt(null);
     setLocalError(null);
-  }, [open, initialFormat]);
+  }, [open, initialFormat, design?.design_id]);
 
   const busy = exporting !== null || pending;
   const currentReceipt = localReceipt ?? receipt;
   const currentError = localError ?? error;
   const stepBlocked = !stepAvailable;
-  const canExport = design !== null && !busy && !(format === 'step' && stepBlocked);
+  const missingGeometry = design !== null && design.view.triangle_count === 0;
+  const canExport = design !== null && !busy && !missingGeometry && (design.verified || confirmed) && !(format === 'step' && stepBlocked);
 
   async function startExport(next: ExportFormat): Promise<void> {
     setLastFormat(next);
@@ -235,6 +238,14 @@ export function ExportWorkspace({
               </div>
             ) : null}
 
+            <div className="stack" aria-label="Export validation">
+              <div>Format: {format.toUpperCase()} · Scope: whole design · Units: mm</div>
+              {missingGeometry ? <div className="notice notice--error">Missing display geometry. Export is unavailable.</div> : null}
+              {format === 'stl' ? <div className="notice notice--warning">STL is tessellated and loses exact solid geometry. Tessellation options are not exposed by this export API.</div> : null}
+              {[...design.warnings, ...design.view.warnings].map((warning, index) => <div className="notice notice--warning" key={index}>Build warning: {warning}</div>)}
+              {!design.verified ? <label><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> I understand this design is unverified and want to export it.</label> : null}
+            </div>
+
             <div className="export-workspace__format">
               <div className="result-segmented" role="radiogroup" aria-label="Export format">
                 <button
@@ -306,7 +317,7 @@ export function ExportWorkspace({
           <div className="notice notice--error export-workspace__error" role="alert">
             <span>{currentError}</span>
             {design ? (
-              <Button size="sm" onClick={() => void startExport(lastFormat)} disabled={busy}>
+              <Button size="sm" onClick={() => void startExport(lastFormat)} disabled={!canExport}>
                 Retry
               </Button>
             ) : null}
