@@ -195,7 +195,9 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   const perspective = new PerspectiveCamera(VIEWER_FOV_DEG, 1, 0.1, 1000);
   const orthographic = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
   let camera: PerspectiveCamera | OrthographicCamera = perspective;
-  let navigationMode: NavigationMode = 'mouse';
+  // Left-drag orbit is the default: it works on every trackpad and one-button
+  // mouse. The middle-button CAD mapping is an explicit choice in the view menu.
+  let navigationMode: NavigationMode = 'trackpad';
   let animation = 0;
   camera.up.set(0, 0, 1);
 

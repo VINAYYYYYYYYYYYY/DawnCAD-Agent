@@ -37,9 +37,14 @@ export function StatusBar({ status, health, runningBuildCount, designCount, appV
         <span className="statusbar__word">{CONNECTION_WORDS[status]}</span>
       </button></span>
       {status === 'disconnected' && onRetry ? <button type="button" className="statusbar__connection" onClick={onRetry}>Retry</button> : null}
-      <span className="statusbar__segment">Engine: {engine ?? 'not selected'}</span>
-      {workspace ? <span className="statusbar__segment">{workspace.units} · Rev {workspace.revision} · {workspace.proposal?.status === 'pending' ? 'Proposal awaiting approval' : 'No pending proposal'}</span> : null}
-      <span className="statusbar__segment">{selectionCount} selected</span>
+      {engine ? <span className="statusbar__segment">{engine}</span> : null}
+      {workspace && (workspace.revision > 0 || workspace.proposal?.status === 'pending') ? (
+        <span className="statusbar__segment">
+          {workspace.units} · Rev {workspace.revision}
+          {workspace.proposal?.status === 'pending' ? ' · proposal awaiting approval' : ''}
+        </span>
+      ) : null}
+      {selectionCount > 0 ? <span className="statusbar__segment">{selectionCount} selected</span> : null}
       {cadReady !== undefined ? <Tooltip label={details}><span className="statusbar__segment" tabIndex={0}
         aria-label={`Backend details. ${cadReady ? 'CAD ready' : 'CAD unavailable'}`}>
         {cadReady ? 'CAD ready' : 'CAD unavailable'}

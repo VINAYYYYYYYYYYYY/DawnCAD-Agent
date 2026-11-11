@@ -52,8 +52,8 @@ describe('StatusBar', () => {
       appVersion="1" onOpenConnection={vi.fn()} onRetry={retry} engine="OpenCascade"
       workspace={{ units: 'mm', revision: 4, proposal: { status: 'pending' } }}
       selectionCount={2} turnActive />);
-    expect(screen.getByText(/Engine: OpenCascade/)).toBeInTheDocument();
-    expect(screen.getByText(/mm · Rev 4 · Proposal awaiting approval/)).toBeInTheDocument();
+    expect(screen.getByText('OpenCascade')).toBeInTheDocument();
+    expect(screen.getByText(/mm · Rev 4 · proposal awaiting approval/)).toBeInTheDocument();
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     expect(screen.getByText('Agent turn active')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

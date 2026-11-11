@@ -118,8 +118,8 @@ describe('the 3D result viewer', () => {
   it('changes navigation and projection from the view menu', async () => {
     render(<View3D design={makeDesign()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Standard view' }));
-    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Trackpad/ }));
-    expect(handle.setNavigationMode).toHaveBeenCalledWith('trackpad');
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: /CAD mouse/ }));
+    expect(handle.setNavigationMode).toHaveBeenCalledWith('mouse');
     await userEvent.click(screen.getByRole('button', { name: 'Standard view' }));
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: /Orthographic/ }));
     expect(handle.setProjection).toHaveBeenCalledWith('orthographic');

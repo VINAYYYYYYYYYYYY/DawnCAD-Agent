@@ -70,7 +70,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [renderMode, setRenderMode] = useState<RenderMode>('clay');
-  const [navigation, setNavigation] = useState<NavigationMode>('mouse');
+  const [navigation, setNavigation] = useState<NavigationMode>('trackpad');
   const [projection, setProjection] = useState<Projection>('perspective');
   const [showHint, setShowHint] = useState(() => {
     try { return localStorage.getItem('dawn-viewport-hint') !== 'dismissed'; } catch { return true; }
@@ -184,7 +184,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
         },
       });
       viewerRef.current = handle;
-      if (navigation !== 'mouse') handle.setNavigationMode(navigation);
+      if (navigation !== 'trackpad') handle.setNavigationMode(navigation);
       if (projection !== 'perspective') handle.setProjection(projection);
       setStatus('ready');
     } catch (reason) {
@@ -329,7 +329,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
           className="view3d__canvas"
           tabIndex={0}
           role="img"
-          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Middle drag orbits; Shift plus middle drag pans; the wheel zooms toward the pointer; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; F fits the model; M measures.`}
+          aria-label={`3D view: OpenCascade import (view-only) of the ${provider} STEP. Measured by ${design.measured_by}. Drag orbits; Shift plus drag or right drag pans (or middle-button orbit in the CAD mouse mode); the wheel zooms toward the pointer; arrow keys orbit 15 degrees; plus and minus zoom; 0 resets the view; F fits the model; M measures.`}
           onKeyDown={onKeyDown}
         />
         {status === 'loading' ? (
@@ -519,9 +519,9 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
               ))}
               <DropdownMenu.Separator className="menu-separator" />
               <DropdownMenu.Label className="menu-label">Navigation</DropdownMenu.Label>
-              {(['mouse', 'trackpad'] as const).map((mode) => (
+              {(['trackpad', 'mouse'] as const).map((mode) => (
                 <DropdownMenu.CheckboxItem key={mode} className="menu-item" checked={navigation === mode} onSelect={() => { setNavigation(mode); viewerRef.current?.setNavigationMode(mode); }}>
-                  {navigation === mode ? '✓ ' : ''}{mode === 'mouse' ? 'Middle-button mouse' : 'Trackpad / one-button'}
+                  {navigation === mode ? '✓ ' : ''}{mode === 'mouse' ? 'CAD mouse (middle-button orbit)' : 'Standard (left-drag orbit)'}
                 </DropdownMenu.CheckboxItem>
               ))}
               <DropdownMenu.Label className="menu-label">Projection</DropdownMenu.Label>
