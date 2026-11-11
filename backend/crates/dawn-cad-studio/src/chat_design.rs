@@ -2590,6 +2590,20 @@ async fn join_all<Fut: Future>(futures: Vec<Fut>) -> Vec<Fut::Output> {
     outputs.into_iter().flatten().collect()
 }
 
+/// Await whichever future in `running` finishes first, and remove it.
+async fn next_done<Fut: Future>(running: &mut Vec<Pin<Box<Fut>>>) -> Fut::Output {
+    std::future::poll_fn(|context| {
+        for index in 0..running.len() {
+            if let Poll::Ready(value) = running[index].as_mut().poll(context) {
+                drop(running.swap_remove(index));
+                return Poll::Ready(value);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 /// Keep the first successful attempt, or both failures in completion order.
 async fn first_success<Fut, T>(
     first: Fut,
@@ -2696,104 +2710,101 @@ where
         .collect();
     let mut attempts = vec![0_usize; count];
     let mut provider_failures: Vec<ProviderFailure> = Vec::new();
+    // A pool, not rounds: up to `limit` part calls are in flight, and the next
+    // part (or a repair) starts the moment any call finishes, so one slow
+    // reply never holds back the parts queued behind it.
+    let limit = if count <= 12 {
+        assembly::PART_CALL_CONCURRENCY / 2
+    } else {
+        assembly::PART_CALL_CONCURRENCY
+    };
+    let mut queue: std::collections::VecDeque<usize> = (0..count).collect();
+    let mut running = Vec::new();
+    let plan_ref = &plan;
     loop {
-        let waiting: Vec<usize> = (0..count)
-            .filter(|index| matches!(states[*index], PartState::Waiting { .. }))
-            .collect();
-        if waiting.is_empty() {
-            break;
-        }
-        let mut out_of_time = false;
-        for chunk in waiting.chunks(if count <= 12 {
-            assembly::PART_CALL_CONCURRENCY / 2
-        } else {
-            assembly::PART_CALL_CONCURRENCY
-        }) {
-            if out_of_time || context.started.elapsed().as_secs() > ASSEMBLY_ROUND_DEADLINE_SECONDS
-            {
-                out_of_time = true;
-                for &index in chunk {
-                    states[index] = PartState::Failed(format!(
-                        "part '{}': the turn ran out of time before it was authored",
-                        plan.parts[index].name
-                    ));
-                }
+        while running.len() < limit {
+            let Some(index) = queue.pop_front() else {
+                break;
+            };
+            if context.started.elapsed().as_secs() > ASSEMBLY_ROUND_DEADLINE_SECONDS {
+                states[index] = PartState::Failed(format!(
+                    "part '{}': the turn ran out of time before it was authored",
+                    plan.parts[index].name
+                ));
                 continue;
             }
-            let mut futures = Vec::with_capacity(chunk.len());
-            for &index in chunk {
-                let prompt = match &states[index] {
-                    PartState::Waiting {
-                        error: Some(error),
-                        previous: Some(previous),
-                    } => {
-                        assembly::part_repair_prompt(&plan, index, context.prompt, error, previous)
-                    }
-                    _ => assembly::part_prompt(&plan, index, context.prompt),
-                };
-                attempts[index] += 1;
-                let purpose = if attempts[index] == 1 {
-                    CallPurpose::Part
-                } else {
-                    CallPurpose::PartRepair
-                };
-                let first = call(prompt.clone(), purpose);
-                let second = if count <= 12 && attempts[index] == 1 {
-                    Some(call(prompt, purpose))
-                } else {
-                    None
-                };
-                let plan_ref = &plan;
-                futures.push(async move {
-                    let run = |future: Fut| async move {
-                        match future.await {
-                            Ok(reply) => {
-                                let result = author_part(backend, plan_ref, index, &reply.reply)
-                                    .await
-                                    .map_err(|error| (error, Some(reply.reply.clone())));
-                                (result, Some(reply), None)
-                            }
-                            Err(failure) => {
-                                let error = format!(
-                                    "the provider call failed ({})",
-                                    failure.envelope_code()
-                                );
-                                (Err((error, None)), None, Some(failure))
-                            }
+            let prompt = match &states[index] {
+                PartState::Waiting {
+                    error: Some(error),
+                    previous: Some(previous),
+                } => assembly::part_repair_prompt(&plan, index, context.prompt, error, previous),
+                _ => assembly::part_prompt(&plan, index, context.prompt),
+            };
+            attempts[index] += 1;
+            let purpose = if attempts[index] == 1 {
+                CallPurpose::Part
+            } else {
+                CallPurpose::PartRepair
+            };
+            let first = call(prompt.clone(), purpose);
+            let second = if count <= 12 && attempts[index] == 1 {
+                Some(call(prompt, purpose))
+            } else {
+                None
+            };
+            running.push(Box::pin(async move {
+                let run = |future: Fut| async move {
+                    match future.await {
+                        Ok(reply) => {
+                            let result = author_part(backend, plan_ref, index, &reply.reply)
+                                .await
+                                .map_err(|error| (error, Some(reply.reply.clone())));
+                            (result, Some(reply), None)
                         }
-                    };
-                    first_success(run(first), second.map(run), |result| result.0.is_ok()).await
-                });
-            }
-            let replies = join_all(futures).await;
-            for (&index, replies) in chunk.iter().zip(replies) {
-                let name = plan.parts[index].name.clone();
-                let mut outcome = None;
-                for (result, reply, failure) in replies {
-                    if let Some(reply) = reply {
-                        usage = usage.merge(reply.usage);
-                        model = reply.model;
+                        Err(failure) => {
+                            let error =
+                                format!("the provider call failed ({})", failure.envelope_code());
+                            (Err((error, None)), None, Some(failure))
+                        }
                     }
-                    if let Some(failure) = failure {
-                        provider_failures.push(failure);
-                    }
-                    if result.is_ok() || outcome.is_none() {
-                        outcome = Some(result);
-                    }
-                }
-                let outcome = outcome.expect("each part has at least one attempt");
-                states[index] = match outcome {
-                    Ok(component) => PartState::Done(component),
-                    Err((error, _)) if attempts[index] >= PART_ATTEMPTS => {
-                        PartState::Failed(format!("part '{name}': {error}"))
-                    }
-                    Err((error, previous)) => PartState::Waiting {
-                        error: previous.as_ref().map(|_| error),
-                        previous,
-                    },
                 };
+                let replies =
+                    first_success(run(first), second.map(run), |result| result.0.is_ok()).await;
+                (index, replies)
+            }));
+        }
+        if running.is_empty() {
+            break;
+        }
+        let (index, replies) = next_done(&mut running).await;
+        let name = plan.parts[index].name.clone();
+        let mut outcome = None;
+        for (result, reply, failure) in replies {
+            if let Some(reply) = reply {
+                usage = usage.merge(reply.usage);
+                model = reply.model;
+            }
+            if let Some(failure) = failure {
+                provider_failures.push(failure);
+            }
+            if result.is_ok() || outcome.is_none() {
+                outcome = Some(result);
             }
         }
+        let outcome = outcome.expect("each part has at least one attempt");
+        states[index] = match outcome {
+            Ok(component) => PartState::Done(component),
+            Err((error, _)) if attempts[index] >= PART_ATTEMPTS => {
+                PartState::Failed(format!("part '{name}': {error}"))
+            }
+            Err((error, previous)) => {
+                queue.push_back(index);
+                PartState::Waiting {
+                    error: previous.as_ref().map(|_| error),
+                    previous,
+                }
+            }
+        };
     }
 
     let mut components = Vec::with_capacity(count);
