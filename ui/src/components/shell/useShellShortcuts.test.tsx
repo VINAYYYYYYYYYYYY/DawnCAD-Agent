@@ -27,3 +27,26 @@ describe('agent focus shortcut', () => {
     expect(callback).toHaveBeenCalledOnce();
   });
 });
+
+describe('model history shortcuts', () => {
+  it('uses model history outside fields and preserves text editing inside them', () => {
+    const undo = vi.fn();
+    const redo = vi.fn();
+    const options: ShellShortcutOptions = {
+      onPalette: vi.fn(), onNewChat: vi.fn(), onToggleSidebar: vi.fn(),
+      onTogglePanel: vi.fn(), onSettings: vi.fn(), onSearch: vi.fn(),
+      onComposer: vi.fn(), onShortcutHelp: vi.fn(), onEscape: vi.fn(),
+      onExport: vi.fn(), onStop: vi.fn(), onUndo: undo, onRedo: redo,
+    };
+    const view = render(<Harness options={options} dialog={false} />);
+    fireEvent.keyDown(screen.getByLabelText('Field'), { key: 'z', ctrlKey: true });
+    expect(undo).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'Z', metaKey: true, shiftKey: true });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(redo).toHaveBeenCalledOnce();
+    view.rerender(<Harness options={options} dialog />);
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(undo).toHaveBeenCalledOnce();
+  });
+});

@@ -12,6 +12,8 @@ export interface ShellShortcutOptions {
   onEscape(): void;
   onExport(): void;
   onStop(): void;
+  onUndo?(): void;
+  onRedo?(): void;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -78,7 +80,14 @@ export function useShellShortcuts(options: ShellShortcutOptions): void {
         options.onComposer();
         return;
       }
-      if (typing) return;
+      if (typing || dialogOpen()) return;
+
+      if (mod && !event.altKey && key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) options.onRedo?.();
+        else options.onUndo?.();
+        return;
+      }
 
       if (mod && event.shiftKey && key.toLowerCase() === 'e') {
         event.preventDefault();

@@ -700,7 +700,7 @@
   font-size: var(--text-2xs);
   line-height: var(--leading-2xs);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
+  overflow-x: auto;
   white-space: nowrap;
 }
 
@@ -708,6 +708,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  flex: none;
   min-width: 0;
 }
 

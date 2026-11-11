@@ -39,3 +39,20 @@ it('reports a stale approval, refreshes, and never automatically approves again'
   await waitFor(() => expect(getWorkspace).toHaveBeenCalledTimes(2));
   expect(transactWorkspace).toHaveBeenCalledTimes(1);
 });
+
+
+it('routes history requests through committed workspace transactions and blocks pending proposals', async () => {
+  const committed = { ...pending, proposal: null, can_undo: true };
+  vi.mocked(getWorkspace).mockResolvedValue(committed);
+  vi.mocked(transactWorkspace).mockResolvedValue({ ...committed, revision: 1, can_undo: false, can_redo: true });
+  const onCommitted = vi.fn();
+  render(<WorkspaceControls id="part" sending={false} onPreview={vi.fn()} onCommitted={onCommitted} />);
+  await screen.findByRole('button', { name: 'Undo model change' });
+  window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'undo' }));
+  await waitFor(() => expect(transactWorkspace).toHaveBeenCalledWith(committed, 'undo'));
+  await waitFor(() => expect(onCommitted).toHaveBeenCalledWith(null));
+  useWorkspaces.getState().put({ ...pending, can_undo: true });
+  await screen.findByRole('button', { name: 'Approve' });
+  window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'undo' }));
+  expect(transactWorkspace).toHaveBeenCalledTimes(1);
+});

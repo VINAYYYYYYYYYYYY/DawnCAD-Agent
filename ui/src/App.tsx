@@ -1,3 +1,7 @@
+import { useWorkspaces } from './state/workspaces';
+import { selectionCount, useSelection } from './state/selection';
+import { Dialog } from './components/shared/Dialog';
+import { ShortcutsSection } from './components/settings/ShortcutsSection';
 import {
   Boxes,
   Download,
@@ -155,6 +159,7 @@ export default function App() {
   /** The provider a “Set up…” action asked the AI-providers screen to open. */
   const [settingsProviderFocus, setSettingsProviderFocus] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportDesignId, setExportDesignId] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('step');
@@ -381,6 +386,8 @@ export default function App() {
   }, [conversationsLoaded, items, activeId, startup, createConversation]);
 
   const conversation = items.find((item) => item.id === activeId) ?? null;
+  const workspace = useWorkspaces((state) => activeId ? state.byId[activeId] : undefined);
+  const selectedCount = useSelection(selectionCount);
   const conversationDesignId =
     conversation === null
       ? null
@@ -1366,8 +1373,11 @@ export default function App() {
         focusElement('[data-composer-input]');
       }
     },
-    onShortcutHelp: () => openSettings('shortcuts'),
+    onShortcutHelp: () => setShortcutHelpOpen(true),
+    onUndo: () => window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'undo' })),
+    onRedo: () => window.dispatchEvent(new CustomEvent('dawn:workspace-history', { detail: 'redo' })),
     onEscape: () => {
+      if (useSelection.getState().selected.length) { useSelection.setState({ selected: [] }); return; }
       if (narrow && panelOpen) {
         if (manualPanel) setManualPanel(null);
         else if (conversation) setPanelOpen(conversation.id, false);
@@ -1680,7 +1690,16 @@ export default function App() {
         designCount={designCount}
         appVersion={APP_VERSION}
         onOpenConnection={() => openSettings('connection')}
+        onRetry={() => void useSession.getState().retry()}
+        engine={cadProviders.find((provider) => provider.id === cadProviderId)?.name ?? cadProviderId}
+        workspace={workspace}
+        selectionCount={selectedCount}
+        turnActive={activeTurnConversationId !== null}
       />
+
+      <Dialog open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} title="Keyboard shortcuts" width={720}>
+        <ShortcutsSection />
+      </Dialog>
 
       <SettingsDialog
         open={settingsOpen}

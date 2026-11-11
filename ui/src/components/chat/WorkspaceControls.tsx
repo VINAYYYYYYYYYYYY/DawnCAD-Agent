@@ -50,6 +50,17 @@ export function WorkspaceControls({ id, sending, onPreview, onCommitted }: {
     } finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    const handleHistory = (event: Event) => {
+      const action = (event as CustomEvent<'undo' | 'redo'>).detail;
+      if (sending || busy || snapshot?.proposal?.status === 'pending') return;
+      if (action === 'undo' && snapshot?.can_undo) void transact('undo');
+      if (action === 'redo' && snapshot?.can_redo) void transact('redo');
+    };
+    window.addEventListener('dawn:workspace-history', handleHistory);
+    return () => window.removeEventListener('dawn:workspace-history', handleHistory);
+  });
+
   async function preview(designId: string) {
     setBusy(true); setError(null);
     try {
