@@ -53,6 +53,14 @@ describe('preferences', () => {
     usePreferences.getState().reset();
   });
 
+  it('remembers the CAD tool across restarts', () => {
+    usePreferences.getState().reset();
+    expect(usePreferences.getState().cadProviderId).toBeNull();
+    usePreferences.getState().setCadProvider('freecad');
+    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"cadProviderId":"freecad"');
+    usePreferences.getState().reset();
+  });
+
   it('cycles theme light → dark → system', () => {
     expect(nextTheme('light')).toBe('dark');
     expect(nextTheme('dark')).toBe('system');

@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 
 import type { ProviderRecord } from '../api/types';
-import { isLegacyChatProviderId } from '../lib/ids';
+import { isCadProviderId, isLegacyChatProviderId } from '../lib/ids';
 import { applyMotion } from '../lib/motion';
 import type { MotionPreference } from '../lib/motion';
 
@@ -37,6 +37,8 @@ export interface PreferencesState {
   defaultModels: Readonly<Record<string, string>>;
   /** The last chat provider chosen, so a restart resumes the same route. */
   providerId: string | null;
+  /** The last CAD tool chosen, so a restart or a new chat still builds. */
+  cadProviderId: string | null;
   /** Whether the one-time removal of CLI provider ids has run. */
   providerMigrationDone: boolean;
   sendShortcut: SendShortcut;
@@ -63,6 +65,7 @@ export interface PreferencesState {
   setStartup(startup: StartupPreference): void;
   rememberModel(providerId: string, modelId: string | null): void;
   setProvider(providerId: string | null): void;
+  setCadProvider(cadProviderId: string | null): void;
   migrateLegacyProvider(providers: readonly ProviderRecord[]): {
     providerId: string | null;
     migrated: boolean;
@@ -88,6 +91,7 @@ interface PersistedPreferences {
   startup: StartupPreference;
   defaultModels: Record<string, string>;
   providerId: string | null;
+  cadProviderId: string | null;
   providerMigrationDone: boolean;
   sendShortcut: SendShortcut;
   chatTextSize: ChatTextSize;
@@ -110,6 +114,7 @@ const DEFAULTS: PersistedPreferences = {
   startup: 'new',
   defaultModels: {},
   providerId: null,
+  cadProviderId: null,
   providerMigrationDone: false,
   sendShortcut: 'enter',
   chatTextSize: 'default',
@@ -187,6 +192,10 @@ function readPersisted(): PersistedPreferences {
         typeof record['providerId'] === 'string' && record['providerId'].length > 0
           ? record['providerId']
           : DEFAULTS.providerId,
+      cadProviderId:
+        typeof record['cadProviderId'] === 'string' && isCadProviderId(record['cadProviderId'])
+          ? record['cadProviderId']
+          : DEFAULTS.cadProviderId,
       providerMigrationDone:
         typeof record['providerMigrationDone'] === 'boolean'
           ? record['providerMigrationDone']
@@ -305,6 +314,7 @@ function persistCurrent(): void {
     startup: state.startup,
     defaultModels: { ...state.defaultModels },
     providerId: state.providerId,
+    cadProviderId: state.cadProviderId,
     providerMigrationDone: state.providerMigrationDone,
     sendShortcut: state.sendShortcut,
     chatTextSize: state.chatTextSize,
@@ -365,6 +375,10 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
   },
   setProvider: (providerId) => {
     set({ providerId });
+    persistCurrent();
+  },
+  setCadProvider: (cadProviderId) => {
+    set({ cadProviderId });
     persistCurrent();
   },
   migrateLegacyProvider: (providers) => {

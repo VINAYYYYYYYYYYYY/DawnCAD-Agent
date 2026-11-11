@@ -355,6 +355,16 @@ export default function App() {
     setModel(remembered ?? record.default_model ?? null);
   }, [boot, providerId, providers]);
 
+  // Resume the last CAD tool, so a design request builds after a restart.
+  const cadRestored = useRef(false);
+  useEffect(() => {
+    if (boot !== 'ready' || cadRestored.current) return;
+    cadRestored.current = true;
+    if (useRouting.getState().cadProviderId !== null) return;
+    const saved = usePreferences.getState().cadProviderId;
+    if (saved !== null) setCadProvider(saved);
+  }, [boot]);
+
   useEffect(() => {
     if (route !== 'logs') {
       stopBackendLogPoller();
@@ -796,6 +806,13 @@ export default function App() {
     } finally {
       setTestingConnection(false);
     }
+  };
+
+  // The CAD tool is remembered like the model: a restart or a new chat keeps
+  // building with it instead of silently falling back to plain chat.
+  const changeCadProvider = (id: string | null): void => {
+    setCadProvider(id);
+    usePreferences.getState().setCadProvider(id);
   };
 
   const changeProvider = (id: string): void => {
@@ -1299,7 +1316,7 @@ export default function App() {
         : modelsError,
     cadProviders,
     cadProviderId,
-    onCadProviderChange: setCadProvider,
+    onCadProviderChange: changeCadProvider,
     cadLoading: cadQuery.isLoading,
     cadError,
     consentRequired: providerId !== null && !isLocalProviderId(providerId),
@@ -1803,7 +1820,7 @@ export default function App() {
         startup={startup}
         onStartupChange={setStartup}
         cadProviderId={cadProviderId}
-        onCadProviderChange={setCadProvider}
+        onCadProviderChange={changeCadProvider}
         cadProbedAt={
           cadQuery.data !== undefined && cadQuery.dataUpdatedAt > 0
             ? new Date(cadQuery.dataUpdatedAt).toISOString()
@@ -1923,7 +1940,7 @@ export default function App() {
           onConsentChange={changeConsent}
           cadProviders={cadProviders}
           cadProviderId={cadProviderId}
-          onCadProviderChange={setCadProvider}
+          onCadProviderChange={changeCadProvider}
           cadLoading={cadQuery.isLoading}
           cadError={cadError}
           onReprobeCad={() => void cadQuery.refetch()}

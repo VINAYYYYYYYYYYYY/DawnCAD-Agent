@@ -2796,3 +2796,14 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
 }
+
+.chat-no-cad {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--amber, var(--sunrise));
+  border-radius: var(--radius-xs);
+  background: var(--warning-tint);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}

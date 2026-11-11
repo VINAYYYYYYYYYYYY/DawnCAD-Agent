@@ -484,6 +484,12 @@ export function PromptComposer({
           ) : null}
         </div>
 
+        {cadProviderId === null && providerId !== null && providerId !== 'local' && !sending ? (
+          <p className="chat-no-cad" role="status">
+            No CAD tool selected: Dawn will only chat and nothing is built. Choose one with the CAD button to build.
+          </p>
+        ) : null}
+
         {blockedReason && !sending ? (
           <p
             className={
