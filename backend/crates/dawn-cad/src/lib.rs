@@ -94,8 +94,8 @@ pub use native::{
     CompilationResult, CompileOptions, CompiledComponent, Shape, StepImportOutcome,
     compile_json_bytes, compile_json_str, compile_script, compile_script_with_options,
     default_section_offset, hlr_views, hlr_views_with_options, import_step_view, measure_and_check,
-    measure_shape, section, section_with_options, step_bytes, step_bytes_with_options, step_shape,
-    tessellate, topology,
+    measure_shape, section, section_with_options, step_bytes, step_bytes_named,
+    step_bytes_with_options, step_shape, tessellate, topology,
 };
 
 #[cfg(not(feature = "native"))]
@@ -106,8 +106,8 @@ pub use unavailable::{
     CompilationResult, CompileOptions, CompiledComponent, Shape, StepImportOutcome,
     compile_json_bytes, compile_json_str, compile_script, compile_script_with_options,
     default_section_offset, hlr_views, hlr_views_with_options, import_step_view, measure_and_check,
-    measure_shape, section, section_with_options, step_bytes, step_bytes_with_options, step_shape,
-    tessellate, topology,
+    measure_shape, section, section_with_options, step_bytes, step_bytes_named,
+    step_bytes_with_options, step_shape, tessellate, topology,
 };
 
 /// Re-export the accepted construction model used by the compiler entry

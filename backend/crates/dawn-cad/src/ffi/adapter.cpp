@@ -51,6 +51,12 @@
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <STEPControl_Writer.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <XCAFApp_Application.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
 #include <TopAbs.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -1162,6 +1168,66 @@ DawnCadBuffer* impl_dawn_cad_step_export(const void* handle, DawnCadError* error
     }
 }
 
+DawnCadBuffer* impl_dawn_cad_step_export_named(const char* const* names,
+        const void* const* shapes, size_t count, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (names == nullptr || shapes == nullptr || count == 0) {
+        set_error(error, kInvalidArgument, "arguments");
+        return nullptr;
+    }
+    try {
+        if (!STEPControl_Controller::Init() ||
+            !Interface_Static::SetCVal("write.step.unit", "MM")) {
+            set_error(error, kInvalidArgument, "write.step.unit");
+            return nullptr;
+        }
+        Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
+        Handle(TDocStd_Document) document;
+        app->NewDocument("MDTV-XCAF", document);
+        // The application retains open documents, even when a kernel call throws.
+        struct DocumentGuard {
+            Handle(XCAFApp_Application) app;
+            Handle(TDocStd_Document) doc;
+            ~DocumentGuard() noexcept {
+                try { app->Close(doc); } catch (...) {}
+            }
+        } guard{app, document};
+        Handle(XCAFDoc_ShapeTool) tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+        for (size_t i = 0; i < count; ++i) {
+            if (names[i] == nullptr || shapes[i] == nullptr) {
+                set_error(error, kInvalidArgument, "arguments");
+                return nullptr;
+            }
+            TDF_Label label = tool->AddShape(*as_shape(shapes[i]), false);
+            TDataStd_Name::Set(label, TCollection_ExtendedString(names[i], true));
+        }
+        STEPCAFControl_Writer writer;
+        writer.SetNameMode(true);
+        if (!writer.Transfer(document, STEPControl_AsIs)) {
+            set_error(error, kNotDone, "transfer");
+            return nullptr;
+        }
+        std::ostringstream stream;
+        const IFSelect_ReturnStatus written = writer.WriteStream(stream);
+        if (written != IFSelect_RetDone) {
+            set_error(error, kNullResult, "write");
+            return nullptr;
+        }
+        std::unique_ptr<DawnCadBuffer> buffer(new DawnCadBuffer());
+        buffer->data = stream.str();
+        return buffer.release();
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return nullptr;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return nullptr;
+    } catch (...) {
+        set_exception(error);
+        return nullptr;
+    }
+}
+
 void* impl_dawn_cad_step_import(const uint8_t* data, size_t length,
                        DawnCadError* error) noexcept {
     clear_error(error);
@@ -1857,6 +1923,10 @@ int32_t dawn_cad_buffer_copy(const DawnCadBuffer* buffer, uint8_t* destination,
 }
 DawnCadBuffer* dawn_cad_step_export(const void* handle, DawnCadError* error) noexcept {
     return impl_dawn_cad_step_export(handle, error);
+}
+DawnCadBuffer* dawn_cad_step_export_named(const char* const* names,
+        const void* const* shapes, size_t count, DawnCadError* error) noexcept {
+    return impl_dawn_cad_step_export_named(names, shapes, count, error);
 }
 void* dawn_cad_step_import(const uint8_t* data, size_t length,
                        DawnCadError* error) noexcept {

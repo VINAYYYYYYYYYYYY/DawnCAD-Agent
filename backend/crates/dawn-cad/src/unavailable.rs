@@ -86,6 +86,8 @@ pub struct CompilationResult {
     pub components: Vec<CompiledComponent>,
     /// Always a placeholder.
     pub assembly_shape: Shape,
+    /// Always empty.
+    pub fused_parts: Vec<(String, Shape)>,
     /// Always false.
     pub fused: bool,
     /// Always empty.
@@ -177,6 +179,13 @@ pub fn tessellate(_shape: &Shape, _options: MeshOptions) -> Result<MeshData, Mes
 
 /// STEP export is unavailable in this build.
 pub fn step_bytes(_shape: &Shape) -> Result<Vec<u8>, StepError> {
+    Err(StepError::new(
+        "the native OpenCascade kernel is unavailable in this build",
+    ))
+}
+
+/// Named STEP export is unavailable in this build.
+pub fn step_bytes_named(_parts: &[(String, &Shape)]) -> Result<Vec<u8>, StepError> {
     Err(StepError::new(
         "the native OpenCascade kernel is unavailable in this build",
     ))

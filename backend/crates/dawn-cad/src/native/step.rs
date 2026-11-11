@@ -90,6 +90,38 @@ pub fn step_bytes(shape: &Shape) -> Result<Vec<u8>, StepError> {
     // SAFETY: shape is a live handle; the returned buffer is owned by the
     // adapter and the out-error pointer is valid for the call.
     let raw = unsafe { ffi::dawn_cad_step_export(shape.as_ptr(), &mut error) };
+    read_export_buffer(raw, &error)
+}
+
+/// Serialize named, placed shapes as separate STEP roots.
+pub fn step_bytes_named(parts: &[(String, &Shape)]) -> Result<Vec<u8>, StepError> {
+    if parts.is_empty() || parts.iter().any(|(_, shape)| shape.is_null()) {
+        return Err(StepError::new("the STEP export needs non-null shapes"));
+    }
+    let names: Vec<std::ffi::CString> = parts
+        .iter()
+        .map(|(name, _)| {
+            std::ffi::CString::new(name.as_str())
+                .map_err(|_| StepError::new("the STEP export name contains a null byte"))
+        })
+        .collect::<Result<_, _>>()?;
+    let name_ptrs: Vec<_> = names.iter().map(|name| name.as_ptr()).collect();
+    let shapes: Vec<_> = parts.iter().map(|(_, shape)| shape.as_ptr()).collect();
+    let _guard = step_guard();
+    let mut error = FfiError::default();
+    // SAFETY: names and shape handles remain live for the duration of the call.
+    let raw = unsafe {
+        ffi::dawn_cad_step_export_named(
+            name_ptrs.as_ptr(),
+            shapes.as_ptr(),
+            parts.len(),
+            &mut error,
+        )
+    };
+    read_export_buffer(raw, &error)
+}
+
+fn read_export_buffer(raw: *mut c_void, error: &FfiError) -> Result<Vec<u8>, StepError> {
     let Some(buffer) = NonNull::new(raw) else {
         return Err(match error.code {
             ffi::NOT_DONE => StepError::new("the STEP writer refused the shape"),
@@ -99,7 +131,7 @@ pub fn step_bytes(shape: &Shape) -> Result<Vec<u8>, StepError> {
             }
             status => StepError::new(format!(
                 "the geometry kernel could not export STEP: {}",
-                ffi::exception_class(status, &error)
+                ffi::exception_class(status, error)
             )),
         });
     };

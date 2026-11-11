@@ -20,5 +20,6 @@ pub use mesh::tessellate;
 pub use shape::Shape;
 pub use step::{
     COARSENED_WARNING, COARSER_ANGULAR_DEFLECTION_RAD, COARSER_MESH_DEFLECTION_MM,
-    StepImportOutcome, import_step_view, step_bytes, step_bytes_with_options, step_shape,
+    StepImportOutcome, import_step_view, step_bytes, step_bytes_named, step_bytes_with_options,
+    step_shape,
 };
