@@ -108,10 +108,9 @@ export function ProviderPicker({
         <span className="chat-option__body">
           <span className="chat-option__name">{provider.name}</span>
           <span className="chat-option__meta">
-            <span className="chat-option__status">{readiness.label}</span>
-            {isLocalProviderId(provider.id) ? (
-              <span className="chat-option__status">on this machine</span>
-            ) : null}
+            <span className="chat-option__status">
+              {isLocalProviderId(provider.id) ? `${readiness.label} · on this machine` : readiness.label}
+            </span>
           </span>
           {hint ? (
             <span className="chat-option__guidance" title={readiness.reason ?? undefined}>
@@ -178,11 +177,12 @@ export function ProviderPicker({
                             onOpenProviderSettings?.(provider.id);
                           }}
                         >
-                          <span className="chat-option__name">{provider.name}</span>
-                          <span className="chat-option__status">
-                            {provider.key_env
-                              ? `Add a key (${provider.key_env})`
-                              : 'Open settings'}
+                          <span className="chat-setup-row__name">{provider.name}</span>
+                          <span
+                            className="chat-setup-row__action"
+                            title={provider.key_env ? `Reads ${provider.key_env} or a saved key` : undefined}
+                          >
+                            {provider.key_env ? 'Add key' : 'Open settings'}
                           </span>
                         </button>
                       </li>

@@ -332,7 +332,7 @@ describe('LogsScreen stub', () => {
   it('only shows Chain OK for a verified chain', () => {
     const events = [journalEvent(1, 'chat.turn', { provider: 'local' })];
     const { rerender } = render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         events={events}
         verification={{ ok: true, event_count: 1, head_digest: 'a'.repeat(64), first_bad_sequence: null }}
         verifying={false}
@@ -350,7 +350,7 @@ describe('LogsScreen stub', () => {
     );
     expect(screen.getByText('Chain OK')).toBeInTheDocument();
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         events={events}
         verification={{ ok: false, event_count: 1, head_digest: null, first_bad_sequence: 1 }}
         verifying={false}
@@ -372,7 +372,7 @@ describe('LogsScreen stub', () => {
 
   it('says the backend log is not provided instead of inventing one', () => {
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         events={[]}
         verification={null}
         verifying={false}

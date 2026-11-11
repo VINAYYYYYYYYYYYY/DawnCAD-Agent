@@ -57,10 +57,15 @@ const MAX_STREAM_REASONING_BYTES: usize = 200_000;
 pub const DESIGN_BUILD_TIMEOUT_SECONDS: u64 = 1_800;
 /// A design turn builds at most twice: the first attempt and one repair build.
 pub const DESIGN_TURN_BUILD_ATTEMPTS: u64 = 2;
+/// A design turn calls the model at most three times: the design, one
+/// validation repair and one build repair. The two repairs have separate
+/// budgets, so a JSON slip never costs the turn its geometry repair.
+pub const DESIGN_TURN_MODEL_CALLS: u64 = 3;
 /// The backend's own worst-case wall time for one design turn, in seconds.
 #[must_use]
 pub const fn design_turn_budget_seconds() -> u64 {
-    DESIGN_TURN_BUILD_ATTEMPTS * (STREAM_WALL_TIMEOUT_SECONDS + DESIGN_BUILD_TIMEOUT_SECONDS)
+    DESIGN_TURN_MODEL_CALLS * STREAM_WALL_TIMEOUT_SECONDS
+        + DESIGN_TURN_BUILD_ATTEMPTS * DESIGN_BUILD_TIMEOUT_SECONDS
 }
 pub const MAX_HTTP_RESPONSE_BYTES: usize = 1_000_000;
 pub const MAX_KEY_LENGTH: usize = 256;
@@ -2364,7 +2369,7 @@ mod tests {
     #[test]
     fn the_design_turn_budget_is_built_from_the_real_provider_budgets() {
         assert_eq!(DESIGN_TURN_BUILD_ATTEMPTS, 2);
-        assert_eq!(design_turn_budget_seconds(), 5_400);
+        assert_eq!(design_turn_budget_seconds(), 6_300);
     }
 }
 

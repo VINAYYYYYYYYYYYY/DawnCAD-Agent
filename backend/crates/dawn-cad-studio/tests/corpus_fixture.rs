@@ -641,7 +641,7 @@ fn normalize_body(id: &str, body: &str) -> Option<String> {
         // 900 s stream wall, not the frozen reference's 180 s, so the native
         // budget is 2 x (900 + 1 800) = 5 400 s. The formula itself is
         // pinned by `the_design_turn_budget_is_built_from_the_real_provider_budgets`.
-        if rebuilt.get("design_turn_budget_seconds") == Some(&Value::from(5_400)) {
+        if rebuilt.get("design_turn_budget_seconds") == Some(&Value::from(6_300)) {
             rebuilt.insert("design_turn_budget_seconds".to_owned(), Value::from(3_960));
         }
     }

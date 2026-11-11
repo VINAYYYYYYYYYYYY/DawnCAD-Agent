@@ -2,9 +2,10 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   Boxes,
   Check,
-  ChevronLeft,
   Download,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   FlaskConical,
   Pencil,
   Pin,
@@ -301,7 +302,7 @@ export function Sidebar(props: SidebarProps) {
         <IconButton
           className="sidebar__collapse"
           label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          icon={ChevronLeft}
+          icon={collapsed ? PanelLeftOpen : PanelLeftClose}
           size="sm"
           shortcut="mod+b"
           onClick={onToggleCollapse}

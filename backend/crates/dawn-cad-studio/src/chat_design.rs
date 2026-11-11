@@ -378,7 +378,10 @@ pub fn design_prompt_with_history(
     base: Option<&BaseDesign>,
     history: &[ChatHistoryMessage],
 ) -> String {
-    crate::context::prepend_history(&design_prompt_with_base(prompt, schema_text, base), history)
+    crate::context::insert_history_before_request(
+        &design_prompt_with_base(prompt, schema_text, base),
+        history,
+    )
 }
 
 /// The largest previous JSON block the validation-repair prompt carries.
@@ -461,7 +464,7 @@ pub fn repair_prompt_with_history(
     base: Option<&BaseDesign>,
     history: &[ChatHistoryMessage],
 ) -> String {
-    crate::context::prepend_history(
+    crate::context::insert_history_before_request(
         &repair_prompt_with_base(prompt, error, schema_text, previous, base),
         history,
     )
@@ -834,7 +837,7 @@ pub fn build_repair_prompt_with_history(
     base: Option<&BaseDesign>,
     history: &[ChatHistoryMessage],
 ) -> String {
-    crate::context::prepend_history(
+    crate::context::insert_history_before_request(
         &build_repair_prompt_with_base(prompt, feedback, schema_text, base),
         history,
     )
@@ -1811,12 +1814,12 @@ where
 
 /// Run the remote design flow with the bounded prior conversation.
 ///
-/// The turn spends at most ONE repair call in total. The validation repair
-/// comes first: a reply that is not a valid DesignIntent is repaired with the
-/// exact validation error. When that repair was not needed, the build may
-/// spend it instead: a design that built unverified, or a builder that
-/// refused the script, is repaired with the concrete build feedback. The worst
-/// case is therefore two model calls.
+/// The turn has two separate repair budgets of one call each. A reply that
+/// is not a valid DesignIntent is repaired with the exact validation error;
+/// a design that built unverified, or a builder that refused the script, is
+/// repaired with the concrete build feedback, whether or not the validation
+/// repair was used. The worst case is therefore three model calls, which
+/// `design_turn_budget_seconds` covers.
 ///
 /// Every call of the turn carries the base design when the turn is an edit
 /// turn, the bounded history when the request sent one, and every call's
@@ -1894,15 +1897,13 @@ where
         }
     }
     let mut reply_text = strip_design_json_block(&first.reply);
-    // The one repair call of this turn. Once it is spent, the build may not
-    // spend another one.
-    let mut validation_repair_spent = false;
+    // The build repair's own one-call budget; the validation repair below has
+    // its own and never spends this one.
     let mut build_repair_spent = false;
     let mut intent_reply = first.reply.clone();
     let intent = match validate_reply(backend, &first.reply).await {
         Ok(intent) => Some(intent),
         Err(first_error) => {
-            validation_repair_spent = true;
             // The repair call is stateless: it carries the model's own previous
             // JSON, so it corrects its own answer instead of re-authoring one.
             let repair = call(repair_prompt_with_history(
@@ -1991,7 +1992,9 @@ where
     }
     if let Some(intent) = intent {
         let build = finish_design(backend, &intent, cad_provider, &mut turn).await?;
-        if !validation_repair_spent && !build_repair_spent {
+        // The build repair has its own budget: a validation repair does not
+        // spend it.
+        if !build_repair_spent {
             if let Some(feedback) = build_feedback(&intent, &build) {
                 build_repair_spent = true;
                 let context = BuildRepair {
@@ -3198,7 +3201,7 @@ mod tests {
     }
 
     #[test]
-    fn the_design_and_repair_prompts_carry_bounded_history_before_the_instruction() {
+    fn the_design_and_repair_prompts_carry_bounded_history_after_the_fixed_prefix() {
         use crate::schemas::{ChatHistoryMessage, ChatHistoryRole};
 
         let schema = r#"{"type":"object","properties":{"script":{}}}"#;
@@ -3213,15 +3216,14 @@ mod tests {
             },
         ];
         let design = design_prompt_with_history("make it 10 mm", schema, None, &history);
-        assert!(
-            design.starts_with(crate::context::HISTORY_PREAMBLE),
-            "{design}"
-        );
+        // The fixed instruction and schema open the prompt, so a provider's
+        // prompt cache keeps them warm across turns; the history follows.
+        assert!(design.starts_with(DESIGN_INTENT_INSTRUCTION), "{design}");
         let history_at = design.find("the first answer").unwrap();
-        let instruction_at = design.find(DESIGN_INTENT_INSTRUCTION).unwrap();
-        let request_at = design.find("User request:").unwrap();
-        assert!(history_at < instruction_at, "{design}");
-        assert!(instruction_at < request_at, "{design}");
+        let schema_at = design.find("DesignIntent JSON Schema:").unwrap();
+        let request_at = design.rfind("User request:").unwrap();
+        assert!(schema_at < history_at, "{design}");
+        assert!(history_at < request_at, "{design}");
         assert!(design.ends_with("User request:\nmake it 10 mm"), "{design}");
         assert_eq!(
             design_prompt_with_history("make it 10 mm", schema, None, &[]),
@@ -3236,10 +3238,7 @@ mod tests {
             None,
             &history,
         );
-        assert!(
-            repair.starts_with(crate::context::HISTORY_PREAMBLE),
-            "{repair}"
-        );
+        assert!(repair.starts_with(DESIGN_INTENT_INSTRUCTION), "{repair}");
         assert!(repair.contains("the first answer"), "{repair}");
         assert!(repair.ends_with("User request:\nmake it 10 mm"), "{repair}");
         assert_eq!(
@@ -3267,10 +3266,7 @@ mod tests {
             None,
             &history,
         );
-        assert!(
-            build.starts_with(crate::context::HISTORY_PREAMBLE),
-            "{build}"
-        );
+        assert!(build.starts_with(DESIGN_INTENT_INSTRUCTION), "{build}");
         assert!(build.contains("the first answer"), "{build}");
         assert!(build.ends_with("User request:\nmake it 10 mm"), "{build}");
         assert_eq!(

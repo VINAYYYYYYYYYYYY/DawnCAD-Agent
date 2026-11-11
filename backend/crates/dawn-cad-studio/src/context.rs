@@ -60,6 +60,32 @@ pub fn prepend_history(prompt: &str, history: &[ChatHistoryMessage]) -> String {
     format!("{}\n\n{prompt}", history_block(history))
 }
 
+/// The marker every design, repair and build-repair prompt ends with.
+pub const REQUEST_MARKER: &str = "\n\nUser request:\n";
+
+/// Put the bounded history just before the final `User request:` section.
+///
+/// The fixed instruction and schema then open every call of every turn byte
+/// for byte, so a provider's prompt cache can keep that prefix warm; history
+/// at byte 0 shifted the whole 20 KB prefix on every turn. A prompt without
+/// the marker falls back to [`prepend_history`]. An empty history returns
+/// `prompt` unchanged.
+#[must_use]
+pub fn insert_history_before_request(prompt: &str, history: &[ChatHistoryMessage]) -> String {
+    if history.is_empty() {
+        return prompt.to_owned();
+    }
+    match prompt.rfind(REQUEST_MARKER) {
+        Some(at) => format!(
+            "{}\n\n{}{}",
+            &prompt[..at],
+            history_block(history),
+            &prompt[at..]
+        ),
+        None => prepend_history(prompt, history),
+    }
+}
+
 /// Build the prompt of a plain remote chat turn.
 ///
 /// The latest prompt is the labelled active request at the end of the

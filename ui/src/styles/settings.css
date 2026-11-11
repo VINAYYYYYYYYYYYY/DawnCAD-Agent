@@ -1438,7 +1438,7 @@
   height: 22px;
   flex: none;
   border-radius: var(--radius-xs);
-  background: var(--prussian);
+  background: var(--accent);
   color: var(--text-on-accent);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);

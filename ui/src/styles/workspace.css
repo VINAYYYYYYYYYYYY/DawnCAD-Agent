@@ -1,8 +1,104 @@
-.cad-workspace { padding: var(--space-3); border: 1px solid var(--border-quiet); border-radius: var(--radius-md); background: var(--surface-card); color: var(--text-primary); font-size: var(--text-xs); }
-.cad-workspace__heading, .cad-workspace__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.cad-workspace__heading { justify-content: space-between; }
-.cad-workspace p { margin-block: var(--space-2); color: var(--text-secondary); }
-.cad-workspace__plan { margin-top: var(--space-2); }
-.cad-workspace__plan summary { cursor: pointer; }
-.cad-workspace__tree { max-height: 220px; overflow: auto; padding: var(--space-2); }
-.cad-workspace__tree span { color: var(--text-secondary); }
+/* The model bar and the agent's plan card (spec §05). */
+
+.model-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface-content);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.model-bar__label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.model-bar__revision {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-full);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-bar__spacer {
+  flex: 1;
+}
+
+.model-bar__error,
+.plan-card__error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+}
+
+.plan-card {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) var(--space-6);
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--border-quiet);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-sm);
+}
+
+.plan-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.plan-card__title {
+  font-weight: 600;
+}
+
+.plan-card__meta {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card__parts {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 240px;
+  margin: 0;
+  padding: 0 0 0 var(--space-6);
+  overflow: auto;
+}
+
+.plan-card__part {
+  font-weight: 600;
+}
+
+.plan-card__steps {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-6);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.plan-card__note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.plan-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}

@@ -472,13 +472,13 @@
 }
 
 .view3d__tool[data-active='true'] {
-  background: var(--accent);
-  color: var(--text-on-accent);
+  background: var(--accent-tint-strong);
+  color: var(--accent-text);
 }
 
 .view3d__tool[data-active='true']:hover:not(:disabled) {
-  background: var(--accent-hover);
-  color: var(--text-on-accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent-text);
 }
 
 .view3d__divider {

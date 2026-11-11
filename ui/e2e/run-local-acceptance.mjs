@@ -510,19 +510,18 @@ async function run() {
   await page.waitForSelector('.chat-design', { timeout: 180_000 });
   const workspaceReview = page.getByRole('region', { name: 'CAD workspace review' });
   await workspaceReview.getByRole('button', { name: 'Approve', exact: true }).waitFor();
-  check((await workspaceReview.innerText()).includes('Revision 0'), 'generated geometry remains an uncommitted preview');
-  await workspaceReview.getByText('Review feature plan', { exact: true }).click();
-  check((await workspaceReview.innerText()).includes('extrude'), 'the review plan contains real construction features');
+  check(/revision 0\b/i.test(await workspaceReview.innerText()), 'generated geometry remains an uncommitted preview');
+  check(/extrude/i.test(await workspaceReview.innerText()), 'the review plan contains real construction features');
   await workspaceReview.getByRole('button', { name: 'Preview', exact: true }).click();
   await shot(page, '03a-workspace-proposal-light-1440x900.png');
   await workspaceReview.getByRole('button', { name: 'Approve', exact: true }).click();
-  await workspaceReview.getByText('Revision 1 · mm', { exact: true }).waitFor();
+  await workspaceReview.getByText('Rev 1 · mm', { exact: true }).waitFor();
   check(await workspaceReview.getByRole('button', { name: 'Undo model change' }).isEnabled(), 'approved model is undoable');
   await workspaceReview.getByRole('button', { name: 'Undo model change' }).click();
-  await workspaceReview.getByText('Revision 2 · mm', { exact: true }).waitFor();
+  await workspaceReview.getByText('Rev 2 · mm', { exact: true }).waitFor();
   await workspaceReview.getByRole('button', { name: 'Redo model change' }).click();
-  await workspaceReview.getByText('Revision 3 · mm', { exact: true }).waitFor();
-  check(await workspaceReview.getByRole('button', { name: 'Open approved model' }).isEnabled(), 'redo restores the approved model');
+  await workspaceReview.getByText('Rev 3 · mm', { exact: true }).waitFor();
+  check(await workspaceReview.getByRole('button', { name: 'Open model' }).isEnabled(), 'redo restores the approved model');
   if (options.workspaceOnly) {
     await shot(page, '03b-workspace-approved-light-1440x900.png');
     check((await overflowFailures(page)).length === 0, 'workspace layout has no horizontal overflow');
@@ -749,6 +748,12 @@ async function run() {
     (await page.locator('h1').count()) === 1,
     'the Logs screen has one h1',
   );
+  check(
+    (await page.locator('.eng-entry--build').count()) > 0,
+    'the Engineering log opens first and lists the real builds',
+  );
+  await page.getByRole('tab', { name: 'Journal' }).click();
+  await page.waitForTimeout(300);
   const logRow = page.locator('tr.logs-row').first();
   await logRow.getAttribute('aria-label');
   await shot(page, '14-logs-light-1440x900.png');
@@ -788,11 +793,11 @@ async function run() {
   );
   const appearanceText = await settings.innerText();
   check(
-    appearanceText.includes('Light') &&
-      appearanceText.includes('Dark') &&
+    appearanceText.includes('First Light') &&
+      appearanceText.includes('Last Light') &&
       appearanceText.includes('System') &&
       !/Vellum|Slate/.test(appearanceText),
-    'theme choices read Light and Dark without the old palette names',
+    'theme choices read First Light and Last Light without the old palette names',
   );
   await shot(page, '17-settings-general-light-1440x900.png');
   await settings.getByRole('button', { name: 'Data & privacy' }).click();
@@ -930,41 +935,13 @@ async function run() {
   await page.getByRole('button', { name: /Stop revising/ }).click();
   await page.waitForTimeout(200);
 
-  // Consent stays required per remote provider and is not granted without a tick.
-  await newChat(page);
-  await chooseProvider(page, 'OpenAI');
-  await page.getByLabel('Message Dawn CAD').fill('Explain a chamfer.');
-  check(
-    (await page.getByRole('button', { name: 'Send message' }).isDisabled()) === true,
-    'a remote provider requires explicit consent before sending',
-  );
-  check(
-    (await page.getByText(/Allow .*openai.* receive this message and recent conversation context/).count()) > 0,
-    'the consent control names the provider, the message and the recent context',
-  );
-  check(
-    (await page.locator('body').innerText()).includes(
-      'When a remote provider is selected, recent completed turns in this chat are shared',
-    ),
-    'the composer states the shared recent-context behavior',
-  );
-  await shot(page, '24-consent-required-light-1440x900.png');
-  await chooseProvider(page, 'Local Deterministic Helper');
-  await page.waitForTimeout(200);
-  check(
-    (await page.getByText(/Allow sharing with (OpenAI|OpenRouter|Claude|Codex)/).count()) === 0 &&
-      (await page.locator('body').innerText()).includes(
-        'Local helper · current message only. Nothing is sent remotely.',
-      ),
-    'switching provider clears the remote consent state',
-  );
-
   // A fake key save: POSTed once, cleared, and never readable or persisted.
-  const keySettings = await openSettings(page, 'AI providers');
+  let keySettings = await openSettings(page, 'AI providers');
   // Provider cards are collapsed by default; open OpenAI to reach its key field.
+  await keySettings.getByRole('button', { name: 'Show all providers' }).click().catch(() => {});
   await keySettings.locator('summary[aria-label="OpenAI settings"]').click();
   await page.waitForTimeout(200);
-  const keyInput = page.getByLabel('API key for OpenAI (Chat Completions)');
+  const keyInput = page.getByLabel(/^API key for OpenAI/);
   await keyInput.fill(FAKE_KEY);
   await page.getByRole('button', { name: 'Save key' }).first().click();
   await page.waitForTimeout(1_200);
@@ -988,6 +965,42 @@ async function run() {
     'the saved key is reported only as a credential source',
   );
   await shot(page, '25-settings-key-saved-light-1440x900.png');
+  await closeSettings(page);
+
+  // With a key stored: consent stays required per remote provider and is not granted without a tick.
+  await newChat(page);
+  await chooseProvider(page, 'OpenAI');
+  await page.getByLabel('Message Dawn CAD').fill('Explain a chamfer.');
+  check(
+    (await page.getByRole('button', { name: 'Send message' }).isDisabled()) === true,
+    'a remote provider requires explicit consent before sending',
+  );
+  check(
+    /Allow OpenAI to receive this message and recent\s+conversation context/i.test(await page.locator('.chat-composer__consent').innerText()),
+    'the consent control names the provider, the message and the recent context',
+  );
+  check(
+    (await page.locator('body').innerText()).includes(
+      'When a remote provider is selected, recent completed turns in this chat are shared',
+    ),
+    'the composer states the shared recent-context behavior',
+  );
+  await shot(page, '24-consent-required-light-1440x900.png');
+  await chooseProvider(page, 'Local Deterministic Helper');
+  await page.waitForTimeout(200);
+  check(
+    (await page.getByText(/Allow sharing with (OpenAI|OpenRouter|Claude|Codex)/).count()) === 0 &&
+      (await page.locator('body').innerText()).includes(
+        'Local helper · current message only. Nothing is sent remotely.',
+      ),
+    'switching provider clears the remote consent state',
+  );
+
+
+  keySettings = await openSettings(page, 'AI providers');
+  await keySettings.getByRole('button', { name: 'Show all providers' }).click().catch(() => {});
+  await keySettings.locator('summary[aria-label="OpenAI settings"]').click();
+  await page.waitForTimeout(200);
   await page.getByRole('button', { name: 'Clear key' }).first().click();
   await page.waitForTimeout(300);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Clear key' }).click();
@@ -1001,7 +1014,7 @@ async function run() {
   await page.waitForTimeout(300);
 
   // Dark theme and the same screens.
-  await setTheme(page, 'Dark');
+  await setTheme(page, 'Last Light');
   const darkDesignRow = page
     .locator('.conversation-row__select', { hasText: 'Size an L-bracket' })
     .first();
@@ -1046,9 +1059,9 @@ async function run() {
   await shot(page, '29-logs-dark-1440x900.png');
 
   // Contrast and clipping in both themes at the desktop width.
-  await setTheme(page, 'Light');
+  await setTheme(page, 'First Light');
   for (const theme of ['light', 'dark']) {
-    if (theme === 'dark') await setTheme(page, 'Dark');
+    if (theme === 'dark') await setTheme(page, 'Last Light');
     const target = page;
     const contrast = await contrastFailures(target);
     if (contrast.length > 0) {
@@ -1075,7 +1088,7 @@ async function run() {
       JSON.stringify(documentSize),
     );
   }
-  await setTheme(page, 'Light');
+  await setTheme(page, 'First Light');
 
   // Narrow width: clipped layout, overlay focus, Escape return.
   await page.setViewportSize({ width: 1024, height: 640 });
@@ -1177,7 +1190,7 @@ async function run() {
     await page.locator('.result-panel__close').click();
     await page.waitForTimeout(300);
   }
-  await setTheme(page, 'Dark');
+  await setTheme(page, 'Last Light');
   await page.waitForTimeout(400);
   await shot(page, '33-chat-narrow-dark-1024x640.png');
   await page.getByRole('button', { name: 'Open result panel' }).click();
@@ -1199,7 +1212,7 @@ async function run() {
   await page.getByRole('button', { name: 'Playground' }).click();
   await page.waitForTimeout(800);
   await shot(page, '48-playground-narrow-dark-1024x640.png');
-  await setTheme(page, 'Light');
+  await setTheme(page, 'First Light');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(500);
 

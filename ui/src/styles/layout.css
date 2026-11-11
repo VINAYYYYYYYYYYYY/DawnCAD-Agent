@@ -21,6 +21,7 @@
     var(--panel-width);
   min-height: 0;
   min-width: 0;
+  transition: grid-template-columns var(--motion-panel) var(--ease-standard);
 }
 
 .app-body[data-panel='closed'] {
@@ -1479,4 +1480,15 @@
 
 :root[data-generation-animations='off'] .build-dot {
   animation: none;
+}
+
+/* The collapsed rail is icons only: the toggle, New chat and the
+   navigation. Conversation rows have no meaningful icon, so the rail leaves
+   their space empty instead of showing a letter per chat. */
+.app-body[data-sidebar='collapsed'] .sidebar__header .app-mark {
+  display: none;
+}
+
+.app-body[data-sidebar='collapsed'] .sidebar__list {
+  visibility: hidden;
 }

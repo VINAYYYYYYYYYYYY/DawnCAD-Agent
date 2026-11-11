@@ -72,11 +72,11 @@ afterEach(() => {
 describe('LogsScreen chain badge', () => {
   it('calls Verify chain and reports the busy state', async () => {
     const onVerify = vi.fn();
-    const { rerender } = render(<LogsScreen {...defaultProps} onVerify={onVerify} />);
+    const { rerender } = render(<LogsScreen initialView="journal" {...defaultProps} onVerify={onVerify} />);
     const user = userEvent.setup({ writeToClipboard: false });
     await user.click(screen.getByRole('button', { name: 'Verify chain' }));
     expect(onVerify).toHaveBeenCalledTimes(1);
-    rerender(<LogsScreen {...defaultProps} onVerify={onVerify} verifying />);
+    rerender(<LogsScreen initialView="journal" {...defaultProps} onVerify={onVerify} verifying />);
     expect(screen.getByRole('button', { name: 'Verify chain' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Verify chain' })).toHaveAttribute(
       'aria-busy',
@@ -88,7 +88,7 @@ describe('LogsScreen chain badge', () => {
     const verifiedAt = new Date('2026-11-03T14:33:02Z').getTime();
     useJournal.setState({ verifiedAt });
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={VERIFIED}
@@ -104,7 +104,7 @@ describe('LogsScreen chain badge', () => {
 
   it('names the first bad sequence and never claims Chain OK', () => {
     const { rerender } = render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={{ ok: true, event_count: 1, head_digest: 'a'.repeat(64), first_bad_sequence: null }}
@@ -112,7 +112,7 @@ describe('LogsScreen chain badge', () => {
     );
     expect(screen.getByText('Chain OK')).toBeInTheDocument();
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={{ ok: false, event_count: 1, head_digest: null, first_bad_sequence: 1 }}
@@ -124,7 +124,7 @@ describe('LogsScreen chain badge', () => {
     expect(screen.getByText(/Journal chain broken at event 1/)).toBeInTheDocument();
 
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={{ ok: false, event_count: 1, head_digest: null, first_bad_sequence: null }}
@@ -134,7 +134,7 @@ describe('LogsScreen chain badge', () => {
     expect(screen.getByText(/The journal chain was not verified/)).toBeInTheDocument();
 
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verifyError="timeout"
@@ -151,7 +151,7 @@ describe('LogsScreen chain badge', () => {
       journalEvent(3, 'chat.turn', {}, 0),
     ];
     const { rerender } = render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={events}
         verification={{ ok: true, event_count: 2, head_digest: 'a'.repeat(64), first_bad_sequence: null }}
@@ -165,7 +165,7 @@ describe('LogsScreen chain badge', () => {
     ).toBeInTheDocument();
 
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={events}
         verification={{ ok: false, event_count: 3, head_digest: null, first_bad_sequence: 2 }}
@@ -189,7 +189,7 @@ describe('LogsScreen filters', () => {
       journalEvent(1, 'chat.turn', { provider: 'local' }, 2_000),
       journalEvent(2, 'design.checked', { verified: true }, 0),
     ];
-    render(<LogsScreen {...defaultProps} events={events} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={events} />);
     const user = userEvent.setup({ writeToClipboard: false });
     await user.click(screen.getByRole('button', { name: 'Type filter' }));
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'chat.turn' }));
@@ -212,7 +212,7 @@ describe('LogsScreen filters', () => {
 
   it('renders an event type added later verbatim with its first payload string', () => {
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[
           journalEvent(1, 'chat.turn'),
@@ -233,7 +233,7 @@ describe('LogsScreen inspector', () => {
       model: 'helper',
       usage: { input_tokens: 12, output_tokens: 3 },
     });
-    render(<LogsScreen {...defaultProps} events={[event]} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={[event]} />);
     const user = userEvent.setup({ writeToClipboard: false });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     await user.click(screen.getByLabelText('Event 1, chat.turn'));
@@ -258,7 +258,7 @@ describe('LogsScreen inspector', () => {
   });
 
   it('explains an event with no payload', async () => {
-    render(<LogsScreen {...defaultProps} events={[journalEvent(1, 'chat.turn', null)]} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={[journalEvent(1, 'chat.turn', null)]} />);
     const user = userEvent.setup({ writeToClipboard: false });
     await user.click(screen.getByLabelText('Event 1, chat.turn'));
     const inspector = screen.getByRole('region', { name: 'Event 1 details' });
@@ -276,7 +276,7 @@ describe('LogsScreen copy, export and clear', () => {
       journalEvent(2, 'design.checked', { verified: true }, 0),
     ];
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={events}
         verification={VERIFIED}
@@ -315,7 +315,7 @@ describe('LogsScreen copy, export and clear', () => {
   });
 
   it('disables export and clear when no rows are loaded', () => {
-    render(<LogsScreen {...defaultProps} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} />);
     expect(screen.getByText('No events yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export JSONL' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Clear view' })).toBeDisabled();
@@ -329,12 +329,12 @@ describe('LogsScreen live tail and state notices', () => {
       journalEvent(1, 'chat.turn', {}, 2_000),
       journalEvent(2, 'design.checked', {}, 1_000),
     ];
-    const { rerender } = render(<LogsScreen {...defaultProps} events={first} />);
+    const { rerender } = render(<LogsScreen initialView="journal" {...defaultProps} events={first} />);
     const user = userEvent.setup({ writeToClipboard: false });
     await user.click(screen.getByRole('switch', { name: 'Live tail' }));
     expect(screen.getByText(/Shared journal polling continues/)).toBeInTheDocument();
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[...first, journalEvent(3, 'artifact.stored', {}, 0)]}
       />,
@@ -348,7 +348,7 @@ describe('LogsScreen live tail and state notices', () => {
 
   it('shows poll, availability and verification-failure notices without changing the badge', () => {
     const { rerender } = render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={VERIFIED}
@@ -362,7 +362,7 @@ describe('LogsScreen live tail and state notices', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Chain OK')).toBeInTheDocument();
     rerender(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         verification={VERIFIED}
@@ -377,7 +377,7 @@ describe('LogsScreen live tail and state notices', () => {
 
 describe('LogsScreen backend log tab', () => {
   it('explains the absence when no shell bridge supplies a captured log', () => {
-    render(<LogsScreen {...defaultProps} events={[journalEvent(1, 'chat.turn')]} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={[journalEvent(1, 'chat.turn')]} />);
     expect(
       screen.getByText(/This build does not provide the backend log/),
     ).toBeInTheDocument();
@@ -388,7 +388,7 @@ describe('LogsScreen backend log tab', () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
     const tail = ['dawn-cad-studio listening on 127.0.0.1:8791', 'worker ready'];
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         backendLogAvailable
@@ -413,7 +413,7 @@ describe('LogsScreen backend log tab', () => {
 
   it('says the bridge supplied no lines when the tail is null', async () => {
     render(
-      <LogsScreen
+      <LogsScreen initialView="journal"
         {...defaultProps}
         events={[journalEvent(1, 'chat.turn')]}
         backendLogAvailable
@@ -436,7 +436,7 @@ describe('Logs clears only its own view', () => {
       journalEvent(2, 'design.checked', { verified: true }, 0),
     ];
     const onClearLoaded = vi.fn();
-    render(<LogsScreen {...defaultProps} events={events} onClearLoaded={onClearLoaded} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={events} onClearLoaded={onClearLoaded} />);
     const user = userEvent.setup({ writeToClipboard: false });
     expect(screen.getByLabelText('Event 2, design.checked')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear view' }));
@@ -451,7 +451,7 @@ describe('Logs clears only its own view', () => {
     const many = Array.from({ length: 101 }, (_, index) =>
       journalEvent(index + 1, 'chat.turn', { provider: 'local' }, index),
     );
-    render(<LogsScreen {...defaultProps} events={many} />);
+    render(<LogsScreen initialView="journal" {...defaultProps} events={many} />);
     const user = userEvent.setup({ writeToClipboard: false });
     await user.click(screen.getByRole('button', { name: 'Clear view' }));
     const dialog = screen.getByRole('alertdialog');

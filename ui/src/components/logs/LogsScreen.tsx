@@ -47,8 +47,11 @@ import {
 } from './logFilters';
 import type { LogFilterState, LogOrder, LogRange } from './logFilters';
 import '../../styles/logs.css';
+import { EngineeringLog } from './EngineeringLog';
 
 export interface LogsScreenProps {
+  /** The view the screen opens on: the engineering log unless a caller asks. */
+  initialView?: 'engineering' | 'journal' | 'backend';
   events: readonly JournalEvent[];
   verification: JournalVerify | null;
   verifying: boolean;
@@ -214,7 +217,7 @@ export function LogsScreen(props: LogsScreenProps) {
   const [frozen, setFrozen] = useState<FrozenLogView | null>(null);
   const [selectedSequence, setSelectedSequence] = useState<number | null>(null);
   const [raw, setRaw] = useState(false);
-  const [tab, setTab] = useState('journal');
+  const [tab, setTab] = useState<string>(props.initialView ?? 'engineering');
   const [clearedThrough, setClearedThrough] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
   const pendingResync = useRef(false);
@@ -225,7 +228,7 @@ export function LogsScreen(props: LogsScreenProps) {
   }, [search]);
 
   useEffect(() => {
-    if (!backendLogAvailable && tab !== 'journal') setTab('journal');
+    if (!backendLogAvailable && tab === 'backend') setTab('engineering');
   }, [backendLogAvailable, tab]);
 
   // Clear view is local to this screen. The shared journal (and therefore
@@ -788,24 +791,29 @@ export function LogsScreen(props: LogsScreenProps) {
         </div>
       </header>
 
-      {backendLogAvailable ? (
-        <Tabs
-          value={tab}
-          onValueChange={setTab}
-          ariaLabel="Log source"
-          className="logs-tabs"
-          items={[
-            { value: 'journal', label: 'Journal', content: journalBody },
-            {
-              value: 'backend',
-              label: 'Backend log',
-              content: <BackendLogPanel tail={backendLogTail} />,
-            },
-          ]}
-        />
-      ) : (
-        journalBody
-      )}
+      <Tabs
+        value={tab}
+        onValueChange={setTab}
+        ariaLabel="Log view"
+        className="logs-tabs"
+        items={[
+          {
+            value: 'engineering',
+            label: 'Engineering log',
+            content: <EngineeringLog events={viewEvents} />,
+          },
+          { value: 'journal', label: 'Journal', content: journalBody },
+          ...(backendLogAvailable
+            ? [
+                {
+                  value: 'backend',
+                  label: 'Backend log',
+                  content: <BackendLogPanel tail={backendLogTail} />,
+                },
+              ]
+            : []),
+        ]}
+      />
     </div>
   );
 }

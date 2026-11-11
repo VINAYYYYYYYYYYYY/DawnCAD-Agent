@@ -38,12 +38,15 @@
   --redline: #c9402a;
   --redline-ink: #b23a26;
   --prussian: #276c81;
+  --sunrise: #c2461b;
+  --sunrise-strong: #a83a14;
+  --amber: #946000;
   --stamp: #2a6b4c;
   --boxwood: #f1ece2;
   --boxwood-border: #dcd4c4;
   --error: #ba1a1a;
   --backdrop: rgba(28, 42, 46, 0.32);
-  --focus-ring: var(--prussian);
+  --focus-ring: var(--sunrise);
 
   --drafting-pencil-face: #f3eee4;
   --drafting-pencil-shade: #e6dfd1;
@@ -73,12 +76,15 @@
   --redline: #e2553d;
   --redline-ink: #f47b32;
   --prussian: #68a9bc;
+  --sunrise: #f08a4b;
+  --sunrise-strong: #ffa36b;
+  --amber: #e3a43a;
   --stamp: #10b981;
   --boxwood: #0d1416;
   --boxwood-border: #22302f;
   --error: #ff8f8f;
   --backdrop: rgba(0, 0, 0, 0.7);
-  --focus-ring: #68a9bc;
+  --focus-ring: #f08a4b;
 
   --drafting-pencil-face: #10181a;
   --drafting-pencil-shade: #172124;
@@ -108,7 +114,7 @@
   --border-quiet: var(--hairline);
   --border-strong: color-mix(in srgb, var(--construction) 60%, transparent);
   --border-code: var(--boxwood-border);
-  --border-warning: color-mix(in srgb, var(--redline) 40%, transparent);
+  --border-warning: color-mix(in srgb, var(--amber) 45%, transparent);
   --border-danger: color-mix(in srgb, var(--error) 45%, transparent);
   --divider: var(--hairline);
 
@@ -118,22 +124,26 @@
   --text-on-accent: var(--sheet);
   --text-disabled: color-mix(in srgb, var(--construction) 45%, transparent);
 
-  --accent: var(--prussian);
-  --accent-hover: color-mix(in srgb, var(--prussian) 90%, transparent);
-  --accent-pressed: color-mix(in srgb, var(--prussian) 82%, transparent);
-  --accent-text: var(--prussian);
-  --accent-tint: color-mix(in srgb, var(--prussian) 8%, transparent);
-  --accent-tint-strong: color-mix(in srgb, var(--prussian) 10%, transparent);
-  --selection-bg: color-mix(in srgb, var(--prussian) 22%, transparent);
+  /* The accent is the sunrise: a golden red between Ember and Sunset Red.
+     Blue (prussian) stays for information only, amber for warnings. */
+  --accent: var(--sunrise);
+  --accent-hover: var(--sunrise-strong);
+  --accent-pressed: color-mix(in srgb, var(--sunrise-strong) 88%, var(--ink));
+  --accent-text: var(--sunrise);
+  --accent-tint: color-mix(in srgb, var(--sunrise) 8%, transparent);
+  --accent-tint-strong: color-mix(in srgb, var(--sunrise) 14%, transparent);
+  --selection-bg: color-mix(in srgb, var(--sunrise) 22%, transparent);
   --selection-text: var(--ink);
-  --row-selected: color-mix(in srgb, var(--prussian) 10%, transparent);
-  --row-active-bar: var(--prussian);
+  /* Selected rows are neutral: the accent bar and focus ring carry the colour,
+     so a selected row never reads as an error. */
+  --row-selected: color-mix(in srgb, var(--ink) 7%, transparent);
+  --row-active-bar: var(--sunrise);
 
   --success: var(--stamp);
   --success-tint: color-mix(in srgb, var(--stamp) 10%, transparent);
-  --warning: var(--redline-ink);
-  --warning-line: var(--redline);
-  --warning-tint: color-mix(in srgb, var(--redline) 8%, transparent);
+  --warning: var(--amber);
+  --warning-line: var(--amber);
+  --warning-tint: color-mix(in srgb, var(--amber) 10%, transparent);
   --danger: var(--error);
   --danger-tint: color-mix(in srgb, var(--error) 8%, transparent);
   --info: var(--prussian);
@@ -151,9 +161,9 @@
   --view-grid-minor: var(--grid-minor);
 
   --chart-success: var(--stamp);
-  --chart-warning: var(--redline);
+  --chart-warning: var(--amber);
   --chart-danger: var(--error);
-  --chart-accent: var(--prussian);
+  --chart-accent: var(--sunrise);
   --chart-neutral: var(--construction);
   --chart-quiet: var(--boxwood-border);
 

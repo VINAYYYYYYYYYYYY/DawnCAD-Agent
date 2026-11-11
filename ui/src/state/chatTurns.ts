@@ -17,7 +17,7 @@ import type { ApiErrorKind } from '../api/errors';
 import { sendChat } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
-import type { ChatHistoryMessage, ChatRequest } from '../api/types';
+import type { ChatHistoryMessage, ChatRequest, DesignResult } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
   MAX_HISTORY_MESSAGES,
@@ -165,6 +165,7 @@ export interface CompletedExchange {
  */
 export function completedExchanges(
   messages: readonly ChatMessage[],
+  digestOf: (designId: string) => string | null = () => null,
 ): CompletedExchange[] {
   const exchanges: CompletedExchange[] = [];
   const users = new Map<string, ChatMessage>();
@@ -189,7 +190,8 @@ export function completedExchanges(
     }
     if (!message.replyToMessageId || pending?.id === message.replyToMessageId) pending = null;
     const userText = user?.text.trim() ?? '';
-    const assistantText = message.text;
+    const digest = message.designId && message.text.trim().length > 0 ? digestOf(message.designId) : null;
+    const assistantText = digest ? `${message.text}\n\n${digest}` : message.text;
     if (!user || userText.length === 0 || assistantText.trim().length === 0) {
       // Older saved replies have no explicit association. Retain their
       // last-turn retry behavior; a new linked reply must never update a
@@ -258,7 +260,43 @@ export function buildConversationHistory(
       ? messages.length
       : messages.findIndex((message) => message.id === beforeMessageId);
   const relevant = end < 0 ? messages : messages.slice(0, end);
-  return trimCompletedExchanges(completedExchanges(relevant));
+  const designs = useDesigns.getState().byId;
+  return trimCompletedExchanges(
+    completedExchanges(relevant, (designId) => {
+      const design = designs[designId];
+      return design ? designDigest(design) : null;
+    }),
+  );
+}
+
+const MAX_DIGEST_CHARS = 600;
+
+/**
+ * A one-line record of a built design for the history, so a later turn can
+ * refer to it ("a cover for that housing"). The reply prose has its JSON
+ * stripped, so without this the agreed geometry is gone from the context.
+ * Every value is the engine's own measurement.
+ */
+export function designDigest(design: DesignResult): string {
+  const size = design.measured.size_mm;
+  const parts = Array.isArray(design.script['components'])
+    ? (design.script['components'] as unknown[])
+        .map((component) =>
+          typeof component === 'object' && component !== null && typeof (component as Record<string, unknown>)['name'] === 'string'
+            ? ((component as Record<string, unknown>)['name'] as string)
+            : null,
+        )
+        .filter((name): name is string => name !== null)
+    : [];
+  const facts = [
+    design.verified ? 'verified' : 'not verified',
+    size ? `envelope ${size.map((value) => Number(value.toFixed(2))).join(' x ')} mm` : null,
+    design.measured.volume_mm3 !== null ? `volume ${Math.round(design.measured.volume_mm3)} mm3` : null,
+    parts.length > 0 ? `parts: ${parts.join(', ')}` : null,
+    design.material ? `material ${design.material}` : null,
+  ].filter((fact): fact is string => fact !== null);
+  const digest = `[Built design "${design.label}" (design_id ${design.design_id.slice(0, 12)}): ${facts.join('; ')}]`;
+  return digest.length > MAX_DIGEST_CHARS ? `${digest.slice(0, MAX_DIGEST_CHARS - 1)}]` : digest;
 }
 
 /** The backend's `conversation_id` pattern. */

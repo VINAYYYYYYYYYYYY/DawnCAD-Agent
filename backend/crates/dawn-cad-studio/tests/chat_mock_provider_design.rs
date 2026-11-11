@@ -817,30 +817,28 @@ async fn an_unverified_build_is_repaired_with_the_build_feedback() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_spent_validation_repair_buys_no_build_repair() {
+async fn a_validation_repair_still_leaves_the_build_repair() {
     let work = tempfile::tempdir().unwrap();
     let backend = native_backend(work.path());
     let transport = Arc::new(ScriptedTransport::default());
     // The first reply is not a valid DesignIntent, so the validation repair
-    // is spent. The repair builds, but unverified.
+    // is spent. The repair builds, but unverified, and the separate build
+    // repair still gets its one call.
     transport.push(r#"{"template": 3}"#);
     transport.push(ineffective_cut_script());
+    transport.push(plate_script());
     let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
 
     let response = chat(&server, "opencascade").await;
     assert_eq!(response.status, 200);
     let document = response.json();
-    assert_eq!(document["design"]["verified"], false, "{document}");
+    assert_eq!(document["design"]["verified"], true, "{document}");
     let text = document["text"].as_str().unwrap_or_default();
-    assert!(text.contains("B-Rep NOT verified"), "{text}");
-    assert!(
-        !text.contains("The first attempt was rejected"),
-        "a turn that spent its repair on the validation never repairs the build: {text}"
-    );
+    assert!(text.contains("The first attempt was rejected"), "{text}");
     assert_eq!(
         transport.requests().len(),
-        2,
-        "the whole turn never spends more than one repair call"
+        3,
+        "one design call, one validation repair and one build repair"
     );
     server.stop().await;
 }
