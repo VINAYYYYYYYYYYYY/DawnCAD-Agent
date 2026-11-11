@@ -1863,9 +1863,18 @@ impl CallPurpose {
         self,
         override_level: Option<crate::providers::remote::Reasoning>,
     ) -> crate::providers::remote::Reasoning {
-        override_level
-            .filter(|level| *level != crate::providers::remote::Reasoning::Default)
-            .unwrap_or_else(|| self.reasoning())
+        use crate::providers::remote::Reasoning;
+        let own = self.reasoning();
+        match override_level.filter(|level| *level != Reasoning::Default) {
+            // Part-level calls (parts, repairs, the self-check) stay at Low:
+            // the setting may turn reasoning off for them but never raise
+            // it, since High there spent up to 60k reasoning tokens on one
+            // simple part.
+            Some(Reasoning::Off) if own == Reasoning::Low => Reasoning::Off,
+            Some(_) if own == Reasoning::Low => Reasoning::Low,
+            Some(level) => level,
+            None => own,
+        }
     }
 
     #[must_use]
@@ -1877,7 +1886,9 @@ impl CallPurpose {
             | Self::PlanRepair
             | Self::Part
             | Self::PartRepair
-            | Self::SelfCheck => Reasoning::Low,
+            | Self::SelfCheck
+            | Self::PartRevision
+            | Self::ImpactReview => Reasoning::Low,
             _ => Reasoning::Default,
         }
     }
@@ -3415,7 +3426,12 @@ mod tests {
             assert_eq!(purpose.reasoning(), Reasoning::Low);
             assert_eq!(
                 purpose.effective_reasoning(Some(Reasoning::High)),
-                Reasoning::High
+                Reasoning::Low,
+                "the setting never raises a part-level call"
+            );
+            assert_eq!(
+                purpose.effective_reasoning(Some(Reasoning::Off)),
+                Reasoning::Off
             );
             assert_eq!(
                 purpose.effective_reasoning(Some(Reasoning::Default)),

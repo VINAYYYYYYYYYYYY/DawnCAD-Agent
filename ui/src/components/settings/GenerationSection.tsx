@@ -73,7 +73,7 @@ export function GenerationSection({ onOpenChat }: GenerationSectionProps) {
         ]} />
         <p className="settings-section__hint">Auto: Dawn picks per step (full thinking for the first design and the parts plan, low for each part, repairs and the self-check).</p>
         <p className="settings-section__hint">Off: no thinking where the provider can switch it off (fastest; weaker on hard geometry).</p>
-        <p className="settings-section__hint">Low / Medium / High: the same level for every call (High is slowest and most careful).</p>
+        <p className="settings-section__hint">Low / Medium / High: the level for the conversation and the parts plan. Each part, repair and self-check always uses Low, because more thinking there only makes big assemblies slow.</p>
       </SettingsGroup>
       <SettingsGroup
         title="Waiting state"
