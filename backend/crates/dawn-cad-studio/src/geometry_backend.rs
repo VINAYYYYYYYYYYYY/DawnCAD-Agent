@@ -135,6 +135,14 @@ pub trait GeometryBackend: Send + Sync {
     ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
         Box::pin(async { Err(BackendError::Unsupported("load_design".to_owned())) })
     }
+    /// Open a stored design in the selected CAD application.
+    fn open_design<'a>(
+        &'a self,
+        _design_id: &'a str,
+        _mode: &'a str,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async { Err(BackendError::Unsupported("open_design".to_owned())) })
+    }
     /// The health facts the front door publishes in `/health`.
     fn health(&self) -> BackendFuture<'_, BackendHealth> {
         Box::pin(async { BackendHealth::unavailable() })

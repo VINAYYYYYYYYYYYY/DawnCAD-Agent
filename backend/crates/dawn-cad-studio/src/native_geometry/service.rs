@@ -1303,6 +1303,87 @@ impl NativeDesignService {
         })
     }
 
+    /// Open a verified copy of the stored native document in FreeCAD.
+    ///
+    /// The launcher is supplied separately so tests never start a GUI.
+    pub fn open_freecad(
+        &self,
+        design_id: &str,
+        mode: &str,
+        launch: impl FnOnce(
+            &std::path::Path,
+            &[std::path::PathBuf],
+            &[(String, String)],
+        ) -> std::io::Result<()>,
+    ) -> Result<(), DesignError> {
+        use std::io::Write;
+        let artifact = self.artifact(design_id, if mode == "live" { "script" } else { "fcstd" })?;
+        let directory = self.journal.data_dir().join("opened-designs");
+        std::fs::create_dir_all(&directory).map_err(|_| {
+            DesignError::Internal("could not prepare the FreeCAD document".to_owned())
+        })?;
+        // A fresh file avoids following an existing link and leaves the user's
+        // edits separate from the immutable, content-addressed artifact.
+        let mut file = tempfile::Builder::new()
+            .prefix("dawn-")
+            .suffix(if mode == "live" { ".json" } else { ".FCStd" })
+            .tempfile_in(&directory)
+            .map_err(|_| {
+                DesignError::Internal("could not prepare the FreeCAD document".to_owned())
+            })?;
+        file.write_all(&artifact.data).map_err(|_| {
+            DesignError::Internal("could not write the FreeCAD document".to_owned())
+        })?;
+        let (_, path) = file.keep().map_err(|_| {
+            DesignError::Internal("could not retain the FreeCAD document".to_owned())
+        })?;
+        let mut env = Vec::new();
+        let argument = if mode == "live" {
+            let paths = dawn_cad_providers::discover_driver_sys_path();
+            let adapter = paths
+                .iter()
+                .find(|path| {
+                    path.join("dawn_cad_agent_freecad/dawn_live.FCMacro")
+                        .is_file()
+                })
+                .ok_or_else(|| {
+                    DesignError::Unavailable("FreeCAD live macro is unavailable".to_owned())
+                })?;
+            env.push((
+                "DAWN_CAD_FREECAD_SYS_PATH".to_owned(),
+                std::env::join_paths(&paths)
+                    .map_err(|_| DesignError::Internal("invalid FreeCAD adapter path".to_owned()))?
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+            env.push((
+                "DAWN_CAD_LIVE_SCRIPT".to_owned(),
+                path.to_string_lossy().into_owned(),
+            ));
+            env.push(("DAWN_CAD_LIVE_LABEL".to_owned(), "Dawn CAD".to_owned()));
+            adapter.join("dawn_cad_agent_freecad/dawn_live.FCMacro")
+        } else {
+            path.clone()
+        };
+        if let Err(error) = launch(std::path::Path::new("/usr/bin/freecad"), &[argument], &env) {
+            let _ = std::fs::remove_file(&path);
+            return Err(DesignError::Unavailable(format!(
+                "could not start FreeCAD: {error}"
+            )));
+        }
+        self.append(
+            "design.opened",
+            canonical_object(vec![
+                ("design_id", canonical_text(design_id)),
+                ("provider", canonical_text("freecad")),
+                ("mode", canonical_text(mode)),
+                ("artifact_sha256", canonical_text(&artifact.sha256)),
+            ]),
+            design_id,
+        )?;
+        Ok(())
+    }
+
     /// The view-only import of externally built STEP bytes.
     ///
     /// The original bytes are stored in the session artifact store by content
@@ -2458,6 +2539,96 @@ fn check_value_payload(value: &CheckValue) -> CanonicalValue {
 #[cfg(test)]
 mod cut_guard_tests {
     use super::*;
+
+    #[test]
+    fn open_freecad_uses_verified_copy_and_records_only_successful_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let service =
+            NativeDesignService::new(dir.path(), Default::default(), 64 * 1024 * 1024).unwrap();
+        let id = "a".repeat(64);
+        let digest = service.put_artifact(b"native document").unwrap();
+        service
+            .append(
+                ARTIFACT_STORED,
+                canonical_object(vec![
+                    ("design_id", canonical_text(&id)),
+                    ("kind", canonical_text("fcstd")),
+                    ("sha256", canonical_text(&digest)),
+                ]),
+                &id,
+            )
+            .unwrap();
+        assert!(
+            service
+                .open_freecad(&id, "open", |_, args, _| {
+                    let path = &args[0];
+                    assert_eq!(std::fs::read(path).unwrap(), b"native document");
+                    Err(std::io::Error::other("test failure"))
+                })
+                .is_err()
+        );
+        assert!(
+            !service
+                .journal_page(0, 100)
+                .unwrap()
+                .iter()
+                .any(|e| e.event_type == "design.opened")
+        );
+        service
+            .open_freecad(&id, "open", |_, args, _| {
+                let path = &args[0];
+                assert_eq!(std::fs::read(path).unwrap(), b"native document");
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            service
+                .journal_page(0, 100)
+                .unwrap()
+                .iter()
+                .any(|e| e.event_type == "design.opened")
+        );
+        assert!(
+            service
+                .open_freecad(&"b".repeat(64), "open", |_, _, _| panic!("must not launch"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn live_freecad_launches_the_stored_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let service =
+            NativeDesignService::new(dir.path(), Default::default(), 64 * 1024 * 1024).unwrap();
+        let id = "a".repeat(64);
+        let script = br#"{"summary":"stored"}"#;
+        let digest = service.put_artifact(script).unwrap();
+        service
+            .append(
+                ARTIFACT_STORED,
+                canonical_object(vec![
+                    ("design_id", canonical_text(&id)),
+                    ("kind", canonical_text("script")),
+                    ("sha256", canonical_text(&digest)),
+                ]),
+                &id,
+            )
+            .unwrap();
+        service
+            .open_freecad(&id, "live", |program, args, env| {
+                assert_eq!(program, std::path::Path::new("/usr/bin/freecad"));
+                assert!(args[0].ends_with("dawn_cad_agent_freecad/dawn_live.FCMacro"));
+                let vars: std::collections::BTreeMap<_, _> = env.iter().cloned().collect();
+                assert_eq!(
+                    std::fs::read(&vars["DAWN_CAD_LIVE_SCRIPT"]).unwrap(),
+                    script
+                );
+                assert!(vars["DAWN_CAD_FREECAD_SYS_PATH"].contains("adapters/freecad/src"));
+                assert_eq!(vars["DAWN_CAD_LIVE_LABEL"], "Dawn CAD");
+                Ok(())
+            })
+            .unwrap();
+    }
 
     fn measured() -> MeasuredProperties {
         MeasuredProperties::new(None, None, None, None, None).expect("empty measurements")

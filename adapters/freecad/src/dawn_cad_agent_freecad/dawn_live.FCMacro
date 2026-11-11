@@ -1,0 +1,37 @@
+"""Fixed entry point for Dawn's live build in the FreeCAD GUI."""
+import os
+import json
+import sys
+import traceback
+from pathlib import Path
+
+import FreeCAD
+
+error = None
+
+try:
+    for entry in os.environ.get("DAWN_CAD_FREECAD_SYS_PATH", "").split(os.pathsep):
+        if entry:
+            sys.path.insert(0, entry)
+            abi = f"cp{sys.version_info.major}{sys.version_info.minor}{sys.abiflags}"
+            bundled = Path(entry).parent / f"site-packages-{abi}"
+            if bundled.is_dir():
+                sys.path.insert(0, str(bundled))
+    from dawn_cad_agent_freecad.cad.gui_live import build_live
+
+    build_live(Path(os.environ["DAWN_CAD_LIVE_SCRIPT"]), os.environ["DAWN_CAD_LIVE_LABEL"])
+except Exception:
+    error = traceback.format_exc()
+    FreeCAD.Console.PrintError("Dawn live build failed:\n" + error + "\n")
+finally:
+    if os.environ.get("DAWN_CAD_LIVE_REPORT"):
+        document = FreeCAD.ActiveDocument
+        bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"] if document else []
+        report = {
+            "body_labels": [body.Label for body in bodies],
+            "solid_count": sum(len(body.Shape.Solids) for body in bodies),
+            "error": error,
+        }
+        Path(os.environ["DAWN_CAD_LIVE_REPORT"]).write_text(json.dumps(report), encoding="utf-8")
+    if os.environ.get("DAWN_CAD_LIVE_EXIT") == "1":
+        os._exit(1 if error else 0)

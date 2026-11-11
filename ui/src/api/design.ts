@@ -76,3 +76,23 @@ export function buildDesignPreview(script: Record<string, unknown>, provider: st
   return apiRequest('/api/studio/design', { method: 'POST', timeoutMs: BUDGETS.design,
     body: { script, provider }, parse: parseDesignResult });
 }
+
+/** Check the server's fixed FreeCAD GUI executable. */
+export function freecadGuiAvailable(designId: string): Promise<boolean> {
+  return apiRequest(`/api/studio/design/${assertDesignId(designId)}/open`, {
+    timeoutMs: BUDGETS.boot,
+    parse: (value) => {
+      if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>).freecad_available !== 'boolean') {
+        throw new Error('The backend did not report FreeCAD GUI availability.');
+      }
+      return (value as { freecad_available: boolean }).freecad_available;
+    },
+  });
+}
+
+/** Ask the backend to open its stored native document. */
+export function openInFreecad(designId: string, mode: 'open' | 'live' = 'open'): Promise<unknown> {
+  return apiRequest(`/api/studio/design/${assertDesignId(designId)}/open`, {
+    method: 'POST', timeoutMs: BUDGETS.boot, body: { cad: 'freecad', mode },
+  });
+}

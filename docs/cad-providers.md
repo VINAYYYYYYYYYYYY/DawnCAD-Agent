@@ -655,6 +655,40 @@ The composer's **CAD-target selector** is the only way to choose a provider.
     loop); the cancellation described here is the **native** path, which is
     the shipped one.
 
+## Opening a FreeCAD document
+
+After a FreeCAD build, **Open in FreeCAD** launches the Linux GUI on a
+separate editable copy of the stored FCStd document. The headless build remains
+the source of measurements and checks; editing the copy does not change the
+stored design. The authenticated `POST /api/studio/design/{id}/open` accepts `{"cad":"freecad","mode":"open"}` (or omits `mode`) to open that copy. `{"cad":"freecad","mode":"live"}` launches the fixed GUI macro with the design's verified stored construction script, building its components in a new document. The server selects the executable, macro, and artifact; clients cannot supply a path or script. Both modes journal `design.opened` with the mode after the process starts. A launch does not guarantee that the GUI successfully completes the operation. Copies are retained under `opened-designs` in the Studio data directory. `GET` on the same endpoint reports GUI executable availability.
+
+In Settings → CAD tools, choose Files only (the default), Open in FreeCAD, or Build live in FreeCAD after a new FreeCAD build. Cached designs and restored history do not trigger this action. Launch errors offer a retry.
+
+The real GUI runner can be smoke-tested without displaying a window (the test supplies `QT_QPA_PLATFORM=offscreen`, the adapter and virtualenv paths, and a two-part script):
+
+```sh
+.venv/bin/python -m pytest adapters/freecad/tests/test_gui_live_smoke.py -q
+```
+
+To run the macro directly against a construction script JSON, for example:
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME= \
+  DAWN_CAD_FREECAD_SYS_PATH="$PWD/src:$PWD/adapters/freecad/src:$PWD/.venv/lib/python3.11/site-packages" \
+  DAWN_CAD_LIVE_SCRIPT=/tmp/construction.json DAWN_CAD_LIVE_LABEL=Smoke \
+  DAWN_CAD_LIVE_REPORT=/tmp/dawn-live-report.json DAWN_CAD_LIVE_EXIT=1 \
+  /usr/bin/freecad "$PWD/adapters/freecad/src/dawn_cad_agent_freecad/dawn_live.FCMacro"
+```
+
+Use the virtualenv site-packages directory matching FreeCAD's Python version.
+The macro supports `DAWN_CAD_LIVE_REPORT` for a JSON report and `DAWN_CAD_LIVE_EXIT=1` to exit after the build in tests. Normal GUI launches leave FreeCAD open.
+
+`{"cad":"solidedge"}` returns 501: a future Windows bridge must provide an
+authenticated operation that opens a server-selected stored native document in
+the user's Solid Edge session, report launch failures, and preserve the existing
+bridge's loopback-only boundary. It must not accept executable paths or code
+from the request. No Solid Edge GUI integration is implemented here.
+
 ## Primary sources
 
 - ADR-0007 (optional FreeCAD CAD/CAE/FEM adapter),

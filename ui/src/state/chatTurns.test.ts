@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { openInFreecad } from '../api/design';
+import { useToasts } from '../components/shared/Toast';
 import { sendChat } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { ApiError } from '../api/errors';
@@ -22,6 +24,7 @@ import {
   MAX_HISTORY_TOTAL_LENGTH,
 } from '../lib/ids';
 
+vi.mock('../api/design', () => ({ openInFreecad: vi.fn() }));
 vi.mock('../api/chat', () => ({ sendChat: vi.fn() }));
 vi.mock('../api/workspace', () => ({ sendWorkspaceChat: vi.fn() }));
 vi.mock('./journal', () => ({ wakeJournal: vi.fn() }));
@@ -45,6 +48,25 @@ it('keeps a reviewed preview out of committed conversation designs', async () =>
   expect(latest()!.designIds).toEqual([]);
   expect(useDesigns.getState().byId[DESIGN_ID]).toEqual(preview);
   expect(latest()!.messages.at(-1)!.designId).toBe(DESIGN_ID);
+});
+
+it('opens only newly built FreeCAD designs and offers retry on failure', async () => {
+  seedTurn();
+  usePreferences.getState().setFreecadAfterBuild('live');
+  vi.mocked(openInFreecad).mockRejectedValueOnce(new Error('launch failed')).mockResolvedValue({});
+  sendChatMock.mockResolvedValueOnce(response({ design: makeDesign() }));
+  await useChatTurns.getState().sendTurn(latest()!.id);
+  await vi.waitFor(() => expect(useToasts.getState().toasts.some((toast) => toast.action?.label === 'Retry')).toBe(true));
+  expect(openInFreecad).toHaveBeenCalledWith(DESIGN_ID, 'live');
+  useToasts.getState().toasts.find((toast) => toast.action)?.action?.onClick();
+  await vi.waitFor(() => expect(openInFreecad).toHaveBeenCalledTimes(2));
+  vi.mocked(openInFreecad).mockClear();
+  seedTurn();
+  sendChatMock.mockResolvedValueOnce(response({ design: makeDesign({ cached: true }) }));
+  await useChatTurns.getState().sendTurn(latest()!.id);
+  expect(openInFreecad).not.toHaveBeenCalled();
+  usePreferences.getState().setFreecadAfterBuild('files');
+  useToasts.getState().clear();
 });
 
 function makeDesign(overrides: Partial<DesignResult> = {}): DesignResult {

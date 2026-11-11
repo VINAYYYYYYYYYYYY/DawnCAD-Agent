@@ -14,6 +14,9 @@ import { create } from 'zustand';
 
 import { isApiError } from '../api/errors';
 import type { ApiErrorKind } from '../api/errors';
+import { openInFreecad } from '../api/design';
+import { pushToast, dismissToast, toastSuccess } from '../components/shared/Toast';
+import { usePreferences } from './preferences';
 import { sendChat } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
@@ -438,6 +441,21 @@ async function runTurn(
     if (response.design) {
       useDesigns.getState().put(response.design, conversationId);
       useConversations.getState().appendDesign(conversationId, response.design);
+      const mode = usePreferences.getState().freecadAfterBuild;
+      if (!response.design.cached && response.design.provider.toLowerCase() === 'freecad' && mode !== 'files') {
+        const designId = response.design.design_id;
+        const launch = () => {
+          const pending = pushToast({ title: 'Opening in FreeCAD…', tone: 'info', durationMs: Infinity });
+          void openInFreecad(designId, mode).then(() => {
+            dismissToast(pending);
+            toastSuccess('FreeCAD launched');
+          }, (error: unknown) => {
+            dismissToast(pending);
+            pushToast({ title: 'Could not open FreeCAD', detail: error instanceof Error ? error.message : String(error), tone: 'error', action: { label: 'Retry', onClick: launch } });
+          });
+        };
+        launch();
+      }
       wakeJournal();
     }
     useConversations.getState().addMessage(conversationId, {
