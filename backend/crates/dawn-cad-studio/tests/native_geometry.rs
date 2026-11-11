@@ -1090,3 +1090,44 @@ async fn the_artifact_route_refuses_a_tampered_store_object() {
         json!("the stored artifact does not match its journalled digest")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_design_validates_provider_and_requires_a_native_document() {
+    let work = tempfile::tempdir().unwrap();
+    let server = start_native(work.path().join("data")).await;
+    let path = format!("/api/studio/design/{BRACKET_DESIGN_ID}/open");
+    assert_eq!(
+        post(server.addr, &path, &json!({"cad":"solidedge"}))
+            .await
+            .status,
+        501
+    );
+    assert_eq!(
+        post(
+            server.addr,
+            &path,
+            &json!({"cad":"freecad", "path":"/tmp/evil"})
+        )
+        .await
+        .status,
+        422
+    );
+    assert_eq!(
+        post(server.addr, &path, &json!({"cad":"freecad"}))
+            .await
+            .status,
+        404
+    );
+    let unauthenticated = common::request(
+        server.addr,
+        "POST",
+        &path,
+        RequestSpec {
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: Some(br#"{"cad":"freecad"}"#.to_vec()),
+            chunked: None,
+        },
+    )
+    .await;
+    assert_eq!(unauthenticated.status, 401);
+}

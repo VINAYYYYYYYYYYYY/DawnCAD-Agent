@@ -12,6 +12,7 @@ import { IconButton } from '../shared/IconButton';
 import { toastError, toastSuccess } from '../shared/Toast';
 import type { ArtifactFacts } from './result-model';
 import { buildArtifactRows } from './result-model';
+import { OpenFreecadButton } from './OpenFreecadButton';
 
 export interface FilesTabProps {
   design: DesignResult;
@@ -131,6 +132,7 @@ export function FilesTab({
               </button>
             ))}
           </div>
+          <OpenFreecadButton design={design} />
           <Button variant="primary" onClick={() => onExport(format)}>
             Export design
           </Button>

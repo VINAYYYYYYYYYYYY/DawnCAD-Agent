@@ -655,6 +655,32 @@ The composer's **CAD-target selector** is the only way to choose a provider.
     loop); the cancellation described here is the **native** path, which is
     the shipped one.
 
+## Opening a FreeCAD document
+
+After a FreeCAD build, **Open in FreeCAD** launches the Linux GUI on a
+separate editable copy of the stored FCStd document. The headless build remains
+the source of measurements and checks; editing the copy does not change the
+stored design. The authenticated `POST /api/studio/design/{id}/open` accepts
+only `{"cad":"freecad"}` and selects both the fixed `/usr/bin/freecad`
+executable and the verified FCStd bytes on the server. It records
+`design.opened` after the process starts. Starting a process cannot guarantee
+that the GUI successfully displays the document. Copies are retained in the
+Studio data directory under `opened-designs` so the GUI can save user edits.
+The action is disabled when the design has no FCStd or the GUI executable is
+unavailable. `GET` on the same endpoint reports GUI executable availability.
+
+Automatic opening after a build and animated replay of construction calls are
+not implemented. The headless driver compiles the stored construction script
+with `compile_construction`; a future GUI replay must use that same call list,
+schedule individual calls through the GUI event loop, and verify behavior and
+adapter dependencies in the FreeCAD GUI before offering the option.
+
+`{"cad":"solidedge"}` returns 501: a future Windows bridge must provide an
+authenticated operation that opens a server-selected stored native document in
+the user's Solid Edge session, report launch failures, and preserve the existing
+bridge's loopback-only boundary. It must not accept executable paths or code
+from the request. No Solid Edge GUI integration is implemented here.
+
 ## Primary sources
 
 - ADR-0007 (optional FreeCAD CAD/CAE/FEM adapter),

@@ -1303,6 +1303,53 @@ impl NativeDesignService {
         })
     }
 
+    /// Open a verified copy of the stored native document in FreeCAD.
+    ///
+    /// The launcher is supplied separately so tests never start a GUI.
+    pub fn open_freecad(
+        &self,
+        design_id: &str,
+        launch: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+    ) -> Result<(), DesignError> {
+        use std::io::Write;
+        let artifact = self.artifact(design_id, "fcstd")?;
+        let directory = self.journal.data_dir().join("opened-designs");
+        std::fs::create_dir_all(&directory).map_err(|_| {
+            DesignError::Internal("could not prepare the FreeCAD document".to_owned())
+        })?;
+        // A fresh file avoids following an existing link and leaves the user's
+        // edits separate from the immutable, content-addressed artifact.
+        let mut file = tempfile::Builder::new()
+            .prefix("dawn-")
+            .suffix(".FCStd")
+            .tempfile_in(&directory)
+            .map_err(|_| {
+                DesignError::Internal("could not prepare the FreeCAD document".to_owned())
+            })?;
+        file.write_all(&artifact.data).map_err(|_| {
+            DesignError::Internal("could not write the FreeCAD document".to_owned())
+        })?;
+        let (_, path) = file.keep().map_err(|_| {
+            DesignError::Internal("could not retain the FreeCAD document".to_owned())
+        })?;
+        if let Err(error) = launch(&path) {
+            let _ = std::fs::remove_file(&path);
+            return Err(DesignError::Unavailable(format!(
+                "could not start FreeCAD: {error}"
+            )));
+        }
+        self.append(
+            "design.opened",
+            canonical_object(vec![
+                ("design_id", canonical_text(design_id)),
+                ("provider", canonical_text("freecad")),
+                ("artifact_sha256", canonical_text(&artifact.sha256)),
+            ]),
+            design_id,
+        )?;
+        Ok(())
+    }
+
     /// The view-only import of externally built STEP bytes.
     ///
     /// The original bytes are stored in the session artifact store by content
@@ -2458,6 +2505,59 @@ fn check_value_payload(value: &CheckValue) -> CanonicalValue {
 #[cfg(test)]
 mod cut_guard_tests {
     use super::*;
+
+    #[test]
+    fn open_freecad_uses_verified_copy_and_records_only_successful_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let service =
+            NativeDesignService::new(dir.path(), Default::default(), 64 * 1024 * 1024).unwrap();
+        let id = "a".repeat(64);
+        let digest = service.put_artifact(b"native document").unwrap();
+        service
+            .append(
+                ARTIFACT_STORED,
+                canonical_object(vec![
+                    ("design_id", canonical_text(&id)),
+                    ("kind", canonical_text("fcstd")),
+                    ("sha256", canonical_text(&digest)),
+                ]),
+                &id,
+            )
+            .unwrap();
+        assert!(
+            service
+                .open_freecad(&id, |path| {
+                    assert_eq!(std::fs::read(path).unwrap(), b"native document");
+                    Err(std::io::Error::other("test failure"))
+                })
+                .is_err()
+        );
+        assert!(
+            !service
+                .journal_page(0, 100)
+                .unwrap()
+                .iter()
+                .any(|e| e.event_type == "design.opened")
+        );
+        service
+            .open_freecad(&id, |path| {
+                assert_eq!(std::fs::read(path).unwrap(), b"native document");
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            service
+                .journal_page(0, 100)
+                .unwrap()
+                .iter()
+                .any(|e| e.event_type == "design.opened")
+        );
+        assert!(
+            service
+                .open_freecad(&"b".repeat(64), |_| panic!("must not launch"))
+                .is_err()
+        );
+    }
 
     fn measured() -> MeasuredProperties {
         MeasuredProperties::new(None, None, None, None, None).expect("empty measurements")

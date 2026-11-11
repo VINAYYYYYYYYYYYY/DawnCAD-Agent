@@ -218,6 +218,7 @@ enum RouteKind {
     Artifact,
     Workspace,
     StoredDesign,
+    OpenDesign,
 }
 
 impl RouteKind {
@@ -235,6 +236,7 @@ impl RouteKind {
                 | Self::ProviderModels
                 | Self::Workspace
                 | Self::StoredDesign
+                | Self::OpenDesign
         )
     }
 }
@@ -271,6 +273,11 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
             if let Some(rest) = other.strip_prefix("/api/studio/design/") {
                 if !rest.is_empty() && !rest.contains('/') {
                     return Some((RouteKind::StoredDesign, Some(rest.to_owned())));
+                }
+                if let Some(design_id) = rest.strip_suffix("/open") {
+                    if !design_id.is_empty() && !design_id.contains('/') {
+                        return Some((RouteKind::OpenDesign, Some(design_id.to_owned())));
+                    }
                 }
                 if let Some(design_id) = rest.strip_suffix("/drawing") {
                     if !design_id.is_empty() && !design_id.contains('/') {
@@ -315,7 +322,9 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Section
         | RouteKind::Artifact
         | RouteKind::StoredDesign => &[Method::GET],
-        RouteKind::Settings | RouteKind::Workspace => &[Method::GET, Method::POST],
+        RouteKind::Settings | RouteKind::Workspace | RouteKind::OpenDesign => {
+            &[Method::GET, Method::POST]
+        }
         RouteKind::Preview
         | RouteKind::Export
         | RouteKind::Handoff
@@ -1122,6 +1131,59 @@ async fn route(
             )
             .await
         }
+        RouteKind::OpenDesign => {
+            let id = design_id.unwrap_or_default();
+            if !valid_design_id(id) {
+                return sorted(FlatError::new(
+                    422,
+                    "invalid_request",
+                    VALIDATION_MESSAGE,
+                    vec!["the design id is not a sha256 digest".to_owned()],
+                ));
+            }
+            if *method == Method::GET {
+                return value_response(
+                    serde_json::json!({"freecad_available": freecad_gui_available()}),
+                );
+            }
+            with_request(
+                body,
+                content_type,
+                |map| match (map.len(), map.get("cad").and_then(Value::as_str)) {
+                    (1, Some("freecad")) => Ok("freecad"),
+                    (1, Some("solidedge")) => Ok("solidedge"),
+                    _ => Err(FlatError::new(
+                        422,
+                        "invalid_request",
+                        VALIDATION_MESSAGE,
+                        vec![
+                            "cad must be freecad or solidedge; no other fields are accepted"
+                                .to_owned(),
+                        ],
+                    )),
+                },
+                |cad| async move {
+                    if cad == "solidedge" {
+                        return sorted(FlatError::new(
+                            501,
+                            "not_implemented",
+                            "Solid Edge live opening requires the Windows bridge",
+                            vec![],
+                        ));
+                    }
+                    let Some(backend) = &state.backend else {
+                        return geometry_unavailable(
+                            "no geometry worker is attached to this studio",
+                        );
+                    };
+                    match backend.open_design(id).await {
+                        Ok(response) => worker_response(response),
+                        Err(error) => backend_failure(error),
+                    }
+                },
+            )
+            .await
+        }
         RouteKind::Health => health(&state).await,
         RouteKind::Integrations => integrations_response(),
         RouteKind::Providers => providers_response(&state).await,
@@ -1159,6 +1221,19 @@ async fn route(
         | RouteKind::ProvidersCad => {
             proxy_route(&state, kind, design_id, method, body, content_type, query).await
         }
+    }
+}
+
+fn freecad_gui_available() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata("/usr/bin/freecad")
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        false
     }
 }
 
@@ -2388,6 +2463,59 @@ mod tests {
         assert!(classify("/api/studio/design//drawing").is_none());
         assert!(classify("/api/studio/design/a/b/drawing").is_none());
         assert!(classify("/api/studio/nope").is_none());
+    }
+
+    #[tokio::test]
+    async fn open_route_accepts_only_provider_and_calls_backend() {
+        struct FakeBackend(std::sync::atomic::AtomicUsize);
+        impl GeometryBackend for FakeBackend {
+            fn open_design<'a>(
+                &'a self,
+                _id: &'a str,
+            ) -> crate::geometry_backend::BackendFuture<'a, Result<WorkerResponse, BackendError>>
+            {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async {
+                    Ok(WorkerResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: b"{}".to_vec(),
+                    })
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(FakeBackend(std::sync::atomic::AtomicUsize::new(0)));
+        let service = StudioService::new(StudioConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            api_token: Some("a".repeat(32)),
+            geometry_backend: Some(backend.clone()),
+            ..StudioConfig::default()
+        })
+        .unwrap();
+        let id = "a".repeat(64);
+        let send = |body: &'static [u8]| {
+            route(
+                service.state.clone(),
+                RouteKind::OpenDesign,
+                Some(&id),
+                &Method::POST,
+                body,
+                Some("application/json"),
+                None,
+            )
+        };
+        assert_eq!(send(br#"{"cad":"freecad"}"#).await.status, StatusCode::OK);
+        assert_eq!(
+            send(br#"{"cad":"solidedge"}"#).await.status,
+            StatusCode::NOT_IMPLEMENTED
+        );
+        assert_eq!(
+            send(br#"{"cad":"freecad","path":"/tmp/x"}"#).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(backend.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(RouteKind::OpenDesign.requires_route_bearer());
     }
 
     #[test]

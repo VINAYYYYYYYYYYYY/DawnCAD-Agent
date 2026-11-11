@@ -302,6 +302,56 @@ impl GeometryBackend for NativeGeometryBackend {
         })
     }
 
+    fn open_design<'a>(
+        &'a self,
+        design_id: &'a str,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async move {
+            let service = Arc::clone(&self.design_service);
+            let id = design_id.to_owned();
+            let outcome = tokio::task::spawn_blocking(move || {
+                service.open_freecad(&id, |path| {
+                    let mut command = std::process::Command::new("/usr/bin/freecad");
+                    command.arg(path).env_clear();
+                    // GUI session variables are needed to connect to the desktop;
+                    // credentials and provider configuration are never inherited.
+                    for key in [
+                        "HOME",
+                        "USER",
+                        "LANG",
+                        "DISPLAY",
+                        "WAYLAND_DISPLAY",
+                        "XDG_RUNTIME_DIR",
+                        "DBUS_SESSION_BUS_ADDRESS",
+                        "XAUTHORITY",
+                    ] {
+                        if let Some(value) = std::env::var_os(key) {
+                            command.env(key, value);
+                        }
+                    }
+                    command
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                    let mut child = command.spawn()?;
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                    Ok(())
+                })
+            })
+            .await;
+            match outcome {
+                Ok(Ok(())) => Ok(json_response(
+                    200,
+                    &serde_json::json!({"cad": "freecad", "opened": true}),
+                )),
+                Ok(Err(error)) => Ok(design_failure(&error, Some(design_id.to_owned()))),
+                Err(_) => Ok(internal_failure()),
+            }
+        })
+    }
+
     fn artifact<'a>(
         &'a self,
         design_id: &'a str,

@@ -25,6 +25,7 @@ import { boundsSize } from '../../lib/format';
 import { shortId } from '../../lib/ids';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
+import { OpenFreecadButton } from '../result/OpenFreecadButton';
 import { useCopyFeedback } from './clipboard';
 import {
   designCardMark,
@@ -140,6 +141,7 @@ export function DesignCard({ design, onOpen, onExport, onRevise, onOpenSection }
               Revise
             </Button>
           ) : null}
+          <OpenFreecadButton design={design} />
           <Button
             size="sm"
             variant="secondary"
