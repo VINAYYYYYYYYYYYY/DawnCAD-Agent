@@ -621,7 +621,15 @@ fn normalize_body(id: &str, body: &str) -> Option<String> {
     let mut rebuilt = serde_json::Map::new();
     for (key, entry) in object {
         let drop = if HEALTH_BODY_CASES.contains(&id) {
-            key == "design_available" || key == "geometry_worker"
+            // Workspace wave (f27699e, persistent proposal review and model
+            // transactions): health advertises the workspace API the UI
+            // keys its proposal flow on. Only version 1 is dropped, so a
+            // version change still fails this replay. Dropping here, not
+            // with `Map::remove` afterwards, keeps the key order: with
+            // `preserve_order` that remove swaps the last key into the gap.
+            key == "design_available"
+                || key == "geometry_worker"
+                || (key == "workspace_api_version" && *entry == Value::from(1))
         } else {
             key == "design"
         };

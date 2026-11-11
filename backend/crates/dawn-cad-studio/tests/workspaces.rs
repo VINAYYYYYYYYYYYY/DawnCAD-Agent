@@ -181,11 +181,10 @@ async fn preview_approval_edit_history_rejection_and_restart() {
     assert_eq!(restored.status, 200);
     assert_eq!(body(&restored)["design_id"], second);
     assert!(
-        body(&restored)["view"]["positions"]
+        !body(&restored)["view"]["positions"]
             .as_array()
             .unwrap()
-            .len()
-            > 0
+            .is_empty()
     );
 }
 
