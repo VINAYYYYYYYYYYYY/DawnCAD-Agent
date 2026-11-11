@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import type { SectionResponse } from '../../api/types';
@@ -80,6 +80,15 @@ describe('the section tab', () => {
         true,
       ),
     );
+  });
+
+  it('changes offset with the slider and mirrors the drawing', async () => {
+    render(<Harness />);
+    const sheet = await screen.findByRole('img', { name: /Section XZ/ });
+    await userEvent.click(screen.getByRole('switch', { name: 'Flip section view' }));
+    expect(sheet.querySelector('g')).toHaveAttribute('transform', expect.stringContaining('scale(-1 1)'));
+    fireEvent.change(screen.getByRole('slider', { name: 'Offset slider (mm)' }), { target: { value: '4' } });
+    await waitFor(() => expect(api.getSection.mock.calls.some((call) => call[2] === 4)).toBe(true));
   });
 
   it('refuses an out-of-range offset without sending it', async () => {

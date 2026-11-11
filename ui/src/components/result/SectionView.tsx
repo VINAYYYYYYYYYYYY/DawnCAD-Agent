@@ -27,6 +27,7 @@ export interface SectionViewProps {
   onOffsetChange(offsetMm: number): void;
   /** Reports a resolved response so the 3D and 2D views can share the cut. */
   onResolved(section: SectionResponse): void;
+  onClose?(): void;
 }
 
 const MIN_OFFSET = -10_000;
@@ -51,7 +52,9 @@ export function SectionView({
   offsetMm,
   onOffsetChange,
   onResolved,
+  onClose,
 }: SectionViewProps) {
+  const [flipped, setFlipped] = useState(false);
   const [draft, setDraft] = useState(String(offsetMm));
   const [fieldTouched, setFieldTouched] = useState(false);
   const parsed = parseOffset(draft);
@@ -145,6 +148,11 @@ export function SectionView({
             setFieldTouched(true);
           }}
         />
+        <label>Offset slider (mm)
+          <input type="range" aria-label="Offset slider (mm)" min={design.view.bounds.min[plane === 'XY' ? 2 : plane === 'XZ' ? 1 : 0]} max={design.view.bounds.max[plane === 'XY' ? 2 : plane === 'XZ' ? 1 : 0]} step="any" value={midplane ? (section.data?.offset_mm ?? offsetMm) : offsetMm} onChange={(event) => { onMidplaneChange(false); onOffsetChange(Number(event.target.value)); }} />
+        </label>
+        <Toggle label="Flip section view" checked={flipped} onCheckedChange={setFlipped} />
+        {onClose ? <Button size="sm" variant="ghost" onClick={onClose}>Close section</Button> : null}
         <Toggle
           label="Mid-plane"
           checked={midplane}
@@ -228,6 +236,7 @@ export function SectionView({
                 />
               </pattern>
             </defs>
+            <g transform={flipped ? `translate(${layout.width} 0) scale(-1 1)` : undefined}>
             <path
               className="section-view__tint"
               d={layout.path}
@@ -240,6 +249,7 @@ export function SectionView({
               fillRule="evenodd"
             />
             <path className="section-view__boundary" d={layout.path} fillRule="evenodd" />
+            </g>
           </svg>
         ) : null}
       </div>
