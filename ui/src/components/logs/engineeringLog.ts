@@ -53,8 +53,20 @@ export interface BuildEntry {
   material: string | null;
 }
 
+export interface LoggedCall {
+  sequence: number;
+  purpose: string;
+  seconds: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  result: string | null;
+}
+
 export interface ChatEntry {
   kind: 'chat';
+  calls: LoggedCall[];
+  seconds: number | null;
   key: string;
   sequence: number;
   startedAt: string;
@@ -137,6 +149,7 @@ export function deriveEngineeringLog(events: readonly JournalEvent[]): Engineeri
   const open = new Map<string, string>();
   const entries: EngineeringEntry[] = [];
   const requestedAt = new Map<string, number>();
+  const calls = new Map<string, LoggedCall[]>();
 
   const buildFor = (event: JournalEvent): BuildEntry | null => {
     const designId = designIdOf(event);
@@ -247,10 +260,20 @@ export function deriveEngineeringLog(events: readonly JournalEvent[]): Engineeri
         entry.result = payload?.['verified'] === true ? 'verified' : 'not_verified';
         break;
       }
+      case 'provider.call': {
+        const id = text(payload, 'turn_id');
+        if (!id) break;
+        const list = calls.get(id) ?? [];
+        list.push({ sequence: event.sequence, purpose: text(payload, 'purpose') ?? 'call', seconds: num(payload, 'seconds'), inputTokens: num(payload, 'input_tokens'), outputTokens: num(payload, 'output_tokens'), reasoningTokens: num(payload, 'reasoning_tokens'), result: text(payload, 'result') });
+        calls.set(id, list);
+        break;
+      }
       case 'chat.turn': {
         const usage = obj(payload?.['usage']);
         entries.push({
           kind: 'chat',
+          calls: calls.get(text(payload, 'turn_id') ?? '') ?? [],
+          seconds: num(payload, 'seconds'),
           key: `chat-${event.sequence}`,
           sequence: event.sequence,
           startedAt: event.occurred_at,

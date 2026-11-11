@@ -381,6 +381,12 @@ describe('chat history request guards', () => {
     allow_remote: true,
   };
 
+  it('omits auto reasoning and validates explicit levels', () => {
+    expect(assertChatRequest({ ...base, reasoning: 'auto' })).not.toHaveProperty('reasoning');
+    expect(assertChatRequest({ ...base, reasoning: 'high' }).reasoning).toBe('high');
+    expect(() => assertChatRequest({ ...base, reasoning: 'extreme' } as unknown as ChatRequest)).toThrow();
+  });
+
   it('accepts and normalizes the optional prior user/assistant history', () => {
     const history = [
       { role: 'user' as const, content: 'Size an L-bracket.' },

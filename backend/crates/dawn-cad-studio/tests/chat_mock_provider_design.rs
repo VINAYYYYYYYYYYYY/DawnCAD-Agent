@@ -96,7 +96,14 @@ impl ScriptedTransport {
         keyed
             .iter_mut()
             .find(|(key, _)| content.contains(key.as_str()))
-            .and_then(|(_, queue)| queue.pop_front())
+            .and_then(|(_, queue)| {
+                // The last reply repeats: hedged part calls ask twice.
+                if queue.len() == 1 {
+                    queue.front().cloned()
+                } else {
+                    queue.pop_front()
+                }
+            })
     }
 }
 
@@ -1123,6 +1130,12 @@ async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections(
         {"op": "sketch", "profile": "circle", "diameter": 20},
         {"op": "extrude", "length": 150}
     ]});
+    // Both hedged first attempts get the plain screw, so the part goes to
+    // the repair round.
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        part_reply(plain_screw.clone()),
+    );
     transport.push_keyed("BUILD THIS PART NOW: screw", part_reply(plain_screw));
     transport.push_keyed(
         "BUILD THIS PART NOW: screw",
@@ -1177,8 +1190,10 @@ async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections(
     let requests = transport.requests();
     assert_eq!(
         requests.len(),
-        6,
-        "one plan, three parts, one part repair and one self-check"
+        7,
+        // A hedge whose first attempt validates at once drops the second
+        // before it is sent (base, column); the screw's two attempts both fail.
+        "one plan, base, column, two screw attempts, one part repair and one self-check"
     );
     let repair = requests
         .iter()

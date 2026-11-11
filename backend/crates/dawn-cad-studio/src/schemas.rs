@@ -218,6 +218,7 @@ pub struct ChatRequest {
     pub model: Option<String>,
     pub prompt: String,
     pub allow_remote: bool,
+    pub reasoning: Option<crate::providers::remote::Reasoning>,
     /// The conversation this turn belongs to, when the client names one.
     ///
     /// It is only used for the OpenCode routing/prompt-cache session header;
@@ -1120,6 +1121,27 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let base_design_id = optional_plain_string(map, "base_design_id", &mut errors);
     let focus = optional_focus(map, "focus", &mut errors);
     let history = history_field(map, &mut errors);
+    let reasoning = if map.contains_key("reasoning") {
+        required_enum(
+            map,
+            "reasoning",
+            &["auto", "off", "low", "medium", "high"],
+            |value| {
+                use crate::providers::remote::Reasoning;
+                match value {
+                    "auto" => Some(Reasoning::Default),
+                    "off" => Some(Reasoning::Off),
+                    "low" => Some(Reasoning::Low),
+                    "medium" => Some(Reasoning::Medium),
+                    "high" => Some(Reasoning::High),
+                    _ => None,
+                }
+            },
+            &mut errors,
+        )
+    } else {
+        None
+    };
     report_extras(
         map,
         &[
@@ -1132,6 +1154,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "base_design_id",
             "focus",
             "history",
+            "reasoning",
         ],
         &mut errors,
     );
@@ -1141,6 +1164,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             model,
             prompt,
             allow_remote,
+            reasoning,
             conversation_id,
             cad_provider,
             base_design_id,
@@ -1270,6 +1294,16 @@ mod tests {
     }
 
     #[cfg(feature = "native-primitives")]
+    #[test]
+    fn reasoning_values_are_validated() {
+        for value in ["auto", "off", "low", "medium", "high"] {
+            let map = serde_json::json!({"provider":"local", "prompt":"x", "reasoning":value});
+            assert!(validate_chat(map.as_object().unwrap()).is_ok());
+        }
+        let map = serde_json::json!({"provider":"local", "prompt":"x", "reasoning":"extreme"});
+        assert!(validate_chat(map.as_object().unwrap()).is_err());
+    }
+
     #[test]
     fn enum_and_extra_errors_match_pydantic() {
         let error = validate_preview(&map(r#"{"kind":"torus","nope":1}"#)).unwrap_err();

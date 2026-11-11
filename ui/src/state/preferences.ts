@@ -10,6 +10,7 @@ import { isLegacyChatProviderId } from '../lib/ids';
 import { applyMotion } from '../lib/motion';
 import type { MotionPreference } from '../lib/motion';
 
+export type ReasoningEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type Density = 'comfortable' | 'compact';
 export type StartupPreference = 'new' | 'restore';
@@ -23,6 +24,7 @@ export const PANEL_MIN_WIDTH = 320;
 export const PANEL_MAX_WIDTH = 720;
 
 export interface PreferencesState {
+  reasoningEffort: ReasoningEffort;
   theme: ThemePreference;
   density: Density;
   motion: MotionPreference;
@@ -50,6 +52,7 @@ export interface PreferencesState {
   showStageLines: boolean;
   freecadAfterBuild: FreecadAfterBuild;
   setFreecadAfterBuild(value: FreecadAfterBuild): void;
+  setReasoningEffort(value: ReasoningEffort): void;
   setTheme(theme: ThemePreference): void;
   setDensity(density: Density): void;
   setMotion(motion: MotionPreference): void;
@@ -75,6 +78,7 @@ export interface PreferencesState {
 }
 
 interface PersistedPreferences {
+  reasoningEffort: ReasoningEffort;
   theme: ThemePreference;
   density: Density;
   motion: MotionPreference;
@@ -96,6 +100,7 @@ interface PersistedPreferences {
 }
 
 const DEFAULTS: PersistedPreferences = {
+  reasoningEffort: 'auto',
   theme: 'system',
   density: 'comfortable',
   motion: 'system',
@@ -119,6 +124,10 @@ const DEFAULTS: PersistedPreferences = {
 function clampWidth(width: number): number {
   if (!Number.isFinite(width)) return PANEL_DEFAULT_WIDTH;
   return Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
+}
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return value === 'auto' || value === 'off' || value === 'low' || value === 'medium' || value === 'high';
 }
 
 function isTheme(value: unknown): value is ThemePreference {
@@ -155,6 +164,7 @@ function readPersisted(): PersistedPreferences {
     if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
     const record = value as Record<string, unknown>;
     return {
+      reasoningEffort: isReasoningEffort(record['reasoningEffort']) ? record['reasoningEffort'] : 'auto',
       freecadAfterBuild: record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live' ? record['freecadAfterBuild'] : 'files',
       theme: isTheme(record['theme']) ? record['theme'] : DEFAULTS.theme,
       density: isDensity(record['density']) ? record['density'] : DEFAULTS.density,
@@ -284,6 +294,7 @@ export function resolveLegacyProvider(
 function persistCurrent(): void {
   const state = usePreferences.getState();
   writePersisted({
+    reasoningEffort: state.reasoningEffort,
     freecadAfterBuild: state.freecadAfterBuild,
     theme: state.theme,
     density: state.density,
@@ -308,6 +319,7 @@ function persistCurrent(): void {
 /** The theme, density and motion preferences (SPEC §2.1, §3.7, §8.4). */
 export const usePreferences = create<PreferencesState>()((set, get) => ({
   ...initial,
+  setReasoningEffort: (reasoningEffort) => { set({ reasoningEffort }); persistCurrent(); },
   setFreecadAfterBuild: (freecadAfterBuild) => { set({ freecadAfterBuild }); persistCurrent(); },
   setTheme: (theme) => {
     set({ theme });

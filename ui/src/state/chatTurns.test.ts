@@ -32,6 +32,19 @@ vi.mock('./journal', () => ({ wakeJournal: vi.fn() }));
 const sendChatMock = vi.mocked(sendChat);
 const DESIGN_ID = 'a'.repeat(64);
 
+it('omits auto reasoning and sends an explicit effort', async () => {
+  seedTurn();
+  usePreferences.getState().setReasoningEffort('auto');
+  sendChatMock.mockResolvedValue(response());
+  await useChatTurns.getState().sendTurn(latest()!.id);
+  expect(sendChatMock.mock.calls.at(-1)![0]).not.toHaveProperty('reasoning');
+  seedTurn();
+  usePreferences.getState().setReasoningEffort('medium');
+  await useChatTurns.getState().sendTurn(latest()!.id);
+  expect(sendChatMock.mock.calls.at(-1)![0]).toHaveProperty('reasoning', 'medium');
+  usePreferences.getState().reset();
+});
+
 it('keeps a reviewed preview out of committed conversation designs', async () => {
   seedTurn();
   const health = useSession.getState().health!;

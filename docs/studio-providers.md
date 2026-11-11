@@ -118,3 +118,17 @@ These follow OpenCode's own documentation (opencode.ai/docs/zen and
 - **Removed CLI ids:** `codex`, `codex_cli`, `claude_code`, `opencode_cli`
   and `dsh` are refused with a 422 that says to choose an API-key
   provider. The UI migrates a saved CLI choice once, with a notice.
+
+### Reasoning on design calls
+
+Design turns request the provider default for the initial design, assembly
+planning and plan or build repairs. Validation repairs, part authoring and
+repairs, and self-checks request low reasoning. OpenAI-chat requests express
+low as `reasoning_effort: low`; the other protocols retain their existing
+request bodies. The provider adapter also supports disabling thinking on
+DeepSeek-family models, OpenCode Go, and DeepSeek; other OpenAI-chat models
+fall back to low. No design call currently requests off.
+
+## Reasoning effort
+
+Settings → Generation and the composer reasoning chip choose how much reasoning to request. Auto leaves the first design and assembly plan at the provider default and requests low effort for parts, repairs, and the self-check. Off requests disabled thinking where supported; other OpenAI-chat providers fall back to low. Low, Medium, and High request the same level on every call. Provider support is reported in the provider list; the control is unavailable for other protocols. Providers and individual models may interpret or reject these options differently.

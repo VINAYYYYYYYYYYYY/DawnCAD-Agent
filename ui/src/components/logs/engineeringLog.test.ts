@@ -47,6 +47,21 @@ describe('deriveEngineeringLog', () => {
     expect(build.files).toEqual([{ kind: 'step', sizeBytes: 6366 }]);
   });
 
+  it('groups measured calls with their turn even when events interleave', () => {
+    const at = '2026-11-11T10:00:00.000Z';
+    const entries = deriveEngineeringLog([
+      event('provider.call', { turn_id: 'a', purpose: 'part', seconds: 1.2, input_tokens: 10, output_tokens: 4, reasoning_tokens: 2, result: 'ok' }, at),
+      event('provider.call', { turn_id: 'b', purpose: 'chat', seconds: 2, result: 'cancelled' }, at),
+      event('chat.turn', { turn_id: 'a', seconds: 3 }, at),
+      event('chat.turn', { turn_id: 'b', seconds: 4 }, at),
+    ]);
+    const [b, a] = entries;
+    if (a?.kind !== 'chat' || b?.kind !== 'chat') throw new Error('expected chats');
+    expect(a.seconds).toBe(3);
+    expect(a.calls).toMatchObject([{ purpose: 'part', seconds: 1.2, inputTokens: 10, outputTokens: 4, reasoningTokens: 2 }]);
+    expect(b.calls).toMatchObject([{ purpose: 'chat', result: 'cancelled', inputTokens: null }]);
+  });
+
   it('formats values the way a drawing prints them', () => {
     expect(formatMm(133831.8)).toBe('133 832');
     expect(formatMm(12.345, 2)).toBe('12.35');

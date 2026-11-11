@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { usePreferences } from '../../state/preferences';
 import { PromptComposer } from './PromptComposer';
 import {
   COMPOSER_PROPS,
@@ -18,6 +19,18 @@ function fileInput(): HTMLInputElement {
 }
 
 describe('PromptComposer', () => {
+  it('changes the reasoning chip and disables it for unsupported providers', async () => {
+    usePreferences.getState().reset();
+    const provider = makeProvider({ id: 'openai', reasoning_supported: true });
+    const { rerender } = render(<PromptComposer {...COMPOSER_PROPS} providers={[provider]} providerId="openai" />);
+    await userEvent.click(screen.getByRole('button', { name: 'Reasoning: auto' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'High' }));
+    expect(screen.getByRole('button', { name: 'Reasoning: high' })).toBeEnabled();
+    rerender(<PromptComposer {...COMPOSER_PROPS} providers={[{ ...provider, reasoning_supported: false }]} providerId="openai" />);
+    expect(screen.getByRole('button', { name: 'Reasoning: high' })).toBeDisabled();
+    usePreferences.getState().reset();
+  });
+
   it('renders the composer, the no-CAD attention state and the shared-context help', () => {
     render(<PromptComposer {...COMPOSER_PROPS} />);
 

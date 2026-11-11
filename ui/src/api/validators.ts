@@ -403,6 +403,7 @@ export function parseProviderRecord(value: unknown, path: string): ProviderRecor
       parseProviderOption(entry, `${path}.options[${index}]`),
     ),
     default_model: optionalString(record, 'default_model', path),
+    reasoning_supported: record['reasoning_supported'] === undefined ? false : requireBoolean(record, 'reasoning_supported', path),
   };
   return provider;
 }
@@ -977,6 +978,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'base_design_id',
     'focus',
     'history',
+    'reasoning',
   ]);
   for (const key of Object.keys(request)) {
     if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
@@ -989,6 +991,10 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     prompt: assertPrompt(request.prompt),
     allow_remote: request.allow_remote,
   };
+  if (request.reasoning !== undefined) {
+    if (!['auto', 'off', 'low', 'medium', 'high'].includes(request.reasoning)) invalid('invalid reasoning effort');
+    if (request.reasoning !== 'auto') payload.reasoning = request.reasoning;
+  }
   if (request.model !== undefined) payload.model = assertModelId(request.model);
   if (request.conversation_id !== undefined) {
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(request.conversation_id)) {

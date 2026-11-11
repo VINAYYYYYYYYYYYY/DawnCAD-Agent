@@ -31,7 +31,7 @@ pub const MAX_PLAN_SUMMARY_CHARS: usize = 400;
 /// The longest material text, the DesignIntent's own bound.
 pub const MAX_PLAN_MATERIAL_CHARS: usize = 64;
 /// How many part calls run at the same time.
-pub const PART_CALL_CONCURRENCY: usize = 8;
+pub const PART_CALL_CONCURRENCY: usize = 16;
 /// The most overlap notes one turn reports.
 pub const MAX_OVERLAP_NOTES: usize = 8;
 /// The features a part may declare. Each one is checked after the part is

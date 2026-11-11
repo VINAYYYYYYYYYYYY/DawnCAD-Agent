@@ -52,6 +52,7 @@ pub struct ProviderRecord {
     pub key_url: Option<&'static str>,
     pub options: Vec<ProviderOptionRecord>,
     pub default_model: Option<&'static str>,
+    pub reasoning_supported: bool,
 }
 
 /// A chat reply.
@@ -230,6 +231,7 @@ pub fn list_provider_records(
                     })
                     .collect(),
                 default_model: spec.default_model,
+                reasoning_supported: spec.protocol == Protocol::OpenAiChat,
             }
         })
         .collect()
@@ -262,13 +264,43 @@ pub async fn dispatch(
     timeout: std::time::Duration,
     conversation_id: Option<&str>,
 ) -> Result<ChatOutcome, ProviderFailure> {
+    dispatch_with_reasoning(
+        provider,
+        model,
+        prompt,
+        allow_remote,
+        environ,
+        stored,
+        stored_options,
+        transport,
+        timeout,
+        conversation_id,
+        remote::Reasoning::Default,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn dispatch_with_reasoning(
+    provider: ProviderId,
+    model: Option<&str>,
+    prompt: &str,
+    allow_remote: bool,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
+    transport: &dyn HttpTransport,
+    timeout: std::time::Duration,
+    conversation_id: Option<&str>,
+    reasoning: remote::Reasoning,
+) -> Result<ChatOutcome, ProviderFailure> {
     let spec = provider.spec();
     if spec.kind == ProviderKind::Builtin {
         return local::local_chat(prompt, model);
     }
     let prompt: Cow<'_, str> =
         Cow::Owned(dawn_cad_runtime::gateway::redact::redact_secrets(prompt).0);
-    remote::chat(
+    remote::chat_with_reasoning(
         spec,
         model,
         prompt.as_ref(),
@@ -279,6 +311,7 @@ pub async fn dispatch(
         transport,
         timeout,
         conversation_id,
+        reasoning,
     )
     .await
 }

@@ -15,6 +15,8 @@ pub struct ChatUsage {
     pub input_tokens: Option<u64>,
     /// The completion tokens the provider billed, when it reported them.
     pub output_tokens: Option<u64>,
+    /// Reasoning tokens, when reported by the provider.
+    pub reasoning_tokens: Option<u64>,
 }
 
 impl ChatUsage {
@@ -22,12 +24,15 @@ impl ChatUsage {
     pub const NONE: Self = Self {
         input_tokens: None,
         output_tokens: None,
+        reasoning_tokens: None,
     };
 
     /// Whether the provider reported any count at all.
     #[must_use]
     pub fn is_reported(&self) -> bool {
-        self.input_tokens.is_some() || self.output_tokens.is_some()
+        self.input_tokens.is_some()
+            || self.output_tokens.is_some()
+            || self.reasoning_tokens.is_some()
     }
 
     /// Add the counts of another call of the same turn.
@@ -40,6 +45,7 @@ impl ChatUsage {
         Self {
             input_tokens: add_optional(self.input_tokens, other.input_tokens),
             output_tokens: add_optional(self.output_tokens, other.output_tokens),
+            reasoning_tokens: add_optional(self.reasoning_tokens, other.reasoning_tokens),
         }
     }
 }
@@ -78,16 +84,19 @@ mod tests {
         let first = ChatUsage {
             input_tokens: Some(10),
             output_tokens: None,
+            reasoning_tokens: None,
         };
         let second = ChatUsage {
             input_tokens: Some(5),
             output_tokens: Some(7),
+            reasoning_tokens: None,
         };
         assert_eq!(
             first.merge(second),
             ChatUsage {
                 input_tokens: Some(15),
                 output_tokens: Some(7),
+                reasoning_tokens: None,
             }
         );
     }
@@ -97,6 +106,7 @@ mod tests {
         let usage = ChatUsage {
             input_tokens: Some(u64::MAX),
             output_tokens: Some(u64::MAX),
+            reasoning_tokens: None,
         };
         let merged = usage.merge(usage);
         assert_eq!(merged.input_tokens, Some(u64::MAX));

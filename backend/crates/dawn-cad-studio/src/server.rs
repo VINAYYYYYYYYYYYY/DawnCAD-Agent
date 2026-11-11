@@ -65,7 +65,7 @@ use crate::providers::registry::ProviderKind;
 use crate::providers::remote::{HttpTransport, ReqwestTransport};
 use crate::providers::{
     ChatOutcome, PROVIDER_IDS, ProviderFailure, STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS,
-    STUDIO_REQUEST_TIMEOUT_SECONDS, any_remote_route_available, dispatch, list_provider_records,
+    STUDIO_REQUEST_TIMEOUT_SECONDS, any_remote_route_available, list_provider_records,
 };
 use crate::pytext;
 use crate::schemas::{
@@ -1704,6 +1704,10 @@ fn provider_json(record: &crate::providers::ProviderRecord) -> Json {
         ),
         ("options", Json::Array(options)),
         (
+            "reasoning_supported",
+            Json::Bool(record.reasoning_supported),
+        ),
+        (
             "default_model",
             match record.default_model {
                 Some(value) => Json::String(value.to_owned()),
@@ -2017,7 +2021,44 @@ fn geometry_unavailable(detail: &str) -> OutResponse {
     ))
 }
 
+struct CallTimer {
+    started: std::time::Instant,
+    records: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    payload: serde_json::Value,
+}
+
+impl Drop for CallTimer {
+    fn drop(&mut self) {
+        self.payload["seconds"] = serde_json::json!(self.started.elapsed().as_secs_f64());
+        if let Ok(mut records) = self.records.lock() {
+            records.push(self.payload.clone());
+        }
+    }
+}
+
+async fn flush_calls(
+    backend: &dyn GeometryBackend,
+    records: &std::sync::Mutex<Vec<serde_json::Value>>,
+) {
+    let calls = records
+        .lock()
+        .map(|mut records| std::mem::take(&mut *records))
+        .unwrap_or_default();
+    for call in calls {
+        if let Err(error) = chat_design::append_provider_call(backend, &call).await {
+            eprintln!("the provider call could not be journalled: {error}");
+        }
+    }
+}
+
 async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
+    let started = std::time::Instant::now();
+    let mut id = [0_u8; 16];
+    if getrandom::fill(&mut id).is_err() {
+        return geometry_unavailable("could not identify the chat turn");
+    }
+    let turn_id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    let call_records = Arc::new(std::sync::Mutex::new(Vec::new()));
     // ADR-0012: the shape of an edit turn is refused before anything else --
     // before the store is read and before any model call. A request that can
     // never be a design turn never reaches the worker.
@@ -2120,140 +2161,239 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         || (request.provider.spec().kind != ProviderKind::Builtin
             && request.cad_provider.is_some());
 
-    let (outcome, turn) =
-        if is_remote_design_request && request.provider.spec().kind != ProviderKind::Builtin {
-            let Some(backend) = state.backend.clone() else {
-                return geometry_unavailable("no geometry worker is attached to this studio");
-            };
-            let transport = Arc::clone(&state.transport);
+    let (outcome, turn) = if is_remote_design_request
+        && request.provider.spec().kind != ProviderKind::Builtin
+    {
+        let Some(backend) = state.backend.clone() else {
+            return geometry_unavailable("no geometry worker is attached to this studio");
+        };
+        let transport = Arc::clone(&state.transport);
+        let environ = environ.clone();
+        let stored = stored.clone();
+        let stored_options = stored_options.clone();
+        let provider = request.provider;
+        let model = request.model.clone();
+        let allow_remote = request.allow_remote;
+        let reasoning = request
+            .reasoning
+            .filter(|level| *level != crate::providers::remote::Reasoning::Default);
+        let conversation_id = request.conversation_id.clone();
+        // The design path is the only caller that selects the longer
+        // remote budget: the first call and the single repair call both
+        // get it. A client cannot choose it; the route decides.
+        let timeout = Duration::from_secs(STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS);
+        let records = Arc::clone(&call_records);
+        let call_turn_id = turn_id.clone();
+        let call = move |prompt: String, purpose: chat_design::CallPurpose| {
             let environ = environ.clone();
             let stored = stored.clone();
             let stored_options = stored_options.clone();
-            let provider = request.provider;
-            let model = request.model.clone();
-            let allow_remote = request.allow_remote;
-            let conversation_id = request.conversation_id.clone();
-            // The design path is the only caller that selects the longer
-            // remote budget: the first call and the single repair call both
-            // get it. A client cannot choose it; the route decides.
-            let timeout = Duration::from_secs(STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS);
-            let call = move |prompt: String| {
-                let environ = environ.clone();
-                let stored = stored.clone();
-                let stored_options = stored_options.clone();
-                let transport = Arc::clone(&transport);
-                let model = model.clone();
-                let conversation_id = conversation_id.clone();
-                async move {
-                    dispatch(
-                        provider,
-                        model.as_deref(),
-                        &prompt,
-                        allow_remote,
-                        &environ,
-                        &stored,
-                        &stored_options,
-                        transport.as_ref(),
-                        timeout,
-                        conversation_id.as_deref(),
-                    )
-                    .await
+            let transport = Arc::clone(&transport);
+            let model = model.clone();
+            let conversation_id = conversation_id.clone();
+            let records = Arc::clone(&records);
+            let turn_id = call_turn_id.clone();
+            async move {
+                let level = purpose.effective_reasoning(reasoning);
+                let mut timer = CallTimer {
+                    started: std::time::Instant::now(),
+                    records,
+                    payload: serde_json::json!({"turn_id": turn_id, "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model, "reasoning": format!("{level:?}").to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
+                };
+                let result = crate::providers::dispatch_with_reasoning(
+                    provider,
+                    model.as_deref(),
+                    &prompt,
+                    allow_remote,
+                    &environ,
+                    &stored,
+                    &stored_options,
+                    transport.as_ref(),
+                    timeout,
+                    conversation_id.as_deref(),
+                    level,
+                )
+                .await;
+                match &result {
+                    Ok(reply) => {
+                        timer.payload["model"] = serde_json::json!(reply.model);
+                        timer.payload["input_tokens"] = serde_json::json!(reply.usage.input_tokens);
+                        timer.payload["output_tokens"] =
+                            serde_json::json!(reply.usage.output_tokens);
+                        timer.payload["reasoning_tokens"] =
+                            serde_json::json!(reply.usage.reasoning_tokens);
+                        timer.payload["result"] = serde_json::json!("ok");
+                    }
+                    Err(failure) => {
+                        timer.payload["result"] = serde_json::json!(failure.envelope_code())
+                    }
                 }
-            };
-            match chat_design::remote_design_turn_with_history(
-                backend.as_ref(),
-                &request.prompt,
-                request.cad_provider.as_deref(),
-                base.as_ref(),
-                &request.history,
-                call,
-            )
-            .await
-            {
-                Ok(turn) => {
-                    let model = turn
-                        .model
-                        .clone()
-                        .unwrap_or_else(|| request.model.clone().unwrap_or_default());
-                    let outcome = ChatOutcome::new(turn.text.clone(), model, false);
-                    (outcome, turn)
+                result
+            }
+        };
+        match chat_design::remote_design_turn_with_history(
+            backend.as_ref(),
+            &request.prompt,
+            request.cad_provider.as_deref(),
+            base.as_ref(),
+            &request.history,
+            call,
+        )
+        .await
+        {
+            Ok(turn) => {
+                let model = turn
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| request.model.clone().unwrap_or_default());
+                let outcome = ChatOutcome::new(turn.text.clone(), model, false);
+                (outcome, turn)
+            }
+            Err(chat_design::DesignTurnError::Provider(failure)) => {
+                // A failed remote design turn is still one turn: journal
+                // it with the envelope code before answering. A journal
+                // failure must never mask the provider error.
+                let code = failure.envelope_code();
+                flush_calls(backend.as_ref(), &call_records).await;
+                if let Err(error) = chat_design::append_chat_turn(
+                    backend.as_ref(),
+                    &chat_design::ChatTurnRecord {
+                        turn_id: &turn_id,
+                        seconds: started.elapsed().as_secs_f64(),
+                        provider: request.provider.as_str(),
+                        model: request.model.as_deref(),
+                        offline: false,
+                        prompt: &request.prompt,
+                        design_id: None,
+                        design_requested: true,
+                        cad_provider: request.cad_provider.as_deref(),
+                        missing: &[],
+                        failure: Some(code),
+                        base_design_id: request.base_design_id.as_deref(),
+                        focus_chars: focus_chars(&request),
+                        usage: crate::providers::ChatUsage::NONE,
+                    },
+                )
+                .await
+                {
+                    eprintln!("the failed studio chat turn could not be journalled: {error}");
                 }
-                Err(chat_design::DesignTurnError::Provider(failure)) => {
-                    // A failed remote design turn is still one turn: journal
-                    // it with the envelope code before answering. A journal
-                    // failure must never mask the provider error.
-                    let code = failure.envelope_code();
-                    if let Err(error) = chat_design::append_chat_turn(
+                return provider_failure(failure);
+            }
+            Err(chat_design::DesignTurnError::Backend(error)) => {
+                flush_calls(backend.as_ref(), &call_records).await;
+                let _ = chat_design::append_chat_turn(
+                    backend.as_ref(),
+                    &chat_design::ChatTurnRecord {
+                        turn_id: &turn_id,
+                        seconds: started.elapsed().as_secs_f64(),
+                        provider: request.provider.as_str(),
+                        model: request.model.as_deref(),
+                        offline: false,
+                        prompt: &request.prompt,
+                        design_id: None,
+                        design_requested: true,
+                        cad_provider: request.cad_provider.as_deref(),
+                        missing: &[],
+                        failure: Some("backend_failure"),
+                        base_design_id: request.base_design_id.as_deref(),
+                        focus_chars: focus_chars(&request),
+                        usage: crate::providers::ChatUsage::NONE,
+                    },
+                )
+                .await;
+                return backend_failure(error);
+            }
+        }
+    } else {
+        // Only a remote dispatch receives prior context.
+        // The local deterministic helper keeps the latest prompt alone,
+        // and an empty history keeps the plain prompt bytes unchanged.
+        let dispatch_prompt = if request.provider.spec().kind == ProviderKind::Builtin {
+            request.prompt.clone()
+        } else {
+            crate::context::compose_chat_prompt(&request.prompt, &request.history)
+        };
+        let mut timer = (request.provider.spec().kind != ProviderKind::Builtin).then(|| CallTimer {
+                started: std::time::Instant::now(), records: Arc::clone(&call_records),
+                payload: serde_json::json!({"turn_id": turn_id, "provider": request.provider.as_str(), "purpose": "chat", "model": request.model, "reasoning": format!("{:?}", request.reasoning.unwrap_or_default()).to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
+            });
+        let outcome = match crate::providers::dispatch_with_reasoning(
+            request.provider,
+            request.model.as_deref(),
+            &dispatch_prompt,
+            request.allow_remote,
+            &environ,
+            &stored,
+            &stored_options,
+            state.transport.as_ref(),
+            Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
+            request.conversation_id.as_deref(),
+            request.reasoning.unwrap_or_default(),
+        )
+        .await
+        {
+            Ok(outcome) => {
+                if let Some(timer) = timer.as_mut() {
+                    timer.payload["model"] = serde_json::json!(outcome.model);
+                    timer.payload["input_tokens"] = serde_json::json!(outcome.usage.input_tokens);
+                    timer.payload["output_tokens"] = serde_json::json!(outcome.usage.output_tokens);
+                    timer.payload["reasoning_tokens"] =
+                        serde_json::json!(outcome.usage.reasoning_tokens);
+                    timer.payload["result"] = serde_json::json!("ok");
+                }
+                outcome
+            }
+            Err(failure) => {
+                if let Some(timer) = timer.as_mut() {
+                    timer.payload["result"] = serde_json::json!(failure.envelope_code());
+                }
+                drop(timer);
+                if let Some(backend) = state.backend.as_ref() {
+                    flush_calls(backend.as_ref(), &call_records).await;
+                    let _ = chat_design::append_chat_turn(
                         backend.as_ref(),
                         &chat_design::ChatTurnRecord {
+                            turn_id: &turn_id,
+                            seconds: started.elapsed().as_secs_f64(),
                             provider: request.provider.as_str(),
                             model: request.model.as_deref(),
                             offline: false,
                             prompt: &request.prompt,
                             design_id: None,
-                            design_requested: true,
+                            design_requested: false,
                             cad_provider: request.cad_provider.as_deref(),
                             missing: &[],
-                            failure: Some(code),
+                            failure: Some(failure.envelope_code()),
                             base_design_id: request.base_design_id.as_deref(),
                             focus_chars: focus_chars(&request),
                             usage: crate::providers::ChatUsage::NONE,
                         },
                     )
-                    .await
-                    {
-                        eprintln!("the failed studio chat turn could not be journalled: {error}");
-                    }
-                    return provider_failure(failure);
+                    .await;
                 }
-                Err(chat_design::DesignTurnError::Backend(error)) => {
-                    return backend_failure(error);
-                }
-            }
-        } else {
-            // Only a remote dispatch receives prior context.
-            // The local deterministic helper keeps the latest prompt alone,
-            // and an empty history keeps the plain prompt bytes unchanged.
-            let dispatch_prompt = if request.provider.spec().kind == ProviderKind::Builtin {
-                request.prompt.clone()
-            } else {
-                crate::context::compose_chat_prompt(&request.prompt, &request.history)
-            };
-            let outcome = match dispatch(
-                request.provider,
-                request.model.as_deref(),
-                &dispatch_prompt,
-                request.allow_remote,
-                &environ,
-                &stored,
-                &stored_options,
-                state.transport.as_ref(),
-                Duration::from_secs(STUDIO_REQUEST_TIMEOUT_SECONDS),
-                request.conversation_id.as_deref(),
-            )
-            .await
-            {
-                Ok(outcome) => outcome,
-                Err(failure) => return provider_failure(failure),
-            };
-            if parsed_is_design_request {
-                let Some(backend) = state.backend.clone() else {
-                    return geometry_unavailable("no geometry worker is attached to this studio");
-                };
-                let parsed = parsed.unwrap_or_default();
-                let turn = chat_design::local_design_turn(
-                    backend.as_ref(),
-                    &parsed,
-                    request.cad_provider.as_deref(),
-                )
-                .await;
-                let outcome =
-                    ChatOutcome::new(turn.text.clone(), outcome.model.clone(), outcome.offline);
-                (outcome, turn)
-            } else {
-                (outcome, chat_design::DesignTurn::default())
+                return provider_failure(failure);
             }
         };
+        drop(timer);
+        if parsed_is_design_request {
+            let Some(backend) = state.backend.clone() else {
+                return geometry_unavailable("no geometry worker is attached to this studio");
+            };
+            let parsed = parsed.unwrap_or_default();
+            let turn = chat_design::local_design_turn(
+                backend.as_ref(),
+                &parsed,
+                request.cad_provider.as_deref(),
+            )
+            .await;
+            let outcome =
+                ChatOutcome::new(turn.text.clone(), outcome.model.clone(), outcome.offline);
+            (outcome, turn)
+        } else {
+            (outcome, chat_design::DesignTurn::default())
+        }
+    };
 
     // The journal turn. A worker that is down must not take the native chat
     // route down with it, so a refused append is reported locally and the
@@ -2263,9 +2403,12 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
     // and the one repair call when a design path spent it.
     let usage = turn.usage.merge(outcome.usage);
     if let Some(backend) = state.backend.as_ref() {
+        flush_calls(backend.as_ref(), &call_records).await;
         if let Err(error) = chat_design::append_chat_turn(
             backend.as_ref(),
             &chat_design::ChatTurnRecord {
+                turn_id: &turn_id,
+                seconds: started.elapsed().as_secs_f64(),
                 provider: request.provider.as_str(),
                 model: Some(outcome.model.as_str()),
                 offline: outcome.offline,
@@ -2429,6 +2572,32 @@ fn json_response(status: StatusCode, body: &Json) -> OutResponse {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn call_timers_record_purpose_and_cancellation_without_text() {
+        let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for purpose in ["design", "part"] {
+            let mut timer = super::CallTimer {
+                started: std::time::Instant::now(),
+                records: records.clone(),
+                payload: serde_json::json!({"purpose": purpose, "result": "cancelled"}),
+            };
+            if purpose == "design" {
+                timer.payload["result"] = serde_json::json!("ok");
+            }
+        }
+        let calls = records.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["purpose"], "design");
+        assert_eq!(calls[0]["result"], "ok");
+        assert_eq!(calls[1]["purpose"], "part");
+        assert_eq!(calls[1]["result"], "cancelled");
+        assert!(
+            calls
+                .iter()
+                .all(|call| call["seconds"].is_number() && call.get("prompt").is_none())
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -126,6 +126,9 @@ impl StubStore {
             .lock()
             .unwrap()
             .iter()
+            // One row per turn: the per-call `provider.call` timing rows are
+            // checked on their own.
+            .filter(|event| event["event_type"] != "provider.call")
             .map(|event| event["payload"].clone())
             .collect()
     }

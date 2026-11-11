@@ -316,6 +316,8 @@ function requestFrom(
     prompt,
     allow_remote: context.allowRemote,
   };
+  const reasoning = usePreferences.getState().reasoningEffort;
+  if (reasoning !== 'auto') request.reasoning = reasoning;
   // OpenCode routes and prompt-caches by a stable per-conversation session.
   if (CONVERSATION_ID.test(conversationId)) request.conversation_id = conversationId;
   if (context.modelId !== null) request.model = context.modelId;

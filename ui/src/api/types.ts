@@ -76,6 +76,7 @@ export interface ProviderRecord {
   options: ProviderOption[];
   /** A sensible model to use before/without a fetched catalogue. */
   default_model: string | null;
+  reasoning_supported?: boolean;
 }
 
 export type CredentialSource = 'none' | 'environment' | 'stored';
@@ -229,7 +230,10 @@ export interface ChatHistoryMessage {
   content: string;
 }
 
+export type ReasoningEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
+
 export interface ChatRequest {
+  reasoning?: ReasoningEffort;
   provider: string;
   model?: string;
   prompt: string;

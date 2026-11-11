@@ -4,12 +4,14 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import { formatCount } from '../../lib/format';
 import { providerDisplayName, isLocalProviderId } from '../../lib/providerNames';
-import { usePreferences } from '../../state/preferences';
+import { isReasoningEffort, usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
 import type { ComposerProps } from './Composer';
 import { CadPicker } from '../pickers/CadPicker';
 import { ConsentControl } from '../pickers/ConsentControl';
+import { PickerPopover } from '../pickers/PickerPopover';
+import { Tooltip } from '../shared/Tooltip';
 import { ProviderPicker } from '../pickers/ProviderPicker';
 import { KeyHint } from '../shared/KeyHint';
 import '../../styles/chat.css';
@@ -333,6 +335,7 @@ export function PromptComposer({
               disabled={sending}
               onOpenProviderSettings={onOpenProviderSettings}
             />
+            <ReasoningPicker provider={providers.find((item) => item.id === providerId)} disabled={sending} />
             <CadPicker
               cadProviders={cadProviders}
               cadProviderId={cadProviderId}
@@ -466,4 +469,14 @@ export function PromptComposer({
       </div>
     </div>
   );
+}
+
+function ReasoningPicker({ provider, disabled }: { provider: import('../../api/types').ProviderRecord | undefined; disabled: boolean }) {
+  const reasoning = usePreferences((state) => state.reasoningEffort);
+  const setReasoning = usePreferences((state) => state.setReasoningEffort);
+  const supported = provider?.reasoning_supported === true;
+  if (!supported) return <Tooltip label="This provider does not support reasoning control."><span tabIndex={0}><button type="button" className="chat-chip" disabled aria-label={`Reasoning: ${reasoning}`}>Reasoning: {reasoning}</button></span></Tooltip>;
+  return <PickerPopover buttonLabel={`Reasoning: ${reasoning}`} buttonContent={`Reasoning: ${reasoning}`} panelLabel="Reasoning effort" disabled={disabled}>
+    {(close) => <div>{['auto', 'off', 'low', 'medium', 'high'].map((value) => <label className="chat-option" key={value}><input type="radio" name="reasoning-effort" value={value} checked={reasoning === value} onChange={() => { if (isReasoningEffort(value)) setReasoning(value); close(); }} /> {value === 'auto' ? 'Auto (recommended)' : value[0]?.toUpperCase() + value.slice(1)}</label>)}</div>}
+  </PickerPopover>;
 }

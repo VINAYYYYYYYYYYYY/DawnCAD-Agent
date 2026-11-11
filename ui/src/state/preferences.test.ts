@@ -45,6 +45,14 @@ describe('motion tokens', () => {
 });
 
 describe('preferences', () => {
+  it('persists reasoning effort and defaults to auto', () => {
+    usePreferences.getState().reset();
+    expect(usePreferences.getState().reasoningEffort).toBe('auto');
+    usePreferences.getState().setReasoningEffort('high');
+    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"reasoningEffort":"high"');
+    usePreferences.getState().reset();
+  });
+
   it('cycles theme light → dark → system', () => {
     expect(nextTheme('light')).toBe('dark');
     expect(nextTheme('dark')).toBe('system');

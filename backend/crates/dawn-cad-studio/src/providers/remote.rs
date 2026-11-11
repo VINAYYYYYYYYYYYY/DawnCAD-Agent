@@ -79,6 +79,17 @@ const BEDROCK_MAX_TOKENS: u64 = 8_192;
 /// The process-wide OpenCode session id used when a turn carries none.
 static FALLBACK_SESSION_ID: OnceLock<String> = OnceLock::new();
 
+/// Reasoning requested for an individual provider call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reasoning {
+    #[default]
+    Default,
+    Low,
+    Medium,
+    High,
+    Off,
+}
+
 /// One outbound HTTP request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteRequest {
@@ -1012,6 +1023,33 @@ pub fn request_body(model: &str, prompt: &str) -> Vec<u8> {
     body.into_bytes()
 }
 
+fn request_body_with_reasoning(
+    spec: &ProviderSpec,
+    model: &str,
+    prompt: &str,
+    reasoning: Reasoning,
+) -> Vec<u8> {
+    let mut body = request_body(model, prompt);
+    if reasoning == Reasoning::Default {
+        return body;
+    }
+    body.pop();
+    let disabled = reasoning == Reasoning::Off
+        && (spec.id == "deepseek"
+            || spec.id == "opencode_go"
+            || model.to_ascii_lowercase().contains("deepseek"));
+    body.extend_from_slice(if disabled {
+        br#", "thinking": {"type": "disabled"}}"#
+    } else {
+        match reasoning {
+            Reasoning::Medium => br#", "reasoning_effort": "medium"}"#,
+            Reasoning::High => br#", "reasoning_effort": "high"}"#,
+            _ => br#", "reasoning_effort": "low"}"#,
+        }
+    });
+    body
+}
+
 /// Build an OpenAI-compatible chat request body that places the static system/schema
 /// prefix in a leading `system` message and the dynamic suffix in the `user` message
 /// when [`split_prefix_stable_prompt`] finds a boundary. When `cache_control` is `true`,
@@ -1166,17 +1204,10 @@ fn fnv1a(value: &str) -> u64 {
     hash
 }
 
-/// Send one bounded chat request to the provider described by `spec`.
-///
-/// `timeout` is the caller's whole-request budget. The design path passes
-/// [`STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS`]; a plain chat passes
-/// [`STUDIO_REQUEST_TIMEOUT_SECONDS`]. It is never taken from the request
-/// body, so a client cannot extend it.
+/// Send a chat request with the provider's default reasoning.
 ///
 /// # Errors
-///
-/// Returns the typed provider failure the Studio route maps to a sanitized
-/// status. No endpoint or credential appears in a failure message.
+/// Returns the provider failure when the request fails.
 #[allow(clippy::too_many_arguments)]
 pub async fn chat(
     spec: &'static ProviderSpec,
@@ -1189,6 +1220,47 @@ pub async fn chat(
     transport: &dyn HttpTransport,
     timeout: Duration,
     conversation_id: Option<&str>,
+) -> Result<ChatOutcome, ProviderFailure> {
+    chat_with_reasoning(
+        spec,
+        model,
+        prompt,
+        allow_remote,
+        environ,
+        stored,
+        stored_options,
+        transport,
+        timeout,
+        conversation_id,
+        Reasoning::Default,
+    )
+    .await
+}
+
+/// Send one bounded chat request to the provider described by `spec`.
+///
+/// `timeout` is the caller's whole-request budget. The design path passes
+/// [`STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS`]; a plain chat passes
+/// [`STUDIO_REQUEST_TIMEOUT_SECONDS`]. It is never taken from the request
+/// body, so a client cannot extend it.
+///
+/// # Errors
+///
+/// Returns the typed provider failure the Studio route maps to a sanitized
+/// status. No endpoint or credential appears in a failure message.
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_with_reasoning(
+    spec: &'static ProviderSpec,
+    model: Option<&str>,
+    prompt: &str,
+    allow_remote: bool,
+    environ: &BTreeMap<String, String>,
+    stored: &StoredKeys,
+    stored_options: &StoredOptions,
+    transport: &dyn HttpTransport,
+    timeout: Duration,
+    conversation_id: Option<&str>,
+    reasoning: Reasoning,
 ) -> Result<ChatOutcome, ProviderFailure> {
     if spec.protocol == Protocol::Builtin {
         return Err(ProviderFailure::Internal(
@@ -1223,7 +1295,7 @@ pub async fn chat(
         ));
     }
     let body = match spec.protocol {
-        Protocol::OpenAiChat => request_body(model, prompt),
+        Protocol::OpenAiChat => request_body_with_reasoning(spec, model, prompt, reasoning),
         Protocol::AnthropicMessages => anthropic_body(model, prompt),
         Protocol::Gemini => gemini_body(prompt),
         Protocol::BedrockConverse => bedrock_body(prompt),
@@ -1533,6 +1605,11 @@ fn read_openai_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailu
         Some(usage) => ChatUsage {
             input_tokens: usage::count(usage.get("prompt_tokens")),
             output_tokens: usage::count(usage.get("completion_tokens")),
+            reasoning_tokens: usage::count(
+                usage
+                    .get("completion_tokens_details")
+                    .and_then(|v| v.get("reasoning_tokens")),
+            ),
         },
         None => ChatUsage::NONE,
     };
@@ -1599,6 +1676,7 @@ fn read_anthropic_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFa
         Some(usage) => ChatUsage {
             input_tokens: usage::count(usage.get("input_tokens")),
             output_tokens: usage::count(usage.get("output_tokens")),
+            reasoning_tokens: None,
         },
         None => ChatUsage::NONE,
     };
@@ -1651,6 +1729,7 @@ fn read_gemini_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFailu
         Some(usage) => ChatUsage {
             input_tokens: usage::count(usage.get("promptTokenCount")),
             output_tokens: usage::count(usage.get("candidatesTokenCount")),
+            reasoning_tokens: None,
         },
         None => ChatUsage::NONE,
     };
@@ -1686,6 +1765,7 @@ fn read_bedrock_response(data: &[u8]) -> Result<ParsedChatResponse, ProviderFail
         Some(usage) => ChatUsage {
             input_tokens: usage::count(usage.get("inputTokens")),
             output_tokens: usage::count(usage.get("outputTokens")),
+            reasoning_tokens: None,
         },
         None => ChatUsage::NONE,
     };
@@ -2347,6 +2427,52 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_body_preserves_default_and_maps_supported_providers() {
+        let openai = crate::providers::registry::PROVIDERS
+            .iter()
+            .find(|spec| spec.id == "openai")
+            .unwrap();
+        let go = crate::providers::registry::PROVIDERS
+            .iter()
+            .find(|spec| spec.id == "opencode_go")
+            .unwrap();
+        assert_eq!(
+            request_body_with_reasoning(openai, "gpt", "hello", Reasoning::Default),
+            request_body("gpt", "hello")
+        );
+        let low: Value = serde_json::from_slice(&request_body_with_reasoning(
+            openai,
+            "gpt",
+            "hello",
+            Reasoning::Low,
+        ))
+        .unwrap();
+        assert_eq!(low["reasoning_effort"], "low");
+        for (level, expected) in [(Reasoning::Medium, "medium"), (Reasoning::High, "high")] {
+            let body: Value =
+                serde_json::from_slice(&request_body_with_reasoning(openai, "gpt", "hello", level))
+                    .unwrap();
+            assert_eq!(body["reasoning_effort"], expected);
+        }
+        let fallback: Value = serde_json::from_slice(&request_body_with_reasoning(
+            openai,
+            "gpt",
+            "hello",
+            Reasoning::Off,
+        ))
+        .unwrap();
+        assert_eq!(fallback["reasoning_effort"], "low");
+        let off: Value = serde_json::from_slice(&request_body_with_reasoning(
+            go,
+            "deepseek-v4",
+            "hello",
+            Reasoning::Off,
+        ))
+        .unwrap();
+        assert_eq!(off["thinking"]["type"], "disabled");
+    }
+
+    #[test]
     fn request_body_prefix_stable_splits_system_prefix_and_optional_cache_control() {
         let prompt = "SCHEMA\n\nUser request:\nmake a plate";
         let (prefix, suffix) = split_prefix_stable_prompt(prompt).unwrap();
@@ -2430,7 +2556,7 @@ mod stream_tests {
             event(r#"{"reasoning_content":"more"}"#, ""),
             event(r#"{"content":"Hi "}"#, ""),
             event(r#"{"content":"there"}"#, ""),
-            r#"data: {"id":"c1","model":"m","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"prompt_tokens":3,"completion_tokens":5}}"#.to_owned(),
+            r#"data: {"id":"c1","model":"m","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"prompt_tokens":3,"completion_tokens":5,"completion_tokens_details":{"reasoning_tokens":2}}}"#.to_owned(),
             "data: [DONE]".to_owned(),
         ] {
             for part in line.split_inclusive('\n') {
@@ -2445,6 +2571,7 @@ mod stream_tests {
         assert_eq!(reasoning.as_deref(), Some("think more"));
         assert_eq!(usage.input_tokens, Some(3));
         assert_eq!(usage.output_tokens, Some(5));
+        assert_eq!(usage.reasoning_tokens, Some(2));
     }
 
     #[test]

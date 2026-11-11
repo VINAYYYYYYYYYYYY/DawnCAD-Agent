@@ -1627,6 +1627,10 @@ pub async fn load_base_design(
 /// stays byte-identical to the source's.
 #[derive(Clone, Debug)]
 pub struct ChatTurnRecord<'a> {
+    /// Correlates provider calls with this turn.
+    pub turn_id: &'a str,
+    /// Elapsed wall time for the turn.
+    pub seconds: f64,
     /// The provider identifier.
     pub provider: &'a str,
     /// The model that answered, when one did.
@@ -1665,6 +1669,11 @@ pub async fn append_chat_turn(
 ) -> Result<(), BackendError> {
     let digest = Sha256::digest(record.prompt.as_bytes());
     let mut payload = Map::new();
+    payload.insert(
+        "turn_id".to_owned(),
+        Value::String(record.turn_id.to_owned()),
+    );
+    payload.insert("seconds".to_owned(), serde_json::json!(record.seconds));
     payload.insert(
         "provider".to_owned(),
         Value::String(record.provider.to_owned()),
@@ -1806,10 +1815,63 @@ pub async fn remote_design_turn<F, Fut>(
     call: F,
 ) -> Result<DesignTurn, DesignTurnError>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(String, CallPurpose) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     remote_design_turn_with_history(backend, prompt, cad_provider, base, &[], call).await
+}
+
+/// The role of a model call within a design turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallPurpose {
+    Design,
+    ValidationRepair,
+    BuildRepair,
+    AssemblyPlan,
+    PlanRepair,
+    Part,
+    PartRepair,
+    SelfCheck,
+}
+
+impl CallPurpose {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::ValidationRepair => "validation_repair",
+            Self::BuildRepair => "build_repair",
+            Self::AssemblyPlan => "assembly_plan",
+            Self::PlanRepair => "plan_repair",
+            Self::Part => "part",
+            Self::PartRepair => "part_repair",
+            Self::SelfCheck => "self_check",
+        }
+    }
+
+    #[must_use]
+    pub fn effective_reasoning(
+        self,
+        override_level: Option<crate::providers::remote::Reasoning>,
+    ) -> crate::providers::remote::Reasoning {
+        override_level
+            .filter(|level| *level != crate::providers::remote::Reasoning::Default)
+            .unwrap_or_else(|| self.reasoning())
+    }
+
+    #[must_use]
+    pub fn reasoning(self) -> crate::providers::remote::Reasoning {
+        use crate::providers::remote::Reasoning;
+        match self {
+            Self::ValidationRepair
+            | Self::BuildRepair
+            | Self::PlanRepair
+            | Self::Part
+            | Self::PartRepair
+            | Self::SelfCheck => Reasoning::Low,
+            _ => Reasoning::Default,
+        }
+    }
 }
 
 /// Run the remote design flow with the bounded prior conversation.
@@ -1837,7 +1899,7 @@ pub async fn remote_design_turn_with_history<F, Fut>(
     mut call: F,
 ) -> Result<DesignTurn, DesignTurnError>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(String, CallPurpose) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     let schema = backend
@@ -1858,7 +1920,7 @@ where
     if let Some(reference) = assembly::mechanism_reference(&texts) {
         first_prompt = format!("{first_prompt}\n\n{reference}");
     }
-    let first = call(first_prompt.clone())
+    let first = call(first_prompt.clone(), CallPurpose::Design)
         .await
         .map_err(DesignTurnError::Provider)?;
     let mut usage = first.usage;
@@ -1906,14 +1968,17 @@ where
         Err(first_error) => {
             // The repair call is stateless: it carries the model's own previous
             // JSON, so it corrects its own answer instead of re-authoring one.
-            let repair = call(repair_prompt_with_history(
-                prompt,
-                &first_error,
-                &schema_text,
-                &first.reply,
-                base,
-                history,
-            ))
+            let repair = call(
+                repair_prompt_with_history(
+                    prompt,
+                    &first_error,
+                    &schema_text,
+                    &first.reply,
+                    base,
+                    history,
+                ),
+                CallPurpose::ValidationRepair,
+            )
             .await
             .map_err(DesignTurnError::Provider)?;
             usage = usage.merge(repair.usage);
@@ -1963,11 +2028,10 @@ where
         if base.is_none() && count >= assembly::MIN_PLAN_PARTS {
             // Three or more parts in one script: the details are what a
             // single reply drops, so ask once for the plan instead.
-            if let Ok(replan) = call(assembly::plan_request_prompt(
-                &first_prompt,
-                count,
-                &intent_reply,
-            ))
+            if let Ok(replan) = call(
+                assembly::plan_request_prompt(&first_prompt, count, &intent_reply),
+                CallPurpose::AssemblyPlan,
+            )
             .await
             {
                 if let Some(plan) = assembly::plan_in_reply(&replan.reply) {
@@ -2052,20 +2116,23 @@ async fn repair_build<F, Fut>(
     call: &mut F,
 ) -> Result<(), DesignTurnError>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(String, CallPurpose) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     let rejection = format!(
         "The first attempt was rejected: {}.",
         context.feedback.reason()
     );
-    let repair = match call(build_repair_prompt_with_history(
-        context.prompt,
-        &context.feedback.text(),
-        context.schema_text,
-        context.base,
-        context.history,
-    ))
+    let repair = match call(
+        build_repair_prompt_with_history(
+            context.prompt,
+            &context.feedback.text(),
+            context.schema_text,
+            context.base,
+            context.history,
+        ),
+        CallPurpose::BuildRepair,
+    )
     .await
     {
         Ok(repair) => repair,
@@ -2300,16 +2367,41 @@ async fn join_all<Fut: Future>(futures: Vec<Fut>) -> Vec<Fut::Output> {
     outputs.into_iter().flatten().collect()
 }
 
+/// Keep the first successful attempt, or both failures in completion order.
+async fn first_success<Fut, T>(
+    first: Fut,
+    second: Option<Fut>,
+    succeeds: impl Fn(&T) -> bool,
+) -> Vec<T>
+where
+    Fut: Future<Output = T>,
+{
+    tokio::pin!(first);
+    let Some(second) = second else {
+        return vec![first.await];
+    };
+    tokio::pin!(second);
+    tokio::select! {
+        result = &mut first => {
+            if succeeds(&result) { vec![result] } else { vec![result, second.await] }
+        }
+        result = &mut second => {
+            if succeeds(&result) { vec![result] } else { vec![result, first.await] }
+        }
+    }
+}
+
 /// Build an assembly from the model's plan, one part per call.
 ///
 /// The plan reply is validated first (one repair call when it breaks a
-/// rule). Every part is then asked for on its own, up to eight at a time, and
+/// rule). Every part is then asked for on its own, and
 /// each answer is validated as a one-part design and checked for the
 /// features the plan lists; a refused part gets one repair call with the
 /// reason. The parts are placed in code from the plan's connections, the
 /// analytic overlap check adds its notes, and the placed assembly is built
 /// once by the selected provider. When a part cannot be authored, nothing is
-/// built and the turn says which part failed and why.
+/// built and the turn says which part failed and why. An eight-part plan uses
+/// at most 36 calls, including the plan, hedges, repairs and review.
 async fn assembly_design_turn<F, Fut>(
     backend: &dyn GeometryBackend,
     context: AssemblyTurn<'_>,
@@ -2319,7 +2411,7 @@ async fn assembly_design_turn<F, Fut>(
     call: &mut F,
 ) -> Result<DesignTurn, DesignTurnError>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(String, CallPurpose) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     let mut usage = prior.merge(first.usage);
@@ -2337,11 +2429,10 @@ where
     let plan = match plan {
         Ok(plan) => plan,
         Err(error) => {
-            let repair = call(assembly::plan_repair_prompt(
-                context.first_prompt,
-                &error,
-                &first.reply,
-            ))
+            let repair = call(
+                assembly::plan_repair_prompt(context.first_prompt, &error, &first.reply),
+                CallPurpose::PlanRepair,
+            )
             .await
             .map_err(DesignTurnError::Provider)?;
             usage = usage.merge(repair.usage);
@@ -2389,7 +2480,11 @@ where
             break;
         }
         let mut out_of_time = false;
-        for chunk in waiting.chunks(assembly::PART_CALL_CONCURRENCY) {
+        for chunk in waiting.chunks(if count <= 12 {
+            assembly::PART_CALL_CONCURRENCY / 2
+        } else {
+            assembly::PART_CALL_CONCURRENCY
+        }) {
             if out_of_time || context.started.elapsed().as_secs() > ASSEMBLY_ROUND_DEADLINE_SECONDS
             {
                 out_of_time = true;
@@ -2413,25 +2508,56 @@ where
                     _ => assembly::part_prompt(&plan, index, context.prompt),
                 };
                 attempts[index] += 1;
-                futures.push(call(prompt));
+                let purpose = if attempts[index] == 1 {
+                    CallPurpose::Part
+                } else {
+                    CallPurpose::PartRepair
+                };
+                let first = call(prompt.clone(), purpose);
+                let second = if count <= 12 && attempts[index] == 1 {
+                    Some(call(prompt, purpose))
+                } else {
+                    None
+                };
+                let plan_ref = &plan;
+                futures.push(async move {
+                    let run = |future: Fut| async move {
+                        match future.await {
+                            Ok(reply) => {
+                                let result = author_part(backend, plan_ref, index, &reply.reply)
+                                    .await
+                                    .map_err(|error| (error, Some(reply.reply.clone())));
+                                (result, Some(reply), None)
+                            }
+                            Err(failure) => {
+                                let error = format!(
+                                    "the provider call failed ({})",
+                                    failure.envelope_code()
+                                );
+                                (Err((error, None)), None, Some(failure))
+                            }
+                        }
+                    };
+                    first_success(run(first), second.map(run), |result| result.0.is_ok()).await
+                });
             }
             let replies = join_all(futures).await;
-            for (&index, reply) in chunk.iter().zip(replies) {
+            for (&index, replies) in chunk.iter().zip(replies) {
                 let name = plan.parts[index].name.clone();
-                let outcome = match reply {
-                    Ok(reply) => {
+                let mut outcome = None;
+                for (result, reply, failure) in replies {
+                    if let Some(reply) = reply {
                         usage = usage.merge(reply.usage);
-                        model = reply.model.clone();
-                        author_part(backend, &plan, index, &reply.reply)
-                            .await
-                            .map_err(|error| (error, Some(reply.reply)))
+                        model = reply.model;
                     }
-                    Err(failure) => {
-                        let code = failure.envelope_code();
+                    if let Some(failure) = failure {
                         provider_failures.push(failure);
-                        Err((format!("the provider call failed ({code})"), None))
                     }
-                };
+                    if result.is_ok() || outcome.is_none() {
+                        outcome = Some(result);
+                    }
+                }
+                let outcome = outcome.expect("each part has at least one attempt");
                 states[index] = match outcome {
                     Ok(component) => PartState::Done(component),
                     Err((error, _)) if attempts[index] >= PART_ATTEMPTS => {
@@ -2511,6 +2637,7 @@ where
     };
     let build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
     if matches!(build, BuildOutcome::Built(_))
+        && !notes.is_empty()
         && context.started.elapsed().as_secs() <= ASSEMBLY_REVIEW_DEADLINE_SECONDS
     {
         let checked = Checked {
@@ -2556,17 +2683,20 @@ async fn self_check<F, Fut>(
     call: &mut F,
 ) -> Result<(), DesignTurnError>
 where
-    F: FnMut(String) -> Fut,
+    F: FnMut(String, CallPurpose) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     let plan = checked.plan;
-    let Ok(review) = call(assembly::review_prompt(
-        plan,
-        components,
-        checked.translations,
-        checked.notes,
-        context.prompt,
-    ))
+    let Ok(review) = call(
+        assembly::review_prompt(
+            plan,
+            components,
+            checked.translations,
+            checked.notes,
+            context.prompt,
+        ),
+        CallPurpose::SelfCheck,
+    )
     .await
     else {
         return Ok(());
@@ -2591,13 +2721,10 @@ where
         .iter()
         .map(|(index, problem)| {
             let previous = serde_json::json!({"component": components[*index]}).to_string();
-            call(assembly::part_repair_prompt(
-                plan,
-                *index,
-                context.prompt,
-                problem,
-                &previous,
-            ))
+            call(
+                assembly::part_repair_prompt(plan, *index, context.prompt, problem, &previous),
+                CallPurpose::PartRepair,
+            )
         })
         .collect();
     let replies = join_all(futures).await;
@@ -2713,9 +2840,50 @@ async fn author_part(
     Ok(component)
 }
 
+/// Append a measured provider call without its prompt or response.
+pub async fn append_provider_call(
+    backend: &dyn GeometryBackend,
+    payload: &Value,
+) -> Result<(), BackendError> {
+    let request = serde_json::json!({"event_type": "provider.call", "aggregate_id": JOURNAL_AGGREGATE_ID, "payload": payload});
+    backend
+        .journal_append(
+            &serde_json::to_vec(&request).unwrap_or_default(),
+            Some("application/json"),
+        )
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn hedges_choose_the_first_success_and_keep_the_first_failure() {
+        async fn attempt(delay: u64, result: Result<u8, &'static str>) -> Result<u8, &'static str> {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            result
+        }
+        let succeeds = |result: &Result<u8, &str>| result.is_ok();
+        assert_eq!(
+            first_success(attempt(40, Ok(1)), Some(attempt(1, Ok(2))), succeeds).await,
+            vec![Ok(2)]
+        );
+        assert_eq!(
+            first_success(attempt(1, Err("first")), Some(attempt(2, Ok(2))), succeeds).await,
+            vec![Err("first"), Ok(2)]
+        );
+        assert_eq!(
+            first_success(
+                attempt(1, Err("first")),
+                Some(attempt(2, Err("second"))),
+                succeeds
+            )
+            .await,
+            vec![Err("first"), Err("second")]
+        );
+    }
 
     #[test]
     fn the_missing_value_reply_names_the_family_and_the_values() {
@@ -2990,6 +3158,33 @@ mod tests {
             ),
             "Please give the sizes. No part was built: the reply did not include a design."
         );
+    }
+
+    #[test]
+    fn purpose_routes_reasoning() {
+        use crate::providers::remote::Reasoning;
+        use CallPurpose::*;
+        for purpose in [Design, AssemblyPlan] {
+            assert_eq!(purpose.reasoning(), Reasoning::Default);
+        }
+        for purpose in [
+            ValidationRepair,
+            BuildRepair,
+            PlanRepair,
+            Part,
+            PartRepair,
+            SelfCheck,
+        ] {
+            assert_eq!(purpose.reasoning(), Reasoning::Low);
+            assert_eq!(
+                purpose.effective_reasoning(Some(Reasoning::High)),
+                Reasoning::High
+            );
+            assert_eq!(
+                purpose.effective_reasoning(Some(Reasoning::Default)),
+                Reasoning::Low
+            );
+        }
     }
 
     #[test]

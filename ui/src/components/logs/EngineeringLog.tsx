@@ -203,6 +203,16 @@ function ChatRow({ entry }: { entry: ChatEntry }) {
             .join(' · ')}
         </span>
       </header>
+      {entry.calls.length > 0 ? (
+        <ul aria-label="Provider calls">
+          {entry.calls.map((call) => (
+            <li key={call.sequence}>
+              {call.purpose.replaceAll('_', ' ')} · {call.seconds === null ? 'time not reported' : formatDuration(call.seconds * 1000)} · {call.inputTokens ?? '?'} in / {call.outputTokens ?? '?'} out tokens{call.reasoningTokens !== null ? ` · ${call.reasoningTokens} reasoning` : ''}{call.result && call.result !== 'ok' ? ` · ${call.result}` : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {entry.seconds !== null ? <p>Total: {formatDuration(entry.seconds * 1000)}</p> : null}
     </article>
   );
 }
