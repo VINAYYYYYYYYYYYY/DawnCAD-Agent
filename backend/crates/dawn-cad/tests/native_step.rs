@@ -493,3 +493,90 @@ fn step_import_preserves_the_face_topology_of_a_hole() {
         "the through hole must add cylindrical surface area"
     );
 }
+
+#[test]
+fn named_parts_and_fused_part_round_trip() {
+    use common::{TempDir, rectangle_component};
+    use dawn_cad::step_bytes_named;
+
+    for fused in [false, true] {
+        let mut assembly = vec![
+            json!({"op":"place", "component":"b", "x":5.0}),
+            json!({"op":"place", "component":"c", "x":30.0}),
+        ];
+        if fused {
+            assembly.push(json!({"op":"fuse", "components":["a", "b"]}));
+        }
+        let text = script(
+            json!([
+                rectangle_component("a", "XY", 10.0, 10.0, 2.0, 0.0, 0.0, false),
+                rectangle_component("b", "XY", 10.0, 10.0, 2.0, 0.0, 0.0, false),
+                rectangle_component("c", "XY", 10.0, 10.0, 2.0, 0.0, 0.0, false)
+            ]),
+            json!(assembly),
+        );
+        let result = compile_json(&text);
+        let mut parts: Vec<_> = result
+            .components
+            .iter()
+            .filter(|c| !fused || c.name == "c")
+            .map(|c| (c.name.clone(), &c.placed_shape))
+            .collect();
+        parts.extend(
+            result
+                .fused_parts
+                .iter()
+                .map(|(name, shape)| (name.clone(), shape)),
+        );
+        let bytes = step_bytes_named(&parts).unwrap();
+        let imported = step_shape(&bytes).unwrap();
+        assert_eq!(
+            measure_shape(&imported).unwrap().solid_count,
+            if fused { 2 } else { 3 }
+        );
+        let dir = TempDir::new("named-step");
+        let path = dir.path().join("parts.step");
+        std::fs::write(&path, bytes).unwrap();
+        let helper = r#"
+import sys
+from OCP.STEPCAFControl import STEPCAFControl_Reader
+from OCP.TDocStd import TDocStd_Document
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.XCAFDoc import XCAFDoc_DocumentTool
+from OCP.collections import Sequence_TDF_Label
+from OCP.TDataStd import TDataStd_Name
+from OCP.IFSelect import IFSelect_RetDone
+reader = STEPCAFControl_Reader()
+reader.SetNameMode(True)
+assert reader.ReadFile(sys.argv[1]) == IFSelect_RetDone
+doc = TDocStd_Document(TCollection_ExtendedString('MDTV-XCAF'))
+assert reader.Transfer(doc)
+tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+labels = Sequence_TDF_Label()
+tool.GetFreeShapes(labels)
+names = []
+for i in range(1, labels.Length()+1):
+    attr = TDataStd_Name()
+    assert labels.Value(i).FindAttribute(TDataStd_Name.GetID_s(), attr)
+    names.append(attr.Get().ToExtString())
+assert sorted(names) == sorted(sys.argv[2:]), names
+"#;
+        let expected = if fused {
+            vec!["a + b", "c"]
+        } else {
+            vec!["a", "b", "c"]
+        };
+        let output = Command::new(oracle_python())
+            .arg("-c")
+            .arg(helper)
+            .arg(path)
+            .args(expected)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

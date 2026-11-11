@@ -93,6 +93,8 @@ pub struct CompilationResult {
     pub components: Vec<CompiledComponent>,
     /// The shape a caller measures or exports.
     pub assembly_shape: Shape,
+    /// The named fused result, when the assembly contains a fuse.
+    pub fused_parts: Vec<(String, Shape)>,
     /// Whether at least one `fuse` step participated.
     pub fused: bool,
     /// Non-fatal, honest warnings (a pocket that removed no material).
@@ -163,13 +165,50 @@ pub fn compile_script_with_options(
     }
 
     check_budget(started, options.timeout_seconds)?;
-    let (assembly_shape, fused) = assemble(script, &compiled)?;
+    let (assembly_shape, fused_part) = assemble(script, &compiled)?;
+    let fused = fused_part.is_some();
+    let groups: Vec<_> = script
+        .assembly()
+        .iter()
+        .filter(|step| step.op() == "fuse")
+        .collect();
+    let fused_parts = if groups.len() <= 1 {
+        fused_part.into_iter().collect()
+    } else {
+        let mut parts = Vec::new();
+        for group in groups {
+            let components: Vec<_> = compiled
+                .iter()
+                .filter(|component| group.components().contains(&component.name))
+                .collect();
+            let Some(first) = components.first() else {
+                return Err(CompileError::invariant("a fuse step named no components"));
+            };
+            let mut shape = first
+                .placed_shape
+                .try_clone_shape()
+                .map_err(|error| CompileError::kernel(error.class_name()))?;
+            for component in components.iter().skip(1) {
+                shape = fuse(&shape, &component.placed_shape, "assembly")?;
+            }
+            parts.push((
+                components
+                    .iter()
+                    .map(|component| component.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+                shape,
+            ));
+        }
+        parts
+    };
     require_publishable(&assembly_shape, "assembly")?;
     check_budget(started, options.timeout_seconds)?;
 
     Ok(CompilationResult {
         components: compiled,
         assembly_shape,
+        fused_parts,
         fused,
         warnings,
     })
@@ -608,7 +647,7 @@ fn cut_depth(
 fn assemble(
     script: &ConstructionScript,
     compiled: &[CompiledComponent],
-) -> Result<(Shape, bool), CompileError> {
+) -> Result<(Shape, Option<(String, Shape)>), CompileError> {
     let placed: BTreeMap<&str, &Shape> = compiled
         .iter()
         .map(|component| (component.name.as_str(), &component.placed_shape))
@@ -625,7 +664,7 @@ fn assemble(
     }
     if fuse_names.is_empty() {
         let shapes: Vec<&Shape> = ordered.iter().map(|name| placed[name]).collect();
-        return Ok((compound(&shapes)?, false));
+        return Ok((compound(&shapes)?, None));
     }
 
     let fused_names: Vec<&str> = ordered
@@ -647,13 +686,18 @@ fn assemble(
         .filter(|name| !fuse_names.contains(*name))
         .map(|name| placed[name])
         .collect();
+    let fused_name = fused_names.join(" + ");
     if remaining.is_empty() {
-        return Ok((fused_shape, true));
+        let assembly = fused_shape
+            .try_clone_shape()
+            .map_err(|error| CompileError::kernel(error.class_name()))?;
+        return Ok((assembly, Some((fused_name, fused_shape))));
     }
     let mut shapes = Vec::with_capacity(remaining.len() + 1);
     shapes.push(&fused_shape);
     shapes.extend(remaining);
-    Ok((compound(&shapes)?, true))
+    let assembly = compound(&shapes)?;
+    Ok((assembly, Some((fused_name, fused_shape))))
 }
 
 // --------------------------------------------------------------------- geometry

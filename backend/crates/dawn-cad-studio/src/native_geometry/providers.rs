@@ -102,7 +102,30 @@ impl CadProvider for NativeOpenCascadeProvider {
                 error_kind_name(&error.to_string())
             )))
         })?;
-        let step = dawn_cad::step_bytes(&compiled.assembly_shape).map_err(|error| {
+        let step_result = if compiled.components.len() == 1 {
+            dawn_cad::step_bytes(&compiled.assembly_shape)
+        } else {
+            let fused_names: std::collections::BTreeSet<&str> = script
+                .assembly()
+                .iter()
+                .filter(|step| step.op() == "fuse")
+                .flat_map(|step| step.components().iter().map(String::as_str))
+                .collect();
+            let mut parts: Vec<(String, &dawn_cad::Shape)> = compiled
+                .components
+                .iter()
+                .filter(|component| !fused_names.contains(component.name.as_str()))
+                .map(|component| (component.name.clone(), &component.placed_shape))
+                .collect();
+            parts.extend(
+                compiled
+                    .fused_parts
+                    .iter()
+                    .map(|(name, shape)| (name.clone(), shape)),
+            );
+            dawn_cad::step_bytes_named(&parts)
+        };
+        let step = step_result.map_err(|error| {
             CadProviderError::Build(CadProviderBuildError::new(step_writer_message(
                 error.message(),
             )))

@@ -317,6 +317,12 @@ unsafe extern "C" {
     ) -> i32;
     pub(crate) fn dawn_cad_buffer_free(buffer: *mut c_void);
     pub(crate) fn dawn_cad_step_export(handle: *const c_void, error: *mut FfiError) -> *mut c_void;
+    pub(crate) fn dawn_cad_step_export_named(
+        names: *const *const std::ffi::c_char,
+        shapes: *const *const c_void,
+        count: usize,
+        error: *mut FfiError,
+    ) -> *mut c_void;
     pub(crate) fn dawn_cad_step_import(
         data: *const u8,
         length: usize,
