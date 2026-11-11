@@ -21,7 +21,7 @@ interface ShortcutGroup {
   rows: readonly ShortcutRow[];
 }
 
-const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: 'Global',
     rows: [
@@ -38,6 +38,8 @@ const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { action: 'Paste as plain text in the composer', keys: 'mod+shift+v' },
       { action: 'Close the topmost layer', keys: 'escape' },
       { action: 'Open keyboard shortcuts', keys: '?' },
+      { action: 'Undo committed model change', keys: 'mod+z' },
+      { action: 'Redo committed model change', keys: 'mod+shift+z' },
     ],
   },
   {

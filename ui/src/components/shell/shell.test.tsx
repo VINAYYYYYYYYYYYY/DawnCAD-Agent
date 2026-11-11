@@ -46,6 +46,20 @@ describe('StatusBar', () => {
     expect(onOpenConnection).toHaveBeenCalledTimes(1);
   });
 
+  it('shows workspace, selection, activity and a retry action', () => {
+    const retry = vi.fn();
+    render(<StatusBar status="disconnected" health={null} runningBuildCount={0} designCount={0}
+      appVersion="1" onOpenConnection={vi.fn()} onRetry={retry} engine="OpenCascade"
+      workspace={{ units: 'mm', revision: 4, proposal: { status: 'pending' } }}
+      selectionCount={2} turnActive />);
+    expect(screen.getByText(/Engine: OpenCascade/)).toBeInTheDocument();
+    expect(screen.getByText(/mm · Rev 4 · Proposal awaiting approval/)).toBeInTheDocument();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('Agent turn active')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it('does not invent backend facts when health is unknown', () => {
     render(
       <StatusBar

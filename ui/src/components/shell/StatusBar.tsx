@@ -12,12 +12,17 @@ export interface StatusBarProps {
   designCount: number;
   appVersion: string;
   onOpenConnection(): void;
+  onRetry?(): void;
+  engine?: string | null;
+  workspace?: { revision: number; units: string; proposal: { status: string } | null } | undefined;
+  selectionCount?: number;
+  turnActive?: boolean;
 }
 const CONNECTION_WORDS: Record<ConnectionStatus, string> = {
   connected: 'Connected', connecting: 'Connecting', disconnected: 'Disconnected', reconnecting: 'Reconnecting',
 };
 
-export function StatusBar({ status, health, runningBuildCount, designCount, appVersion, onOpenConnection }: StatusBarProps) {
+export function StatusBar({ status, health, runningBuildCount, designCount, appVersion, onOpenConnection, onRetry, engine, workspace, selectionCount = 0, turnActive = false }: StatusBarProps) {
   const cadReady = health?.design_available ?? health?.geometry_worker?.design_available;
   const details = [
     `Dawn CAD ${appVersion}`, `Backend ${health?.version ?? '—'}`,
@@ -31,12 +36,18 @@ export function StatusBar({ status, health, runningBuildCount, designCount, appV
         <span className="statusbar__dot" data-state={status} aria-hidden="true" />
         <span className="statusbar__word">{CONNECTION_WORDS[status]}</span>
       </button></span>
+      {status === 'disconnected' && onRetry ? <button type="button" className="statusbar__connection" onClick={onRetry}>Retry</button> : null}
+      <span className="statusbar__segment">Engine: {engine ?? 'not selected'}</span>
+      {workspace ? <span className="statusbar__segment">{workspace.units} · Rev {workspace.revision} · {workspace.proposal?.status === 'pending' ? 'Proposal awaiting approval' : 'No pending proposal'}</span> : null}
+      <span className="statusbar__segment">{selectionCount} selected</span>
       {cadReady !== undefined ? <Tooltip label={details}><span className="statusbar__segment" tabIndex={0}
         aria-label={`Backend details. ${cadReady ? 'CAD ready' : 'CAD unavailable'}`}>
         {cadReady ? 'CAD ready' : 'CAD unavailable'}
       </span></Tooltip> : null}
       <span className="statusbar__spacer" />
       <span className="statusbar__segment statusbar__builds">
+        {turnActive ? 'Agent turn active' : null}
+        {turnActive && runningBuildCount > 0 ? ' · ' : null}
         {runningBuildCount > 0 ? `${formatCount(runningBuildCount)} ${runningBuildCount === 1 ? 'build' : 'builds'} running` : null}
         {runningBuildCount > 0 && designCount > 0 ? ' · ' : null}
         {designCount > 0 ? `${formatCount(designCount)} ${designCount === 1 ? 'design' : 'designs'} loaded` : null}

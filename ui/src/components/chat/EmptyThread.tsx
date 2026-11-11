@@ -1,4 +1,5 @@
 import { SunMark } from '../shared/BrandMarks';
+import { Button } from '../shared/Button';
 
 export interface StarterPrompt {
   title: string;
@@ -51,6 +52,7 @@ export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
         Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has
         built something.
       </p>
+      <Button onClick={() => document.querySelector<HTMLElement>('[data-composer-input]')?.focus()}>Ask Dawn</Button>
       <div className="chat-suggestions">
         {STARTER_PROMPTS.map((starter) => (
           <button
