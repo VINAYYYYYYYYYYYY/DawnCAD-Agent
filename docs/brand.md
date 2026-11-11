@@ -40,7 +40,9 @@ Geometry (64 × 48 grid, as built in `ui/src/components/shared/BrandMarks.tsx`):
 | Code | **Dawn / Code** | CODING AGENT | `</>`: Water Blue chevrons, Ember slash |
 
 Product marks are line icons (stroke 1.8 on a 24 grid, round caps and joins).
-In this app the **cube is the app icon and the assistant avatar**. The **sun
+In this app the **app icon and sidebar logo are the sun with the cube under it**
+(sun over a Water Blue horizon, cube below; `AppMark`, `packaging/icons/icon.svg`).
+The **cube alone is the assistant avatar**. The **sun
 symbol** is used for moments: the boot screen, the empty chat, and "working" or
 loading states.
 

@@ -8,6 +8,7 @@ import { useId } from 'react';
  *   At the exact moment the sun's top edge crosses the horizon ("first light",
  *   and again at "last light"), a gold glint runs along the horizon and a spark
  *   flashes at its centre.
+ * - `AppMark` is the app logo: the sun with the cube under it.
  * - `CadMark` is the Dawn CAD Agent product mark: an isometric cube in Water
  *   Blue with Ember top edges.
  *
@@ -74,6 +75,56 @@ export function SunMark({ size = 64, animation = 'none', title, className }: Sun
         fill={`url(#${glint})`}
       />
       <circle className="sun-mark__spark" cx="32" cy="30.6" r="3.2" />
+    </svg>
+  );
+}
+
+export interface AppMarkProps {
+  size?: number;
+  title?: string;
+  className?: string;
+}
+
+/**
+ * The Dawn CAD app logo: the Dawn sun rising over a Water Blue horizon, with
+ * the CAD cube under the sun. Same drawing as the app icon (packaging/icons).
+ */
+export function AppMark({ size = 24, title, className }: AppMarkProps) {
+  const id = useId().replace(/:/g, '');
+  const gradient = `dawn-app-sun-${id}`;
+  return (
+    <svg
+      className={['app-logo', className].filter(Boolean).join(' ')}
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      role={title ? 'img' : undefined}
+      aria-label={title}
+      aria-hidden={title ? undefined : true}
+      focusable="false"
+    >
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="7" x2="0" y2="21" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="var(--dawn-sun-gold)" />
+          <stop offset="0.55" stopColor="var(--dawn-ember)" />
+          <stop offset="1" stopColor="var(--dawn-sunset-red)" />
+        </linearGradient>
+      </defs>
+      <path d="M12 20.4a12 12 0 0 1 24 0Z" fill={`url(#${gradient})`} />
+      <rect className="app-logo__horizon" x="8" y="21.6" width="32" height="2" rx="1" />
+      <g
+        transform="translate(12 22.2)"
+        fill="none"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path
+          className="cad-mark__body"
+          d="M12 2.6 3.6 7.3v9.4l8.4 4.7 8.4-4.7V7.3M3.6 7.3 12 12l8.4-4.7M12 12v9.4"
+        />
+        <path className="cad-mark__edge" d="M12 2.6l8.4 4.7L12 12" />
+      </g>
     </svg>
   );
 }

@@ -1449,6 +1449,10 @@
   }
 }
 
+.app-logo__horizon {
+  fill: var(--mark-horizon);
+}
+
 .cad-mark__body {
   stroke: var(--mark-horizon);
 }

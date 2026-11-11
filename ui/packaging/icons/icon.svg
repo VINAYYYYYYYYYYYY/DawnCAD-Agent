@@ -1,7 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Dawn CAD">
+  <defs>
+    <linearGradient id="sun" x1="0" y1="7" x2="0" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC15C"/>
+      <stop offset="0.55" stop-color="#F47B32"/>
+      <stop offset="1" stop-color="#C9402A"/>
+    </linearGradient>
+  </defs>
   <rect width="512" height="512" rx="112" fill="#000000"/>
-  <g transform="translate(64 64) scale(16)" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12 2.6 3.6 7.3v9.4l8.4 4.7 8.4-4.7V7.3M3.6 7.3 12 12l8.4-4.7M12 12v9.4" stroke="#68A9BC"/>
-    <path d="M12 2.6l8.4 4.7L12 12" stroke="#F47B32"/>
+  <g transform="translate(32 32) scale(9.333)">
+    <path d="M12 20.4a12 12 0 0 1 24 0Z" fill="url(#sun)"/>
+    <rect x="8" y="21.6" width="32" height="2" rx="1" fill="#68A9BC"/>
+    <g transform="translate(12 22.2)" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 2.6 3.6 7.3v9.4l8.4 4.7 8.4-4.7V7.3M3.6 7.3 12 12l8.4-4.7M12 12v9.4" stroke="#68A9BC"/>
+      <path d="M12 2.6l8.4 4.7L12 12" stroke="#F47B32"/>
+    </g>
   </g>
 </svg>
