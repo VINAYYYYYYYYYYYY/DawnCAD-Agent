@@ -70,3 +70,9 @@ export async function getArtifact(
     signal,
   });
 }
+
+/** Compile an independent preview without changing the workspace. */
+export function buildDesignPreview(script: Record<string, unknown>, provider: string): Promise<DesignResult> {
+  return apiRequest('/api/studio/design', { method: 'POST', timeoutMs: BUDGETS.design,
+    body: { script, provider }, parse: parseDesignResult });
+}

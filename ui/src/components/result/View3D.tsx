@@ -1,3 +1,4 @@
+import { useSelection } from '../../state/selection';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   Axis3D,
@@ -82,6 +83,8 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   const tapRef = useRef<(clientX: number, clientY: number) => void>(() => undefined);
   const cameraChangeRef = useRef<() => void>(() => undefined);
 
+  const selection = useSelection((state) => state.selection);
+  const selected = selection?.designId === design.design_id && selection.kind === 'component' && selection.id === 'component-0' && Array.isArray(design.script.components) && design.script.components.length === 1;
   const view = design.view;
   const hasMesh = view.positions.length >= 3 && view.indices.length >= 3;
   const truncated = view.warnings.some((warning) => /truncat/i.test(warning));
@@ -193,6 +196,10 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
     // the effects below so toggling them never rebuilds the scene.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [design.design_id, view, hasMesh, attempt]);
+
+  useEffect(() => {
+    viewerRef.current?.setSelected?.(selected);
+  }, [selected, status, renderMode]);
 
   useEffect(() => {
     viewerRef.current?.setRenderMode(renderMode);

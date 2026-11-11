@@ -1,0 +1,11 @@
+.model-tree { display: grid; gap: var(--space-3); }
+.model-tree label { display: grid; gap: var(--space-1); }
+.model-tree input { color: var(--ink); background: var(--card); border: 1px solid var(--hairline); border-radius: var(--radius-sm); padding: var(--space-2); }
+.model-tree input:focus-visible, .model-tree__item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.model-tree__item { cursor: pointer; padding-block: var(--space-2); }
+.model-tree__item:hover { background: var(--row-hover); }
+.model-tree__item[aria-selected='true'] { background: var(--row-hover); border-inline-start: 3px solid var(--accent); font-weight: 600; }
+.model-tree__item button { border: 0; color: inherit; background: transparent; cursor: pointer; }
+.model-tree section { display: grid; gap: var(--space-2); border-top: 1px solid var(--hairline); padding-top: var(--space-3); }
+.model-tree section p, .model-tree section h3 { margin: 0; }
+.model-tree [role='alert'] { color: var(--danger); }

@@ -1617,6 +1617,7 @@ export default function App() {
               <LazyBoundary label="Result panel">
                 <ResultWorkspace
                   design={panelDesign}
+                  workspaceId={manualPanel ? null : conversation?.id ?? null}
                   designs={designs}
                   designIds={panelDesignIds}
                   activeDesignId={panelDesignId}
