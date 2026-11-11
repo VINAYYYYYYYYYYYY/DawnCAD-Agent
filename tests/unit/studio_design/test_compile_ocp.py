@@ -537,7 +537,7 @@ def test_analysis_edits_and_fillets_are_refused_by_name() -> None:
         compile_script(plate, fillets={"plate": 1.0})
 
 
-def test_a_rectangle_revolve_on_xz_is_refused_by_name() -> None:
+def test_a_rectangle_revolve_on_xz_stands_upright() -> None:
     script = _script(
         [
             {
@@ -555,13 +555,36 @@ def test_a_rectangle_revolve_on_xz_is_refused_by_name() -> None:
             }
         ]
     )
-    with pytest.raises(
-        ConstructionError, match="unsupported by the Studio OCP compiler v1: revolve"
-    ):
+    measured = measure_shape(compile_script(script).components[0].local_shape)
+    assert math.isclose(measured.volume_mm3, math.pi * 16.0 * 5.0, rel_tol=1e-6)
+    assert measured.bounds is not None
+    assert [round(value, 6) for value in measured.bounds.max_mm] == [4.0, 4.0, 5.0]
+
+
+def test_an_xz_revolve_across_the_axis_is_refused() -> None:
+    script = _script(
+        [
+            {
+                "name": "wheel",
+                "steps": [
+                    {
+                        "op": "sketch",
+                        "profile": "rectangle",
+                        "plane": "XZ",
+                        "width": 4.0,
+                        "height": 5.0,
+                        "x": -2.0,
+                    },
+                    {"op": "revolve"},
+                ],
+            }
+        ]
+    )
+    with pytest.raises(ConstructionError, match="crosses the Z axis"):
         compile_script(script)
 
 
-def test_a_cross_plane_pocket_is_refused_by_name() -> None:
+def test_a_cross_plane_pocket_is_a_through_cross_hole() -> None:
     script = _script(
         [
             {
@@ -588,10 +611,10 @@ def test_a_cross_plane_pocket_is_refused_by_name() -> None:
             }
         ]
     )
-    with pytest.raises(
-        ConstructionError, match="unsupported by the Studio OCP compiler v1: pocket"
-    ):
-        compile_script(script)
+    result = compile_script(script)
+    assert result.warnings == ()
+    measured = measure_shape(result.components[0].local_shape)
+    assert math.isclose(measured.volume_mm3, 4000.0 - math.pi * 20.0, rel_tol=1e-6)
 
 
 def test_a_duplicate_placement_is_refused() -> None:

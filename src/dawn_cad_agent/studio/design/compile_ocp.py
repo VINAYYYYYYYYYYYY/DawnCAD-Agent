@@ -104,6 +104,8 @@ _PLANE_NORMALS: Final[dict[str, tuple[float, float, float]]] = {
     "YZ": (1.0, 0.0, 0.0),
 }
 _REVOLVE_AXIS: Final[gp_Ax1] = gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 1.0, 0.0))
+#: An XZ sketch turns about its own vertical axis: the component Z axis.
+_UPRIGHT_AXIS: Final[gp_Ax1] = gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0))
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,12 +274,17 @@ def _build_component(
                 raise ConstructionError(
                     f"pocket in component {component.name!r} has no preceding solid and sketch"
                 )
-            if pending.plane != last_solid_plane:
+            cross = pending.plane != last_solid_plane
+            if cross and step.length is not None:
                 raise ConstructionError(
-                    f"{UNSUPPORTED_PREFIX}pocket on {pending.plane} over a "
-                    f"{last_solid_plane or 'missing'} solid"
+                    f"{UNSUPPORTED_PREFIX}a cross hole (pocket on {pending.plane} over a "
+                    f"{last_solid_plane or 'missing'} solid) with a length; "
+                    "a cross hole always cuts straight through"
                 )
-            shape, removed = _cut(shape, pending, step, component.name)
+            if cross:
+                shape, removed = _cross_cut(shape, pending, component.name)
+            else:
+                shape, removed = _cut(shape, pending, step, component.name)
             if not removed:
                 warnings.append(
                     f"component {component.name!r}: pocket at step index {index} on "
@@ -319,13 +326,18 @@ def _additive_solid(
             direction = _negated(direction)
         return _prism(face, direction, step.length)
 
-    if sketch.plane == "XZ":
-        raise ConstructionError(
-            f"{UNSUPPORTED_PREFIX}revolve of a rectangle on XZ "
-            "(the component-local Y axis is not the profile axis)"
-        )
     angle = 360.0 if step.angle is None else step.angle
-    builder = BRepPrimAPI_MakeRevol(face, _REVOLVE_AXIS, math.radians(angle), True)
+    axis = _REVOLVE_AXIS
+    if sketch.plane == "XZ":
+        low, high = _profile_u_range(sketch)
+        if low < -_ZERO_MM and high > _ZERO_MM:
+            raise ConstructionError(
+                f"{UNSUPPORTED_PREFIX}revolve on XZ of a profile that crosses the Z axis "
+                f"(its x runs from {_rust_float(low)} to {_rust_float(high)}; "
+                "keep x >= 0, x is the radius)"
+            )
+        axis = _UPRIGHT_AXIS
+    builder = BRepPrimAPI_MakeRevol(face, axis, math.radians(angle), True)
     if not builder.IsDone():
         raise ConstructionError(
             f"the geometry kernel could not revolve component {component_name!r}"
@@ -357,6 +369,62 @@ def _cut(
     removed = before - after > max(_ZERO_VOLUME_MM3, before * 1e-12)
     _require_publishable(result, f"cut component {component_name!r}")
     return result, removed
+
+
+def _cross_cut(
+    shape: TopoDS_Shape,
+    sketch: ComponentStep,
+    component_name: str,
+) -> tuple[TopoDS_Shape, bool]:
+    """Cut a cross hole straight through the whole solid, both ways."""
+    normal = _plane_normal(sketch.plane)
+    box = _optimal_box(shape)
+    if box is None:
+        raise ConstructionError("the cross hole cannot measure the current solid")
+    minimum, maximum = box
+    reach = 0.0
+    for x in (minimum[0], maximum[0]):
+        for y in (minimum[1], maximum[1]):
+            for z in (minimum[2], maximum[2]):
+                reach = max(reach, abs(x * normal[0] + y * normal[1] + z * normal[2]))
+    depth = reach + THROUGH_ALL_MARGIN_MM
+    start = _translated(
+        _profile_face(sketch),
+        (-normal[0] * depth, -normal[1] * depth, -normal[2] * depth),
+    )
+    cutter = _prism(start, normal, depth * 2.0)
+    before = _volume(shape)
+    operation = BRepAlgoAPI_Cut(shape, cutter)
+    if not operation.IsDone():
+        raise ConstructionError(f"the geometry kernel could not cut component {component_name!r}")
+    result: TopoDS_Shape = operation.Shape()
+    if result.IsNull():
+        raise ConstructionError(
+            f"the geometry kernel produced an empty cut in component {component_name!r}"
+        )
+    after = _volume(result)
+    if after <= _ZERO_VOLUME_MM3:
+        raise ConstructionError(f"the cut in component {component_name!r} removed the whole solid")
+    removed = before - after > max(_ZERO_VOLUME_MM3, before * 1e-12)
+    _require_publishable(result, f"cut component {component_name!r}")
+    return result, removed
+
+
+def _profile_u_range(sketch: ComponentStep) -> tuple[float, float]:
+    if sketch.profile == "rectangle":
+        return sketch.x, sketch.x + (sketch.width or 0.0)
+    if sketch.profile == "polygon" and sketch.points is not None:
+        us = [point[0] for point in sketch.points]
+        return sketch.x + min(us), sketch.x + max(us)
+    radius = (sketch.diameter or 0.0) / 2.0
+    return sketch.x - radius, sketch.x + radius
+
+
+def _rust_float(value: float) -> str:
+    """Render a float the way Rust's ``{}`` does, so both messages match."""
+    if value == int(value) and abs(value) < 1e16:
+        return str(int(value))
+    return repr(value)
 
 
 def _cut_depth(shape: TopoDS_Shape, sketch: ComponentStep, cut: ComponentStep) -> float:
@@ -537,6 +605,22 @@ def _profile_face(sketch: ComponentStep) -> TopoDS_Shape:
             raise ConstructionError("the geometry kernel could not build the rectangle face")
         face: TopoDS_Shape = face_builder.Face()
         return face
+
+    if sketch.profile == "polygon":
+        if sketch.points is None:
+            raise ConstructionError("a polygon sketch requires points")
+        polygon = BRepBuilderAPI_MakePolygon()
+        for u, v in sketch.points:
+            point = _to_world(sketch.plane, sketch.x + u, sketch.y + v)
+            polygon.Add(gp_Pnt(point[0], point[1], point[2]))
+        polygon.Close()
+        if not polygon.IsDone():
+            raise ConstructionError("the geometry kernel could not close the rectangle")
+        face_builder = BRepBuilderAPI_MakeFace(polygon.Wire())
+        if not face_builder.IsDone():
+            raise ConstructionError("the geometry kernel could not build the rectangle face")
+        polygon_face: TopoDS_Shape = face_builder.Face()
+        return polygon_face
 
     if sketch.profile == "circle":
         if sketch.diameter is None:

@@ -11,7 +11,14 @@
 //! * a pocket always cuts along the canonical normal, independent of whether
 //!   the preceding extrusion was reversed;
 //! * a circle `revolve` is deliberately lowered to an extrusion whose length is
-//!   the supplied length or the circle diameter.
+//!   the supplied length or the circle diameter;
+//! * a rectangle or polygon `revolve` on `XY` or `YZ` turns about the
+//!   component's Y axis; on `XZ` it turns about the component's Z axis (the
+//!   sketch's own vertical axis), so an upright turned part is sketched on
+//!   `XZ` with `x` as the radius and `y` as the height;
+//! * a `pocket` sketched on the plane of the sketch that made the solid cuts
+//!   along that plane's normal; a pocket sketched on another plane is a cross
+//!   hole and cuts straight through the whole solid in both directions.
 //!
 //! Everything outside the v1 subset is refused before any geometry is built.
 //! A step is never skipped and an invalid shape is never healed into a
@@ -386,14 +393,20 @@ fn build_component(
                         component.name()
                     )));
                 };
-                if Some(sketch.plane()) != last_solid_plane {
+                let cross = Some(sketch.plane()) != last_solid_plane;
+                if cross && step.length().is_some() {
                     return Err(CompileError::unsupported_detail(format!(
-                        "{UNSUPPORTED_PREFIX}pocket on {} over a {} solid",
+                        "{UNSUPPORTED_PREFIX}a cross hole (pocket on {} over a {} solid) with a length; \
+                         a cross hole always cuts straight through",
                         sketch.plane(),
                         last_solid_plane.unwrap_or("missing")
                     )));
                 }
-                let (result, removed) = cut(current, sketch, step, component.name())?;
+                let (result, removed) = if cross {
+                    cross_cut(current, sketch, component.name())?
+                } else {
+                    cut(current, sketch, step, component.name())?
+                };
                 if !removed {
                     warnings.push(format!(
                         "component '{}': pocket at step index {} on {} removed no material",
@@ -456,14 +469,20 @@ fn additive_solid(
         return prism(&face, direction, length);
     }
 
-    if sketch.plane() == "XZ" {
-        return Err(CompileError::unsupported_detail(format!(
-            "{UNSUPPORTED_PREFIX}revolve of a rectangle on XZ \
-             (the component-local Y axis is not the profile axis)"
-        )));
-    }
     let angle = step.angle().unwrap_or(360.0);
-    revolve(&face, angle.to_radians(), component_name)
+    if sketch.plane() == "XZ" {
+        // The sketch's vertical axis is the component Z axis: the profile's x
+        // is the radius and must stay on one side of it.
+        let (low, high) = profile_u_range(sketch)?;
+        if low < -ZERO_MM && high > ZERO_MM {
+            return Err(CompileError::unsupported_detail(format!(
+                "{UNSUPPORTED_PREFIX}revolve on XZ of a profile that crosses the Z axis \
+                 (its x runs from {low} to {high}; keep x >= 0, x is the radius)"
+            )));
+        }
+        return revolve_about(&face, angle.to_radians(), component_name, Axis::Z);
+    }
+    revolve_about(&face, angle.to_radians(), component_name, Axis::Y)
 }
 
 fn cut(
@@ -485,6 +504,68 @@ fn cut(
     let removed = before - after > (ZERO_VOLUME_MM3).max(before * 1e-12);
     require_publishable(&result, &format!("cut component '{component_name}'"))?;
     Ok((result, removed))
+}
+
+/// Cut a cross hole: the profile straight through the whole solid, both ways.
+fn cross_cut(
+    shape: &Shape,
+    sketch: &ComponentStep,
+    component_name: &str,
+) -> Result<(Shape, bool), CompileError> {
+    let normal = plane_normal(sketch.plane())?;
+    let Some(bounds) = measure::optimal_box(shape).map_err(wrap_kernel)? else {
+        return Err(CompileError::invariant(
+            "the cross hole cannot measure the current solid",
+        ));
+    };
+    // The sketch plane passes through the component origin: reach past the
+    // farthest corner of the solid on either side of it.
+    let mut reach: f64 = 0.0;
+    for x in [bounds.min_mm[0], bounds.max_mm[0]] {
+        for y in [bounds.min_mm[1], bounds.max_mm[1]] {
+            for z in [bounds.min_mm[2], bounds.max_mm[2]] {
+                reach = reach.max((x * normal[0] + y * normal[1] + z * normal[2]).abs());
+            }
+        }
+    }
+    let depth = reach + THROUGH_ALL_MARGIN_MM;
+    let start = translated(
+        &profile_face(sketch)?,
+        (-normal[0] * depth, -normal[1] * depth, -normal[2] * depth),
+    )?;
+    let cutter = prism(&start, normal, depth * 2.0)?;
+    let before = measure::volume(shape).map_err(wrap_kernel)?;
+    let result = boolean_cut(shape, &cutter, component_name)?;
+    let after = measure::volume(&result).map_err(wrap_kernel)?;
+    if after <= ZERO_VOLUME_MM3 {
+        return Err(CompileError::invariant(format!(
+            "the cut in component '{component_name}' removed the whole solid"
+        )));
+    }
+    let removed = before - after > (ZERO_VOLUME_MM3).max(before * 1e-12);
+    require_publishable(&result, &format!("cut component '{component_name}'"))?;
+    Ok((result, removed))
+}
+
+/// The range of a profile's sketch `x` (u) coordinate.
+fn profile_u_range(sketch: &ComponentStep) -> Result<(f64, f64), CompileError> {
+    if profile_is(sketch, "rectangle") {
+        let width = sketch.width().unwrap_or(0.0);
+        return Ok((sketch.x(), sketch.x() + width));
+    }
+    if profile_is(sketch, "polygon") {
+        let Some(points) = sketch.points() else {
+            return Err(CompileError::invariant("a polygon sketch requires points"));
+        };
+        let low = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+        let high = points
+            .iter()
+            .map(|p| p[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        return Ok((sketch.x() + low, sketch.x() + high));
+    }
+    let radius = sketch.diameter().unwrap_or(0.0) / 2.0;
+    Ok((sketch.x() - radius, sketch.x() + radius))
 }
 
 fn cut_depth(
@@ -597,6 +678,17 @@ fn profile_face(sketch: &ComponentStep) -> Result<Shape, CompileError> {
         return polygon_face(&points);
     }
 
+    if profile_is(sketch, "polygon") {
+        let Some(vertices) = sketch.points() else {
+            return Err(CompileError::invariant("a polygon sketch requires points"));
+        };
+        let mut points = Vec::with_capacity(vertices.len());
+        for [u, v] in vertices {
+            points.push(to_world(sketch.plane(), sketch.x() + u, sketch.y() + v)?);
+        }
+        return polygon_face(&points);
+    }
+
     if profile_is(sketch, "circle") {
         let Some(diameter) = sketch.diameter() else {
             return Err(CompileError::invariant(
@@ -674,17 +766,18 @@ fn owned_shape(
     Shape::from_owned_raw(raw).map_err(|failure| CompileError::kernel(failure.class_name()))
 }
 
-fn polygon_face(points: &[[f64; 3]; 4]) -> Result<Shape, CompileError> {
-    let mut flat = [0.0_f64; 12];
-    for (index, point) in points.iter().enumerate() {
-        flat[index * 3] = point[0];
-        flat[index * 3 + 1] = point[1];
-        flat[index * 3 + 2] = point[2];
-    }
+fn polygon_face(points: &[[f64; 3]]) -> Result<Shape, CompileError> {
+    let flat: Vec<f64> = points
+        .iter()
+        .flat_map(|point| point.iter().copied())
+        .collect();
+    let count = i32::try_from(points.len())
+        .map_err(|_| CompileError::invariant("a polygon has too many points"))?;
     let mut raw = std::ptr::null_mut();
     let mut error = FfiError::default();
-    // SAFETY: the point array is 12 valid doubles; the out-pointers are valid.
-    let status = unsafe { ffi::dawn_cad_polygon_face(flat.as_ptr(), 4, &mut raw, &mut error) };
+    // SAFETY: the point array holds 3 * count valid doubles; the out-pointers
+    // are valid.
+    let status = unsafe { ffi::dawn_cad_polygon_face(flat.as_ptr(), count, &mut raw, &mut error) };
     match status {
         ffi::OK => owned_shape(raw, status, &error),
         ffi::NOT_DONE => Err(CompileError::invariant(
@@ -748,11 +841,28 @@ fn prism(face: &Shape, direction: [f64; 3], length: f64) -> Result<Shape, Compil
     }
 }
 
-fn revolve(face: &Shape, radians: f64, component_name: &str) -> Result<Shape, CompileError> {
+/// The component axis a revolve turns about.
+#[derive(Clone, Copy)]
+enum Axis {
+    Y,
+    Z,
+}
+
+fn revolve_about(
+    face: &Shape,
+    radians: f64,
+    component_name: &str,
+    axis: Axis,
+) -> Result<Shape, CompileError> {
     let mut raw = std::ptr::null_mut();
     let mut error = FfiError::default();
     // SAFETY: face is live; the angle is finite; the out-pointers are valid.
-    let status = unsafe { ffi::dawn_cad_revolve_y(face.as_ptr(), radians, &mut raw, &mut error) };
+    let status = unsafe {
+        match axis {
+            Axis::Y => ffi::dawn_cad_revolve_y(face.as_ptr(), radians, &mut raw, &mut error),
+            Axis::Z => ffi::dawn_cad_revolve_z(face.as_ptr(), radians, &mut raw, &mut error),
+        }
+    };
     match status {
         ffi::OK => {
             if raw.is_null() {

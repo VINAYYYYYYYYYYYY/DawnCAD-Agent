@@ -115,14 +115,15 @@ publish a `.par` or STEP file for it.
 
 ## Revolves
 
-Version 1 supports one revolve case and treats another as an extrusion.
-
-- **Rectangle revolve.** A rectangle revolved about the **component-local
-  `Y` axis** is supported on `XY` and `YZ`. A rectangle on `XZ` is
-  **rejected before any request is submitted**, because the component
-  `Y` axis is not the axis the profile is drawn around and the result is
-  not the shared case. The refusal happens in the compiler, not in the
-  bridge.
+- **Rectangle or polygon revolve on `XY` or `YZ`.** The profile turns about
+  the **component-local `Y` axis**, so the part lies along `Y`.
+- **Rectangle or polygon revolve on `XZ` (since 2026-11-11).** The profile
+  turns about the **component-local `Z` axis**: the sketch's own vertical
+  axis. The sketch `x` is the radius and must not cross zero (a profile with
+  `x` on both sides is refused by name), and `y` is the height. This is how
+  an upright turned part (a tapered body, a stepped shaft, a cap) is drawn.
+  A profile that starts at `x > 0` leaves a bore. Before this date every
+  `XZ` revolve was refused, so no stored script changes meaning.
 - **Circle revolve quirk.** A circle profile with `solid.revolve` is
   **not** revolved. It is lowered to an extrusion whose length is the
   supplied `length`, or the circle diameter when no length is given.
@@ -130,9 +131,35 @@ Version 1 supports one revolve case and treats another as an extrusion.
   deliberately, because silently producing a torus where the shared
   corpus expects a cylinder would be a wrong part that looks valid.
 
-`solid.revolve` takes an `angle` in `(0, 360]` degrees and a fixed
-`axis` of `Y`. There is no arbitrary axis and no partial-revolve
-subtlety beyond the angle.
+`solid.revolve` takes an `angle` in `(0, 360]` degrees. FreeCAD builds an
+`XZ` revolve with `PartDesign::Revolution` about the body's `Z_Axis`; the
+OpenCascade compilers use `BRepPrimAPI_MakeRevol` about `(0, 0, 1)`. Solid
+Edge still refuses the `XZ` case.
+
+## Polygon profiles (since 2026-11-11)
+
+A sketch with `profile: "polygon"` carries `points`: 3 to 64 `[u, v]`
+vertices in sketch coordinates, in order, shifted by the sketch's `x`/`y`.
+The polygon closes itself, so the first vertex is not repeated; two
+neighbouring vertices may not be the same point, and the outline must
+enclose an area. A sketch with `points` and no profile is a polygon.
+FreeCAD draws it as a closed polyline with every vertex pinned in `x` and
+`y`, so the sketch has no degree of freedom left; the OpenCascade compilers
+build one planar face from the vertices. Solid Edge refuses it.
+
+## Cross holes (since 2026-11-11)
+
+A pocket sketched on a **different plane** than the sketch that made its
+component's solid is a cross hole. It cuts straight through the whole
+solid in **both** directions of its plane's normal, measured from the
+solid's own box, so a cross hole through a part that straddles the plane
+is never cut on one side only. A cross hole takes no `length`: one with a
+length is refused rather than having the length ignored. FreeCAD builds it
+as a `ThroughAll` pocket with `Midplane = True`. Solid Edge refuses it.
+The OpenCascade differential test (`ocp_differential.rs`) builds a polygon
+extrusion, both `XZ` revolves and two cross holes in both compilers.
+Before this date every such pocket was refused, so no stored script
+changes meaning.
 
 ## Bounds: local features, world assembly
 

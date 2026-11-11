@@ -1519,7 +1519,7 @@ fn live_python_schema_is_byte_identical() {
     assert!(dawn_cad_design_intent::design_intent_schema_text().contains("DesignIntent"));
     assert_eq!(
         dawn_cad_design_intent::design_intent_schema_text().len(),
-        11_293
+        11_885
     );
     assert_eq!(
         dawn_cad_design_intent::DESIGN_INTENT_INSTRUCTION,

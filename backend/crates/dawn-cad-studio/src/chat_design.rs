@@ -48,10 +48,14 @@
 //! the source's own wording, and no other provider is ever tried.
 
 use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
+use std::time::Instant;
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::assembly::{self, AssemblyPlan};
 use crate::geometry_backend::{BackendError, GeometryBackend};
 use crate::providers::{ChatOutcome, ChatUsage, ProviderFailure};
 use crate::schemas::ChatHistoryMessage;
@@ -61,17 +65,19 @@ pub const DESIGN_INTENT_INSTRUCTION: &str = r#"You are Dawn CAD, a mechanical de
 
 - Conversation, a question, or advice (greetings, "what is a STEP file", material or design advice): answer normally in prose. Do not emit a JSON block and do not mention building a part.
 - A part to build, while any value it needs is still open: work the dimensions out with the user in the chat. Take the part one component at a time and ask about a few values per message, not a long checklist. You may suggest typical values or standard sizes as options, clearly marked as suggestions, but a suggestion only counts once the user accepts it. Keep track of what is already agreed, and say briefly what is still open. Do not emit a JSON block yet.
-- A part to build, once every value it needs has been stated or accepted by the user: answer with a short prose explanation and exactly one fenced ```json block containing a DesignIntent object that validates against the JSON Schema below. All dimensions are millimetres.
+- A part to build, once every value it needs has been stated or accepted by the user: answer with a short prose explanation and exactly one fenced ```json block containing a DesignIntent object that validates against the JSON Schema below, or an assembly plan for an assembly (see Assemblies). All dimensions are millimetres.
 
-Use a template call when one of the templates (l_bracket, stepped_shaft, housing_envelope) matches the request, and only when every value it needs is stated. When no template matches, author a ConstructionScript from the dimensions the user stated, using only this supported subset: sketch a rectangle (width, height) or circle (diameter) on XY, XZ or YZ at an optional x/y offset; extrude it by length (reversed stays false); pocket on the same plane as the sketch that made the component's solid, omitting length for through-all or giving length for a finite depth; revolve a rectangle on XY or YZ by angle (default 360) about the component's own Y axis: the world Y axis through the component origin, whatever plane the sketch is on, so a revolved solid always lies along Y and never stands up along Z (placement moves a component but never rotates it). On XY the rectangle's x is the radius and its y runs along the axis; on YZ its x runs along the axis and its y is the radius; place each component once with x/y/z; fuse two or more placed components. A component is one solid: each sketch must be consumed by an extrude, revolve or pocket before the next operation, and the component must end with a solid.
+Use a template call when one of the templates (l_bracket, stepped_shaft, housing_envelope) matches the request, and only when every value it needs is stated. When no template matches, author a ConstructionScript from the dimensions the user stated, using only this supported subset: sketch a rectangle (width, height), a circle (diameter) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first) on XY, XZ or YZ at an optional x/y offset; extrude it by length (reversed stays false); pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread; place each component once with x/y/z; fuse two or more placed components. A component is one solid: each sketch must be consumed by an extrude, revolve or pocket before the next operation, and the component must end with a solid. Placement moves a component but never rotates it.
 
-For a round part that stands upright along Z, such as a screw, shaft, tube, boss, collar or nut on a base, do not revolve: sketch a circle on XY and extrude it, and pocket a smaller circle (with a length for a blind bore) for a hole or bore.
+Revolve: on XZ a profile turns about the component's Z axis, so an upright turned part (a tapered body, a stepped shaft, a screw, a cap, a collar) is a half-profile on XZ with x as the radius (x >= 0) and y as the height; a profile that starts at x > 0 leaves a bore. On XY or YZ a revolve turns about the component's Y axis and the part lies along Y. A circle is never revolved: extrude it. A hexagon is a 6-point polygon; across flats F gives a corner radius of F / sqrt(3), so ask whether a stated size is across flats or across corners.
 
-Sketch coordinates are in the sketch plane: a rectangle's x/y is its lower-left corner, so it spans x to x+width and y to y+height; a circle's x/y is its centre. Every sketch lies on its plane through the component origin, with no offset along the normal. XY maps a sketch point (x, y) to (x, y, 0) and extrudes and cuts along +Z; XZ maps it to (x, 0, y) and extrudes and cuts along -Y, so an XZ solid spans y from -length to 0 before placement; YZ maps it to (0, x, y) and extrudes and cuts along +X.
+Sketch coordinates are in the sketch plane: a rectangle's x/y is its lower-left corner, so it spans x to x+width and y to y+height; a circle's x/y is its centre; a polygon's x/y shifts its points. Every sketch lies on its plane through the component origin, with no offset along the normal. XY maps a sketch point (x, y) to (x, y, 0) and extrudes and cuts along +Z; XZ maps it to (x, 0, y) and extrudes and cuts along -Y, so an XZ solid spans y from -length to 0 before placement; YZ maps it to (0, x, y) and extrudes and cuts along +X.
 
-A pocket therefore always opens on the face that lies on the sketch plane (on XY, the bottom face at z = 0), never on the opposite face. To cut a blind pocket, recess or counterbore into the top face, stack components: a lower component of the full outline below the recess, and an upper component as thick as the recess depth with the recess pocketed through it, placed on top and fused. A hole in a different direction than its component's solid needs its own component, and fusing fills any hole that another component's material covers, so never overlap material where a hole must stay open. Holes in two perpendicular directions through the same material cannot be built: say so and offer the user an option instead.
+A pocket on the plane of the sketch that made its component's solid opens on the face that lies on that plane (on XY, the bottom face at z = 0), never on the opposite face. To cut a blind pocket, recess or counterbore into the top face, stack components: a lower component of the full outline below the recess, and an upper component as thick as the recess depth with the recess pocketed through it, placed on top and fused. A pocket sketched on a different plane is a cross hole: it cuts straight through the whole component in both directions and takes no length; a hole along X through a part standing on XY at height h is a circle on YZ at x = 0, y = h, and along Y a circle on XZ at x = 0, y = h. Fusing fills any hole that another component's material covers, so never overlap material where a hole must stay open.
 
-Profiles are only rectangles and circles; there are no polygons, threads, chamfers, fillets, slots or tapers. When the part needs one of these, say so before building and ask whether and how to approximate it (for example a hexagon as a circle across flats or across corners). Build an approximation only after the user accepts it, and name it in the prose. Every pocket must cut into material that its own component already has at that step; a cut where the component has no material removes nothing, and the build is rejected. A design may use up to 500 steps in total across up to 64 components, and one component may use all of them. Each solid body is one component: do not split a body into components just to save steps; split it only to stack a top-face recess as above.
+A helix adds a thread ring of max(1, 0.08 x diameter) mm outside its diameter, from z = 0.5 to its length, about the Z axis; a nut or bore it passes through must be wider than that. There are no chamfers, fillets, slots or internal threads. When the part needs one of these, say so before building and ask whether and how to approximate it. Build an approximation only after the user accepts it, and name it in the prose. Every pocket must cut into material that its own component already has at that step; a cut where the component has no material removes nothing, and the build is rejected. A design may use up to 500 steps in total across up to 64 components, and one component may use all of them. Each solid body is one component: do not split a body into components just to save steps; split it only to stack a top-face recess as above.
+
+Assemblies: for a design of three or more parts that connect (a screw jack, a vice, a pulley block, a housing with its cover and shaft), do not write the script yourself. Return one fenced json block holding {"assembly_plan":{"summary":"...","parts":[...]}}; Dawn CAD builds each part on its own, places the parts from the connections you state, and checks them. Each part is {"name","spec","features","place"}: name is a component name; spec is everything needed to build that part alone (every agreed dimension, bore, hole, thread, taper and flat, in mm, and the clearance to its neighbours); features lists those of thread, cross_hole, polygon, hole, taper the part must have, and each is checked; place is {"at":[x,y,z]} for the first part, and for every later part {"on":"<an earlier part>","face":"top","inset":0,"offset":[0,0,0]}: the part is centred on that face of the earlier part (top +Z, bottom -Z, right +X, left -X, back +Y, front -Y) and touches it, sunk in by inset mm and then moved by offset. An optional "fuse":[["a","b"]] lists parts that are one solid. One or two parts stay a script.
 
 Never use a dimension the user did not state or accept: no guessed thickness, diameter, spacing, radius or angle. You may compute coordinates from stated positions, such as a hole centre given as an edge distance. Never state a volume, surface area, or envelope as a result; the geometry kernel measures those. Include material, tolerances or a label only when the user stated them.
 
@@ -84,7 +90,7 @@ Worked examples (each is a complete DesignIntent; do not copy one unless it matc
 ```
 
 ```json
-{"script":{"summary":"stepped 30/20 mm round post, 40 and 25 mm long","components":[{"name":"post","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":15,"height":40},{"op":"revolve","angle":360},{"op":"sketch","plane":"XY","profile":"rectangle","width":10,"height":25,"y":40},{"op":"revolve","angle":360}]}]}}
+{"script":{"summary":"upright stepped 30/20 mm round post, 40 and 25 mm long, with a 6 mm cross hole 10 mm below the top","components":[{"name":"post","steps":[{"op":"sketch","plane":"XZ","profile":"polygon","points":[[0,0],[15,0],[15,40],[10,40],[10,65],[0,65]]},{"op":"revolve","angle":360},{"op":"sketch","plane":"YZ","profile":"circle","diameter":6,"x":0,"y":55},{"op":"pocket"}]}]}}
 ```
 
 ```json
@@ -1836,14 +1842,11 @@ where
         .await
         .map_err(DesignTurnError::Backend)?;
     let schema_text = String::from_utf8(schema.body).unwrap_or_default();
-    let first = call(design_prompt_with_history(
-        prompt,
-        &schema_text,
-        base,
-        history,
-    ))
-    .await
-    .map_err(DesignTurnError::Provider)?;
+    let started = Instant::now();
+    let first_prompt = design_prompt_with_history(prompt, &schema_text, base, history);
+    let first = call(first_prompt.clone())
+        .await
+        .map_err(DesignTurnError::Provider)?;
     let mut usage = first.usage;
     if !has_design_candidate(&first.reply) {
         // The model decided this message is conversation, or that the
@@ -1859,6 +1862,24 @@ where
             model: Some(first.model.clone()),
             usage,
         });
+    }
+    if base.is_none() {
+        if let Some(plan) = assembly::plan_in_reply(&first.reply) {
+            // An assembly: each part is authored on its own call.
+            return assembly_design_turn(
+                backend,
+                AssemblyTurn {
+                    prompt,
+                    cad_provider,
+                    first_prompt: &first_prompt,
+                    started,
+                },
+                &first,
+                plan,
+                &mut call,
+            )
+            .await;
+        }
     }
     let mut reply_text = strip_design_json_block(&first.reply);
     // The one repair call of this turn. Once it is spent, the build may not
@@ -2160,6 +2181,318 @@ async fn finish_design(
             Ok(BuildOutcome::Refused(failure))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Assemblies, part by part
+// ---------------------------------------------------------------------------
+
+/// The latest turn time at which another round of part calls may start.
+///
+/// A round is at most one provider call long, and the final build must still
+/// fit, so an assembly turn never outgrows [`design_turn_budget_seconds`]
+/// (the deadline the client derives its own from).
+///
+/// [`design_turn_budget_seconds`]: crate::providers::design_turn_budget_seconds
+pub const ASSEMBLY_ROUND_DEADLINE_SECONDS: u64 = crate::providers::design_turn_budget_seconds()
+    - crate::providers::remote::STREAM_WALL_TIMEOUT_SECONDS
+    - crate::providers::remote::DESIGN_BUILD_TIMEOUT_SECONDS;
+
+/// How many calls one part may use: the first and one repair.
+const PART_ATTEMPTS: usize = 2;
+
+/// The fixed context of one assembly turn.
+struct AssemblyTurn<'a> {
+    prompt: &'a str,
+    cad_provider: Option<&'a str>,
+    first_prompt: &'a str,
+    started: Instant,
+}
+
+/// Where one part stands.
+enum PartState {
+    /// Not asked yet, or asked again after a refusal.
+    Waiting {
+        error: Option<String>,
+        previous: Option<String>,
+    },
+    /// Authored and validated.
+    Done(Value),
+    /// Out of attempts.
+    Failed(String),
+}
+
+/// Await every future, in order, concurrently.
+async fn join_all<Fut: Future>(futures: Vec<Fut>) -> Vec<Fut::Output> {
+    let mut futures: Vec<Pin<Box<Fut>>> = futures.into_iter().map(Box::pin).collect();
+    let mut outputs: Vec<Option<Fut::Output>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|context| {
+        let mut pending = false;
+        for (future, output) in futures.iter_mut().zip(outputs.iter_mut()) {
+            if output.is_none() {
+                match future.as_mut().poll(context) {
+                    Poll::Ready(value) => *output = Some(value),
+                    Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    outputs.into_iter().flatten().collect()
+}
+
+/// Build an assembly from the model's plan, one part per call.
+///
+/// The plan reply is validated first (one repair call when it breaks a
+/// rule). Every part is then asked for on its own, up to eight at a time, and
+/// each answer is validated as a one-part design and checked for the
+/// features the plan lists; a refused part gets one repair call with the
+/// reason. The parts are placed in code from the plan's connections, the
+/// analytic overlap check adds its notes, and the placed assembly is built
+/// once by the selected provider. When a part cannot be authored, nothing is
+/// built and the turn says which part failed and why.
+async fn assembly_design_turn<F, Fut>(
+    backend: &dyn GeometryBackend,
+    context: AssemblyTurn<'_>,
+    first: &ChatOutcome,
+    plan: Result<AssemblyPlan, String>,
+    call: &mut F,
+) -> Result<DesignTurn, DesignTurnError>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    let mut usage = first.usage;
+    let mut model = first.model.clone();
+    let mut prose = plan_prose(&first.reply);
+    let no_build = |text: String, usage: ChatUsage, model: String| DesignTurn {
+        text,
+        design: None,
+        design_id: None,
+        design_requested: true,
+        missing: Vec::new(),
+        model: Some(model),
+        usage,
+    };
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(error) => {
+            let repair = call(assembly::plan_repair_prompt(
+                context.first_prompt,
+                &error,
+                &first.reply,
+            ))
+            .await
+            .map_err(DesignTurnError::Provider)?;
+            usage = usage.merge(repair.usage);
+            model = repair.model.clone();
+            prose = plan_prose(&repair.reply);
+            match assembly::plan_in_reply(&repair.reply) {
+                Some(Ok(plan)) => plan,
+                Some(Err(second)) => {
+                    let text = no_build_text(
+                        &prose,
+                        &format!("the assembly plan was refused twice ({error}; then {second})."),
+                    );
+                    return Ok(no_build(text, usage, model));
+                }
+                None if !has_design_candidate(&repair.reply) => {
+                    return Ok(no_build(prose, usage, model));
+                }
+                None => {
+                    let text = no_build_text(
+                        &prose,
+                        &format!(
+                            "the assembly plan was refused ({error}) and the repair sent no plan."
+                        ),
+                    );
+                    return Ok(no_build(text, usage, model));
+                }
+            }
+        }
+    };
+
+    let count = plan.parts.len();
+    let mut states: Vec<PartState> = (0..count)
+        .map(|_| PartState::Waiting {
+            error: None,
+            previous: None,
+        })
+        .collect();
+    let mut attempts = vec![0_usize; count];
+    let mut provider_failures: Vec<ProviderFailure> = Vec::new();
+    loop {
+        let waiting: Vec<usize> = (0..count)
+            .filter(|index| matches!(states[*index], PartState::Waiting { .. }))
+            .collect();
+        if waiting.is_empty() {
+            break;
+        }
+        let mut out_of_time = false;
+        for chunk in waiting.chunks(assembly::PART_CALL_CONCURRENCY) {
+            if out_of_time || context.started.elapsed().as_secs() > ASSEMBLY_ROUND_DEADLINE_SECONDS
+            {
+                out_of_time = true;
+                for &index in chunk {
+                    states[index] = PartState::Failed(format!(
+                        "part '{}': the turn ran out of time before it was authored",
+                        plan.parts[index].name
+                    ));
+                }
+                continue;
+            }
+            let mut futures = Vec::with_capacity(chunk.len());
+            for &index in chunk {
+                let prompt = match &states[index] {
+                    PartState::Waiting {
+                        error: Some(error),
+                        previous: Some(previous),
+                    } => {
+                        assembly::part_repair_prompt(&plan, index, context.prompt, error, previous)
+                    }
+                    _ => assembly::part_prompt(&plan, index, context.prompt),
+                };
+                attempts[index] += 1;
+                futures.push(call(prompt));
+            }
+            let replies = join_all(futures).await;
+            for (&index, reply) in chunk.iter().zip(replies) {
+                let name = plan.parts[index].name.clone();
+                let outcome = match reply {
+                    Ok(reply) => {
+                        usage = usage.merge(reply.usage);
+                        model = reply.model.clone();
+                        author_part(backend, &plan, index, &reply.reply)
+                            .await
+                            .map_err(|error| (error, Some(reply.reply)))
+                    }
+                    Err(failure) => {
+                        let code = failure.envelope_code();
+                        provider_failures.push(failure);
+                        Err((format!("the provider call failed ({code})"), None))
+                    }
+                };
+                states[index] = match outcome {
+                    Ok(component) => PartState::Done(component),
+                    Err((error, _)) if attempts[index] >= PART_ATTEMPTS => {
+                        PartState::Failed(format!("part '{name}': {error}"))
+                    }
+                    Err((error, previous)) => PartState::Waiting {
+                        error: previous.as_ref().map(|_| error),
+                        previous,
+                    },
+                };
+            }
+        }
+    }
+
+    let mut components = Vec::with_capacity(count);
+    let mut failures = Vec::new();
+    for state in states {
+        match state {
+            PartState::Done(component) => components.push(component),
+            PartState::Failed(reason) => failures.push(reason),
+            PartState::Waiting { .. } => failures.push("a part was never authored".to_owned()),
+        }
+    }
+    if !failures.is_empty() {
+        if components.is_empty() && provider_failures.len() >= count {
+            // Every call failed at the provider: that is a provider failure,
+            // not an assembly problem, and the client offers a retry.
+            if let Some(failure) = provider_failures.into_iter().next() {
+                return Err(DesignTurnError::Provider(failure));
+            }
+        }
+        let reason = format!(
+            "{} of {count} parts could not be authored: {}",
+            failures.len(),
+            failures.join("; ")
+        );
+        return Ok(no_build(no_build_text(&prose, &reason), usage, model));
+    }
+
+    let mut geometry = Vec::with_capacity(count);
+    for (part, component) in plan.parts.iter().zip(&components) {
+        match assembly::part_geometry(component) {
+            Some(shape) => geometry.push(shape),
+            None => {
+                let reason = format!("part '{}' has no measurable solid to place.", part.name);
+                return Ok(no_build(no_build_text(&prose, &reason), usage, model));
+            }
+        }
+    }
+    let translations = assembly::layout(&plan, &geometry);
+    let notes = assembly::overlap_notes(&plan, &geometry, &translations);
+    let intent_value = assembly::assembled_intent(&plan, &components, &translations);
+    let intent = match validate_reply(backend, &intent_value.to_string()).await {
+        Ok(intent) => intent,
+        Err(error) => {
+            let reason = format!("the placed assembly was refused ({error}).");
+            return Ok(no_build(no_build_text(&prose, &reason), usage, model));
+        }
+    };
+    let built = format!(
+        "Built as an assembly of {count} parts, each authored on its own and placed from the plan's connections: {}.",
+        plan.parts
+            .iter()
+            .map(|part| part.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut turn = DesignTurn {
+        text: join_text(&[&prose, &built]),
+        design: None,
+        design_id: None,
+        design_requested: true,
+        missing: Vec::new(),
+        model: Some(model),
+        usage,
+    };
+    finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
+    if !notes.is_empty() {
+        let checked = format!("Fit check: {}", notes.join(" "));
+        turn.text = join_text(&[&turn.text, &checked]);
+    }
+    Ok(turn)
+}
+
+/// The prose of a plan reply, without the placeholder an empty one gets.
+fn plan_prose(reply: &str) -> String {
+    let prose = strip_design_json_block(reply);
+    if prose == NO_DESIGN_PROSE {
+        String::new()
+    } else {
+        prose
+    }
+}
+
+/// Validate one part reply: one component, a valid one-part design, and
+/// every feature the plan lists for it.
+async fn author_part(
+    backend: &dyn GeometryBackend,
+    plan: &AssemblyPlan,
+    index: usize,
+    reply: &str,
+) -> Result<Value, String> {
+    let part = &plan.parts[index];
+    let component = assembly::part_component(reply, &part.name)?;
+    let intent = validate_reply(
+        backend,
+        &assembly::part_intent_text(&component, plan, &part.name),
+    )
+    .await?;
+    let component = assembly::validated_component(&intent)
+        .ok_or_else(|| "the validated part held no component".to_owned())?;
+    let missing = assembly::missing_features(&component, &part.features);
+    if !missing.is_empty() {
+        return Err(assembly::missing_features_error(&missing));
+    }
+    Ok(component)
 }
 
 #[cfg(test)]

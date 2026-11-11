@@ -620,7 +620,7 @@ fn analysis_edits_and_fillets_are_refused_by_name() {
 }
 
 #[test]
-fn a_rectangle_revolve_on_xz_is_refused_by_name() {
+fn a_rectangle_revolve_on_xz_stands_upright() {
     let script_text = script(
         json!([{
             "name": "wheel",
@@ -632,15 +632,25 @@ fn a_rectangle_revolve_on_xz_is_refused_by_name() {
         }]),
         json!([]),
     );
-    expect_error(
-        &script_text,
-        &CompileOptions::default(),
-        "unsupported by the Studio OCP compiler v1: revolve",
+    let result = compile_json(&script_text);
+    let measured = measure_shape(&result.components[0].local_shape).unwrap();
+    assert_volume(
+        measured.volume_mm3,
+        std::f64::consts::PI * 16.0 * 5.0,
+        1e-6,
+        "xz rectangle revolve",
+    );
+    assert_bounds(
+        &measured.bounds,
+        [-4.0, -4.0, 0.0],
+        [4.0, 4.0, 5.0],
+        1e-6,
+        "xz rectangle revolve",
     );
 }
 
 #[test]
-fn a_cross_plane_pocket_is_refused_by_name() {
+fn a_cross_plane_pocket_is_a_through_cross_hole() {
     let script_text = script(
         json!([{
             "name": "plate",
@@ -655,10 +665,16 @@ fn a_cross_plane_pocket_is_refused_by_name() {
         }]),
         json!([]),
     );
-    expect_error(
-        &script_text,
-        &CompileOptions::default(),
-        "unsupported by the Studio OCP compiler v1: pocket",
+    // A pocket on another plane is a cross hole: it cuts straight through
+    // the 20 mm plate along Y.
+    let result = compile_json(&script_text);
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let measured = measure_shape(&result.components[0].local_shape).unwrap();
+    assert_volume(
+        measured.volume_mm3,
+        4000.0 - std::f64::consts::PI * 20.0,
+        1e-6,
+        "cross hole",
     );
 }
 
@@ -822,4 +838,126 @@ fn json_values_round_trip_through_the_accepted_loader() {
     let result = compile_json(&serde_json::to_string(&value).unwrap());
     assert_eq!(result.components.len(), 1);
     assert_eq!(result.components[0].name, "plate");
+}
+
+#[test]
+fn a_polygon_sketch_extrudes_a_hexagon() {
+    // A 20 mm across-corners hexagon, 8 mm thick.
+    let r = 10.0_f64;
+    let h = r * 3.0_f64.sqrt() / 2.0;
+    let script_text = script(
+        json!([{
+            "name": "nut",
+            "steps": [
+                {"op": "sketch", "profile": "polygon",
+                 "points": [[r, 0.0], [r / 2.0, h], [-r / 2.0, h], [-r, 0.0], [-r / 2.0, -h], [r / 2.0, -h]]},
+                {"op": "extrude", "length": 8.0}
+            ]
+        }]),
+        json!([]),
+    );
+    let result = compile_json(&script_text);
+    let measured = measure_shape(&result.components[0].local_shape).unwrap();
+    let area = 3.0 * 3.0_f64.sqrt() / 2.0 * r * r;
+    assert_volume(measured.volume_mm3, area * 8.0, 1e-6, "hexagon");
+    assert_bounds(&measured.bounds, [-r, -h, 0.0], [r, h, 8.0], 1e-6, "hexagon");
+}
+
+#[test]
+fn an_xz_revolve_stands_up_about_the_z_axis() {
+    // A cone frustum: radius 40 at the foot, 20 at the top, 100 tall, with a
+    // 10 mm radius bore left by the profile.
+    let script_text = script(
+        json!([{
+            "name": "body",
+            "steps": [
+                {"op": "sketch", "plane": "XZ", "profile": "polygon",
+                 "points": [[10.0, 0.0], [40.0, 0.0], [20.0, 100.0], [10.0, 100.0]]},
+                {"op": "revolve"}
+            ]
+        }]),
+        json!([]),
+    );
+    let result = compile_json(&script_text);
+    let measured = measure_shape(&result.components[0].local_shape).unwrap();
+    let pi = std::f64::consts::PI;
+    let frustum = pi * 100.0 / 3.0 * (40.0 * 40.0 + 40.0 * 20.0 + 20.0 * 20.0);
+    let bore = pi * 10.0 * 10.0 * 100.0;
+    assert_volume(measured.volume_mm3, frustum - bore, 1e-6, "xz revolve");
+    assert_bounds(
+        &measured.bounds,
+        [-40.0, -40.0, 0.0],
+        [40.0, 40.0, 100.0],
+        1e-3,
+        "xz revolve",
+    );
+}
+
+#[test]
+fn an_xz_revolve_across_the_axis_is_refused() {
+    let script_text = script(
+        json!([{
+            "name": "body",
+            "steps": [
+                {"op": "sketch", "plane": "XZ", "profile": "rectangle",
+                 "width": 20.0, "height": 10.0, "x": -10.0},
+                {"op": "revolve"}
+            ]
+        }]),
+        json!([]),
+    );
+    expect_error(&script_text, &CompileOptions::default(), "crosses the Z axis");
+}
+
+#[test]
+fn a_cross_hole_cuts_straight_through_in_both_directions() {
+    // A 40 mm round head standing on XY, 30 mm tall, centred on the origin,
+    // with a 10 mm cross hole along X at z = 15 and another along Y.
+    let script_text = script(
+        json!([{
+            "name": "head",
+            "steps": [
+                {"op": "sketch", "profile": "circle", "diameter": 40.0},
+                {"op": "extrude", "length": 30.0},
+                {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 10.0, "x": 0.0, "y": 15.0},
+                {"op": "pocket"},
+                {"op": "sketch", "plane": "XZ", "profile": "circle", "diameter": 10.0, "x": 0.0, "y": 15.0},
+                {"op": "pocket"}
+            ]
+        }]),
+        json!([]),
+    );
+    let result = compile_json(&script_text);
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    let measured = measure_shape(&result.components[0].local_shape).unwrap();
+    let pi = std::f64::consts::PI;
+    let cylinder = pi * 400.0 * 30.0;
+    // Two 10 mm holes 40 mm long cross; the cut is less than two full holes.
+    let one_hole = pi * 25.0 * 40.0;
+    assert!(measured.volume_mm3 < cylinder - one_hole * 1.5);
+    assert!(measured.volume_mm3 > cylinder - one_hole * 2.0);
+    assert_bounds(
+        &measured.bounds,
+        [-20.0, -20.0, 0.0],
+        [20.0, 20.0, 30.0],
+        1e-3,
+        "cross hole",
+    );
+}
+
+#[test]
+fn a_cross_hole_with_a_length_is_refused() {
+    let script_text = script(
+        json!([{
+            "name": "head",
+            "steps": [
+                {"op": "sketch", "profile": "circle", "diameter": 40.0},
+                {"op": "extrude", "length": 30.0},
+                {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 10.0, "y": 15.0},
+                {"op": "pocket", "length": 5.0}
+            ]
+        }]),
+        json!([]),
+    );
+    expect_error(&script_text, &CompileOptions::default(), "cross hole");
 }

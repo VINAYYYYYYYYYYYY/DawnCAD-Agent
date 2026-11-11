@@ -48,6 +48,9 @@ fn provider_body(content: &str) -> Vec<u8> {
 struct ScriptedTransport {
     requests: Mutex<Vec<RemoteRequest>>,
     replies: Mutex<VecDeque<ScriptedReply>>,
+    /// Replies chosen by a marker in the prompt, for calls that run
+    /// concurrently and so arrive in no fixed order.
+    keyed: Mutex<Vec<(String, VecDeque<String>)>>,
 }
 
 enum ScriptedReply {
@@ -73,6 +76,28 @@ impl ScriptedTransport {
     fn requests(&self) -> Vec<RemoteRequest> {
         self.requests.lock().unwrap().clone()
     }
+
+    fn push_keyed(&self, marker: &str, reply: impl Into<String>) {
+        let mut keyed = self.keyed.lock().unwrap();
+        if let Some((_, queue)) = keyed.iter_mut().find(|(key, _)| key == marker) {
+            queue.push_back(reply.into());
+        } else {
+            keyed.push((marker.to_owned(), VecDeque::from([reply.into()])));
+        }
+    }
+
+    fn keyed_reply(&self, request: &RemoteRequest) -> Option<String> {
+        let content = serde_json::from_slice::<serde_json::Value>(&request.body)
+            .ok()?
+            .pointer("/messages/0/content")?
+            .as_str()?
+            .to_owned();
+        let mut keyed = self.keyed.lock().unwrap();
+        keyed
+            .iter_mut()
+            .find(|(key, _)| content.contains(key.as_str()))
+            .and_then(|(_, queue)| queue.pop_front())
+    }
 }
 
 impl HttpTransport for ScriptedTransport {
@@ -80,13 +105,15 @@ impl HttpTransport for ScriptedTransport {
         &'a self,
         request: RemoteRequest,
     ) -> Pin<Box<dyn Future<Output = Result<RemoteResponse, TransportError>> + Send + 'a>> {
+        let keyed = self.keyed_reply(&request);
         self.requests.lock().unwrap().push(request);
-        let reply = self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| ScriptedReply::Text("no scripted reply".to_owned()));
+        let reply = keyed.map(ScriptedReply::Text).unwrap_or_else(|| {
+            self.replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| ScriptedReply::Text("no scripted reply".to_owned()))
+        });
         Box::pin(async move {
             let ScriptedReply::Text(reply) = reply else {
                 return Err(TransportError::Timeout);
@@ -225,6 +252,21 @@ fn wire_content(request: &dawn_cad_studio::providers::remote::RemoteRequest) -> 
 
 fn stepped_post_script() -> &'static str {
     r#"{"script":{"summary":"stepped 30/20 mm round post, 40 and 25 mm long","components":[{"name":"post","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":15,"height":40},{"op":"revolve","angle":360},{"op":"sketch","plane":"XY","profile":"rectangle","width":10,"height":25,"y":40},{"op":"revolve","angle":360}]}]}}"#
+}
+
+/// The instruction's second worked example: an upright stepped post with a
+/// cross hole, the shapes added on 2026-11-11.
+fn instruction_example(index: usize) -> String {
+    let instruction = dawn_cad_studio::chat_design::DESIGN_INTENT_INSTRUCTION;
+    let mut rest = instruction;
+    let mut found = Vec::new();
+    while let Some(opening) = rest.find("```json\n") {
+        let body = &rest[opening + "```json\n".len()..];
+        let closing = body.find("\n```").expect("a closed example fence");
+        found.push(body[..closing].to_owned());
+        rest = &body[closing + 4..];
+    }
+    found.remove(index)
 }
 
 fn placed_assembly_script() -> &'static str {
@@ -528,6 +570,31 @@ async fn the_instruction_revolve_and_assembly_examples_build() {
         (volume - expected).abs() < 1e-3,
         "the placed base and boss volume {volume} is not {expected}"
     );
+
+    // The instruction's own upright post: an XZ revolve standing along Z,
+    // with a 6 mm cross hole through its 20 mm top step.
+    transport.push(instruction_example(1));
+    let response = chat_with_prompt(&server, "opencascade", "an upright stepped post").await;
+    assert_eq!(response.status, 200);
+    let design = &response.json()["design"];
+    assert_eq!(design["verified"], true);
+    let size: Vec<f64> = design["measured"]["size_mm"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| (value.as_f64().unwrap() * 1_000.0).round() / 1_000.0)
+        .collect();
+    assert_eq!(size, vec![30.0, 30.0, 65.0], "the post stands up along Z");
+    let volume = design["measured"]["volume_mm3"]
+        .as_f64()
+        .unwrap_or_default();
+    let expected = 11_500.0 * std::f64::consts::PI;
+    let hole_bound = std::f64::consts::PI * 9.0 * 20.0;
+    assert!(
+        volume < expected - 1.0 && volume > expected - hole_bound,
+        "the cross-holed upright post volume {volume} is not just under {expected}"
+    );
+
     server.stop().await;
 }
 
@@ -1004,5 +1071,165 @@ async fn a_design_longer_than_the_display_bound_still_builds() {
     assert!(text.contains("Here is the plate"), "{text}");
     assert!(!text.contains("```json"), "{text}");
     assert_eq!(transport.requests().len(), 1, "the reply needs no repair");
+    server.stop().await;
+}
+
+fn assembly_plan_reply() -> String {
+    let plan = serde_json::json!({"assembly_plan": {
+        "summary": "lifting post: base, tapered column and a cross-drilled screw",
+        "parts": [
+            {"name": "base", "spec": "120 mm round base, 10 mm thick, 20 mm centre bore",
+             "features": ["hole"], "place": {"at": [0, 0, 0]}},
+            {"name": "column", "spec": "tapered column 60 mm at the foot to 40 mm at the top, 80 mm tall, 24 mm bore",
+             "features": ["taper"], "place": {"on": "base", "face": "top"}},
+            {"name": "screw", "spec": "20 mm screw, 150 mm long, 8 mm cross hole 10 mm below its top",
+             "features": ["cross_hole"], "place": {"on": "column", "face": "top", "inset": 100}}
+        ]
+    }});
+    format!("Here is the plan; each part is built on its own.\n```json\n{plan}\n```")
+}
+
+fn part_reply(component: serde_json::Value) -> String {
+    format!(
+        "```json\n{}\n```",
+        serde_json::json!({"component": component})
+    )
+}
+
+#[tokio::test]
+async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(assembly_plan_reply());
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 120},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: column",
+        part_reply(serde_json::json!({"name": "column", "steps": [
+            {"op": "sketch", "plane": "XZ", "profile": "polygon",
+             "points": [[12, 0], [30, 0], [20, 80], [12, 80]]},
+            {"op": "revolve"}
+        ]})),
+    );
+    // The screw's first answer forgets the cross hole; the feature check
+    // refuses it and the repair call adds it.
+    let plain_screw = serde_json::json!({"name": "screw", "steps": [
+        {"op": "sketch", "profile": "circle", "diameter": 20},
+        {"op": "extrude", "length": 150}
+    ]});
+    transport.push_keyed("BUILD THIS PART NOW: screw", part_reply(plain_screw));
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        part_reply(serde_json::json!({"name": "screw", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "extrude", "length": 150},
+            {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 8, "y": 140},
+            {"op": "pocket"}
+        ]})),
+    );
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    let design = &document["design"];
+    assert_eq!(design["verified"], true, "{text}");
+    assert_eq!(design["measured"]["solid_count"], 3, "{text}");
+    // base 0..10, column on its top 10..90, screw sunk 100 mm: -10..140.
+    let bounds = &design["measured"]["bounds"];
+    assert_eq!(
+        bounds["min"][2].as_f64().map(f64::round),
+        Some(-10.0),
+        "{bounds}"
+    );
+    assert_eq!(
+        bounds["max"][2].as_f64().map(f64::round),
+        Some(140.0),
+        "{bounds}"
+    );
+    let pi = std::f64::consts::PI;
+    let full = pi * (35_000.0 + 80.0 / 3.0 * 1_900.0 - 11_520.0 + 15_000.0);
+    let volume = design["measured"]["volume_mm3"]
+        .as_f64()
+        .unwrap_or_default();
+    assert!(
+        volume < full - 1.0 && volume > full - pi * 16.0 * 20.0,
+        "the assembly volume {volume} is not just under {full}"
+    );
+    assert!(text.contains("Built as an assembly of 3 parts"), "{text}");
+    assert!(
+        text.contains("'screw' passes through a hole in 'base' with no clearance"),
+        "{text}"
+    );
+
+    let requests = transport.requests();
+    assert_eq!(
+        requests.len(),
+        5,
+        "one plan, three parts and one part repair"
+    );
+    let repair = requests
+        .iter()
+        .map(wire_content)
+        .find(|content| content.contains("YOUR PREVIOUS ANSWER FOR THIS PART WAS REFUSED"))
+        .expect("the screw is repaired");
+    assert!(repair.contains("cross hole"), "{repair}");
+    assert!(repair.contains("BUILD THIS PART NOW: screw"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_assembly_part_that_cannot_be_authored_builds_nothing() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(assembly_plan_reply());
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 30},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 10},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: column",
+        part_reply(serde_json::json!({"name": "column", "steps": [
+            {"op": "sketch", "plane": "XZ", "profile": "polygon",
+             "points": [[12, 0], [30, 0], [20, 80], [12, 80]]},
+            {"op": "revolve"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        "I need the screw's thread pitch.",
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        "I still need the thread pitch.",
+    );
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    assert!(document["design"].is_null());
+    let text = document["text"].as_str().unwrap_or_default();
+    assert!(text.contains("No part was built"), "{text}");
+    assert!(
+        text.contains("1 of 3 parts could not be authored"),
+        "{text}"
+    );
+    assert!(text.contains("I still need the thread pitch."), "{text}");
     server.stop().await;
 }

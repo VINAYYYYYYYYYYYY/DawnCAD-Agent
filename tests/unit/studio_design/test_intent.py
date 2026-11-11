@@ -80,10 +80,11 @@ def test_script_intent_round_trips() -> None:
     assert intent.script.summary == "20 x 30 x 40 box"
 
 
-def test_the_flange_repro_is_refused_before_the_cut() -> None:
+def test_the_flange_repro_is_now_a_through_cross_hole() -> None:
     # The live 2026-10-20 flange: an XY revolve, then each Ø8 bolt hole
-    # sketched on XZ with a pocket that states plane XY. FreeCAD cut nothing
-    # and still reported a verified B-Rep.
+    # sketched on XZ with a pocket that states plane XY. FreeCAD once cut
+    # nothing and still reported a verified B-Rep; since 2026-11-11 a pocket
+    # on another plane is a cross hole that cuts straight through both ways.
     script = {
         "summary": "flange",
         "components": [
@@ -111,15 +112,11 @@ def test_the_flange_repro_is_refused_before_the_cut() -> None:
             }
         ],
     }
-    with pytest.raises(ValidationError) as caught:
-        DesignIntent.model_validate({"script": script})
-    assert (
-        _validation_text(caught.value)
-        == "script: component 'half_a': pocket at step index 3 on XZ over a XY solid"
-    )
+    intent = DesignIntent.model_validate({"script": script})
+    assert intent.script is not None
 
 
-def test_a_pocket_sketch_on_another_plane_than_the_solid_is_refused() -> None:
+def test_a_cross_hole_with_a_length_is_refused() -> None:
     script = {
         "summary": "cross plane",
         "components": [
@@ -142,16 +139,16 @@ def test_a_pocket_sketch_on_another_plane_than_the_solid_is_refused() -> None:
                         "x": 5,
                         "y": 5,
                     },
-                    {"op": "pocket", "plane": "XZ"},
+                    {"op": "pocket", "plane": "XZ", "length": 4},
                 ],
             }
         ],
     }
     with pytest.raises(ValidationError) as caught:
         DesignIntent.model_validate({"script": script})
-    assert (
-        _validation_text(caught.value)
-        == "script: component 'plate': pocket at step index 3 on XZ over a XY solid"
+    assert _validation_text(caught.value) == (
+        "script: component 'plate': pocket at step index 3 on XZ over a XY solid "
+        "is a cross hole, which always cuts straight through; leave out its length"
     )
 
 

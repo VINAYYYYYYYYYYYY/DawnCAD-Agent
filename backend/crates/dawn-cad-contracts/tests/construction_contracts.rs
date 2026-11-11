@@ -202,7 +202,7 @@ fn default_revolve_angle_and_literal_wire_shape() {
     assert_eq!(script.components()[0].steps()[1].angle(), Some(360.0));
     assert_eq!(
         script.to_wire_json_ascii(),
-        r#"{"summary":"hi","components":[{"name":"B","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":2.0,"height":2.0,"diameter":null,"length":null,"pitch":null,"angle":null,"x":0.0,"y":0.0,"reversed":false},{"op":"revolve","plane":"XY","profile":null,"width":null,"height":null,"diameter":null,"length":null,"pitch":null,"angle":360.0,"x":0.0,"y":0.0,"reversed":false}]}],"assembly":[]}"#
+        r#"{"summary":"hi","components":[{"name":"B","steps":[{"op":"sketch","plane":"XY","profile":"rectangle","width":2.0,"height":2.0,"diameter":null,"length":null,"pitch":null,"angle":null,"x":0.0,"y":0.0,"reversed":false,"points":null},{"op":"revolve","plane":"XY","profile":null,"width":null,"height":null,"diameter":null,"length":null,"pitch":null,"angle":360.0,"x":0.0,"y":0.0,"reversed":false,"points":null}]}],"assembly":[]}"#
     );
 }
 
@@ -278,4 +278,82 @@ fn duplicate_alias_keys_within_one_profile_are_last_wins() {
     assert_eq!(sketch.profile().and_then(Text::as_str), Some("rectangle"));
     assert_eq!(sketch.width(), Some(5.0));
     assert_eq!(sketch.height(), Some(6.0));
+}
+
+fn script_error(source: &str) -> String {
+    ConstructionScript::from_json_str(source)
+        .expect_err("refused")
+        .to_string()
+}
+
+#[test]
+fn polygon_sketch_keeps_its_points_and_closes_itself() {
+    let source = r#"{"summary":"hex","components":[{"name":"nut","steps":[{"op":"sketch","profile":"polygon","points":[[10,0],[5,8.66],[-5,8.66],[-10,0],[-5,-8.66],[5,-8.66]]},{"op":"extrude","length":8}]}]}"#;
+    let script = ConstructionScript::from_json_str(source).expect("polygon");
+    let sketch = &script.components()[0].steps()[0];
+    assert_eq!(
+        sketch.profile().map(|p| p.to_string_lossy()),
+        Some("polygon".to_owned())
+    );
+    assert_eq!(sketch.points().map(<[[f64; 2]]>::len), Some(6));
+    assert!(
+        script
+            .to_wire_json_ascii()
+            .contains(r#""points":[[10.0,0.0],[5.0,8.66]"#)
+    );
+
+    // Points alone imply a polygon; a nested polygon profile is flattened.
+    let implied = r#"{"summary":"tri","components":[{"name":"t","steps":[{"op":"sketch","points":[[0,0],[10,0],[0,10]]},{"op":"extrude","length":2}]}]}"#;
+    let nested = r#"{"summary":"tri","components":[{"name":"t","steps":[{"op":"sketch","profile":{"polygon":{"points":[[0,0],[10,0],[0,10]]}}},{"op":"extrude","length":2}]}]}"#;
+    for source in [implied, nested] {
+        let script = ConstructionScript::from_json_str(source).expect("implied polygon");
+        let sketch = &script.components()[0].steps()[0];
+        assert_eq!(
+            sketch.profile().map(|p| p.to_string_lossy()),
+            Some("polygon".to_owned())
+        );
+    }
+}
+
+#[test]
+fn polygon_sketch_refusals_name_the_rule() {
+    let wrap = |step: &str| {
+        format!(
+            r#"{{"summary":"p","components":[{{"name":"p","steps":[{step},{{"op":"extrude","length":2}}]}}]}}"#
+        )
+    };
+    assert!(
+        script_error(&wrap(r#"{"op":"sketch","profile":"polygon"}"#))
+            .contains("a polygon sketch requires points")
+    );
+    assert!(
+        script_error(&wrap(
+            r#"{"op":"sketch","profile":"polygon","points":[[0,0],[1,0]]}"#
+        ))
+        .contains("a polygon needs 3 to 64 points, not 2")
+    );
+    assert!(
+        script_error(&wrap(
+            r#"{"op":"sketch","profile":"polygon","points":[[0,0],[10,0],[0,10],[0,0]]}"#
+        ))
+        .contains("must not repeat a point")
+    );
+    assert!(
+        script_error(&wrap(
+            r#"{"op":"sketch","profile":"polygon","points":[[0,0],[5,0],[10,0]]}"#
+        ))
+        .contains("must enclose an area")
+    );
+    assert!(
+        script_error(&wrap(
+            r#"{"op":"sketch","profile":"circle","diameter":5,"points":[[0,0],[5,0],[0,5]]}"#
+        ))
+        .contains("points are only used by a polygon sketch")
+    );
+    assert!(
+        script_error(&wrap(
+            r#"{"op":"sketch","profile":"polygon","points":[[0,0],[5],[0,5]]}"#
+        ))
+        .contains("points must be a list of [x, y] pairs")
+    );
 }

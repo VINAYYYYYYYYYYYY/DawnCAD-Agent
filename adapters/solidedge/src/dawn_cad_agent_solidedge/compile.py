@@ -229,6 +229,7 @@ def _translated(step: AssemblyStep) -> bool:
 def _component(component: ComponentScript) -> list[BridgeOp]:
     operations: list[BridgeOp] = [PartNew(name=component.name)]
     pending: ComponentStep | None = None
+    solid_plane: str | None = None
     for step in component.steps:
         if step.op == "sketch":
             if pending is not None:
@@ -243,8 +244,16 @@ def _component(component: ComponentScript) -> list[BridgeOp]:
             raise CompileError(f"unknown operation {step.op!r} in component {component.name!r}")
         if pending is None:
             raise CompileError(f"{step.op} needs a sketch in component {component.name!r}")
+        if step.op == "pocket" and solid_plane is not None and pending.plane != solid_plane:
+            raise CompileError(
+                f"component {component.name!r} has a cross hole (a pocket on {pending.plane} "
+                f"over a {solid_plane} solid); cross holes are not supported by the Solid Edge "
+                "integration"
+            )
         operations.extend(_profile(pending, component.name))
         operations.append(_solid(step, pending, component.name))
+        if step.op in {"extrude", "revolve"}:
+            solid_plane = pending.plane
         pending = None
     if pending is not None:
         raise CompileError(f"component {component.name!r} ends with an unconsumed sketch")

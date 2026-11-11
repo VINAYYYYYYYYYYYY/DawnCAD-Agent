@@ -51,10 +51,10 @@ mod wire;
 pub use construction::{
     ANALYSIS_OPS, ASSEMBLY_OPS, AnalysisReading, AnalysisScript, AnalysisStep, AssemblyStep,
     COMPONENT_OPS, ComponentScript, ComponentStep, ConstructionError, ConstructionScript, EDIT_OPS,
-    EditStep, MAX_COMPONENTS, MAX_DIMENSION_MM, MAX_STEPS, MAX_TOTAL_STEPS, RevisionAction,
-    load_analysis, load_analysis_json_bytes, load_analysis_json_str, load_construction,
-    load_construction_json_bytes, load_construction_json_str, load_reading,
-    load_reading_json_bytes, load_reading_json_str,
+    EditStep, MAX_COMPONENTS, MAX_DIMENSION_MM, MAX_POLYGON_POINTS, MAX_STEPS, MAX_TOTAL_STEPS,
+    MIN_POLYGON_POINTS, RevisionAction, check_polygon, load_analysis, load_analysis_json_bytes,
+    load_analysis_json_str, load_construction, load_construction_json_bytes,
+    load_construction_json_str, load_reading, load_reading_json_bytes, load_reading_json_str,
 };
 pub use error::{ContractError, ContractIssue};
 pub use models::{

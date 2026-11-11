@@ -672,6 +672,34 @@ int32_t impl_dawn_cad_prism(const void* face, double dx, double dy, double dz, v
     }
 }
 
+int32_t impl_dawn_cad_revolve_z(const void* face, double radians, void** out,
+                       DawnCadError* error) noexcept {
+    clear_error(error);
+    if (face == nullptr || out == nullptr || !std::isfinite(radians) ||
+        radians <= 0.0) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        const gp_Ax1 axis(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0));
+        BRepPrimAPI_MakeRevol revolve(*as_shape(face), axis, radians, Standard_True);
+        if (!revolve.IsDone()) {
+            return kNotDone;
+        }
+        *out = new_shape(revolve.Shape());
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
 int32_t impl_dawn_cad_revolve_y(const void* face, double radians, void** out,
                        DawnCadError* error) noexcept {
     clear_error(error);
@@ -1767,6 +1795,10 @@ int32_t dawn_cad_prism(const void* face, double dx, double dy, double dz, void**
 int32_t dawn_cad_revolve_y(const void* face, double radians, void** out,
                        DawnCadError* error) noexcept {
     return impl_dawn_cad_revolve_y(face, radians, out, error);
+}
+int32_t dawn_cad_revolve_z(const void* face, double radians, void** out,
+                       DawnCadError* error) noexcept {
+    return impl_dawn_cad_revolve_z(face, radians, out, error);
 }
 int32_t dawn_cad_boolean_cut(const void* left, const void* right, void** out,
                          DawnCadError* error) noexcept {

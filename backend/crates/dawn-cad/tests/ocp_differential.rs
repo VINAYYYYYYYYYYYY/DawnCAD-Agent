@@ -230,8 +230,65 @@ fn extra_scripts() -> Vec<(&'static str, String)> {
             {"op": "place", "component": "b", "x": 15.0}
         ]),
     );
+    let xz_revolve = common::script(
+        json!([{
+            "name": "wheel",
+            "steps": [
+                {"op": "sketch", "profile": "rectangle", "plane": "XZ",
+                 "width": 4.0, "height": 5.0},
+                {"op": "revolve"}
+            ]
+        }]),
+        json!([]),
+    );
+    let cross_plane = common::script(
+        json!([{
+            "name": "plate",
+            "steps": [
+                {"op": "sketch", "profile": "rectangle", "plane": "XY",
+                 "width": 20.0, "height": 20.0},
+                {"op": "extrude", "length": 10.0},
+                {"op": "sketch", "profile": "circle", "plane": "XZ",
+                 "diameter": 2.0, "x": 5.0, "y": 5.0},
+                {"op": "pocket"}
+            ]
+        }]),
+        json!([]),
+    );
+    let hexagon = common::script(
+        json!([{
+            "name": "nut",
+            "steps": [
+                {"op": "sketch", "profile": "polygon", "plane": "XY",
+                 "points": [[10.0, 0.0], [5.0, 8.660254], [-5.0, 8.660254],
+                            [-10.0, 0.0], [-5.0, -8.660254], [5.0, -8.660254]]},
+                {"op": "extrude", "length": 8.0},
+                {"op": "sketch", "profile": "circle", "plane": "XY", "diameter": 10.0},
+                {"op": "pocket"}
+            ]
+        }]),
+        json!([]),
+    );
+    let tapered_body = common::script(
+        json!([{
+            "name": "body",
+            "steps": [
+                {"op": "sketch", "profile": "polygon", "plane": "XZ",
+                 "points": [[10.0, 0.0], [40.0, 0.0], [40.0, 10.0], [20.0, 100.0], [10.0, 100.0]]},
+                {"op": "revolve"},
+                {"op": "sketch", "profile": "circle", "plane": "YZ",
+                 "diameter": 8.0, "x": 0.0, "y": 60.0},
+                {"op": "pocket"}
+            ]
+        }]),
+        json!([{"op": "place", "component": "body", "x": 3.0, "y": -4.0, "z": 5.0}]),
+    );
     vec![
         ("l_bracket", common::l_bracket_script()),
+        ("xz_revolve", xz_revolve),
+        ("cross_plane_pocket", cross_plane),
+        ("hexagon", hexagon),
+        ("tapered_body", tapered_body),
         ("multi_additive", multi_additive),
         ("hole_plate", hole_plate),
         ("translated", translated),
@@ -439,7 +496,7 @@ fn refusal_specs() -> Vec<RefusalSpec> {
             "name": "wheel",
             "steps": [
                 {"op": "sketch", "profile": "rectangle", "plane": "XZ",
-                 "width": 4.0, "height": 5.0},
+                 "width": 4.0, "height": 5.0, "x": -2.0},
                 {"op": "revolve"}
             ]
         }]),
@@ -454,7 +511,7 @@ fn refusal_specs() -> Vec<RefusalSpec> {
                 {"op": "extrude", "length": 10.0},
                 {"op": "sketch", "profile": "circle", "plane": "XZ",
                  "diameter": 2.0, "x": 5.0, "y": 5.0},
-                {"op": "pocket"}
+                {"op": "pocket", "length": 3.0}
             ]
         }]),
         json!([]),
@@ -499,14 +556,14 @@ fn refusal_specs() -> Vec<RefusalSpec> {
             fillets: None,
         },
         RefusalSpec {
-            id: "xz_revolve",
+            id: "xz_revolve_across_axis",
             script: xz_revolve,
             analysis: None,
             edits: None,
             fillets: None,
         },
         RefusalSpec {
-            id: "cross_plane_pocket",
+            id: "cross_hole_with_length",
             script: cross_plane,
             analysis: None,
             edits: None,

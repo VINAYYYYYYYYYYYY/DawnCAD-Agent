@@ -33,7 +33,11 @@ pub const MAX_TOTAL_STEPS: usize = 500;
 pub const MAX_DIMENSION_MM: f64 = 5_000.0;
 
 const MIN_DIMENSION_MM: f64 = 0.001;
-const MAX_ASSEMBLY_STEPS: usize = 16;
+const MAX_ASSEMBLY_STEPS: usize = 128;
+/// The fewest and most vertices a polygon sketch may have.
+pub const MIN_POLYGON_POINTS: usize = 3;
+/// The most vertices a polygon sketch may have.
+pub const MAX_POLYGON_POINTS: usize = 64;
 const MAX_ANALYSIS_STEPS: usize = 8;
 const MAX_EDITS: usize = 4;
 const MAX_VERDICT_CHARS: usize = 500;
@@ -52,7 +56,7 @@ pub const ANALYSIS_OPS: [&str; 6] = ["material", "fix", "force", "pressure", "me
 pub const EDIT_OPS: [&str; 3] = ["move", "resize", "fillet"];
 
 const PLANES: [&str; 3] = ["XY", "XZ", "YZ"];
-const PROFILE_ALIASES: [(&str, &str); 12] = [
+const PROFILE_ALIASES: [(&str, &str); 15] = [
     ("box", "rectangle"),
     ("rect", "rectangle"),
     ("rectangle", "rectangle"),
@@ -65,6 +69,9 @@ const PROFILE_ALIASES: [(&str, &str); 12] = [
     ("disc", "circle"),
     ("disk", "circle"),
     ("round", "circle"),
+    ("polygon", "polygon"),
+    ("polyline", "polygon"),
+    ("outline", "polygon"),
 ];
 
 /// The decision model's choice after analysis.
@@ -561,10 +568,11 @@ fn bounded_text(value: &CanonicalValue, label: &str, limit: usize) -> Result<Tex
 }
 
 fn profile_value(value: &CanonicalValue) -> Result<Text, String> {
-    let text = as_text(value).ok_or_else(|| "profile must be rectangle or circle".to_owned())?;
+    let text =
+        as_text(value).ok_or_else(|| "profile must be rectangle, circle or polygon".to_owned())?;
     let stripped = text.python_strip();
     if stripped.is_empty() {
-        return Err("profile must be rectangle or circle".to_owned());
+        return Err("profile must be rectangle, circle or polygon".to_owned());
     }
     Ok(profile_alias(&stripped).map_or_else(|| stripped.casefold(), Text::new))
 }
@@ -601,6 +609,7 @@ pub struct ComponentStep {
     x: f64,
     y: f64,
     reversed: bool,
+    points: Option<Vec<[f64; 2]>>,
 }
 
 impl ContractModel for ComponentStep {
@@ -689,11 +698,12 @@ impl ContractModel for ComponentStep {
                 _ => Err("Input should be a valid boolean".to_owned()),
             },
         );
+        let points = optional_value(map, "points", &mut issues, polygon_points);
         reject_extra(
             map,
             &[
                 "op", "plane", "profile", "width", "height", "diameter", "length", "pitch",
-                "angle", "x", "y", "reversed",
+                "angle", "x", "y", "reversed", "points",
             ],
             &mut issues,
         );
@@ -703,8 +713,10 @@ impl ContractModel for ComponentStep {
             let mut profile = profile;
             match op {
                 "sketch" => {
-                    normalize_profile(&mut profile, diameter, width, height);
-                    if let Err(message) = check_sketch(&profile, width, height, diameter) {
+                    normalize_profile(&mut profile, diameter, width, height, points.as_deref());
+                    if let Err(message) =
+                        check_sketch(&profile, width, height, diameter, points.as_deref())
+                    {
                         push(&mut issues, "profile", message);
                     }
                 }
@@ -740,6 +752,13 @@ impl ContractModel for ComponentStep {
                     "reversed is only meaningful on extrude",
                 );
             }
+            if points.is_some() && op != "sketch" {
+                push(
+                    &mut issues,
+                    "points",
+                    "points are only used by a polygon sketch",
+                );
+            }
             if !issues.is_empty() {
                 return Err(ContractError::from_issues(Self::NAME, issues));
             }
@@ -756,6 +775,7 @@ impl ContractModel for ComponentStep {
                 x,
                 y,
                 reversed,
+                points,
             });
         }
         Err(ContractError::from_issues(Self::NAME, issues))
@@ -780,6 +800,19 @@ impl ContractModel for ComponentStep {
             ("x", WireValue::Float(self.x)),
             ("y", WireValue::Float(self.y)),
             ("reversed", WireValue::Bool(self.reversed)),
+            (
+                "points",
+                self.points.as_ref().map_or(WireValue::Null, |points| {
+                    WireValue::Array(
+                        points
+                            .iter()
+                            .map(|[u, v]| {
+                                WireValue::Array(vec![WireValue::Float(*u), WireValue::Float(*v)])
+                            })
+                            .collect(),
+                    )
+                }),
+            ),
         ])
     }
 }
@@ -821,6 +854,68 @@ impl ComponentStep {
     pub fn reversed(&self) -> bool {
         self.reversed
     }
+    /// The polygon vertices in sketch coordinates, before the x/y offset.
+    pub fn points(&self) -> Option<&[[f64; 2]]> {
+        self.points.as_deref()
+    }
+}
+
+/// Parse the vertices of a polygon sketch.
+///
+/// A polygon has 3 to 64 `[u, v]` vertices in millimetres. It closes itself,
+/// so the first vertex is not repeated, and two neighbouring vertices are
+/// never the same point. The outline must enclose an area.
+fn polygon_points(value: &CanonicalValue) -> Result<Vec<[f64; 2]>, String> {
+    let CanonicalValue::Array(items) = value else {
+        return Err("points must be a list of [x, y] pairs".to_owned());
+    };
+    if items.len() < MIN_POLYGON_POINTS || items.len() > MAX_POLYGON_POINTS {
+        return Err(format!(
+            "a polygon needs {MIN_POLYGON_POINTS} to {MAX_POLYGON_POINTS} points, not {}",
+            items.len()
+        ));
+    }
+    let mut points = Vec::with_capacity(items.len());
+    for item in items {
+        let CanonicalValue::Array(pair) = item else {
+            return Err("points must be a list of [x, y] pairs".to_owned());
+        };
+        if pair.len() != 2 {
+            return Err("points must be a list of [x, y] pairs".to_owned());
+        }
+        points.push([
+            coordinate(&pair[0], "points")?,
+            coordinate(&pair[1], "points")?,
+        ]);
+    }
+    check_polygon(&points)?;
+    Ok(points)
+}
+
+/// The shared polygon rules: no repeated neighbour and a real enclosed area.
+pub fn check_polygon(points: &[[f64; 2]]) -> Result<(), String> {
+    for index in 0..points.len() {
+        let next = points[(index + 1) % points.len()];
+        let here = points[index];
+        if (here[0] - next[0]).abs() < MIN_DIMENSION_MM
+            && (here[1] - next[1]).abs() < MIN_DIMENSION_MM
+        {
+            return Err(
+                "a polygon must not repeat a point; it closes itself, so leave out the first point at the end"
+                    .to_owned(),
+            );
+        }
+    }
+    let mut twice_area = 0.0;
+    for index in 0..points.len() {
+        let [u0, v0] = points[index];
+        let [u1, v1] = points[(index + 1) % points.len()];
+        twice_area += u0 * v1 - u1 * v0;
+    }
+    if twice_area.abs() / 2.0 < MIN_DIMENSION_MM {
+        return Err("a polygon must enclose an area".to_owned());
+    }
+    Ok(())
 }
 
 fn flatten_profile(value: &CanonicalValue) -> CanonicalValue {
@@ -874,7 +969,7 @@ fn flatten_profile(value: &CanonicalValue) -> CanonicalValue {
         }
     }
     if let Some(body) = body {
-        for size in ["width", "height", "diameter", "length", "pitch"] {
+        for size in ["width", "height", "diameter", "length", "pitch", "points"] {
             if let Some(item) = body.get(&key(size)) {
                 if flat
                     .get(&key(size))
@@ -910,8 +1005,16 @@ fn normalize_profile(
     diameter: Option<f64>,
     width: Option<f64>,
     height: Option<f64>,
+    points: Option<&[[f64; 2]]>,
 ) {
-    if profile_is(profile, "rectangle") || profile_is(profile, "circle") {
+    if profile_is(profile, "rectangle")
+        || profile_is(profile, "circle")
+        || profile_is(profile, "polygon")
+    {
+        return;
+    }
+    if points.is_some() {
+        *profile = Some(Text::new("polygon"));
         return;
     }
     if diameter.is_some() && (width.is_none() || height.is_none()) {
@@ -928,7 +1031,17 @@ fn check_sketch(
     width: Option<f64>,
     height: Option<f64>,
     diameter: Option<f64>,
+    points: Option<&[[f64; 2]]>,
 ) -> Result<(), &'static str> {
+    if profile_is(profile, "polygon") {
+        if points.is_none() {
+            return Err("a polygon sketch requires points");
+        }
+        return Ok(());
+    }
+    if points.is_some() {
+        return Err("points are only used by a polygon sketch");
+    }
     if profile_is(profile, "rectangle") {
         if width.is_none() || height.is_none() {
             return Err("a rectangle sketch requires width and height");
@@ -941,7 +1054,7 @@ fn check_sketch(
         }
         return Ok(());
     }
-    Err("profile must be rectangle or circle")
+    Err("profile must be rectangle, circle or polygon")
 }
 
 // ---------------------------------------------------------------------------

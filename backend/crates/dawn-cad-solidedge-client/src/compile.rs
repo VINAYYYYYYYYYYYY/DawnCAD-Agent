@@ -304,6 +304,7 @@ fn component_operations(
         name: name.to_owned(),
     }];
     let mut pending: Option<&ComponentStep> = None;
+    let mut solid_plane: Option<&str> = None;
     for step in component.steps() {
         match step.op() {
             "sketch" => {
@@ -336,8 +337,20 @@ fn component_operations(
                 python_repr(name)
             )));
         };
+        if step.op() == "pocket" && solid_plane.is_some_and(|plane| plane != sketch.plane()) {
+            return Err(SolidEdgeClientError::compile(format!(
+                "component {} has a cross hole (a pocket on {} over a {} solid); cross holes \
+                 are not supported by the Solid Edge integration",
+                python_repr(name),
+                sketch.plane(),
+                solid_plane.unwrap_or("missing")
+            )));
+        }
         operations.extend(profile_operations(sketch, name)?);
         operations.push(solid_operation(step, sketch, name)?);
+        if matches!(step.op(), "extrude" | "revolve") {
+            solid_plane = Some(sketch.plane());
+        }
         pending = None;
     }
     if pending.is_some() {

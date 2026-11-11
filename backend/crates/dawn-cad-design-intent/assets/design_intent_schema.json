@@ -148,6 +148,31 @@
           "title": "Plane",
           "type": "string"
         },
+        "points": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Points"
+        },
         "profile": {
           "anyOf": [
             {
@@ -203,7 +228,7 @@
           "items": {
             "$ref": "#/$defs/AssemblyStep"
           },
-          "maxItems": 16,
+          "maxItems": 128,
           "title": "Assembly",
           "type": "array"
         },

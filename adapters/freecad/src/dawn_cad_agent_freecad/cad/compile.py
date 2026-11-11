@@ -146,6 +146,7 @@ def _component(
             )
         )
     pending: ComponentStep | None = None
+    solid_plane: str | None = None
     for index, step in enumerate(component.steps):
         if step.op == "sketch":
             if pending is not None:
@@ -162,8 +163,16 @@ def _component(
         if pending is None:
             raise FreeCADInputError(f"{step.op} needs a sketch")
         calls.extend(_profile(pending))
-        calls.append(_solid(step, pending, index))
+        cross = step.op == "pocket" and solid_plane is not None and pending.plane != solid_plane
+        if cross and step.length is not None:
+            raise FreeCADInputError(
+                f"a cross hole (pocket on {pending.plane} over a {solid_plane} solid) "
+                "always cuts straight through; leave out its length"
+            )
+        calls.append(_solid(step, pending, index, cross=cross))
         calls.append(_call("partdesign.check"))
+        if step.op in {"extrude", "revolve"}:
+            solid_plane = pending.plane
         pending = None
     if pending is not None:
         raise FreeCADInputError("a sketch must be followed by extrude, revolve, or pocket")
@@ -202,28 +211,90 @@ def _profile(sketch: ComponentStep) -> list[dict[str, object]]:
                 )
             )
             calls.extend(_profile_constraints(points))
+    elif sketch.profile == "polygon":
+        if sketch.points is None:
+            raise FreeCADInputError("a polygon sketch requires points")
+        vertices = tuple((sketch.x + u, sketch.y + v) for u, v in sketch.points)
+        calls.append(
+            _call(
+                "sketch.polyline",
+                closed=True,
+                points=[[x_mm, y_mm] for x_mm, y_mm in vertices],
+            )
+        )
+        calls.extend(_polygon_constraints(vertices))
     else:
-        raise FreeCADInputError("a sketch profile must be a rectangle or a circle")
+        raise FreeCADInputError("a sketch profile must be a rectangle, a circle or a polygon")
     calls.append(_call("sketch.validate"))
     calls.append(_call("sketch.leave"))
     return calls
 
 
+def _polygon_constraints(points: Sequence[tuple[float, float]]) -> list[dict[str, object]]:
+    """Fix every vertex of a closed polygon at its sketch coordinate.
+
+    Each segment starts where the previous one ends, and each segment's start
+    point is pinned in x and y, so the sketch has no degree of freedom left
+    whatever the angles are.
+    """
+    count = len(points)
+    calls: list[dict[str, object]] = []
+    for index in range(count):
+        calls.append(
+            _call(
+                "sketch.coincident",
+                geo=index,
+                geo2=(index + 1) % count,
+                pos=2,
+                pos2=1,
+            )
+        )
+    for index, (x_mm, y_mm) in enumerate(points):
+        calls.append(_call("sketch.distance_x", geo=index, length=x_mm, pos=1))
+        calls.append(_call("sketch.distance_y", geo=index, length=y_mm, pos=1))
+    return calls
+
+
 def _solid(
-    step: ComponentStep, sketch: ComponentStep, step_index: int | None = None
+    step: ComponentStep,
+    sketch: ComponentStep,
+    step_index: int | None = None,
+    *,
+    cross: bool = False,
 ) -> dict[str, object]:
     if step.op == "pocket":
+        if cross:
+            # A cross hole: straight through the whole body, both ways.
+            return _call("partdesign.pocket", through=True, step_index=step_index)
         if step.length is None:
             return _call("partdesign.pocket", step_index=step_index)
         return _call("partdesign.pocket", length=step.length, step_index=step_index)
     # A circle is not revolved. Compose lowers it to a pad of the given length.
     if step.op == "revolve" and sketch.profile != "circle":
         angle = 360.0 if step.angle is None else step.angle
+        if sketch.plane == "XZ":
+            # An XZ sketch turns about its own vertical axis: the body Z axis.
+            _check_radius_side(sketch)
+            return _call("partdesign.revolution", angle=angle, axis="Z")
         return _call("partdesign.revolution", angle=angle)
     length = step.length if step.length is not None else _required(sketch.diameter, "length")
     if step.reversed:
         return _call("partdesign.pad", length=length, reversed=True)
     return _call("partdesign.pad", length=length)
+
+
+def _check_radius_side(sketch: ComponentStep) -> None:
+    if sketch.profile == "polygon" and sketch.points is not None:
+        us = [sketch.x + u for u, _ in sketch.points]
+    elif sketch.profile == "rectangle":
+        us = [sketch.x, sketch.x + (sketch.width or 0.0)]
+    else:
+        return
+    if min(us) < -_ORIGIN and max(us) > _ORIGIN:
+        raise FreeCADInputError(
+            "a revolve on XZ turns about the Z axis, so its profile must stay at x >= 0 "
+            "(x is the radius)"
+        )
 
 
 def _helix(step: ComponentStep) -> list[dict[str, object]]:

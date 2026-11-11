@@ -601,12 +601,17 @@ class _Session:
         before = _feature_volume_mm3(self.feature)
         pocket = body.newObject("PartDesign::Pocket", "Pocket")
         pocket.Profile = self._profile()
-        if "length" in arguments:
+        if arguments.get("through") is True:
+            # A cross hole: through the whole body on both sides of its sketch.
+            pocket.Type = "ThroughAll"
+            pocket.Midplane = True
+        elif "length" in arguments:
             pocket.Type = "Length"
             pocket.Length = _length(arguments, "length")
+            pocket.Reversed = True
         else:
             pocket.Type = "ThroughAll"
-        pocket.Reversed = True
+            pocket.Reversed = True
         _recompute(self.document)
         after = _feature_volume_mm3(pocket)
         if before is not None and after is not None:
@@ -632,7 +637,8 @@ class _Session:
     def revolution(self, arguments: Mapping[str, object]) -> None:
         feature = self._require_body().newObject("PartDesign::Revolution", "Revolution")
         feature.Profile = self._profile()
-        feature.ReferenceAxis = (self._origin_axis("Y_Axis"), [""])
+        axis = "Z_Axis" if arguments.get("axis") == "Z" else "Y_Axis"
+        feature.ReferenceAxis = (self._origin_axis(axis), [""])
         feature.Angle = _length(arguments, "angle", default=360.0, maximum=360.0)
         _recompute(self.document)
         self.feature = feature

@@ -33,7 +33,9 @@ MAX_TOTAL_STEPS: Final[int] = 500
 MAX_DIMENSION_MM: Final[float] = 5_000.0
 
 _MIN_DIMENSION_MM: Final[float] = 0.001
-_MAX_ASSEMBLY_STEPS: Final[int] = 16
+_MAX_ASSEMBLY_STEPS: Final[int] = 128
+MIN_POLYGON_POINTS: Final[int] = 3
+MAX_POLYGON_POINTS: Final[int] = 64
 _MAX_ANALYSIS_STEPS: Final[int] = 8
 _MAX_EDITS: Final[int] = 4
 _MAX_VERDICT_CHARS: Final[int] = 500
@@ -52,7 +54,7 @@ ANALYSIS_OPS: Final[frozenset[str]] = frozenset(
 )
 EDIT_OPS: Final[frozenset[str]] = frozenset({"move", "resize", "fillet"})
 _PLANES: Final[frozenset[str]] = frozenset({"XY", "XZ", "YZ"})
-_PROFILES: Final[frozenset[str]] = frozenset({"rectangle", "circle"})
+_PROFILES: Final[frozenset[str]] = frozenset({"rectangle", "circle", "polygon"})
 _PROFILE_ALIASES: Final[dict[str, str]] = {
     "box": "rectangle",
     "rect": "rectangle",
@@ -66,6 +68,9 @@ _PROFILE_ALIASES: Final[dict[str, str]] = {
     "disc": "circle",
     "disk": "circle",
     "round": "circle",
+    "polygon": "polygon",
+    "polyline": "polygon",
+    "outline": "polygon",
 }
 _SOLID_OPS: Final[frozenset[str]] = frozenset({"extrude", "revolve"})
 _ANALYSIS_RANK: Final[dict[str, int]] = {
@@ -187,6 +192,7 @@ class ComponentStep(_ScriptModel):
     x: float = 0
     y: float = 0
     reversed: StrictBool = False
+    points: tuple[tuple[float, float], ...] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -197,6 +203,13 @@ class ComponentStep(_ScriptModel):
     @classmethod
     def check_op(cls, value: object) -> str:
         return _known_operation(value, COMPONENT_OPS)
+
+    @field_validator("points", mode="before")
+    @classmethod
+    def check_points(cls, value: object) -> tuple[tuple[float, float], ...] | None:
+        if value is None:
+            return None
+        return _polygon_points(value)
 
     @field_validator("plane")
     @classmethod
@@ -211,7 +224,7 @@ class ComponentStep(_ScriptModel):
         if value is None:
             return None
         if not isinstance(value, str) or not value.strip():
-            raise ValueError("profile must be rectangle or circle")
+            raise ValueError("profile must be rectangle, circle or polygon")
         return _PROFILE_ALIASES.get(value.strip().casefold(), value.strip().casefold())
 
     @field_validator(
@@ -250,7 +263,57 @@ class ComponentStep(_ScriptModel):
             _require(self.length, "helix requires a length")
         if self.reversed and self.op != "extrude":
             raise ValueError("reversed is only meaningful on extrude")
+        if self.points is not None and self.op != "sketch":
+            raise ValueError("points are only used by a polygon sketch")
         return self
+
+
+def _polygon_points(value: object) -> tuple[tuple[float, float], ...]:
+    """Parse 3 to 64 ``[u, v]`` vertices; the polygon closes itself."""
+    pairs_message = "points must be a list of [x, y] pairs"
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(pairs_message)
+    if not MIN_POLYGON_POINTS <= len(value) <= MAX_POLYGON_POINTS:
+        raise ValueError(
+            f"a polygon needs {MIN_POLYGON_POINTS} to {MAX_POLYGON_POINTS} points, not {len(value)}"
+        )
+    points: list[tuple[float, float]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError(pairs_message)
+        points.append((_bounded_coordinate(item[0]), _bounded_coordinate(item[1])))
+    check_polygon(points)
+    return tuple(points)
+
+
+def _bounded_coordinate(value: object) -> float:
+    number = _finite_number(value, "points")
+    if abs(number) > MAX_DIMENSION_MM:
+        raise ValueError("points is outside the model bounds")
+    return number
+
+
+def check_polygon(points: list[tuple[float, float]] | tuple[tuple[float, float], ...]) -> None:
+    """Refuse a repeated neighbour and an outline that encloses no area."""
+    count = len(points)
+    for index in range(count):
+        here = points[index]
+        after = points[(index + 1) % count]
+        if (
+            abs(here[0] - after[0]) < _MIN_DIMENSION_MM
+            and abs(here[1] - after[1]) < _MIN_DIMENSION_MM
+        ):
+            raise ValueError(
+                "a polygon must not repeat a point; it closes itself, "
+                "so leave out the first point at the end"
+            )
+    twice_area = 0.0
+    for index in range(count):
+        u0, v0 = points[index]
+        u1, v1 = points[(index + 1) % count]
+        twice_area += u0 * v1 - u1 * v0
+    if abs(twice_area) / 2.0 < _MIN_DIMENSION_MM:
+        raise ValueError("a polygon must enclose an area")
 
 
 def _flatten_profile(value: object) -> object:
@@ -282,7 +345,7 @@ def _flatten_profile(value: object) -> object:
     if shape is not None:
         flat["profile"] = shape
     if body is not None:
-        for size in ("width", "height", "diameter", "length", "pitch"):
+        for size in ("width", "height", "diameter", "length", "pitch", "points"):
             if size in body and flat.get(size) is None:
                 flat[size] = body[size]
     for coord in ("x", "y"):
@@ -295,6 +358,9 @@ def _normalize_profile(step: ComponentStep) -> None:
     """Keep a sketch the builder can draw when the model names the shape loosely."""
     if step.profile in _PROFILES:
         return
+    if step.points is not None:
+        object.__setattr__(step, "profile", "polygon")
+        return
     if step.diameter is not None and (step.width is None or step.height is None):
         object.__setattr__(step, "profile", "circle")
         return
@@ -303,6 +369,12 @@ def _normalize_profile(step: ComponentStep) -> None:
 
 
 def _check_sketch(step: ComponentStep) -> None:
+    if step.profile == "polygon":
+        if step.points is None:
+            raise ValueError("a polygon sketch requires points")
+        return
+    if step.points is not None:
+        raise ValueError("points are only used by a polygon sketch")
     if step.profile == "rectangle":
         if step.width is None or step.height is None:
             raise ValueError("a rectangle sketch requires width and height")
@@ -311,7 +383,7 @@ def _check_sketch(step: ComponentStep) -> None:
         if step.diameter is None:
             raise ValueError("a circle sketch requires a diameter")
         return
-    raise ValueError("profile must be rectangle or circle")
+    raise ValueError("profile must be rectangle, circle or polygon")
 
 
 class ComponentScript(_ScriptModel):

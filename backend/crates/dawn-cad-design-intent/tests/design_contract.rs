@@ -380,7 +380,7 @@ fn general_number_format_matches_python() {
 #[test]
 fn schema_is_a_valid_bounded_schema() {
     let text = design_intent_schema_text();
-    assert_eq!(text.len(), 11_293);
+    assert_eq!(text.len(), 11_885);
     let schema = design_intent_json_schema();
     let dawn_cad_json::CanonicalValue::Object(fields) = &schema else {
         panic!("schema is not an object");
@@ -448,35 +448,31 @@ fn script_intent_round_trips() {
 }
 
 #[test]
-fn the_flange_repro_is_refused_before_the_cut() {
+fn the_flange_repro_is_now_a_through_cross_hole() {
     // The live 2026-10-20 repro: an XY revolve, then each bolt hole sketched
-    // on XZ with a pocket that says `plane: XY`. The OCP compiler cut the
-    // pending sketch plane and removed nothing; the intent is refused first.
+    // on XZ with a pocket that says `plane: XY`. It once cut nothing; since
+    // 2026-11-11 a pocket on another plane is a cross hole cut straight
+    // through both ways, so the intent is accepted.
     let payload = r#"{"script":{"summary":"flange","components":[{"name":"half_a","steps":[
         {"op":"sketch","plane":"XY","profile":"rectangle","width":35,"height":12,"x":15},
         {"op":"revolve","plane":"XY","angle":180},
         {"op":"sketch","plane":"XZ","profile":"circle","diameter":8,"x":40},
         {"op":"pocket","plane":"XY"}]}]}}"#;
-    assert_eq!(
-        DesignIntent::from_json_str(payload)
-            .unwrap_err()
-            .to_string(),
-        "script: component 'half_a': pocket at step index 3 on XZ over a XY solid"
-    );
+    assert!(DesignIntent::from_json_str(payload).is_ok());
 }
 
 #[test]
-fn a_pocket_sketch_on_another_plane_than_the_solid_is_refused() {
+fn a_cross_hole_with_a_length_is_refused() {
     let payload = r#"{"script":{"summary":"cross plane","components":[{"name":"plate","steps":[
         {"op":"sketch","plane":"XY","profile":"rectangle","width":20,"height":20},
         {"op":"extrude","length":10},
         {"op":"sketch","plane":"XZ","profile":"circle","diameter":2,"x":5,"y":5},
-        {"op":"pocket","plane":"XZ"}]}]}}"#;
+        {"op":"pocket","plane":"XZ","length":4}]}]}}"#;
     assert_eq!(
         DesignIntent::from_json_str(payload)
             .unwrap_err()
             .to_string(),
-        "script: component 'plate': pocket at step index 3 on XZ over a XY solid"
+        "script: component 'plate': pocket at step index 3 on XZ over a XY solid is a cross hole, which always cuts straight through; leave out its length"
     );
 }
 

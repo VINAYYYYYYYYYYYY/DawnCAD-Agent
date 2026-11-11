@@ -238,6 +238,12 @@ unsafe extern "C" {
         out: *mut *mut c_void,
         error: *mut FfiError,
     ) -> i32;
+    pub(crate) fn dawn_cad_revolve_z(
+        face: *const c_void,
+        radians: f64,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
     pub(crate) fn dawn_cad_boolean_cut(
         left: *const c_void,
         right: *const c_void,

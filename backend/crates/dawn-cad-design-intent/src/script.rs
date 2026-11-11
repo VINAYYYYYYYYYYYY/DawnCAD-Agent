@@ -18,14 +18,14 @@ use crate::json::JsonValue;
 const MAX_COMPONENTS: usize = dawn_cad_contracts::MAX_COMPONENTS;
 const MAX_STEPS: usize = dawn_cad_contracts::MAX_STEPS;
 const MAX_TOTAL_STEPS: usize = dawn_cad_contracts::MAX_TOTAL_STEPS;
-const MAX_ASSEMBLY_STEPS: usize = 16;
+const MAX_ASSEMBLY_STEPS: usize = 128;
 const MAX_DIMENSION_MM: f64 = 5_000.0;
 const MIN_DIMENSION_MM: f64 = 0.001;
 const FULL_TURN: f64 = 360.0;
 const COMPONENT_OPS: [&str; 5] = ["sketch", "extrude", "revolve", "pocket", "helix"];
 const ASSEMBLY_OPS: [&str; 3] = ["place", "fuse", "compound"];
 const PLANES: [&str; 3] = ["XY", "XZ", "YZ"];
-const PROFILE_ALIASES: [(&str, &str); 12] = [
+const PROFILE_ALIASES: [(&str, &str); 15] = [
     ("box", "rectangle"),
     ("rect", "rectangle"),
     ("rectangle", "rectangle"),
@@ -38,11 +38,16 @@ const PROFILE_ALIASES: [(&str, &str); 12] = [
     ("disc", "circle"),
     ("disk", "circle"),
     ("round", "circle"),
+    ("polygon", "polygon"),
+    ("polyline", "polygon"),
+    ("outline", "polygon"),
 ];
-const STEP_FIELDS: [&str; 12] = [
+const STEP_FIELDS: [&str; 13] = [
     "op", "plane", "profile", "width", "height", "diameter", "length", "pitch", "angle", "x", "y",
-    "reversed",
+    "reversed", "points",
 ];
+const MIN_POLYGON_POINTS: usize = dawn_cad_contracts::MIN_POLYGON_POINTS;
+const MAX_POLYGON_POINTS: usize = dawn_cad_contracts::MAX_POLYGON_POINTS;
 
 fn loc_field(prefix: &[DesignIssueLocation], name: &str) -> Vec<DesignIssueLocation> {
     let mut location = prefix.to_vec();
@@ -144,11 +149,11 @@ fn component_name(text: &Text) -> Result<String, String> {
 
 fn profile_value(value: &JsonValue) -> Result<String, String> {
     let Some(text) = text_value(value) else {
-        return Err("profile must be rectangle or circle".to_owned());
+        return Err("profile must be rectangle, circle or polygon".to_owned());
     };
     let stripped = text.python_strip();
     if stripped.is_empty() {
-        return Err("profile must be rectangle or circle".to_owned());
+        return Err("profile must be rectangle, circle or polygon".to_owned());
     }
     let lowered = stripped.casefold();
     let lowered = lowered.as_str().unwrap_or("");
@@ -234,7 +239,7 @@ fn flatten_profile(value: &JsonValue) -> JsonValue {
         }
     }
     if let Some(body) = body {
-        for size in ["width", "height", "diameter", "length", "pitch"] {
+        for size in ["width", "height", "diameter", "length", "pitch", "points"] {
             if let Some(value) = entry(body, size) {
                 let target = flat
                     .iter()
@@ -269,6 +274,36 @@ fn flatten_profile(value: &JsonValue) -> JsonValue {
 struct StepData {
     op: String,
     plane: String,
+    has_length: bool,
+}
+
+/// Parse polygon vertices with the contract's rules and wording.
+fn polygon_points(value: &JsonValue) -> Result<Vec<[f64; 2]>, String> {
+    let pairs = "points must be a list of [x, y] pairs";
+    let JsonValue::Array(items) = value else {
+        return Err(pairs.to_owned());
+    };
+    if items.len() < MIN_POLYGON_POINTS || items.len() > MAX_POLYGON_POINTS {
+        return Err(format!(
+            "a polygon needs {MIN_POLYGON_POINTS} to {MAX_POLYGON_POINTS} points, not {}",
+            items.len()
+        ));
+    }
+    let mut points = Vec::with_capacity(items.len());
+    for item in items {
+        let JsonValue::Array(pair) = item else {
+            return Err(pairs.to_owned());
+        };
+        if pair.len() != 2 {
+            return Err(pairs.to_owned());
+        }
+        points.push([
+            coordinate(&pair[0], "points")?,
+            coordinate(&pair[1], "points")?,
+        ]);
+    }
+    dawn_cad_contracts::check_polygon(&points)?;
+    Ok(points)
 }
 
 fn validate_step(
@@ -295,6 +330,7 @@ fn validate_step(
     let mut x = Some(0.0);
     let mut y = Some(0.0);
     let mut reversed = Some(false);
+    let mut points: Option<Vec<[f64; 2]>> = None;
 
     match entry(entries, "op") {
         None => issues.push(field_issue(location, "op", "Field required")),
@@ -357,6 +393,14 @@ fn validate_step(
         }
     }
 
+    match entry(entries, "points") {
+        None | Some(JsonValue::Null) => {}
+        Some(value) => match polygon_points(value) {
+            Ok(value) => points = Some(value),
+            Err(message) => issues.push(field_issue(location, "points", message)),
+        },
+    }
+
     match entry(entries, "reversed") {
         None => {}
         Some(JsonValue::Bool(value)) => reversed = Some(*value),
@@ -386,17 +430,28 @@ fn validate_step(
     }
     match op_value {
         "sketch" => {
-            if !profile
-                .as_deref()
-                .is_some_and(|value| is_profile(value, "rectangle") || is_profile(value, "circle"))
-            {
-                if diameter.is_some() && (width.is_none() || height.is_none()) {
+            if !profile.as_deref().is_some_and(|value| {
+                is_profile(value, "rectangle")
+                    || is_profile(value, "circle")
+                    || is_profile(value, "polygon")
+            }) {
+                if points.is_some() {
+                    profile = Some("polygon".to_owned());
+                } else if diameter.is_some() && (width.is_none() || height.is_none()) {
                     profile = Some("circle".to_owned());
                 } else if width.is_some() && height.is_some() {
                     profile = Some("rectangle".to_owned());
                 }
             }
+            if points.is_some() && profile.as_deref() != Some("polygon") {
+                issues.push(issue(location, "points are only used by a polygon sketch"));
+            }
             match profile.as_deref() {
+                Some("polygon") => {
+                    if points.is_none() {
+                        issues.push(issue(location, "a polygon sketch requires points"));
+                    }
+                }
                 Some("rectangle") => {
                     if width.is_none() || height.is_none() {
                         issues.push(issue(
@@ -410,7 +465,13 @@ fn validate_step(
                         issues.push(issue(location, "a circle sketch requires a diameter"));
                     }
                 }
-                _ => issues.push(issue(location, "profile must be rectangle or circle")),
+                _ if issues.is_empty() => {
+                    issues.push(issue(
+                        location,
+                        "profile must be rectangle, circle or polygon",
+                    ));
+                }
+                _ => {}
             }
         }
         "extrude" => {
@@ -439,10 +500,14 @@ fn validate_step(
     if issues.is_empty() && reversed == Some(true) && op_value != "extrude" {
         issues.push(issue(location, "reversed is only meaningful on extrude"));
     }
+    if issues.is_empty() && points.is_some() && op_value != "sketch" {
+        issues.push(issue(location, "points are only used by a polygon sketch"));
+    }
     if issues.is_empty() {
         Ok(StepData {
             op: op_value.to_owned(),
             plane: plane.unwrap_or_else(|| "XY".to_owned()),
+            has_length: length.is_some(),
         })
     } else {
         Err(issues)
@@ -527,14 +592,13 @@ fn sequence_error(steps: &[StepData]) -> Option<&'static str> {
     None
 }
 
-/// The first pocket whose sketch plane cannot cut the solid it follows.
+/// The first cross-plane pocket that asks for a finite depth.
 ///
-/// Mirrors `dawn_cad_agent.studio.design.intent._check_pocket_planes`: a pending
-/// sketch whose plane differs from the sketch that produced the current
-/// solid is refused with the OCCT compiler's wording. The pocket's own
-/// `plane` field is not checked, because the compiler never reads it and the
-/// shipped L-bracket template's canonical wire form states `XY` on its XZ
-/// upright pocket.
+/// A pocket whose sketch is on the same plane as the sketch that made the
+/// component's solid cuts along that plane's normal, through all or to a
+/// depth. A pocket sketched on ANOTHER plane is a cross hole: the builders
+/// cut it straight through the whole solid in both directions of its own
+/// normal, so a finite `length` on it is refused instead of being ignored.
 fn pocket_plane_error(components: &[ComponentData]) -> Option<String> {
     for component in components {
         let mut pending: Option<&StepData> = None;
@@ -552,9 +616,9 @@ fn pocket_plane_error(components: &[ComponentData]) -> Option<String> {
                     let (Some(sketch), Some(solid)) = (pending, solid_plane) else {
                         continue;
                     };
-                    if sketch.plane != solid {
+                    if sketch.plane != solid && step.has_length {
                         return Some(format!(
-                            "component '{}': pocket at step index {index} on {} over a {solid} solid",
+                            "component '{}': pocket at step index {index} on {} over a {solid} solid is a cross hole, which always cuts straight through; leave out its length",
                             component.name, sketch.plane
                         ));
                     }
