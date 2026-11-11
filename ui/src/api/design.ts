@@ -91,8 +91,8 @@ export function freecadGuiAvailable(designId: string): Promise<boolean> {
 }
 
 /** Ask the backend to open its stored native document. */
-export function openInFreecad(designId: string): Promise<unknown> {
+export function openInFreecad(designId: string, mode: 'open' | 'live' = 'open'): Promise<unknown> {
   return apiRequest(`/api/studio/design/${assertDesignId(designId)}/open`, {
-    method: 'POST', timeoutMs: BUDGETS.boot, body: { cad: 'freecad' },
+    method: 'POST', timeoutMs: BUDGETS.boot, body: { cad: 'freecad', mode },
   });
 }

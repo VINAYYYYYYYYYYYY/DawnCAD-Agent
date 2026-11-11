@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -39,11 +40,13 @@ def build_live(path: Path, label: str) -> None:
     )
 
     def show_step(_tool: str, _sketch: str) -> None:
-        FreeCADGui.updateGui()
-        time.sleep(0.15)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            FreeCADGui.updateGui()
+            time.sleep(0.15)
 
     run_open(request, modules, on_step=show_step, automatic_redesign=False)
     FreeCAD.ActiveDocument.recompute()
-    FreeCADGui.activeDocument().activeView().viewAxonometric()
-    FreeCADGui.runCommand("Std_ViewFitAll")
-    FreeCADGui.updateGui()
+    if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        FreeCADGui.activeDocument().activeView().viewAxonometric()
+        FreeCADGui.runCommand("Std_ViewFitAll")
+        FreeCADGui.updateGui()

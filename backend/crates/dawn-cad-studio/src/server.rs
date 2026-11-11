@@ -1149,20 +1149,21 @@ async fn route(
             with_request(
                 body,
                 content_type,
-                |map| match (map.len(), map.get("cad").and_then(Value::as_str)) {
-                    (1, Some("freecad")) => Ok("freecad"),
-                    (1, Some("solidedge")) => Ok("solidedge"),
-                    _ => Err(FlatError::new(
-                        422,
-                        "invalid_request",
-                        VALIDATION_MESSAGE,
-                        vec![
-                            "cad must be freecad or solidedge; no other fields are accepted"
-                                .to_owned(),
-                        ],
-                    )),
+                |map| {
+                    let cad = map.get("cad").and_then(Value::as_str);
+                    let mode = map.get("mode").and_then(Value::as_str).unwrap_or("open");
+                    if map.keys().all(|key| key == "cad" || key == "mode")
+                        && matches!(cad, Some("freecad" | "solidedge"))
+                        && matches!(mode, "open" | "live")
+                        && (!map.contains_key("mode") || map.get("mode").and_then(Value::as_str).is_some())
+                    {
+                        Ok((cad.unwrap().to_owned(), mode.to_owned()))
+                    } else {
+                        Err(FlatError::new(422, "invalid_request", VALIDATION_MESSAGE,
+                            vec!["cad must be freecad or solidedge and mode must be open or live; no other fields are accepted".to_owned()]))
+                    }
                 },
-                |cad| async move {
+                |(cad, mode)| async move {
                     if cad == "solidedge" {
                         return sorted(FlatError::new(
                             501,
@@ -1176,7 +1177,7 @@ async fn route(
                             "no geometry worker is attached to this studio",
                         );
                     };
-                    match backend.open_design(id).await {
+                    match backend.open_design(id, &mode).await {
                         Ok(response) => worker_response(response),
                         Err(error) => backend_failure(error),
                     }
@@ -2472,6 +2473,7 @@ mod tests {
             fn open_design<'a>(
                 &'a self,
                 _id: &'a str,
+                _mode: &'a str,
             ) -> crate::geometry_backend::BackendFuture<'a, Result<WorkerResponse, BackendError>>
             {
                 self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2514,7 +2516,19 @@ mod tests {
             send(br#"{"cad":"freecad","path":"/tmp/x"}"#).await.status,
             StatusCode::UNPROCESSABLE_ENTITY
         );
-        assert_eq!(backend.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            send(br#"{"cad":"freecad","mode":"live"}"#).await.status,
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(br#"{"cad":"freecad","mode":"bad"}"#).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            send(br#"{"cad":"freecad","mode":null}"#).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(backend.0.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert!(RouteKind::OpenDesign.requires_route_bearer());
     }
 

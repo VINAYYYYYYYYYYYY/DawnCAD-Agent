@@ -305,14 +305,19 @@ impl GeometryBackend for NativeGeometryBackend {
     fn open_design<'a>(
         &'a self,
         design_id: &'a str,
+        mode: &'a str,
     ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
         Box::pin(async move {
             let service = Arc::clone(&self.design_service);
             let id = design_id.to_owned();
+            let mode = mode.to_owned();
             let outcome = tokio::task::spawn_blocking(move || {
-                service.open_freecad(&id, |path| {
-                    let mut command = std::process::Command::new("/usr/bin/freecad");
-                    command.arg(path).env_clear();
+                service.open_freecad(&id, &mode, |program, args, env| {
+                    let mut command = std::process::Command::new(program);
+                    command
+                        .args(args)
+                        .env_clear()
+                        .envs(env.iter().map(|(key, value)| (key, value)));
                     // GUI session variables are needed to connect to the desktop;
                     // credentials and provider configuration are never inherited.
                     for key in [

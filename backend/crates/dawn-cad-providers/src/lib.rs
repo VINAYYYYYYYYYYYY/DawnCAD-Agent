@@ -55,7 +55,8 @@ pub use freecad::{
     REQUEST_FILENAME, RESPONSE_FILENAME, SITE_PACKAGES_PREFIX, STEP_IMPORT_MAX_BYTES_ENV_VAR,
     SUPPORTED_FREECAD_PYTHON_ABIS, SYS_PATH_ENV_VAR, UNAVAILABLE_REASON,
     VERSION_PROBE_TIMEOUT_SECONDS, WORKSPACE_ENV_VAR, bundled_python_abis, canonical_request_json,
-    resolve_step_import_max_bytes, select_bundled_python_abi, validate_step_import_max_bytes,
+    discover_driver_sys_path, resolve_step_import_max_bytes, select_bundled_python_abi,
+    validate_step_import_max_bytes,
 };
 pub use solidedge::{
     BRIDGE_URL_ENV_VAR, DATA_DIR_PARTS, DEFAULT_BRIDGE_URL,

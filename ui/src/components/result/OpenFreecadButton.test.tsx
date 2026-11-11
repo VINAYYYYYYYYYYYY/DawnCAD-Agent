@@ -13,6 +13,7 @@ const nativeDesign = () => makeDesign({ artifacts: {
 
 describe('Open in FreeCAD', () => {
   it('explains when the design has no native document', () => {
+    vi.mocked(freecadGuiAvailable).mockResolvedValue(true);
     render(<OpenFreecadButton design={makeDesign()} />);
     expect(screen.getByRole('button', { name: 'Open in FreeCAD' })).toBeDisabled();
     expect(screen.getByText('This design has no FCStd artifact.')).toBeInTheDocument();
@@ -25,7 +26,17 @@ describe('Open in FreeCAD', () => {
     const button = screen.getByRole('button', { name: 'Open in FreeCAD' });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.click(button);
-    expect(openInFreecad).toHaveBeenCalledWith(design.design_id);
+    expect(openInFreecad).toHaveBeenCalledWith(design.design_id, 'open');
+  });
+  it('builds the stored script live', async () => {
+    vi.mocked(freecadGuiAvailable).mockResolvedValue(true);
+    vi.mocked(openInFreecad).mockResolvedValue({});
+    const design = nativeDesign();
+    render(<OpenFreecadButton design={design} />);
+    const button = screen.getByRole('button', { name: 'Build live in FreeCAD' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    expect(openInFreecad).toHaveBeenCalledWith(design.design_id, 'live');
   });
   it('explains when the GUI is unavailable', async () => {
     vi.mocked(freecadGuiAvailable).mockResolvedValue(false);

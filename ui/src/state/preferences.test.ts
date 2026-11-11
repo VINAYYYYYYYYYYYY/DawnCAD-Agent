@@ -51,6 +51,14 @@ describe('preferences', () => {
     expect(nextTheme('system')).toBe('light');
   });
 
+  it('defaults to files only and persists the FreeCAD action', () => {
+    usePreferences.getState().reset();
+    expect(usePreferences.getState().freecadAfterBuild).toBe('files');
+    usePreferences.getState().setFreecadAfterBuild('live');
+    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"freecadAfterBuild":"live"');
+    usePreferences.getState().reset();
+  });
+
   it('clamps the panel width to 320–720', () => {
     usePreferences.getState().setPanelWidth(100);
     expect(usePreferences.getState().panelWidth).toBe(PANEL_MIN_WIDTH);

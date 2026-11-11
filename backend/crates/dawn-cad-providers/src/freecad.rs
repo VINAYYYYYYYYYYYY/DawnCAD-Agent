@@ -1371,7 +1371,8 @@ fn absolutize(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn discover_driver_sys_path() -> Vec<PathBuf> {
+/// Discover the adapter and development dependency paths used by FreeCAD.
+pub fn discover_driver_sys_path() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(directory) = std::env::current_dir() {
         roots.extend(directory.ancestors().map(Path::to_path_buf));

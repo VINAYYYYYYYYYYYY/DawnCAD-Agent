@@ -139,6 +139,7 @@ pub trait GeometryBackend: Send + Sync {
     fn open_design<'a>(
         &'a self,
         _design_id: &'a str,
+        _mode: &'a str,
     ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
         Box::pin(async { Err(BackendError::Unsupported("open_design".to_owned())) })
     }

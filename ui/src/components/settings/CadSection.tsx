@@ -4,6 +4,9 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { CadProviderRecord, IntegrationRecord } from '../../api/types';
 import { formatTimestamp } from '../../lib/format';
+import { usePreferences } from '../../state/preferences';
+import type { FreecadAfterBuild } from '../../state/preferences';
+import { Select } from '../shared/Select';
 import { useRouting } from '../../state/routing';
 import { Badge } from '../shared/Badge';
 import type { BadgeTone } from '../shared/Badge';
@@ -59,6 +62,8 @@ export function CadSection({
   onCadProviderChange,
   cadProbedAt,
 }: CadSectionProps) {
+  const afterBuild = usePreferences((state) => state.freecadAfterBuild);
+  const setAfterBuild = usePreferences((state) => state.setFreecadAfterBuild);
   const [probedAt, setProbedAt] = useState<string | null>(null);
   const [localCadId, setLocalCadId] = useState<string | null>(null);
   const previousLoading = useRef(cadLoading);
@@ -135,6 +140,11 @@ export function CadSection({
       title="CAD tools"
       description="Choose the tool that builds and measures your parts."
     >
+      <SettingsGroup title="After a FreeCAD build">
+        <Select label="After a FreeCAD build" ariaLabel="After a FreeCAD build" value={afterBuild}
+          onValueChange={(value) => setAfterBuild(value as FreecadAfterBuild)} placeholder="Files only"
+          options={[{ value: 'files', label: 'Files only' }, { value: 'open', label: 'Open in FreeCAD' }, { value: 'live', label: 'Build live in FreeCAD' }]} />
+      </SettingsGroup>
       <SettingsGroup
         title="Build targets"
         description="Applies to your next design request."

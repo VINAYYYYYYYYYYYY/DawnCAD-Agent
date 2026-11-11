@@ -14,6 +14,7 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export type Density = 'comfortable' | 'compact';
 export type StartupPreference = 'new' | 'restore';
 export type SendShortcut = 'enter' | 'mod-enter';
+export type FreecadAfterBuild = 'files' | 'open' | 'live';
 export type ChatTextSize = 'small' | 'default' | 'large';
 
 export const PREFERENCES_STORAGE_KEY = 'dawn-cad-studio.preferences.v1';
@@ -47,6 +48,8 @@ export interface PreferencesState {
   autoScroll: boolean;
   /** Show the real journal stage lines in the waiting row. */
   showStageLines: boolean;
+  freecadAfterBuild: FreecadAfterBuild;
+  setFreecadAfterBuild(value: FreecadAfterBuild): void;
   setTheme(theme: ThemePreference): void;
   setDensity(density: Density): void;
   setMotion(motion: MotionPreference): void;
@@ -89,6 +92,7 @@ interface PersistedPreferences {
   generationAnimations: boolean;
   autoScroll: boolean;
   showStageLines: boolean;
+  freecadAfterBuild: FreecadAfterBuild;
 }
 
 const DEFAULTS: PersistedPreferences = {
@@ -109,6 +113,7 @@ const DEFAULTS: PersistedPreferences = {
   generationAnimations: true,
   autoScroll: true,
   showStageLines: true,
+  freecadAfterBuild: 'files',
 };
 
 function clampWidth(width: number): number {
@@ -150,6 +155,7 @@ function readPersisted(): PersistedPreferences {
     if (typeof value !== 'object' || value === null) return { ...DEFAULTS };
     const record = value as Record<string, unknown>;
     return {
+      freecadAfterBuild: record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live' ? record['freecadAfterBuild'] : 'files',
       theme: isTheme(record['theme']) ? record['theme'] : DEFAULTS.theme,
       density: isDensity(record['density']) ? record['density'] : DEFAULTS.density,
       motion: isMotion(record['motion']) ? record['motion'] : DEFAULTS.motion,
@@ -278,6 +284,7 @@ export function resolveLegacyProvider(
 function persistCurrent(): void {
   const state = usePreferences.getState();
   writePersisted({
+    freecadAfterBuild: state.freecadAfterBuild,
     theme: state.theme,
     density: state.density,
     motion: state.motion,
@@ -301,6 +308,7 @@ function persistCurrent(): void {
 /** The theme, density and motion preferences (SPEC §2.1, §3.7, §8.4). */
 export const usePreferences = create<PreferencesState>()((set, get) => ({
   ...initial,
+  setFreecadAfterBuild: (freecadAfterBuild) => { set({ freecadAfterBuild }); persistCurrent(); },
   setTheme: (theme) => {
     set({ theme });
     persistCurrent();

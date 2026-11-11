@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({ getDrawing: vi.fn(), getSection: vi.fn() }));
 const scene = vi.hoisted(() => ({ createViewerScene: vi.fn() }));
 
 vi.mock('../../api/design', () => ({
+  freecadGuiAvailable: vi.fn().mockResolvedValue(false),
+  openInFreecad: vi.fn(),
   getDrawing: api.getDrawing,
   getSection: api.getSection,
   getDesign: vi.fn(() => new Promise(() => undefined)),
