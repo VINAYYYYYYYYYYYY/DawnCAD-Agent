@@ -629,7 +629,7 @@ fn normalize_body(id: &str, body: &str) -> Option<String> {
             // `preserve_order` that remove swaps the last key into the gap.
             key == "design_available"
                 || key == "geometry_worker"
-                || (key == "workspace_api_version" && *entry == Value::from(1))
+                || (key == "workspace_api_version" && entry.as_u64() == Some(1))
         } else {
             key == "design"
         };
