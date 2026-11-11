@@ -721,15 +721,16 @@ async function run() {
     'the exported CSV uses the same journal-derived label as the table',
   );
 
-  // A journal-only design opens the honest unavailable panel; no fetch route
-  // exists for a design the client never received.
+  // A journal-only design is fetched by id and opens with its real data.
   await journalRow.click();
   await page.waitForTimeout(200);
   await page.getByRole('button', { name: 'Open panel' }).click();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(1_500);
+  const journalPanel = await panel.innerText();
   check(
-    (await panel.innerText()).includes('Design not available in this session'),
-    'a journal-only design shows the honest unavailable panel',
+    !journalPanel.includes('Design not available in this session') &&
+      (journalOnlyLabel ? journalPanel.includes(journalOnlyLabel) : true),
+    'a journal-only design is loaded by id into the panel',
   );
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
