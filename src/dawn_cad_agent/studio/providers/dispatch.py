@@ -183,7 +183,7 @@ MAX_BUILD_REPAIR_SCHEMA_CHARS: Final[int] = 700
 #:
 #: The user's own request is appended unchanged and is not part of this bound,
 #: exactly like in the first design prompt.
-MAX_BUILD_REPAIR_PROMPT_CHARS: Final[int] = 9_000
+MAX_BUILD_REPAIR_PROMPT_CHARS: Final[int] = 10_000
 
 _SPILL_MARKER: Final[str] = "\n...\n"
 _SCRIPT_FEEDBACK_PREFIX: Final[str] = "the script you sent:\n"

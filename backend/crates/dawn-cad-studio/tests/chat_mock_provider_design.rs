@@ -1135,12 +1135,17 @@ async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections(
             {"op": "pocket"}
         ]})),
     );
+    transport.push_keyed(REVIEW_MARKER, review_reply(r#"{"review":{"ok":true}}"#));
     let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
 
     let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
     assert_eq!(response.status, 200);
     let document = response.json();
     let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        text.contains("Self-check: every part matches the plan."),
+        "{text}"
+    );
     let design = &document["design"];
     assert_eq!(design["verified"], true, "{text}");
     assert_eq!(design["measured"]["solid_count"], 3, "{text}");
@@ -1174,8 +1179,8 @@ async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections(
     let requests = transport.requests();
     assert_eq!(
         requests.len(),
-        5,
-        "one plan, three parts and one part repair"
+        6,
+        "one plan, three parts, one part repair and one self-check"
     );
     let repair = requests
         .iter()
@@ -1231,5 +1236,144 @@ async fn an_assembly_part_that_cannot_be_authored_builds_nothing() {
         "{text}"
     );
     assert!(text.contains("I still need the thread pitch."), "{text}");
+    server.stop().await;
+}
+
+const REVIEW_MARKER: &str = "You are Dawn CAD, checking an assembly";
+
+fn review_reply(review: &str) -> String {
+    format!("```json\n{review}\n```")
+}
+
+fn lifting_post_parts(transport: &ScriptedTransport, base_bore: f64) {
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 120},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": base_bore},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: column",
+        part_reply(serde_json::json!({"name": "column", "steps": [
+            {"op": "sketch", "plane": "XZ", "profile": "polygon",
+             "points": [[12, 0], [30, 0], [20, 80], [12, 80]]},
+            {"op": "revolve"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        part_reply(serde_json::json!({"name": "screw", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "extrude", "length": 150},
+            {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 8, "y": 140},
+            {"op": "pocket"}
+        ]})),
+    );
+}
+
+#[tokio::test]
+async fn a_three_part_script_is_sent_back_for_a_plan_and_built_part_by_part() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    // The model writes one script for three parts; the turn asks for a plan.
+    transport.push(
+        r#"```json
+{"script":{"summary":"three discs","components":[
+ {"name":"a","steps":[{"op":"sketch","profile":"circle","diameter":10},{"op":"extrude","length":2}]},
+ {"name":"b","steps":[{"op":"sketch","profile":"circle","diameter":10},{"op":"extrude","length":2}]},
+ {"name":"c","steps":[{"op":"sketch","profile":"circle","diameter":10},{"op":"extrude","length":2}]}]}}
+```"#,
+    );
+    transport.push(assembly_plan_reply());
+    lifting_post_parts(&transport, 22.0);
+    transport.push_keyed(REVIEW_MARKER, review_reply(r#"{"review":{"ok":true}}"#));
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(document["design"]["measured"]["solid_count"], 3, "{text}");
+    assert!(text.contains("Built as an assembly of 3 parts"), "{text}");
+    let replan = transport
+        .requests()
+        .iter()
+        .map(wire_content)
+        .find(|content| content.contains("YOUR PREVIOUS ANSWER WROTE ONE SCRIPT FOR 3 PARTS"))
+        .expect("the script is sent back for a plan");
+    assert!(replan.contains("three discs"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_self_check_rebuilds_the_part_it_names() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(assembly_plan_reply());
+    // The base bore is 20 mm, the same as the screw: the self-check sends the
+    // base back, and the second base has a 22 mm bore.
+    lifting_post_parts(&transport, 20.0);
+    transport.push_keyed(
+        REVIEW_MARKER,
+        review_reply(r#"{"review":{"fix":[{"part":"base","problem":"the 20 mm bore has no clearance for the 20 mm screw; make it 22 mm"}]}}"#),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 120},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 22},
+            {"op": "pocket"}
+        ]})),
+    );
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(document["design"]["verified"], true, "{text}");
+    assert!(
+        text.contains("Self-check found: base: the 20 mm bore"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Rebuilt base and built the assembly again."),
+        "{text}"
+    );
+    assert!(
+        !text.contains("with no clearance"),
+        "the second build fits: {text}"
+    );
+    // The second base has 2 mm more bore: pi * (11^2 - 10^2) * 10 less.
+    let pi = std::f64::consts::PI;
+    let full = pi * (35_000.0 + 80.0 / 3.0 * 1_900.0 - 11_520.0 + 15_000.0) - pi * 210.0;
+    let volume = document["design"]["measured"]["volume_mm3"]
+        .as_f64()
+        .unwrap_or_default();
+    assert!(
+        volume < full - 1.0 && volume > full - pi * 16.0 * 20.0,
+        "the rebuilt assembly volume {volume} is not just under {full}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_screw_jack_conversation_carries_the_standard_parts() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push("Which screw diameter do you want?");
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+    let response = chat_with_prompt(&server, "opencascade", "I want to design a screw jack").await;
+    assert_eq!(response.status, 200);
+    let first = wire_content(&transport.requests()[0]);
+    assert!(first.contains("STANDARD PARTS REFERENCE"));
+    assert!(first.contains("7 tommy bar"));
     server.stop().await;
 }

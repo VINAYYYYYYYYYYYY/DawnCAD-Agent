@@ -1,200 +1,137 @@
 # Dawn CAD Agent
 
-Local-first engineering design agent with a hardened Python core, an
-optional FreeCAD tool adapter, a native Rust Studio HTTP service and a
-desktop UI.
+A chat-first mechanical design agent. You describe a part or an assembly in
+chat, agree the dimensions with the agent, and a CAD engine builds it. The
+result is measured by that engine and exported as STEP.
 
-The Dawn CAD desktop client lives in [`ui/`](ui/): a React 19 +
-TypeScript frontend built with Vite, wrapped by an Electron shell
-(`ui/shell/`) and packaged from `ui/packaging/`. The Rust service can serve
-the built client itself with `--static-dist ui/dist`; the Electron shell
-starts its own backend and supplies the loopback base URL and token.
+## What it does
 
-## Architecture
+- **Chat or build.** The model decides from the conversation whether you are
+  asking a question or asking for a part. For a part, it works out the
+  dimensions with you first and builds only from values you stated or
+  accepted.
+- **Construction scripts.** The model writes a `ConstructionScript`, not CAD
+  code. The engines support these operations:
+  - sketches: rectangle, circle, polygon (3 to 64 points);
+  - extrude, pocket (through-all or to a depth);
+  - revolve: on XY or YZ about the Y axis, on XZ about the Z axis;
+  - cross holes: a pocket on another plane cuts straight through;
+  - helix, for an external thread;
+  - place and fuse, for assemblies.
 
-The native Rust Studio service (`backend/crates/dawn-cad-studio`) owns the HTTP
-boundary, the settings and token stores, the chat providers **and the
-geometry**. The geometry comes from the **real OpenCascade 7.9.3**, called
-through one narrow C++ adapter (`backend/crates/dawn-cad/src/ffi/adapter.cpp`)
-that never rewrites the kernel.
+  There are also three templates: `l_bracket`, `stepped_shaft` and
+  `housing_envelope`.
+- **Assemblies, part by part.** For three or more parts, the model sends an
+  assembly plan:
+  1. Each part is written in its own model call and checked for the features
+     the plan lists.
+  2. Dawn CAD places each part from the plan's connections (on a face of an
+     earlier part, or centred on a point in it).
+  3. A fit check reports overlaps and fits with no clearance.
+  4. After the build, a self-check compares the result with the plan and
+     rebuilds the parts it names, once.
 
-The Python tree (`src/dawn_cad_agent/`, including the Python Studio reference
-server and the `cadquery-ocp` bindings) is the **development-only
-reference**: it is the parity oracle the differential harnesses compare the
-Rust backend against, and the optional fallback geometry worker. It is
-**not** the product runtime.
+  Conversations about standard mechanisms carry a reference of their usual
+  parts. These are offered to you as suggestions. The mechanisms are a screw
+  jack, machine vice, flanged coupling, plummer block, knuckle joint, cotter
+  joint, stuffing box and tailstock.
+- **CAD engines.** You choose the engine; there is no automatic fallback.
+  - `freecad`: FreeCAD 1.x in a separate process.
+  - `opencascade`: the built-in OpenCascade 7.9.3 kernel, opt-in.
+  - `solidedge`: through a Windows bridge. It refuses polygons, XZ revolves,
+    cross holes and threads.
+- **Chat models.** Models are reached over HTTP with API keys only. The
+  registry has 23 providers: OpenCode Go and Zen, Anthropic, OpenAI, Google
+  Gemini, Amazon Bedrock, Vercel AI Gateway, OpenRouter, DeepSeek, xAI,
+  Mistral, Groq, Azure OpenAI, Together, Fireworks, Cerebras, Moonshot, Z.ai,
+  Qwen and MiniMax, plus Ollama and LM Studio on this machine, and an offline
+  helper. A remote call needs `allow_remote` consent. OpenAI-compatible
+  providers are streamed. See
+  [docs/studio-providers.md](docs/studio-providers.md).
+- **Workspaces.** These hold persistent models, agent proposals you approve
+  or reject, parameter-edit previews, and model undo and redo. See
+  [docs/workspaces.md](docs/workspaces.md).
 
-Dawn CAD's agent is chat-first. A chat turn captures the engineering
-intent, and a CAD tool builds the design. The conversation is the centre of
-the screen; a drawing appears only after a CAD tool has built something, and
-setup/developer data (journal, providers, sliders) stays behind on-demand
-panels. [docs/ui-design-dna.md](docs/ui-design-dna.md) records the visual
-language the UI follows.
+What "verified" means: the B-Rep is valid and the solid count is as expected.
+It is not an engineering check. Dawn CAD runs no FEA or CFD and reports no
+stresses or safety factors.
 
-## Chat-first agent with a geometry backend
-
-The service is a single HTTP surface with cooperating capabilities:
-
-1. **Agent chat.** The conversational surface is where engineering intent is
-   captured and reasoned about: part sizing, geometry and tolerance
-   discussion, workflow planning, and the choice of an external CAD/CAE suite
-   to hand off to. Chat is a text surface. It never evaluates prompt text as
-   code, and it never fabricates analysis results (see the honesty disclaimer
-   below).
-2. **OpenCascade geometry, estimation and neutral-file handoff.** The
-   backend builds parametric geometry from agreed dimensions, reports a
-   nominal bounding envelope and nominal analytical volume and surface-area
-   estimates, produces meshes for a client to render, and exports neutral
-   files.
-
-### Nominal geometry estimates
-
-For the active primitive the service presents nominal analytical estimates
-derived from the same validated parameters the preview mesh uses:
-
-| Estimate | Units |
-|---|---|
-| Volume | `mm³` and `cm³` |
-| Surface area | `mm²` and `cm²` |
-| Bounding envelope (width × height × depth) | `mm` |
-| Envelope volume | `mm³` |
-
-These are closed-form, ideal-primitive values — a sizing aid, not an
-analysis result. The bounding envelope is the axis-aligned extent of the
-mesh, and the server re-derives it from the mesh it returns (`GET`/`POST`
-preview responses carry `bounds`, the mesh, and the engine name). Exact
-B-rep mass properties (`volume` / `area`) are confirmed through OpenCascade's
-`BRepGProp` when the `[geometry]` extra is installed. The estimates never
-replace a solver: they are not stresses, displacements, factors of safety,
-or certification.
-
-See [docs/studio.md](docs/studio.md) for the service and estimation details,
-and [docs/studio-limitations.md](docs/studio-limitations.md) for the precise
-limits of every number the studio reports.
+These are not supported: fillets, chamfers, internal threads, square thread
+profiles, knurling, slots, and rotating a part when it is placed.
 
 ## Repository layout
 
-| Path | What lives there |
+| Path | Contents |
 |---|---|
-| `src/dawn_cad_agent/` | Core agent (kernel, domains, persistence, API, CLI) and the **development-only** Python Studio reference |
-| `backend/crates/` | The native Rust runtime: `dawn-cad-studio` (the Studio HTTP service), `dawn-cad` (the OpenCascade adapter), `dawn-cad-providers`, `dawn-cad-design-intent`, `dawn-cad-studio-journal` |
-| `ui/` | The React/TypeScript Studio client, the Electron shell (`ui/shell/`) and the Linux packaging (`ui/packaging/`) |
-| `adapters/freecad/` | Optional FreeCAD adapter (separate distribution) |
-| `tests/` | Core test suite |
-| `docs/` | Product documentation |
-| `.github/workflows/` | CI (backend and Python tests only, no API/credentials) |
+| `backend/crates/` | The Rust runtime (24 crates). The main ones are listed below. |
+| `ui/` | The desktop client (React 19, TypeScript, Vite), its Electron shell in `ui/shell/`, and Linux AppImage packaging in `ui/packaging/linux/` |
+| `adapters/freecad/` | The FreeCAD adapter run by the `freecad` engine |
+| `adapters/solidedge/`, `adapters/solidedge-bridge/` | The Solid Edge compiler and the Windows bridge |
+| `src/dawn_cad_agent/` | The Python reference: the shared contracts, the FreeCAD-side script contract, and a Python Studio server that the Rust backend is tested against |
+| `tests/` | Python tests |
+| `docs/` | Documentation and the architecture decision records in `docs/adr/` |
+| `.github/workflows/` | CI: `studio.yml` (Rust, Python and FreeCAD adapter tests) and `solidedge.yml` (bridge tests) |
 
-## Quick start
+The main Rust crates:
+- `dawn-cad-studio`: the HTTP service, settings, chat providers, design turns and assemblies;
+- `dawn-cad`: the OpenCascade adapter, through `src/ffi/adapter.cpp`;
+- `dawn-cad-contracts`: the construction-script contract;
+- `dawn-cad-design-intent`: the design instruction and its validation;
+- `dawn-cad-providers`: the FreeCAD and Solid Edge connections;
+- `dawn-cad-studio-journal`: the event journal.
 
-### Core agent
+## Build and run
 
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,serve]"
-uvicorn app:app --factory --app-dir src/dawn_cad_agent/api --host 127.0.0.1 --port 8765
-```
-
-### Dawn CAD backend (developer mode) — the native Rust service
+The Rust service needs OpenCascade 7.9 headers and libraries:
 
 ```bash
 cd backend
 cargo build --release -p dawn-cad-studio --locked
 cd ..
-
-export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef     # 16–128 characters
-backend/target/release/dawn-cad-studio \
-  --host 127.0.0.1 --port 8765 \
+export DAWN_CAD_STUDIO_TOKEN=devtoken-0123456789abcdef   # 16 to 128 characters
+backend/target/release/dawn-cad-studio --host 127.0.0.1 --port 8765 \
   --data-dir /tmp/dawn-cad-studio-data
 ```
 
-### Dawn CAD desktop UI
-
-The client talks to the loopback service through `/api/studio`; the Electron
-shell starts the backend and supplies the base URL and token. For a browser
-build, build the UI and let the backend serve it:
+The desktop client:
 
 ```bash
 cd ui
 npm install
-npm run build                 # typechecks, then writes ui/dist
-cd ..
-backend/target/release/dawn-cad-studio \
-  --host 127.0.0.1 --port 8765 \
-  --static-dist ui/dist
-# open http://127.0.0.1:8765 and paste the token
+npm run build            # type-checks, then writes ui/dist
+npm run dev              # dev server on :5173, proxies /api to the backend
+npm run desktop          # Electron shell against a development backend
+npm test                 # unit tests
 ```
 
-For live development, `npm run dev` serves the client on `:5173` and proxies
-`/api` to `DAWN_CAD_STUDIO_DEV_BACKEND` (`http://127.0.0.1:8765` by default).
-`npm run desktop` launches the Electron shell against a development backend;
-see [ui/shell/README.md](ui/shell/README.md).
+The service can serve the built client itself with `--static-dist ui/dist`.
 
-### The Python Studio reference server (development only)
-
-The Python reference server serves the same public API without the Rust
-service in front. It is the **parity oracle** the differential harnesses
-compare against — it is not the product runtime.
+The AppImage:
 
 ```bash
-pip install -e ".[serve,geometry]"
+bash ui/packaging/linux/build-appimage.sh   # stage, package, headless smoke test
+```
 
-DAWN_CAD_STUDIO_PYTHON="$PWD/.venv/bin/python" \
-  python -m dawn_cad_agent.studio --host 127.0.0.1 --port 8765
+The Python reference:
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,serve,geometry]"
+python -m pytest -q
 ```
 
 ## Documentation
 
-- [docs/workspaces.md](docs/workspaces.md) — persistent model workspaces, reviewed agent proposals, parameter-edit previews, approval/rejection and model undo/redo.
-- [docs/ui-design-dna.md](docs/ui-design-dna.md) — the visual language the Studio desktop UI follows (vibe and DNA).
-- [docs/studio.md](docs/studio.md) — the Studio HTTP service and the OpenCascade geometry, estimation and handoff backend, with honest limits.
-- [docs/studio-providers.md](docs/studio-providers.md) — provider story.
-- [docs/studio-limitations.md](docs/studio-limitations.md) — limitations, engineering safety, nominal-estimate limits, testing.
-- [docs/how-to-read.md](docs/how-to-read.md) — how to read the core code.
-- [docs/architecture-report.md](docs/architecture-report.md) — full architecture report.
-- [docs/adr/](docs/adr/) — architecture decision records.
-- [docs/threat-model.md](docs/threat-model.md) — security threat model.
-- [docs/verification-report.md](docs/verification-report.md) — verification claims and residual risks.
+- [docs/construction-semantics.md](docs/construction-semantics.md): planes, cuts, revolves, polygons and cross holes, exactly as the engines build them
+- [docs/cad-providers.md](docs/cad-providers.md): the CAD engines
+- [docs/studio-providers.md](docs/studio-providers.md): the chat providers, keys and safety limits
+- [docs/studio.md](docs/studio.md) and [docs/rust-studio.md](docs/rust-studio.md): the Studio service
+- [docs/workspaces.md](docs/workspaces.md): workspaces and proposals
+- [docs/studio-limitations.md](docs/studio-limitations.md): limits of every reported number
+- [docs/threat-model.md](docs/threat-model.md): security model
+- [docs/adr/](docs/adr/): architecture decision records
 
-## Honesty disclaimer
+## Licence
 
-Dawn CAD is a preview build. The native Rust Studio service and the
-Python reference are honest about what they do and what they do not do:
-
-- The agent chat is a text surface, not a code interpreter: prompts sent to
-  any provider are returned as text and are never evaluated as Python, CSG,
-  or any other instruction language.
-- The geometry backend's volume, surface-area, and bounding-envelope figures
-  are **nominal analytical estimates** of the ideal primitive, not solver
-  output. They are not stresses, displacements, factors of safety, or
-  certification, and no FEA/CFD result is ever fabricated.
-- Dawn CAD talks to language models **only over HTTP with API keys**. The
-  registry has 23 providers: OpenCode Go and Zen, Anthropic, OpenAI, Google
-  Gemini, Amazon Bedrock, Vercel AI Gateway, OpenRouter, DeepSeek, xAI,
-  Mistral, Groq, Azure OpenAI, Together, Fireworks, Cerebras, Moonshot, Z.ai,
-  Qwen, MiniMax, plus Ollama and LM Studio on this machine (no key) and the
-  offline deterministic helper. Every endpoint is fixed; local providers are
-  loopback-only. Every route that leaves the machine needs the operator's
-  `allow_remote` consent. The CLI routes (Claude Code, Codex, OpenCode CLI,
-  `dsh`) were removed on 2026-11-10. See
-  [docs/studio-providers.md](docs/studio-providers.md).
-- Native vendor connectors (SOLIDWORKS, Solid Edge, AutoCAD, Fusion) are not
-  implemented. The service reports each tool's status honestly and produces
-  neutral-file handoffs (STL / STEP) where supported. There is no
-  **commercial** CAD automation and no solver automation; the only geometry
-  the service builds itself is the native OpenCascade path, and the Solid Edge
-  bridge has never executed a build on any host.
-- Analysis solvers (ANSYS Mechanical, Abaqus, COMSOL, Simcenter Nastran,
-  Altair OptiStruct) are listed as representative target integrations, not as
-  ranked top-five or evidence-backed market leaders.
-- Exact STEP export in the native service uses the **native OpenCascade
-  7.9.3** through the Rust `dawn-cad` adapter; the `cadquery-ocp` binding
-  belongs to the **development-only Python reference**.
-
-See [docs/studio-limitations.md](docs/studio-limitations.md) for the full
-list and engineering safety guidance.
-
-## License
-
-The core is offered under the project's existing licence. The FreeCAD
-adapter inherits FreeCAD's LGPL-2.0-only terms through its system dependency.
-See the repository `LICENSE` if present.
+There is no licence file in this repository. The FreeCAD adapter runs
+FreeCAD, which is distributed under its own LGPL licence.

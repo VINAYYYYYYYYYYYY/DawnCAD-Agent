@@ -77,7 +77,7 @@ A pocket on the plane of the sketch that made its component's solid opens on the
 
 A helix adds a thread ring of max(1, 0.08 x diameter) mm outside its diameter, from z = 0.5 to its length, about the Z axis; a nut or bore it passes through must be wider than that. There are no chamfers, fillets, slots or internal threads. When the part needs one of these, say so before building and ask whether and how to approximate it. Build an approximation only after the user accepts it, and name it in the prose. Every pocket must cut into material that its own component already has at that step; a cut where the component has no material removes nothing, and the build is rejected. A design may use up to 500 steps in total across up to 64 components, and one component may use all of them. Each solid body is one component: do not split a body into components just to save steps; split it only to stack a top-face recess as above.
 
-Assemblies: for a design of three or more parts that connect (a screw jack, a vice, a pulley block, a housing with its cover and shaft), do not write the script yourself. Return one fenced json block holding {"assembly_plan":{"summary":"...","parts":[...]}}; Dawn CAD builds each part on its own, places the parts from the connections you state, and checks them. Each part is {"name","spec","features","place"}: name is a component name; spec is everything needed to build that part alone (every agreed dimension, bore, hole, thread, taper and flat, in mm, and the clearance to its neighbours); features lists those of thread, cross_hole, polygon, hole, taper the part must have, and each is checked; place is {"at":[x,y,z]} for the first part, and for every later part {"on":"<an earlier part>","face":"top","inset":0,"offset":[0,0,0]}: the part is centred on that face of the earlier part (top +Z, bottom -Z, right +X, left -X, back +Y, front -Y) and touches it, sunk in by inset mm and then moved by offset. An optional "fuse":[["a","b"]] lists parts that are one solid. One or two parts stay a script.
+Assemblies: for a design of three or more parts that connect (a screw jack, a vice, a pulley block, a housing with its cover and shaft), do not write the script yourself. Return one fenced json block holding {"assembly_plan":{"summary":"...","parts":[...]}}; Dawn CAD builds each part on its own, places the parts from the connections you state, and checks them. Each part is {"name","spec","features","place"}: name is a component name; spec is everything needed to build that part alone (every agreed dimension, bore, hole, thread, taper and flat, in mm, and the clearance to its neighbours); features lists those of thread, cross_hole, polygon, hole, taper the part must have, and each is checked; place is {"at":[x,y,z]} for the first part, and for every later part {"on":"<an earlier part>","face":"top","inset":0,"offset":[0,0,0]}: the part is centred on that face of the earlier part (top +Z, bottom -Z, right +X, left -X, back +Y, front -Y) and touches it, sunk in by inset mm and then moved by offset; or {"in":"<an earlier part>","centre":[x,y,z]}: the part's centre goes to that point of the earlier part's own coordinates, where every part stands on z = 0 centred on x = y = 0. Place a pin or bar through a hole with "in" and the hole's centre, and state hole heights in each spec in the part's own coordinates. An optional "fuse":[["a","b"]] lists parts that are one solid. One or two parts stay a script.
 
 Never use a dimension the user did not state or accept: no guessed thickness, diameter, spacing, radius or angle. You may compute coordinates from stated positions, such as a hole centre given as an edge distance. Never state a volume, surface area, or envelope as a result; the geometry kernel measures those. Include material, tolerances or a label only when the user stated them.
 
@@ -652,7 +652,7 @@ pub const MAX_BUILD_REPAIR_SCHEMA_CHARS: usize = 700;
 /// The script is bounded separately by [`MAX_BUILD_REPAIR_SCRIPT_CHARS`], and
 /// the user's own request is appended unchanged and is not part of this bound,
 /// exactly like in the first design prompt.
-pub const MAX_BUILD_REPAIR_PROMPT_CHARS: usize = 9_000;
+pub const MAX_BUILD_REPAIR_PROMPT_CHARS: usize = 10_000;
 
 const SPILL_MARKER: &str = "\n...\n";
 const SCRIPT_FEEDBACK_PREFIX: &str = "the script you sent:\n";
@@ -1843,7 +1843,18 @@ where
         .map_err(DesignTurnError::Backend)?;
     let schema_text = String::from_utf8(schema.body).unwrap_or_default();
     let started = Instant::now();
-    let first_prompt = design_prompt_with_history(prompt, &schema_text, base, history);
+    let mut first_prompt = design_prompt_with_history(prompt, &schema_text, base, history);
+    // A conversation about a standard mechanism carries its usual parts, so
+    // the agreed parts list is the whole mechanism, not the few parts the
+    // model happens to think of.
+    let mut texts: Vec<&str> = history
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect();
+    texts.push(prompt);
+    if let Some(reference) = assembly::mechanism_reference(&texts) {
+        first_prompt = format!("{first_prompt}\n\n{reference}");
+    }
     let first = call(first_prompt.clone())
         .await
         .map_err(DesignTurnError::Provider)?;
@@ -1875,6 +1886,7 @@ where
                     started,
                 },
                 &first,
+                ChatUsage::NONE,
                 plan,
                 &mut call,
             )
@@ -1886,6 +1898,7 @@ where
     // spend another one.
     let mut validation_repair_spent = false;
     let mut build_repair_spent = false;
+    let mut intent_reply = first.reply.clone();
     let intent = match validate_reply(backend, &first.reply).await {
         Ok(intent) => Some(intent),
         Err(first_error) => {
@@ -1917,6 +1930,7 @@ where
                     usage,
                 });
             }
+            intent_reply = repair.reply.clone();
             match validate_reply(backend, &repair.reply).await {
                 Ok(intent) => Some(intent),
                 Err(second_error) => {
@@ -1943,6 +1957,38 @@ where
         model: Some(first.model.clone()),
         usage,
     };
+    if let Some(intent) = &intent {
+        let count = assembly::script_component_count(intent);
+        if base.is_none() && count >= assembly::MIN_PLAN_PARTS {
+            // Three or more parts in one script: the details are what a
+            // single reply drops, so ask once for the plan instead.
+            if let Ok(replan) = call(assembly::plan_request_prompt(
+                &first_prompt,
+                count,
+                &intent_reply,
+            ))
+            .await
+            {
+                if let Some(plan) = assembly::plan_in_reply(&replan.reply) {
+                    return assembly_design_turn(
+                        backend,
+                        AssemblyTurn {
+                            prompt,
+                            cad_provider,
+                            first_prompt: &first_prompt,
+                            started,
+                        },
+                        &replan,
+                        turn.usage,
+                        plan,
+                        &mut call,
+                    )
+                    .await;
+                }
+                turn.usage = turn.usage.merge(replan.usage);
+            }
+        }
+    }
     if let Some(intent) = intent {
         let build = finish_design(backend, &intent, cad_provider, &mut turn).await?;
         if !validation_repair_spent && !build_repair_spent {
@@ -2172,6 +2218,11 @@ async fn finish_design(
                 .map(str::to_owned);
             let summary = measured_summary(&design);
             turn.text = join_text(&[&turn.text, &summary]);
+            let notes = assembly::script_fit_notes(intent);
+            if !notes.is_empty() {
+                let checked = format!("Fit check: {}", notes.join(" "));
+                turn.text = join_text(&[&turn.text, &checked]);
+            }
             turn.design = Some(design.clone());
             turn.design_id = design_id;
             Ok(BuildOutcome::Built(design))
@@ -2260,6 +2311,7 @@ async fn assembly_design_turn<F, Fut>(
     backend: &dyn GeometryBackend,
     context: AssemblyTurn<'_>,
     first: &ChatOutcome,
+    prior: ChatUsage,
     plan: Result<AssemblyPlan, String>,
     call: &mut F,
 ) -> Result<DesignTurn, DesignTurnError>
@@ -2267,7 +2319,7 @@ where
     F: FnMut(String) -> Fut,
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
-    let mut usage = first.usage;
+    let mut usage = prior.merge(first.usage);
     let mut model = first.model.clone();
     let mut prose = plan_prose(&first.reply);
     let no_build = |text: String, usage: ChatUsage, model: String| DesignTurn {
@@ -2444,8 +2496,9 @@ where
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let lead = join_text(&[&prose, &built]);
     let mut turn = DesignTurn {
-        text: join_text(&[&prose, &built]),
+        text: lead.clone(),
         design: None,
         design_id: None,
         design_requested: true,
@@ -2453,12 +2506,174 @@ where
         model: Some(model),
         usage,
     };
-    finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
-    if !notes.is_empty() {
-        let checked = format!("Fit check: {}", notes.join(" "));
-        turn.text = join_text(&[&turn.text, &checked]);
+    let build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
+    if matches!(build, BuildOutcome::Built(_))
+        && context.started.elapsed().as_secs() <= ASSEMBLY_REVIEW_DEADLINE_SECONDS
+    {
+        let checked = Checked {
+            plan: &plan,
+            translations: &translations,
+            notes: &notes,
+            lead: &lead,
+        };
+        self_check(backend, &context, &checked, &components, &mut turn, call).await?;
     }
     Ok(turn)
+}
+
+/// The latest turn time at which the self-check may start: its review call,
+/// one round of part calls and one more build must still fit the budget.
+pub const ASSEMBLY_REVIEW_DEADLINE_SECONDS: u64 = crate::providers::design_turn_budget_seconds()
+    - 2 * crate::providers::remote::STREAM_WALL_TIMEOUT_SECONDS
+    - crate::providers::remote::DESIGN_BUILD_TIMEOUT_SECONDS;
+
+/// What the self-check reviews: the first build's plan, layout and notes.
+struct Checked<'a> {
+    plan: &'a AssemblyPlan,
+    translations: &'a [[f64; 3]],
+    notes: &'a [String],
+    lead: &'a str,
+}
+
+/// Review the built assembly against its plan and rebuild the parts the
+/// review sends back, once.
+///
+/// The model gets the plan, each part's placed box and features, and the fit
+/// check, and names the parts that do not match. Those parts are authored
+/// again with the named problem, the assembly is placed and built again, and
+/// the second build replaces the first only when it builds. A review that
+/// fails, finds nothing, or whose parts cannot be rebuilt leaves the first
+/// build in place: the self-check can improve a result but never lose one.
+async fn self_check<F, Fut>(
+    backend: &dyn GeometryBackend,
+    context: &AssemblyTurn<'_>,
+    checked: &Checked<'_>,
+    components: &[Value],
+    turn: &mut DesignTurn,
+    call: &mut F,
+) -> Result<(), DesignTurnError>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    let plan = checked.plan;
+    let Ok(review) = call(assembly::review_prompt(
+        plan,
+        components,
+        checked.translations,
+        checked.notes,
+        context.prompt,
+    ))
+    .await
+    else {
+        return Ok(());
+    };
+    turn.usage = turn.usage.merge(review.usage);
+    let Some(fixes) = assembly::review_fixes(&review.reply, plan) else {
+        return Ok(());
+    };
+    if fixes.is_empty() {
+        turn.text = join_text(&[&turn.text, "Self-check: every part matches the plan."]);
+        return Ok(());
+    }
+    let found = format!(
+        "Self-check found: {}.",
+        fixes
+            .iter()
+            .map(|(index, problem)| format!("{}: {problem}", plan.parts[*index].name))
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    let futures: Vec<Fut> = fixes
+        .iter()
+        .map(|(index, problem)| {
+            let previous = serde_json::json!({"component": components[*index]}).to_string();
+            call(assembly::part_repair_prompt(
+                plan,
+                *index,
+                context.prompt,
+                problem,
+                &previous,
+            ))
+        })
+        .collect();
+    let replies = join_all(futures).await;
+    let mut revised = components.to_vec();
+    let mut rebuilt = Vec::new();
+    for ((index, _), reply) in fixes.iter().zip(replies) {
+        let Ok(reply) = reply else {
+            continue;
+        };
+        turn.usage = turn.usage.merge(reply.usage);
+        if let Ok(component) = author_part(backend, plan, *index, &reply.reply).await {
+            revised[*index] = component;
+            rebuilt.push(plan.parts[*index].name.clone());
+        }
+    }
+    let keep_first = |turn: &mut DesignTurn, why: &str| {
+        turn.text = join_text(&[&turn.text, &found, why]);
+    };
+    if rebuilt.is_empty() {
+        keep_first(
+            turn,
+            "Those parts could not be authored again, so the first build stands.",
+        );
+        return Ok(());
+    }
+    let Some(geometry) = revised
+        .iter()
+        .map(assembly::part_geometry)
+        .collect::<Option<Vec<_>>>()
+    else {
+        keep_first(
+            turn,
+            "A revised part had no measurable solid, so the first build stands.",
+        );
+        return Ok(());
+    };
+    let translations = assembly::layout(plan, &geometry);
+    let intent_value = assembly::assembled_intent(plan, &revised, &translations);
+    let Ok(intent) = validate_reply(backend, &intent_value.to_string()).await else {
+        keep_first(
+            turn,
+            "The revised assembly was refused, so the first build stands.",
+        );
+        return Ok(());
+    };
+    let fixed = format!(
+        "Rebuilt {} and built the assembly again.",
+        rebuilt.join(", ")
+    );
+    let mut second = DesignTurn {
+        text: join_text(&[checked.lead, &found, &fixed]),
+        design: None,
+        design_id: None,
+        design_requested: true,
+        missing: Vec::new(),
+        model: turn.model.clone(),
+        usage: ChatUsage::NONE,
+    };
+    match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
+        BuildOutcome::Built(design) => {
+            turn.design_id = design
+                .get("design_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            turn.design = Some(design);
+            turn.text = second.text;
+        }
+        BuildOutcome::Refused(failure) => {
+            keep_first(
+                turn,
+                &format!(
+                    "The rebuild was refused ({}), so the first build stands.",
+                    failure.summary()
+                ),
+            );
+        }
+        BuildOutcome::NoProvider => {}
+    }
+    Ok(())
 }
 
 /// The prose of a plan reply, without the placeholder an empty one gets.
@@ -2589,7 +2804,7 @@ mod tests {
             DESIGN_INTENT_INSTRUCTION
                 .contains("Every pocket must cut into material that its own component already has")
         );
-        assert!(DESIGN_INTENT_INSTRUCTION.len() < 8_000);
+        assert!(DESIGN_INTENT_INSTRUCTION.len() < 9_000);
     }
 
     #[test]

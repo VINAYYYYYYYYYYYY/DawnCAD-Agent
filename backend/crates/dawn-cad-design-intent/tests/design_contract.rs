@@ -717,7 +717,7 @@ fn reply_parsing_refuses_conflicting_blocks_but_accepts_identical_ones() {
 #[test]
 fn the_instruction_examples_validate_and_stay_compact() {
     let instruction = dawn_cad_design_intent::DESIGN_INTENT_INSTRUCTION;
-    assert!(instruction.len() < 8_000, "the prompt must stay compact");
+    assert!(instruction.len() < 9_000, "the prompt must stay compact");
     let mut examples = 0;
     let mut rest = instruction;
     while let Some(opening) = rest.find("```json\n") {

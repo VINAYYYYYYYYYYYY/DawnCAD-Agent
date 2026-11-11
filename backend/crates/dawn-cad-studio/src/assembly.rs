@@ -105,6 +105,14 @@ impl Face {
 pub enum Placement {
     /// The part's own origin goes to this point.
     At([f64; 3]),
+    /// The part's box centre goes to a point given in an earlier part's own
+    /// coordinates, such as the centre of a hole a bar passes through.
+    In {
+        /// The earlier part.
+        parent: String,
+        /// The point in the earlier part's own coordinates.
+        centre: [f64; 3],
+    },
     /// The part is centred on a face of an earlier part and touches it.
     On {
         /// The earlier part.
@@ -296,11 +304,34 @@ fn parse_place(
         Some(_) => return Err(format!("part '{name}' place must be an object")),
     };
     for key in map.keys() {
-        if !["at", "on", "face", "inset", "offset"].contains(&key.as_str()) {
+        if ![
+            "at", "on", "face", "inset", "offset", "in", "centre", "center",
+        ]
+        .contains(&key.as_str())
+        {
             return Err(format!(
-                "part '{name}' place has an unknown field '{key}'; use at, or on, face, inset and offset"
+                "part '{name}' place has an unknown field '{key}'; use at; or in and centre; or on, face, inset and offset"
             ));
         }
+    }
+    if let Some(parent) = map.get("in") {
+        let Some(parent) = parent.as_str() else {
+            return Err(format!("part '{name}' place in must name an earlier part"));
+        };
+        if !earlier.iter().any(|part| part.name == parent) {
+            return Err(format!(
+                "part '{name}' is placed in '{parent}', which is not an earlier part; list a part after the part it is placed in"
+            ));
+        }
+        let Some(centre) = map.get("centre").or_else(|| map.get("center")) else {
+            return Err(format!(
+                "part '{name}' placed in '{parent}' needs a centre [x, y, z] in '{parent}' own coordinates"
+            ));
+        };
+        return Ok(Placement::In {
+            parent: parent.to_owned(),
+            centre: vector(centre, &format!("part '{name}' centre"))?,
+        });
     }
     if let Some(at) = map.get("at") {
         if map.contains_key("on") {
@@ -450,7 +481,7 @@ pub fn part_prompt(plan: &AssemblyPlan, index: usize, request: &str) -> String {
         .parts
         .iter()
         .filter_map(|other| match &other.place {
-            Placement::On { parent, .. } if parent == &part.name => {
+            Placement::On { parent, .. } | Placement::In { parent, .. } if parent == &part.name => {
                 Some(format!("{} ({})", other.name, placement_text(&other.place)))
             }
             _ => None,
@@ -497,6 +528,10 @@ pub fn plan_repair_prompt(base_prompt: &str, error: &str, previous: &str) -> Str
 fn placement_text(place: &Placement) -> String {
     match place {
         Placement::At([x, y, z]) => format!("its origin at ({x}, {y}, {z})"),
+        Placement::In {
+            parent,
+            centre: [x, y, z],
+        } => format!("centred on the point ({x}, {y}, {z}) of {parent}'s own coordinates"),
         Placement::On {
             parent,
             face,
@@ -756,6 +791,10 @@ pub struct Hole {
     pub space: Aabb,
     /// The axis the hole runs along.
     pub axis: usize,
+    /// The one solid of its part this hole is inside, when it is the bore of
+    /// that solid alone (a revolve band or a thread ring) rather than a cut
+    /// through the whole part.
+    pub owner: Option<usize>,
 }
 
 /// The analytic shape of one part in its own coordinates.
@@ -779,6 +818,7 @@ impl PartGeometry {
                 .map(|hole| Hole {
                     space: hole.space.shifted(by),
                     axis: hole.axis,
+                    owner: hole.owner,
                 })
                 .collect(),
             bounds: self.bounds.shifted(by),
@@ -886,7 +926,8 @@ pub fn part_geometry(component: &Value) -> Option<PartGeometry> {
                 } else {
                     for (solid, bore) in revolved_bands(sketch_plane, sketch)? {
                         solids.push(solid);
-                        if let Some(bore) = bore {
+                        if let Some(mut bore) = bore {
+                            bore.owner = Some(solids.len() - 1);
                             holes.push(bore);
                         }
                     }
@@ -903,10 +944,21 @@ pub fn part_geometry(component: &Value) -> Option<PartGeometry> {
             "helix" => {
                 let diameter = field(step, "diameter")?;
                 let length = field(step, "length")?;
-                let radius = diameter / 2.0 + (diameter * 0.08).max(1.0);
+                // The thread is a ring from the diameter outwards, not a disc.
+                let inner = diameter / 2.0;
+                let radius = inner + (diameter * 0.08).max(1.0);
+                let top = length.max(0.5);
                 solids.push(Aabb {
                     min: [-radius, -radius, 0.0],
-                    max: [radius, radius, length.max(0.5)],
+                    max: [radius, radius, top],
+                });
+                holes.push(Hole {
+                    space: Aabb {
+                        min: [-inner, -inner, 0.0],
+                        max: [inner, inner, top],
+                    },
+                    axis: 2,
+                    owner: Some(solids.len() - 1),
                 });
             }
             _ => {}
@@ -934,6 +986,7 @@ pub fn part_geometry(component: &Value) -> Option<PartGeometry> {
         holes.push(Hole {
             space: planar_box(sketch_plane, extent, along),
             axis: n_axis,
+            owner: None,
         });
     }
     Some(PartGeometry {
@@ -1040,7 +1093,11 @@ fn revolved_bands(sketch_plane: &str, sketch: &Value) -> Option<Vec<(Aabb, Optio
             ),
         };
         let axis = if sketch_plane == "XZ" { 2 } else { 1 };
-        let bore = (inner.is_finite() && inner > TOUCH_MM).then_some(Hole { space: bore, axis });
+        let bore = (inner.is_finite() && inner > TOUCH_MM).then_some(Hole {
+            space: bore,
+            axis,
+            owner: None,
+        });
         bands.push((solid, bore));
     }
     (!bands.is_empty()).then_some(bands)
@@ -1063,6 +1120,15 @@ pub fn layout(plan: &AssemblyPlan, geometry: &[PartGeometry]) -> Vec<[f64; 3]> {
         let own = geometry[index].bounds;
         let translation = match &part.place {
             Placement::At(point) => *point,
+            Placement::In { parent, centre } => {
+                let parent_index = plan
+                    .parts
+                    .iter()
+                    .position(|other| &other.name == parent)
+                    .unwrap_or(0);
+                let base = translations[parent_index];
+                std::array::from_fn(|axis| base[axis] + centre[axis] - own.centre(axis))
+            }
             Placement::On {
                 parent,
                 face,
@@ -1107,20 +1173,31 @@ pub fn overlap_notes(
     geometry: &[PartGeometry],
     translations: &[[f64; 3]],
 ) -> Vec<String> {
+    let names: Vec<String> = plan.parts.iter().map(|part| part.name.clone()).collect();
+    named_overlap_notes(&names, &plan.fuse, geometry, translations)
+}
+
+/// The overlap check over named parts and their fuse groups.
+#[must_use]
+pub fn named_overlap_notes(
+    names: &[String],
+    fuse: &[Vec<String>],
+    geometry: &[PartGeometry],
+    translations: &[[f64; 3]],
+) -> Vec<String> {
     let placed: Vec<PartGeometry> = geometry
         .iter()
         .zip(translations)
         .map(|(part, translation)| part.shifted(*translation))
         .collect();
     let fused = |a: &str, b: &str| {
-        plan.fuse
-            .iter()
+        fuse.iter()
             .any(|group| group.iter().any(|n| n == a) && group.iter().any(|n| n == b))
     };
     let mut notes = Vec::new();
     for i in 0..placed.len() {
         for j in (i + 1)..placed.len() {
-            let (a_name, b_name) = (&plan.parts[i].name, &plan.parts[j].name);
+            let (a_name, b_name) = (&names[i], &names[j]);
             if fused(a_name, b_name) {
                 continue;
             }
@@ -1138,15 +1215,214 @@ pub fn overlap_notes(
     notes
 }
 
+/// The number of components a validated DesignIntent's script has.
+#[must_use]
+pub fn script_component_count(intent: &Value) -> usize {
+    intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// The fit-check notes of any validated multi-part DesignIntent script.
+///
+/// Placements come from the script's own `place` steps and fuse groups from
+/// its `fuse` steps; a part whose shape cannot be read is left out.
+#[must_use]
+pub fn script_fit_notes(intent: &Value) -> Vec<String> {
+    let Some(components) = intent
+        .pointer("/script/components")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    if components.len() < 2 {
+        return Vec::new();
+    }
+    let assembly = intent
+        .pointer("/script/assembly")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut names = Vec::new();
+    let mut geometry = Vec::new();
+    let mut translations = Vec::new();
+    for component in components {
+        let Some(name) = component.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(shape) = part_geometry(component) else {
+            continue;
+        };
+        let place = assembly.iter().find(|step| {
+            step.get("op").and_then(Value::as_str) == Some("place")
+                && step.get("component").and_then(Value::as_str) == Some(name)
+        });
+        let at = |key: &str| place.and_then(|step| field(step, key)).unwrap_or(0.0);
+        names.push(name.to_owned());
+        geometry.push(shape);
+        translations.push([at("x"), at("y"), at("z")]);
+    }
+    let fuse: Vec<Vec<String>> = assembly
+        .iter()
+        .filter(|step| step.get("op").and_then(Value::as_str) == Some("fuse"))
+        .filter_map(|step| step.get("components").and_then(Value::as_array))
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .collect();
+    named_overlap_notes(&names, &fuse, &geometry, &translations)
+}
+
+/// The prompt that asks for a multi-part script again, as a plan.
+#[must_use]
+pub fn plan_request_prompt(base_prompt: &str, count: usize, previous: &str) -> String {
+    let previous: String = previous.chars().take(40_000).collect();
+    format!(
+        "{base_prompt}\n\nYOUR PREVIOUS ANSWER WROTE ONE SCRIPT FOR {count} PARTS. A design of three or more parts must be an assembly plan, so that each part is built and checked on its own. Rewrite it as one ```json block holding {{\"assembly_plan\":{{...}}}}: one part per component, each with its complete spec (every agreed dimension, bore, hole, thread and taper), its features, and where it sits on an earlier part. Keep every agreed value; do not add a dimension the user did not agree.\nPREVIOUS ANSWER:\n{previous}"
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The self-check after the build
+// ---------------------------------------------------------------------------
+
+/// The most parts one self-check may send back.
+pub const MAX_REVIEW_FIXES: usize = 4;
+
+/// The instruction of the self-check call.
+pub const ASSEMBLY_REVIEW_INSTRUCTION: &str = r#"You are Dawn CAD, checking an assembly that was just built part by part. Below are the agreed plan and the parts as built: each part's box in the assembly (from its own script), the features its steps have, and the fit check. Compare every part with its spec and its place in the plan: its size, its features, where it sits, and whether it collides with or fits its neighbours.
+
+Answer with exactly one fenced ```json block. If everything matches, answer {"review":{"ok":true}}. Otherwise answer {"review":{"fix":[{"part":"<part name>","problem":"<what is wrong, with the numbers, and what the spec says>"}]}}, at most 4 parts, naming only problems you can point to in the numbers below and that rebuilding that one part fixes. A part's box includes everything it has, so a flange or head makes the box wider than the body under it."#;
+
+/// The prompt of the self-check call.
+#[must_use]
+pub fn review_prompt(
+    plan: &AssemblyPlan,
+    components: &[Value],
+    translations: &[[f64; 3]],
+    notes: &[String],
+    request: &str,
+) -> String {
+    let mut lines = vec![
+        ASSEMBLY_REVIEW_INSTRUCTION.to_owned(),
+        String::new(),
+        format!("ASSEMBLY: {}", plan.summary),
+        "PLAN:".to_owned(),
+    ];
+    for part in &plan.parts {
+        lines.push(format!(
+            "- {} ({}); features: {}; spec: {}",
+            part.name,
+            placement_text(&part.place),
+            if part.features.is_empty() {
+                "none".to_owned()
+            } else {
+                part.features.join(", ")
+            },
+            part.spec
+        ));
+    }
+    lines.push("AS BUILT:".to_owned());
+    for ((part, component), translation) in plan.parts.iter().zip(components).zip(translations) {
+        let shape = part_geometry(component).map(|shape| shape.bounds.shifted(*translation));
+        let present = present_features(component);
+        let size = shape.map_or_else(
+            || "no readable shape".to_owned(),
+            |b| {
+                format!(
+                    "x {:.1}..{:.1}, y {:.1}..{:.1}, z {:.1}..{:.1} mm",
+                    b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
+                )
+            },
+        );
+        lines.push(format!(
+            "- {}: {size}; features present: {}; steps: {}",
+            part.name,
+            if present.is_empty() {
+                "none".to_owned()
+            } else {
+                present.join(", ")
+            },
+            component
+                .get("steps")
+                .map_or_else(String::new, Value::to_string)
+        ));
+    }
+    lines.push(if notes.is_empty() {
+        "FIT CHECK: no overlap or tight fit found.".to_owned()
+    } else {
+        format!("FIT CHECK: {}", notes.join(" "))
+    });
+    lines.push(String::new());
+    lines.push("THE USER'S LATEST MESSAGE:".to_owned());
+    lines.push(request.trim().to_owned());
+    lines.join("\n")
+}
+
+/// The parts a self-check reply sends back, with their problems.
+///
+/// `None` when the reply holds no readable review (nothing is claimed);
+/// `Some(empty)` when the review says everything matches. A review naming no
+/// known part sends nothing back: the self-check can only ever improve a
+/// built assembly, never block it.
+#[must_use]
+pub fn review_fixes(reply: &str, plan: &AssemblyPlan) -> Option<Vec<(usize, String)>> {
+    let block = crate::chat_design::extract_design_json_block(reply)?;
+    let value = serde_json::from_str::<Value>(&block).ok()?;
+    let review = value.get("review")?;
+    let Some(fixes) = review.get("fix").and_then(Value::as_array) else {
+        return (review.get("ok").and_then(Value::as_bool) == Some(true)).then(Vec::new);
+    };
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for fix in fixes {
+        let (Some(name), Some(problem)) = (
+            fix.get("part").and_then(Value::as_str),
+            fix.get("problem").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(index) = plan.parts.iter().position(|part| part.name == name) else {
+            continue;
+        };
+        let problem = problem.trim();
+        if problem.is_empty() || out.iter().any(|(seen, _)| *seen == index) {
+            continue;
+        }
+        out.push((index, problem.chars().take(600).collect()));
+        if out.len() >= MAX_REVIEW_FIXES {
+            break;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The plan features a component's steps actually build.
+#[must_use]
+pub fn present_features(component: &Value) -> Vec<String> {
+    let all: Vec<String> = PLAN_FEATURES
+        .iter()
+        .map(|feature| (*feature).to_owned())
+        .collect();
+    let missing = missing_features(component, &all);
+    all.into_iter()
+        .filter(|feature| !missing.contains(feature))
+        .collect()
+}
+
 fn pair_note(a_name: &str, a: &PartGeometry, b_name: &str, b: &PartGeometry) -> Option<String> {
     let mut tight: Option<String> = None;
-    for solid_a in &a.solids {
-        for solid_b in &b.solids {
+    for (index_a, solid_a) in a.solids.iter().enumerate() {
+        for (index_b, solid_b) in b.solids.iter().enumerate() {
             let Some(overlap) = solid_a.intersection(*solid_b) else {
                 continue;
             };
-            let through_a = fit(&a.holes, solid_b, &overlap);
-            let through_b = fit(&b.holes, solid_a, &overlap);
+            let through_a = fit(&a.holes, index_a, solid_b, &overlap);
+            let through_b = fit(&b.holes, index_b, solid_a, &overlap);
             match (through_a, through_b) {
                 (Some(Fit::Clear), _) | (_, Some(Fit::Clear)) => {}
                 (Some(Fit::Tight(hole, size)), _) => {
@@ -1185,9 +1461,12 @@ enum Fit {
 }
 
 /// Whether a hole explains `solid` intruding over `overlap`.
-fn fit(holes: &[Hole], solid: &Aabb, overlap: &Aabb) -> Option<Fit> {
+fn fit(holes: &[Hole], owner: usize, solid: &Aabb, overlap: &Aabb) -> Option<Fit> {
     let mut best: Option<Fit> = None;
-    for hole in holes {
+    for hole in holes
+        .iter()
+        .filter(|hole| hole.owner.is_none_or(|own| own == owner))
+    {
         let along = hole.axis;
         if hole.space.min[along] > overlap.min[along] + TOUCH_MM
             || hole.space.max[along] < overlap.max[along] - TOUCH_MM
@@ -1262,11 +1541,7 @@ pub fn assembled_intent(
 
 /// The summary's first sentence, cut at a word to fit the label bound.
 fn short_label(summary: &str) -> String {
-    let sentence = summary
-        .split(['.', ':', ';'])
-        .next()
-        .unwrap_or(summary)
-        .trim();
+    let sentence = summary.split(['.', ';']).next().unwrap_or(summary).trim();
     let sentence = if sentence.is_empty() {
         summary.trim()
     } else {
@@ -1296,6 +1571,121 @@ const MAX_LABEL_CHARS: usize = 120;
 fn round(value: f64) -> f64 {
     let rounded = (value * 1_000.0).round() / 1_000.0;
     if rounded == 0.0 { 0.0 } else { rounded }
+}
+
+// ---------------------------------------------------------------------------
+// Standard mechanisms
+// ---------------------------------------------------------------------------
+
+/// One standard mechanism: the words that name it and its usual parts.
+pub struct Mechanism {
+    /// Lower-case phrases that name the mechanism in a conversation.
+    pub names: &'static [&'static str],
+    /// The usual parts and typical starting proportions.
+    pub reference: &'static str,
+}
+
+/// The standard machine-drawing assemblies the chat can propose in full.
+///
+/// Each entry lists the parts the mechanism normally has and typical
+/// starting proportions from machine-drawing practice. They are offered to
+/// the user as suggestions; nothing is built from them until it is agreed.
+pub const MECHANISMS: &[Mechanism] = &[
+    Mechanism {
+        names: &["screw jack", "jack screw", "lifting jack", "bottle jack"],
+        reference: "Screw jack (D = nominal screw diameter): 1 body, cast iron: hollow, a wide foot flange (about 3.5-4D across) tapering to a top about 1.7-2D across, height about 5-6D, bored to take the nut. 2 nut, gunmetal or bronze: pressed into the top of the body bore, with a flange resting on the body top, length about 1.5-2D, internal square or ACME thread. 3 screw, mild steel: square-threaded shank (pitch about D/5) through the nut, with a head about 1.7D across carrying two cross holes at 90 degrees for the tommy bar. 4 cup (load cap), cast steel: sits on the screw head and is free to turn, about 1.7D across. 5 washer and 6 set screw: hold the cup on the head. 7 tommy bar, mild steel: rod about 0.3D across and 7D long through a head cross hole.",
+    },
+    Mechanism {
+        names: &[
+            "machine vice",
+            "machine vise",
+            "bench vice",
+            "bench vise",
+            "vice",
+            "vise",
+        ],
+        reference: "Machine vice: 1 base with fixed jaw, cast iron, with slots or lugs for bolting down; 2 movable jaw sliding on the base guideways; 3 jaw plates (two, hardened steel) screwed to both jaws; 4 square-threaded spindle (screw) turned by 5 a handle bar through its end; 6 nut fixed under the movable jaw (or in the base); 7 clamping plates under the base rails holding the movable jaw down; 8 screws for the jaw plates and clamping plates; a collar or pin retaining the spindle.",
+    },
+    Mechanism {
+        names: &["flange coupling", "flanged coupling", "protected coupling"],
+        reference: "Flanged coupling (d = shaft diameter): two cast-iron flanges, each a hub about 2d across and 1.5d long keyed to its shaft, flange about 4d across; one flange has a spigot that locates in a recess of the other; bolts (usually 4 or 6) on a pitch circle about 3d; a protective rim around the bolt heads on the protected type; two keys (width about d/4).",
+    },
+    Mechanism {
+        names: &[
+            "plummer block",
+            "pillow block",
+            "bearing block",
+            "pedestal bearing",
+        ],
+        reference: "Plummer (pillow) block (d = shaft diameter): 1 body (base) with a sole plate and two bolt holes or slots, cast iron; 2 cap over the bearing, cast iron; 3 split brasses (bushes, two halves) with collars, bore d; 4 bolts (two) through cap and body with 5 nuts and lock nuts; 6 a lubricator or oil hole in the cap; overall length about 5-6d, centre height about 1.2-1.5d.",
+    },
+    Mechanism {
+        names: &["knuckle joint"],
+        reference: "Knuckle joint (d = rod diameter): 1 fork end with two eyes, 2 single eye end, both forged from the rods; 3 pin through all three eyes, diameter about d; 4 collar on the pin and 5 a taper pin through the collar; eye outer diameter about 2d, eye thickness about 1.25d, fork eyes about 0.75d each.",
+    },
+    Mechanism {
+        names: &[
+            "cotter joint",
+            "socket and spigot",
+            "spigot and socket",
+            "sleeve and cotter",
+            "gib and cotter",
+        ],
+        reference: "Cotter joint (d = rod diameter): 1 socket end with a bore for the spigot and an outer collar; 2 spigot end with a collar; 3 cotter, a tapered flat wedge (taper about 1 in 30) through slots in both; for the gib-and-cotter type, a gib beside the cotter in a strap end.",
+    },
+    Mechanism {
+        names: &["stuffing box", "gland and stuffing"],
+        reference: "Stuffing box (d = rod diameter): 1 body with a flange (two stud holes) and a bore for the packing; 2 neck bush at the bottom of the bore; 3 gland that presses the packing, with its own flange; 4 studs (two) and 5 nuts clamping the gland to the body; packing space about d/4 radially.",
+    },
+    Mechanism {
+        names: &["tailstock", "tail stock"],
+        reference: "Lathe tailstock: 1 body sitting on the lathe bed, cast iron; 2 barrel (quill) sliding in the body bore, with a Morse-taper bore for 3 the dead centre; 4 screw and 5 nut moving the barrel, turned by 6 a hand wheel with handle; 7 a clamping lever or bolt locking the barrel; 8 a key or feather stopping the barrel from turning.",
+    },
+];
+
+/// Whether `phrase` appears in `text` as whole words ("vice" is not in
+/// "advice").
+fn contains_words(text: &str, phrase: &str) -> bool {
+    let mut from = 0;
+    while let Some(found) = text[from..].find(phrase) {
+        let start = from + found;
+        let end = start + phrase.len();
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        if !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric) {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// The reference section for every standard mechanism the conversation names.
+#[must_use]
+pub fn mechanism_reference(texts: &[&str]) -> Option<String> {
+    let folded: String = texts
+        .iter()
+        .map(|text| text.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" \n ")
+        + " ";
+    let found: Vec<&str> = MECHANISMS
+        .iter()
+        .filter(|mechanism| {
+            mechanism
+                .names
+                .iter()
+                .any(|name| contains_words(&folded, name))
+        })
+        .map(|mechanism| mechanism.reference)
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "STANDARD PARTS REFERENCE (what this mechanism usually has, with typical starting proportions from machine-drawing practice; offer the missing parts and these proportions to the user as suggestions, and build only what the user agrees):\n{}",
+        found.join("\n")
+    ))
 }
 
 #[cfg(test)]
@@ -1562,5 +1952,109 @@ mod tests {
             notes[0].contains("'nut' passes through a hole in 'body' with no clearance"),
             "{notes:?}"
         );
+    }
+
+    #[test]
+    fn the_review_reply_is_read_strictly() {
+        let plan = jack_plan();
+        let fix = "```json\n{\"review\":{\"fix\":[{\"part\":\"nut\",\"problem\":\"bore 30 is narrower than the 34.8 mm thread\"},{\"part\":\"ghost\",\"problem\":\"x\"}]}}\n```";
+        assert_eq!(
+            review_fixes(fix, &plan),
+            Some(vec![(
+                1,
+                "bore 30 is narrower than the 34.8 mm thread".to_owned()
+            )])
+        );
+        assert_eq!(
+            review_fixes("```json\n{\"review\":{\"ok\":true}}\n```", &plan),
+            Some(Vec::new())
+        );
+        assert_eq!(review_fixes("looks fine to me", &plan), None);
+        assert_eq!(
+            review_fixes(
+                "```json\n{\"review\":{\"fix\":[{\"part\":\"ghost\",\"problem\":\"x\"}]}}\n```",
+                &plan
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_named_mechanism_brings_its_standard_parts() {
+        let reference = mechanism_reference(&["I want a Screw Jack for 5 t"]).expect("screw jack");
+        assert!(reference.contains("tommy bar"));
+        assert!(reference.contains("STANDARD PARTS REFERENCE"));
+        assert!(mechanism_reference(&["any advice on a mounting plate?"]).is_none());
+        assert!(
+            mechanism_reference(&["a bench vice, please"])
+                .unwrap()
+                .contains("Machine vice")
+        );
+    }
+
+    /// The user's 2026-11-11 05:40 build, a one-script screw jack: the fit
+    /// check names both collisions that "verified" hid.
+    #[test]
+    fn the_fit_check_runs_on_a_plain_multi_part_script() {
+        let intent = json!({"script": {"summary": "jack", "components": [
+            {"name": "base", "steps": [{"op": "sketch", "plane": "XY", "profile": "rectangle", "width": 140, "height": 140, "x": -70, "y": -70}, {"op": "extrude", "length": 15}]},
+            {"name": "nut_body", "steps": [{"op": "sketch", "plane": "XY", "profile": "circle", "diameter": 90}, {"op": "extrude", "length": 60}, {"op": "sketch", "plane": "XY", "profile": "circle", "diameter": 56}, {"op": "pocket"}]},
+            {"name": "screw", "steps": [{"op": "sketch", "plane": "XY", "profile": "circle", "diameter": 50}, {"op": "extrude", "length": 600}, {"op": "helix", "diameter": 50, "pitch": 8, "length": 600}]},
+            {"name": "top_pad", "steps": [{"op": "sketch", "plane": "XY", "profile": "circle", "diameter": 70}, {"op": "extrude", "length": 20}]}
+        ], "assembly": [
+            {"op": "place", "component": "base", "x": 0, "y": 0, "z": 0},
+            {"op": "place", "component": "nut_body", "x": 0, "y": 0, "z": 15},
+            {"op": "place", "component": "screw", "x": 0, "y": 0, "z": 15},
+            {"op": "place", "component": "top_pad", "x": 0, "y": 0, "z": 615}
+        ]}});
+        assert_eq!(script_component_count(&intent), 4);
+        let notes = script_fit_notes(&intent);
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("'nut_body' and 'screw' overlap")),
+            "{notes:?}"
+        );
+    }
+
+    /// The 2026-11-11 one-shot 38 mm jack: the tommy bar placed "in" the
+    /// screw at its cross-hole centre lands in the hole, and a thread ring
+    /// inside the nut is a ring, not a disc that blocks the screw.
+    #[test]
+    fn a_bar_placed_in_a_hole_centre_and_a_thread_ring_fit() {
+        let plan = parse_plan(&json!({"summary": "jack", "parts": [
+            {"name": "nut", "spec": "s", "place": {"at": [0, 0, 143]}},
+            {"name": "screw", "spec": "s", "place": {"at": [0, 0, 29]}},
+            {"name": "tommy_bar", "spec": "s", "place": {"in": "screw", "centre": [0, 0, 209]}}
+        ]}))
+        .unwrap();
+        let parts = [
+            json!({"steps": [
+                {"op": "sketch", "plane": "XZ", "profile": "polygon", "points": [[19, 0], [30.5, 0], [30.5, 66], [42, 66], [42, 76], [19, 76]]},
+                {"op": "revolve"},
+                {"op": "helix", "diameter": 38, "pitch": 7, "length": 76}]}),
+            json!({"steps": [
+                {"op": "sketch", "plane": "XZ", "profile": "polygon", "points": [[0, 0], [16, 0], [16, 190], [32.3, 190], [32.3, 228], [0, 228]]},
+                {"op": "revolve"},
+                {"op": "helix", "diameter": 32, "pitch": 7, "length": 190},
+                {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 11.4, "y": 209}, {"op": "pocket"}]}),
+            json!({"steps": [
+                {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 10},
+                {"op": "extrude", "length": 133},
+                {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 10},
+                {"op": "extrude", "length": 133, "reversed": true}]}),
+        ];
+        let geometry: Vec<PartGeometry> = parts
+            .iter()
+            .map(|part| part_geometry(part).unwrap())
+            .collect();
+        let translations = layout(&plan, &geometry);
+        assert_eq!(
+            translations[2],
+            [0.0, 0.0, 238.0],
+            "the bar centre is the hole centre"
+        );
+        let notes = overlap_notes(&plan, &geometry, &translations);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 }
