@@ -176,6 +176,16 @@ def load_step_exporter() -> ModuleType:
     return _import_module("Import", [])
 
 
+def load_gui_modules() -> tuple[ModuleType, ModuleType, ModuleType, ModuleType]:
+    """Load FreeCAD, FreeCADGui, ObjectsFem and Part inside a running FreeCAD GUI."""
+    return (
+        _import_module("FreeCAD", []),
+        _import_module("FreeCADGui", []),
+        _import_module("ObjectsFem", []),
+        _import_module("Part", []),
+    )
+
+
 def load_sketcher() -> FreeCADObject:
     """Import Sketcher after FreeCAD itself has already been loaded."""
     return _import_module("Sketcher", [])
