@@ -67,11 +67,11 @@ describe('preferences', () => {
     expect(nextTheme('system')).toBe('light');
   });
 
-  it('defaults to files only and persists the FreeCAD action', () => {
+  it('defaults to live and persists the FreeCAD action', () => {
     usePreferences.getState().reset();
-    expect(usePreferences.getState().freecadAfterBuild).toBe('files');
-    usePreferences.getState().setFreecadAfterBuild('live');
-    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"freecadAfterBuild":"live"');
+    expect(usePreferences.getState().freecadAfterBuild).toBe('live');
+    usePreferences.getState().setFreecadAfterBuild('files');
+    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"freecadAfterBuild":"files"');
     usePreferences.getState().reset();
   });
 

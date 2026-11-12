@@ -243,6 +243,7 @@ export interface ChatRequest {
   cad_provider?: string;
   base_design_id?: string;
   parts?: string[];
+  retry_parts?: string[];
   focus?: string;
   /** Optional bounded suffix of completed exchanges from this conversation. */
   history?: ChatHistoryMessage[];
@@ -250,12 +251,15 @@ export interface ChatRequest {
 
 export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }
 
+export interface MissingPart { name: string; reason: string }
+
 export interface ChatResponse {
   text: string;
   provider: string;
   model: string | null;
   offline: boolean;
   suggestions?: Suggestion[];
+  missing_parts?: MissingPart[];
   design: DesignResult | null;
   usage: ChatUsage | null;
 }

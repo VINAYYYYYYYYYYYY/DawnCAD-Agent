@@ -87,3 +87,21 @@ describe('part suggestions', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+it('offers approval before retrying missing parts and blocks stale designs', async () => {
+  const message = makeMessage({ designId: DESIGN_ID, missingParts: [{ name: 'shock', reason: 'Provider unavailable' }] });
+  const conversation = makeConversation({ messages: [message] });
+  useConversations.setState({ items: [conversation], activeId: conversation.id });
+  useWorkspaces.getState().put(snapshot(conversation.id, 'b'.repeat(64), DESIGN_ID));
+  vi.spyOn(workspaceApi, 'getWorkspace').mockResolvedValue(snapshot(conversation.id, 'b'.repeat(64), DESIGN_ID));
+  const approve = vi.spyOn(workspaceApi, 'transactWorkspace').mockResolvedValue(snapshot(conversation.id, DESIGN_ID, null));
+  const retry = vi.spyOn(useChatTurns.getState(), 'retryParts').mockResolvedValue(true);
+  render(<AssistantMessage message={message} design={makeDesign()} designMissing={false} onOpenDesign={() => {}} onOpenExport={() => {}} />);
+  expect(screen.getByText(/Missing: shock/)).toBeInTheDocument();
+  expect(screen.getByText(/Provider unavailable/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Approve & retry missing parts' }));
+  await waitFor(() => expect(retry).toHaveBeenCalledWith(conversation.id, DESIGN_ID, ['shock']));
+  expect(approve).toHaveBeenCalled();
+  await waitFor(() => useWorkspaces.getState().put(snapshot(conversation.id, 'c'.repeat(64), null)));
+  expect(screen.getByRole('button', { name: 'Retry missing parts' })).toBeDisabled();
+});

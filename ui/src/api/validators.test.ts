@@ -201,6 +201,17 @@ describe('design result', () => {
 });
 
 describe('chat response', () => {
+  it('validates missing parts and retry names', () => {
+    const body = { text: 'partial', provider: 'openai', model: null, offline: false, design: null, usage: null };
+    expect(parseChatResponse({ ...body, missing_parts: [{ name: 'shock', reason: 'Unavailable' }] }).missing_parts).toEqual([{ name: 'shock', reason: 'Unavailable' }]);
+    for (const missing_parts of [null, {}, [{ name: '', reason: 'x' }], [{ name: 'shock', reason: 2 }], [{ name: 'shock', reason: 'x'.repeat(301) }]]) {
+      expect(() => parseChatResponse({ ...body, missing_parts })).toThrow();
+    }
+    const request = { provider: 'openai', prompt: 'retry', allow_remote: true, base_design_id: DESIGN_ID, cad_provider: 'freecad' };
+    expect(assertChatRequest({ ...request, retry_parts: [' shock '] }).retry_parts).toEqual(['shock']);
+    expect(() => assertChatRequest({ ...request, retry_parts: [] })).toThrow();
+    expect(() => assertChatRequest({ ...request, retry_parts: [' '] })).toThrow();
+  });
   it('parses usage, a null design and a one-sided count', () => {
     const parsed = parseChatResponse({
       text: 'hello',

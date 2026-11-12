@@ -26,7 +26,10 @@ import type { TurnFailure } from './TurnFailureRow';
 export type { TurnFailure } from './TurnFailureRow';
 import { UserMessage } from './UserMessage';
 import { WorkingRow } from './WorkingRow';
+import { useJournal } from '../../state/journal';
+import { useChatTurns } from '../../state/chatTurns';
 import {
+  deriveAssemblyProgress,
   usePendingStageLines,
   useTurnElapsedMs,
 } from './conversationSupport';
@@ -139,6 +142,9 @@ export function ConversationView({
   const failureList = failures ?? EMPTY_FAILURES;
   const groupedFailures = useMemo(() => groupFailures(failureList), [failureList]);
   const pendingLines = usePendingStageLines(sending, stageLines);
+  const journalEvents = useJournal((state) => state.events);
+  const startedAt = useChatTurns((state) => state.activeConversationId === conversation?.id ? state.activeStartedAt : null);
+  const progress = sending && conversation && startedAt !== null ? deriveAssemblyProgress(journalEvents, conversation.id, startedAt) : null;
   const pendingElapsed = useTurnElapsedMs(sending, elapsedMs);
 
   const lastMessage = messages[messages.length - 1];
@@ -467,7 +473,8 @@ export function ConversationView({
               {sending ? (
                 <WorkingRow
                   elapsedMs={pendingElapsed}
-                  stageLines={pendingLines}
+                  stageLines={progress?.lines ?? pendingLines}
+                  progress={progress}
                   stopping={stopping}
                 />
               ) : null}

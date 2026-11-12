@@ -123,7 +123,7 @@ const DEFAULTS: PersistedPreferences = {
   generationAnimations: true,
   autoScroll: true,
   showStageLines: true,
-  freecadAfterBuild: 'files',
+  freecadAfterBuild: 'live',
 };
 
 function clampWidth(width: number): number {
@@ -170,7 +170,7 @@ function readPersisted(): PersistedPreferences {
     const record = value as Record<string, unknown>;
     return {
       reasoningEffort: isReasoningEffort(record['reasoningEffort']) ? record['reasoningEffort'] : 'auto',
-      freecadAfterBuild: record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live' ? record['freecadAfterBuild'] : 'files',
+      freecadAfterBuild: record['freecadAfterBuild'] === 'files' || record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live' ? record['freecadAfterBuild'] : DEFAULTS.freecadAfterBuild,
       theme: isTheme(record['theme']) ? record['theme'] : DEFAULTS.theme,
       density: isDensity(record['density']) ? record['density'] : DEFAULTS.density,
       motion: isMotion(record['motion']) ? record['motion'] : DEFAULTS.motion,

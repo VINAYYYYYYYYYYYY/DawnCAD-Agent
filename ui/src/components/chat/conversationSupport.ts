@@ -169,3 +169,36 @@ export function useTurnElapsedMs(
   if (startedAt === null) return 0;
   return Math.max(0, now - startedAt);
 }
+
+export interface AssemblyProgress {
+  done: number;
+  total: number;
+  summary: string;
+  lines: string[];
+}
+
+export function deriveAssemblyProgress(events: readonly JournalEvent[], conversationId: string, startedAt: number): AssemblyProgress | null {
+  const matching = events.filter((event) => event.event_type === 'assembly.progress' && event.payload?.['conversation_id'] === conversationId && Date.parse(event.occurred_at) >= startedAt).sort((a, b) => a.sequence - b.sequence);
+  const plan = matching.find((event) => event.payload?.['stage'] === 'plan');
+  const total = plan?.payload?.['total'];
+  if (typeof total !== 'number' || !Number.isInteger(total) || total <= 0) return null;
+  const latest = matching.at(-1)?.payload;
+  const done = latest?.['done'];
+  if (typeof done !== 'number' || !Number.isInteger(done) || done < 0 || done > total) return null;
+  const retrying = new Set<string>();
+  const lines: string[] = [];
+  for (const event of matching) {
+    const payload = event.payload;
+    const stage = payload?.['stage'];
+    const part = typeof payload?.['part'] === 'string' ? payload['part'] : null;
+    const note = typeof payload?.['note'] === 'string' ? payload['note'] : null;
+    if (part && stage === 'part_retry') retrying.add(part);
+    if (part && (stage === 'part_done' || stage === 'part_failed')) retrying.delete(part);
+    if (part && stage === 'part_done') lines.push(`${part} authored`);
+    else if (part && (stage === 'part_retry' || stage === 'part_failed')) lines.push(`${part}: ${note ?? (stage === 'part_failed' ? 'could not be authored' : 'retrying')}`);
+    else if (note) lines.push(note);
+  }
+  const stage = latest?.['stage'];
+  const phase = stage === 'building' ? 'building in CAD' : stage === 'placing' ? 'placing parts' : stage === 'checking' ? 'checking' : stage === 'done' ? 'done' : null;
+  return { done, total, summary: [`Parts ${done} of ${total} authored`, retrying.size ? `${retrying.size} retrying` : null, phase].filter(Boolean).join(' · '), lines: lines.slice(-3) };
+}

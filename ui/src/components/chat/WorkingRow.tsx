@@ -1,11 +1,13 @@
 import { formatTimer } from '../../lib/format';
 import { usePreferences } from '../../state/preferences';
+import type { AssemblyProgress } from './conversationSupport';
 import { SunMark } from '../shared/BrandMarks';
 
 export interface WorkingRowProps {
   elapsedMs: number | null;
   stageLines: readonly string[];
   stopping?: boolean;
+  progress?: AssemblyProgress | null;
 }
 
 /**
@@ -13,7 +15,7 @@ export interface WorkingRowProps {
  * three real journal lines. There is no percentage, no fake progress and no
  * streamed text (SPEC §1 rule 8, §5.3 CV-23–24).
  */
-export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingRowProps) {
+export function WorkingRow({ elapsedMs, stageLines, progress, stopping = false }: WorkingRowProps) {
   const showStageLines = usePreferences((state) => state.showStageLines);
   return (
     <div className="chat-working">
@@ -32,9 +34,10 @@ export function WorkingRow({ elapsedMs, stageLines, stopping = false }: WorkingR
           {formatTimer(elapsedMs)}
         </span>
       </div>
-      <div className="chat-working__rail" aria-hidden="true">
-        <span />
-      </div>
+      {progress ? <>
+        <p className="chat-working__progress">{progress.summary}</p>
+        <progress className="chat-working__determinate" value={progress.done} max={progress.total} aria-label="Parts authored" />
+      </> : <div className="chat-working__rail" aria-hidden="true"><span /></div>}
       {stopping ? (
         <p className="chat-working__note">
           Waiting for the backend. A build that already started may still finish.

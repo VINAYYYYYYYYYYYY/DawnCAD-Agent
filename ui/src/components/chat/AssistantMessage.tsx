@@ -109,6 +109,8 @@ export function AssistantMessage({
         {design ? (
           <DesignCard
             design={design}
+            missingParts={message.missingParts}
+            conversationId={conversationId}
             onOpen={onOpenDesign}
             onExport={onOpenExport}
             onRevise={onRevise}

@@ -2,6 +2,7 @@ import { Box, ChevronDown, RefreshCw } from 'lucide-react';
 import { useId } from 'react';
 
 import type { CadProviderRecord } from '../../api/types';
+import { usePreferences } from '../../state/preferences';
 import { PickerPopover } from './PickerPopover';
 
 const NO_CAD = '__none__';
@@ -38,6 +39,8 @@ export function CadPicker({
   openToken,
 }: CadPickerProps) {
   const groupName = useId();
+  const afterBuild = usePreferences((state) => state.freecadAfterBuild);
+  const setAfterBuild = usePreferences((state) => state.setFreecadAfterBuild);
   const selected = cadProviders.find((provider) => provider.id === cadProviderId) ?? null;
   const label = chipText(selected, cadProviderId);
   const stale = error !== null && cadProviders.length > 0;
@@ -157,6 +160,13 @@ export function CadPicker({
               </label>
             ))}
           </div>
+          {cadProviderId?.toLowerCase() === 'freecad' ? (
+            <fieldset className="chat-cad-after-build"><legend>After a build</legend>
+              {([['files', 'Files only'], ['open', 'Open in FreeCAD'], ['live', 'Build live in FreeCAD']] as const).map(([value, label]) => (
+                <label key={value}><input type="radio" name={`${groupName}-after`} checked={afterBuild === value} onChange={() => setAfterBuild(value)} /> {label}</label>
+              ))}
+            </fieldset>
+          ) : null}
           {loading ? <p className="chat-popover__note">Probing CAD tools…</p> : null}
           {!loading && cadProviders.length === 0 && !error ? (
             <p className="chat-popover__note">No CAD provider was reported by the backend.</p>

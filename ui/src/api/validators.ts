@@ -671,6 +671,14 @@ export function parseChatResponse(value: unknown): ChatResponse {
         ? null
         : parseDesignResult(design, `${path}.design`),
     usage: parseUsage(field(record, 'usage', path), `${path}.usage`),
+    ...(record.missing_parts === undefined ? {} : { missing_parts: asArray(record.missing_parts, `${path}.missing_parts`).map((entry, index) => {
+      const rowPath = `${path}.missing_parts[${index}]`;
+      const row = asObject(entry, rowPath);
+      const name = requireString(row, 'name', rowPath);
+      const reason = requireString(row, 'reason', rowPath);
+      if (!name.trim() || Array.from(name).length > 64 || !reason.trim() || Array.from(reason).length > 300) fail(rowPath, 'invalid missing part');
+      return { name, reason };
+    }) }),
     ...(record.suggestions === undefined ? {} : { suggestions: asArray(record.suggestions, `${path}.suggestions`).map((entry, index) => {
       const rowPath = `${path}.suggestions[${index}]`;
       const row = asObject(entry, rowPath);
@@ -984,6 +992,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'cad_provider',
     'base_design_id',
     'parts',
+    'retry_parts',
     'focus',
     'history',
     'reasoning',
@@ -1019,6 +1028,10 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   if (request.parts !== undefined) {
     if (!request.base_design_id || !Array.isArray(request.parts) || request.parts.length > 64 || request.parts.some (part => typeof part !== 'string' || !part.trim() || Array.from(part.trim()).length > 64)) invalid('parts require a base design and valid part names');
     payload.parts = request.parts.map((part) => part.trim());
+  }
+  if (request.retry_parts !== undefined) {
+    if (!request.base_design_id || !request.cad_provider || !Array.isArray(request.retry_parts) || request.retry_parts.length < 1 || request.retry_parts.length > 64 || request.retry_parts.some((part) => typeof part !== 'string' || !part.trim() || Array.from(part.trim()).length > 64)) invalid('retry_parts require a base design, CAD provider and valid part names');
+    payload.retry_parts = request.retry_parts.map((part) => part.trim());
   }
   const focus = assertFocus(request.focus);
   if (focus !== undefined) payload.focus = focus;

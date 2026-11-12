@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import type { DesignResult } from '../../api/types';
+import type { DesignResult, MissingPart } from '../../api/types';
 import {
   EM_DASH,
   formatCheckStatus,
@@ -23,6 +23,10 @@ import {
 } from '../../lib/format';
 import { boundsSize } from '../../lib/format';
 import { shortId } from '../../lib/ids';
+import { useChatTurns } from '../../state/chatTurns';
+import { baseState, prepareBase, STALE_DESIGN_DETAIL } from '../../state/reviseBase';
+import { useWorkspaces } from '../../state/workspaces';
+import { toastError, toastWarning } from '../shared/Toast';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { OpenFreecadButton } from '../result/OpenFreecadButton';
@@ -35,6 +39,8 @@ import {
 
 export interface DesignCardProps {
   design: DesignResult;
+  missingParts?: MissingPart[] | undefined;
+  conversationId?: string | null | undefined;
   onOpen(designId: string): void;
   onExport(designId: string): void;
   onRevise?: ((designId: string) => void) | undefined;
@@ -76,7 +82,25 @@ function CopyArtifactButton({
  * The Stitch "Verified spec" card with only real fields (SPEC §5.3, CV-15–20).
  * There is no assembly or FEA section: the backend does not report one.
  */
-export function DesignCard({ design, onOpen, onExport, onRevise, onOpenSection }: DesignCardProps) {
+export function DesignCard({ design, missingParts, conversationId, onOpen, onExport, onRevise, onOpenSection }: DesignCardProps) {
+  const [retrying, setRetrying] = useState(false);
+  const snapshot = useWorkspaces((state) => conversationId ? state.byId[conversationId] : undefined);
+  const base = baseState(snapshot, design.design_id);
+  const active = useChatTurns((state) => state.activeConversationId !== null);
+  async function retryMissing() {
+    if (!conversationId || !missingParts) return;
+    setRetrying(true);
+    try {
+      if (await prepareBase(conversationId, design.design_id) === 'stale') {
+        toastWarning('This design is no longer the current model', STALE_DESIGN_DETAIL);
+        return;
+      }
+      if (!await useChatTurns.getState().retryParts(conversationId, design.design_id, missingParts.map((part) => part.name))) {
+        toastError('Could not start retry', 'Check the selected provider and CAD tool.');
+      }
+    } catch (error) { toastError('Could not retry missing parts', error instanceof Error ? error.message : undefined); }
+    finally { setRetrying(false); }
+  }
   const failed = designHasFailedChecks(design);
   const [expanded, setExpanded] = useState(failed);
 
@@ -153,6 +177,14 @@ export function DesignCard({ design, onOpen, onExport, onRevise, onOpenSection }
         </div>
       </div>
 
+      {missingParts && missingParts.length > 0 ? (
+        <section className="chat-missing-parts" aria-label="Missing parts">
+          <p>{`Built ${design.component_count} of ${design.component_count + missingParts.length} parts. `}Missing: {missingParts.map((part) => part.name).join(', ')}.</p>
+          <ul>{missingParts.map((part, index) => <li key={`${part.name}-${index}`}><strong>{part.name}</strong>: {part.reason}</li>)}</ul>
+          {base === 'stale' ? <p>{STALE_DESIGN_DETAIL}</p> : null}
+          <Button size="sm" disabled={!conversationId || retrying || active || base === 'stale'} onClick={() => void retryMissing()}>{base === 'pending' ? 'Approve & retry missing parts' : 'Retry missing parts'}</Button>
+        </section>
+      ) : null}
       {expanded ? (
         <div className="chat-design__body">
           <table className="chat-design__table">
