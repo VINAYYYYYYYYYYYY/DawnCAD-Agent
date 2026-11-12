@@ -197,24 +197,18 @@ describe('PromptComposer', () => {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   });
 
-  it('shows granted consent and lets the user revoke it', async () => {
+  it('keeps granted consent out of the composer and lets the user change it in the model menu', async () => {
     const user = userEvent.setup();
     const onConsentChange = vi.fn();
     render(
-      <PromptComposer
-        {...COMPOSER_PROPS}
-        draft="Explain a chamfer."
-        consentRequired
-        consentGranted
-        onConsentChange={onConsentChange}
-      />,
+      <PromptComposer {...COMPOSER_PROPS} draft="Explain a chamfer." consentRequired consentGranted onConsentChange={onConsentChange} />,
     );
-    expect(
-      screen.getByText(
-        'Sharing this message and recent context with Anthropic.',
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Revoke' }));
+    expect(screen.queryByText(/Sharing this message and recent context/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Model:/ }));
+    const consent = screen.getByRole('checkbox', { name: /Allow Anthropic to receive this message/ });
+    expect(consent).toBeChecked();
+    await user.click(consent);
     expect(onConsentChange).toHaveBeenCalledWith(false);
   });
 

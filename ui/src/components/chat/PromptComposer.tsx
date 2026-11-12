@@ -1,4 +1,4 @@
-import { ArrowUp, Check, CheckCircle2, Square, X } from 'lucide-react';
+import { ArrowUp, Check, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
@@ -198,16 +198,6 @@ export function PromptComposer({
       });
     }
   };
-
-  const consentStatus = (() => {
-    if (providerId === null) {
-      return null;
-    }
-    if (consentRequired && consentGranted) {
-      return `Sharing this message and recent context with ${providerDisplayName(providerId)}.`;
-    }
-    return null;
-  })();
 
   return (
     <div className="chat-composer-frame" ref={frameRef}>
@@ -441,8 +431,8 @@ export function PromptComposer({
           </div>
         </div>
 
-        <div className="chat-composer__consent">
-          {consentRequired && !consentGranted ? (
+        {consentRequired && !consentGranted ? (
+          <div className="chat-composer__consent">
             <ConsentControl
               required={consentRequired}
               granted={consentGranted}
@@ -450,24 +440,8 @@ export function PromptComposer({
               onConsentChange={onConsentChange}
               disabled={sending}
             />
-          ) : consentStatus ? (
-            <span className="chat-consent-status">
-              {consentRequired && consentGranted ? (
-                <CheckCircle2 size={14} strokeWidth={1.5} aria-hidden="true" />
-              ) : null}
-              <span>{consentStatus}</span>
-              {providerId !== null && consentRequired && consentGranted ? (
-                <button
-                  type="button"
-                  className="chat-consent-status__revoke"
-                  onClick={() => onConsentChange(false)}
-                >
-                  Revoke
-                </button>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         {cadProviderId === null && providerId !== null && providerId !== 'local' && !sending ? (
           <p className="chat-no-cad" role="status">
