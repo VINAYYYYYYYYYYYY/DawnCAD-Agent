@@ -114,13 +114,22 @@ impl HttpTransport for ScriptedTransport {
     ) -> Pin<Box<dyn Future<Output = Result<RemoteResponse, TransportError>> + Send + 'a>> {
         let keyed = self.keyed_reply(&request);
         self.requests.lock().unwrap().push(request);
-        let reply = keyed.map(ScriptedReply::Text).unwrap_or_else(|| {
-            self.replies
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| ScriptedReply::Text("no scripted reply".to_owned()))
-        });
+        // A keyed `KEYED_TIMEOUT` stands for a call the provider never answers.
+        let reply = keyed
+            .map(|text| {
+                if text == KEYED_TIMEOUT {
+                    ScriptedReply::Timeout
+                } else {
+                    ScriptedReply::Text(text)
+                }
+            })
+            .unwrap_or_else(|| {
+                self.replies
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_else(|| ScriptedReply::Text("no scripted reply".to_owned()))
+            });
         Box::pin(async move {
             let ScriptedReply::Text(reply) = reply else {
                 return Err(TransportError::Timeout);
@@ -135,6 +144,9 @@ impl HttpTransport for ScriptedTransport {
         })
     }
 }
+
+/// A keyed reply that makes the scripted provider time out.
+const KEYED_TIMEOUT: &str = "__scripted_timeout__";
 
 fn provider_environment() -> HashMap<String, String> {
     let mut environ = HashMap::new();
@@ -1206,7 +1218,7 @@ async fn an_assembly_plan_is_built_part_by_part_and_placed_from_its_connections(
 }
 
 #[tokio::test]
-async fn an_assembly_part_that_cannot_be_authored_builds_nothing() {
+async fn an_assembly_part_that_cannot_be_authored_is_missing_from_the_build() {
     let work = tempfile::tempdir().unwrap();
     let backend = native_backend(work.path());
     let transport = Arc::new(ScriptedTransport::default());
@@ -1241,14 +1253,141 @@ async fn an_assembly_part_that_cannot_be_authored_builds_nothing() {
     let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
     assert_eq!(response.status, 200);
     let document = response.json();
-    assert!(document["design"].is_null());
+    assert!(document["design"].is_object());
     let text = document["text"].as_str().unwrap_or_default();
-    assert!(text.contains("No part was built"), "{text}");
     assert!(
-        text.contains("1 of 3 parts could not be authored"),
+        text.contains("Built 2 of 3 parts; missing: screw"),
         "{text}"
     );
-    assert!(text.contains("I still need the thread pitch."), "{text}");
+    assert_eq!(document["missing_parts"][0]["name"], "screw");
+
+    // The plan is stored with the partial design, so the missing part can be
+    // retried alone: only the screw is asked for, and the full design returns.
+    let partial = document["design"]["design_id"].as_str().unwrap().to_owned();
+    let plan_file = work
+        .path()
+        .join("studio-data/plans")
+        .join(format!("{partial}.json"));
+    assert!(plan_file.exists(), "the plan is stored with the design");
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        part_reply(serde_json::json!({"name": "screw", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "extrude", "length": 150},
+            {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 8, "y": 140},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(REVIEW_MARKER, review_reply(r#"{"review":{"ok":true}}"#));
+    let before = transport.requests().len();
+    let retry = |names: serde_json::Value| {
+        let body = serde_json::json!({
+            "provider": "openrouter",
+            "model": "minimax/minimax-m3.1-flash:free",
+            "prompt": "Retry the missing parts",
+            "allow_remote": true,
+            "cad_provider": "opencascade",
+            "base_design_id": partial,
+            "retry_parts": names,
+        });
+        common::request(server.addr, "POST", "/api/studio/chat", chat_spec(body))
+    };
+    let response = retry(serde_json::json!(["screw"])).await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert!(document["design"].is_object(), "{text}");
+    assert!(document.get("missing_parts").is_none(), "{text}");
+    assert!(text.contains("Built as an assembly of 3 parts"), "{text}");
+    let asked: Vec<String> = transport.requests()[before..]
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    assert!(
+        asked
+            .iter()
+            .all(|body| !body.contains("BUILD THIS PART NOW: base")
+                && !body.contains("BUILD THIS PART NOW: column")),
+        "only the missing part is authored again"
+    );
+    assert!(
+        asked
+            .iter()
+            .any(|body| body.contains("BUILD THIS PART NOW: screw"))
+    );
+
+    let unknown = retry(serde_json::json!(["wheel"])).await;
+    assert_eq!(unknown.status, 400, "{}", unknown.body_text());
+    assert!(unknown.body_text().contains("wheel"));
+    std::fs::remove_file(&plan_file).unwrap();
+    let no_plan = retry(serde_json::json!(["screw"])).await;
+    assert_eq!(no_plan.status, 400, "{}", no_plan.body_text());
+    assert!(no_plan.body_text().contains("retry_needs_plan"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_provider_timeout_on_a_part_is_retried_without_spending_an_attempt() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(assembly_plan_reply());
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 120},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(
+        "BUILD THIS PART NOW: column",
+        part_reply(serde_json::json!({"name": "column", "steps": [
+            {"op": "sketch", "plane": "XZ", "profile": "polygon",
+             "points": [[12, 0], [30, 0], [20, 80], [12, 80]]},
+            {"op": "revolve"}
+        ]})),
+    );
+    // Both hedged first calls for the screw time out at the provider; each is
+    // retried after the back-off and the retry answers.
+    transport.push_keyed("BUILD THIS PART NOW: screw", KEYED_TIMEOUT);
+    transport.push_keyed("BUILD THIS PART NOW: screw", KEYED_TIMEOUT);
+    transport.push_keyed(
+        "BUILD THIS PART NOW: screw",
+        part_reply(serde_json::json!({"name": "screw", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 20},
+            {"op": "extrude", "length": 150},
+            {"op": "sketch", "plane": "YZ", "profile": "circle", "diameter": 8, "y": 140},
+            {"op": "pocket"}
+        ]})),
+    );
+    transport.push_keyed(REVIEW_MARKER, review_reply(r#"{"review":{"ok":true}}"#));
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert!(document["design"].is_object(), "{text}");
+    assert!(document.get("missing_parts").is_none(), "{text}");
+    let bodies: Vec<String> = transport
+        .requests()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    assert!(
+        bodies.iter().all(|body| !body.contains("WAS REFUSED")),
+        "a provider timeout is retried, never repaired as a refused answer"
+    );
+    assert!(
+        bodies
+            .iter()
+            .filter(|body| body.contains("BUILD THIS PART NOW: screw"))
+            .count()
+            >= 3,
+        "the timed-out screw calls were sent again"
+    );
     server.stop().await;
 }
 

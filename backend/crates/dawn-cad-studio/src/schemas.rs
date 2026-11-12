@@ -244,6 +244,8 @@ pub struct ChatRequest {
     pub focus: Option<String>,
     /// Named components to revise, when this is a part revision.
     pub parts: Option<Vec<String>>,
+    /// Missing parts of a stored assembly plan to author again and add.
+    pub retry_parts: Option<Vec<String>>,
     /// The completed prior messages of this same conversation.
     ///
     /// The current `prompt` is excluded. The list is bounded to
@@ -637,11 +639,13 @@ fn optional_focus(map: &Map<String, Value>, name: &str, errors: &mut Errors) -> 
     Some(text)
 }
 
-fn parts_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<Vec<String>> {
-    let value = map.get("parts")?;
+/// A bounded list of part names (`parts`, `retry_parts`): at most 64, each a
+/// trimmed nonempty name of at most 64 characters.
+fn names_field(map: &Map<String, Value>, key: &str, errors: &mut Errors) -> Option<Vec<String>> {
+    let value = map.get(key)?;
     let Some(items) = value.as_array() else {
         errors.push(
-            "body.parts".to_owned(),
+            format!("body.{key}"),
             "list_type",
             "Input should be a valid list",
         );
@@ -649,7 +653,7 @@ fn parts_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<Vec<Stri
     };
     if items.len() > 64 {
         errors.push(
-            "body.parts".to_owned(),
+            format!("body.{key}"),
             "too_long",
             "At most 64 parts may be selected",
         );
@@ -658,10 +662,10 @@ fn parts_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<Vec<Stri
     for (index, item) in items.iter().enumerate() {
         match item.as_str().map(str::trim) {
             Some(name) if !name.is_empty() && name.chars().count() <= 64 => {
-                parts.push(name.to_owned())
+                parts.push(name.to_owned());
             }
             _ => errors.push(
-                format!("body.parts.{index}"),
+                format!("body.{key}.{index}"),
                 "value_error",
                 "Part names must be nonempty strings of at most 64 characters",
             ),
@@ -1155,12 +1159,27 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let cad_provider = optional_cad_provider(map, "cad_provider", &mut errors);
     let base_design_id = optional_plain_string(map, "base_design_id", &mut errors);
     let focus = optional_focus(map, "focus", &mut errors);
-    let parts = parts_field(map, &mut errors);
+    let parts = names_field(map, "parts", &mut errors);
     if parts.is_some() && base_design_id.is_none() {
         errors.push(
             "body.parts".to_owned(),
             "value_error",
             "Parts require base_design_id",
+        );
+    }
+    let retry_parts = names_field(map, "retry_parts", &mut errors);
+    if retry_parts.as_ref().is_some_and(Vec::is_empty) {
+        errors.push(
+            "body.retry_parts".to_owned(),
+            "too_short",
+            "Name at least one part to retry",
+        );
+    }
+    if retry_parts.is_some() && base_design_id.is_none() {
+        errors.push(
+            "body.retry_parts".to_owned(),
+            "value_error",
+            "Retrying parts requires base_design_id",
         );
     }
     let history = history_field(map, &mut errors);
@@ -1197,6 +1216,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "base_design_id",
             "focus",
             "parts",
+            "retry_parts",
             "history",
             "reasoning",
         ],
@@ -1214,6 +1234,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             base_design_id,
             focus,
             parts,
+            retry_parts,
             history,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
@@ -1330,6 +1351,19 @@ pub fn validate_settings(map: &Map<String, Value>) -> Result<UpdateSettingsReque
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_retry_parts_are_bounded_and_require_a_base() {
+        let base = "a".repeat(64);
+        let parse = |value: Value| validate_chat(value.as_object().unwrap());
+        let request = parse(serde_json::json!({"provider":"local", "prompt":"x", "base_design_id":base, "retry_parts":[" cap "]})).unwrap();
+        assert_eq!(request.retry_parts, Some(vec!["cap".to_owned()]));
+        assert!(parse(serde_json::json!({"provider":"local", "prompt":"x", "base_design_id":base, "retry_parts":[]})).is_err());
+        assert!(
+            parse(serde_json::json!({"provider":"local", "prompt":"x", "retry_parts":["cap"]}))
+                .is_err()
+        );
+    }
 
     #[test]
     fn chat_parts_are_trimmed_bounded_and_require_a_base() {

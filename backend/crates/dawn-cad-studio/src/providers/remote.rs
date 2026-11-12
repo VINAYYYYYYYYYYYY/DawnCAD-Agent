@@ -2527,12 +2527,19 @@ mod tests {
 
     #[test]
     fn a_gemini_cap_keeps_the_thinking_config() {
-        let body = br#"{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}"#.to_vec();
+        let body = br#"{"contents":[],"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}"#
+            .to_vec();
         let capped = apply_output_cap(body, Protocol::Gemini, Some(16_000));
         let value: Value = serde_json::from_slice(&capped).unwrap();
         assert_eq!(value["generationConfig"]["maxOutputTokens"], 16_000);
-        assert_eq!(value["generationConfig"]["thinkingConfig"]["thinkingBudget"], 0);
-        assert_eq!(apply_output_cap(b"not json".to_vec(), Protocol::OpenAiChat, Some(1)), b"not json");
+        assert_eq!(
+            value["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            0
+        );
+        assert_eq!(
+            apply_output_cap(b"not json".to_vec(), Protocol::OpenAiChat, Some(1)),
+            b"not json"
+        );
     }
 
     #[test]

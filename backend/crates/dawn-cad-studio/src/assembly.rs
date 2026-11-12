@@ -32,7 +32,7 @@ pub const MAX_PLAN_SUMMARY_CHARS: usize = 400;
 /// cut at a word.
 pub const MAX_PLAN_MATERIAL_CHARS: usize = 64;
 /// How many part calls run at the same time.
-pub const PART_CALL_CONCURRENCY: usize = 16;
+pub const PART_CALL_CONCURRENCY: usize = 6;
 /// The most overlap notes one turn reports.
 pub const MAX_OVERLAP_NOTES: usize = 8;
 /// The features a part may declare. Each one is checked after the part is
@@ -151,6 +151,40 @@ pub struct AssemblyPlan {
     pub parts: Vec<PlanPart>,
     /// Groups of parts that are one solid.
     pub fuse: Vec<Vec<String>>,
+}
+
+/// The plan as the JSON [`parse_plan`] reads, so a stored plan round-trips.
+#[must_use]
+pub fn plan_json(plan: &AssemblyPlan) -> Value {
+    let parts: Vec<Value> = plan
+        .parts
+        .iter()
+        .map(|part| {
+            let place = match &part.place {
+                Placement::At(at) => json!({"at": at}),
+                Placement::In { parent, centre } => json!({"in": parent, "centre": centre}),
+                Placement::On {
+                    parent,
+                    face,
+                    inset,
+                    offset,
+                } => json!({"on": parent, "face": face.name(), "inset": inset, "offset": offset}),
+            };
+            let mut value = json!({"name": part.name, "spec": part.spec, "place": place});
+            if !part.features.is_empty() {
+                value["features"] = json!(part.features);
+            }
+            value
+        })
+        .collect();
+    let mut value = json!({"summary": plan.summary, "parts": parts});
+    if let Some(material) = &plan.material {
+        value["material"] = json!(material);
+    }
+    if !plan.fuse.is_empty() {
+        value["fuse"] = json!(plan.fuse);
+    }
+    value
 }
 
 /// The plan a model reply carries.
@@ -450,6 +484,8 @@ Every step is an object whose "op" is exactly one of "sketch", "extrude", "revol
 {"component":{"name":"screw","steps":[{"op":"sketch","plane":"XY","profile":"circle","diameter":30},{"op":"extrude","length":250},{"op":"helix","diameter":30,"pitch":6,"length":250},{"op":"sketch","plane":"XZ","profile":"polygon","points":[[0,250],[25,250],[25,290],[0,290]]},{"op":"revolve","angle":360},{"op":"sketch","plane":"YZ","profile":"circle","diameter":12,"x":0,"y":270},{"op":"pocket"}]}}
 
 Steps, all in millimetres: sketch a rectangle (width, height; x/y is its lower-left corner), a circle (diameter; x/y is its centre) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first; x/y shifts them) on XY, XZ or YZ; extrude it by length; pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread. Each sketch is consumed by the next extrude, revolve or pocket, and the part must end with a solid. A circle is never revolved; extrude it.
+
+Every length and size must be positive. To extend towards −Y, −X or −Z, place the solid at its far end instead of using a negative length. The XZ extrude direction is fixed.
 
 Planes: every sketch lies on its plane through the part origin. XY maps (x, y) to (x, y, 0) and extrudes and cuts along +Z; XZ maps (x, y) to (x, 0, y) and extrudes and cuts along -Y; YZ maps (x, y) to (0, x, y) and extrudes and cuts along +X.
 
@@ -921,6 +957,7 @@ pub fn missing_features(component: &Value, features: &[String]) -> Vec<String> {
     let steps = component_steps(component);
     let mut pending: Option<&Value> = None;
     let mut solid_plane: Option<String> = None;
+    let mut revolved = false;
     let mut found: Vec<&'static str> = Vec::new();
     for step in &steps {
         match text(step, "op") {
@@ -933,10 +970,12 @@ pub fn missing_features(component: &Value, features: &[String]) -> Vec<String> {
                 pending = Some(step);
             }
             "extrude" => {
+                revolved = false;
                 solid_plane = pending.map(|sketch| plane(sketch).to_owned());
                 pending = None;
             }
             "revolve" => {
+                revolved = true;
                 if let Some(sketch) = pending {
                     if text(sketch, "profile") == "polygon" {
                         found.push("taper");
@@ -948,7 +987,11 @@ pub fn missing_features(component: &Value, features: &[String]) -> Vec<String> {
             "pocket" => {
                 found.push("hole");
                 if let (Some(sketch), Some(solid)) = (pending, solid_plane.as_deref()) {
-                    if plane(sketch) != solid {
+                    if plane(sketch) != solid
+                        || (revolved
+                            && plane(sketch) != "XY"
+                            && step.get("length").is_none_or(Value::is_null))
+                    {
                         found.push("cross_hole");
                     }
                 }
@@ -2205,6 +2248,18 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_round_trips_through_its_json() {
+        let plan = parse_plan(&json!({"summary": "jack", "material": "steel", "parts": [
+            {"name": "body", "spec": "tapered body", "features": ["taper", "hole"], "place": {"at": [0, 0, 0]}},
+            {"name": "nut", "spec": "flanged nut", "place": {"on": "body", "face": "top", "inset": 5, "offset": [1, 2, 3]}},
+            {"name": "bar", "spec": "tommy bar", "place": {"in": "nut", "centre": [0, 0, 20]}}
+        ], "fuse": [["body", "nut"]]}))
+        .expect("a valid plan");
+        let again = parse_plan(&plan_json(&plan)).expect("the stored plan parses");
+        assert_eq!(again, plan);
+    }
+
+    #[test]
     fn big_plans_and_long_prose_are_accepted() {
         // The failing turn of 2026-11-11: a 24-part plan with a long summary
         // was refused twice. Both are fine now; only the 64-part cap holds.
@@ -2342,6 +2397,17 @@ mod tests {
             missing_features(&component, &wanted),
             vec!["thread".to_owned()]
         );
+    }
+
+    #[test]
+    fn revolved_shock_has_cross_holes_on_its_profile_plane() {
+        let component = json!({"steps": [
+            {"op":"sketch", "plane":"XZ", "profile":"polygon", "points": [[0,0],[15,0],[15,45],[22,45],[22,107],[33,107],[33,117],[22,117],[22,170],[6.25,170],[6.25,277],[33,277],[33,285],[15,285],[15,315],[0,315]]},
+            {"op":"revolve"},
+            {"op":"sketch", "plane":"XZ", "profile":"circle", "diameter":8, "y":15}, {"op":"pocket"},
+            {"op":"sketch", "plane":"XZ", "profile":"circle", "diameter":8, "y":300}, {"op":"pocket"}
+        ]});
+        assert!(missing_features(&component, &["cross_hole".to_owned()]).is_empty());
     }
 
     #[test]

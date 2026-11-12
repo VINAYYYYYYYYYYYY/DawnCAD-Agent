@@ -132,12 +132,26 @@ pub struct DesignTurn {
     pub design_requested: bool,
     /// The values the operator still has to state.
     pub missing: Vec<String>,
+    /// Parts excluded from a partial assembly.
+    pub missing_parts: Vec<MissingPart>,
+    /// The accepted assembly plan, stored with the design so its missing parts
+    /// can be retried later.
+    pub plan: Option<Value>,
     /// The model that answered the turn.
     pub model: Option<String>,
     /// The token counts every model call of this turn reported, summed.
     pub usage: ChatUsage,
     /// Suggestions for other parts after a revision.
     pub suggestions: Vec<assembly::Suggestion>,
+}
+
+/// A part excluded from a partial build.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct MissingPart {
+    /// The planned part name.
+    pub name: String,
+    /// The reason the part is missing.
+    pub reason: String,
 }
 
 /// The stored design one edit turn revises (ADR-0012).
@@ -1797,6 +1811,8 @@ pub async fn local_design_turn(
         model: None,
         usage: ChatUsage::NONE,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
     if let Some(intent) = parsed.intent.clone() {
         let _ = finish_design(backend, &intent, cad_provider, &mut turn).await;
@@ -1825,6 +1841,27 @@ where
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     remote_design_turn_with_history(backend, prompt, cad_provider, base, &[], call).await
+}
+
+/// Prompt length at which a fully specified first design call uses low reasoning on Auto.
+pub const LONG_PROMPT_REASONING_THRESHOLD: usize = 2_500;
+
+/// Choose reasoning for a model call, using low reasoning for long initial prompts.
+#[must_use]
+pub fn call_reasoning(
+    purpose: CallPurpose,
+    override_level: Option<crate::providers::remote::Reasoning>,
+    prompt_len: usize,
+) -> crate::providers::remote::Reasoning {
+    use crate::providers::remote::Reasoning;
+    if purpose == CallPurpose::Design
+        && override_level.is_none_or(|level| level == Reasoning::Default)
+        && prompt_len >= LONG_PROMPT_REASONING_THRESHOLD
+    {
+        Reasoning::Low
+    } else {
+        purpose.effective_reasoning(override_level)
+    }
 }
 
 /// The role of a model call within a design turn.
@@ -1971,6 +2008,8 @@ where
             model: Some(first.model.clone()),
             usage,
             suggestions: Vec::new(),
+            missing_parts: Vec::new(),
+            plan: None,
         });
     }
     if base.is_none() {
@@ -1983,6 +2022,7 @@ where
                     cad_provider,
                     first_prompt: &first_prompt,
                     started,
+                    prefilled: None,
                 },
                 &first,
                 ChatUsage::NONE,
@@ -2029,6 +2069,8 @@ where
                     model: Some(repair.model.clone()),
                     usage,
                     suggestions: Vec::new(),
+                    missing_parts: Vec::new(),
+                    plan: None,
                 });
             }
             intent_reply = repair.reply.clone();
@@ -2045,6 +2087,8 @@ where
                         model: Some(repair.model.clone()),
                         usage,
                         suggestions: Vec::new(),
+                        missing_parts: Vec::new(),
+                        plan: None,
                     });
                 }
             }
@@ -2059,6 +2103,8 @@ where
         model: Some(first.model.clone()),
         usage,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
     if let Some(intent) = &intent {
         let count = assembly::script_component_count(intent);
@@ -2079,6 +2125,7 @@ where
                             cad_provider,
                             first_prompt: &first_prompt,
                             started,
+                            prefilled: None,
                         },
                         &replan,
                         turn.usage,
@@ -2193,6 +2240,8 @@ where
         model: Some(repair.model.clone()),
         usage: ChatUsage::NONE,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
     if !has_design_candidate(&repair.reply) {
         // The repaired reply asks for values instead of a design: the honest
@@ -2385,6 +2434,7 @@ where
         }
     }
     let parts = unique.as_slice();
+    report_progress("plan", 0, parts.len(), None, None).await;
     let mut authored = Vec::new();
     for chunk in parts.chunks(assembly::PART_CALL_CONCURRENCY) {
         let mut futures = Vec::new();
@@ -2415,7 +2465,11 @@ where
             turn.usage = turn.usage.merge(reply.usage);
             turn.model = Some(reply.model.clone());
             match validate_revision_component(backend, &reply.reply, name).await {
-                Ok(component) => authored.push((index, component)),
+                Ok(component) => {
+                    authored.push((index, component));
+                    report_progress("part_done", authored.len(), parts.len(), Some(name), None)
+                        .await;
+                }
                 Err(error) => {
                     let repair = call(
                         format!(
@@ -2442,7 +2496,11 @@ where
             turn.usage = turn.usage.merge(reply.usage);
             turn.model = Some(reply.model.clone());
             match validate_revision_component(backend, &reply.reply, name).await {
-                Ok(component) => authored.push((index, component)),
+                Ok(component) => {
+                    authored.push((index, component));
+                    report_progress("part_done", authored.len(), parts.len(), Some(name), None)
+                        .await;
+                }
                 Err(error) => {
                     turn.text = format!(
                         "No part was built: part '{name}' could not be authored ({error})."
@@ -2482,6 +2540,7 @@ where
             "parts are"
         }
     );
+    report_progress("building", parts.len(), parts.len(), None, cad_provider).await;
     finish_design(backend, &intent, cad_provider, &mut turn).await?;
     if turn.design.is_some() {
         turn.text = join_text(&[&success_text, &turn.text]);
@@ -2539,7 +2598,81 @@ where
             }
         }
     }
+    report_progress("done", parts.len(), parts.len(), None, None).await;
     Ok(turn)
+}
+
+/// Author only the named parts of a stored assembly plan again, keep every
+/// other part exactly as the base design built it, place the whole plan and
+/// build once. A part of the plan that the base design lacks and that is not
+/// named is authored as well, since the design cannot be complete without it.
+///
+/// # Errors
+/// Returns a provider or geometry backend failure.
+pub async fn retry_parts_turn<F, Fut>(
+    backend: &dyn GeometryBackend,
+    prompt: &str,
+    cad_provider: Option<&str>,
+    base: &BaseDesign,
+    plan_value: &Value,
+    retry: &[String],
+    mut call: F,
+) -> Result<DesignTurn, DesignTurnError>
+where
+    F: FnMut(String, CallPurpose) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    let plan = match assembly::parse_plan(plan_value) {
+        Ok(plan) => plan,
+        Err(error) => {
+            return Ok(DesignTurn {
+                text: format!(
+                    "No part was built: the stored assembly plan could not be read ({error})."
+                ),
+                design_requested: true,
+                ..DesignTurn::default()
+            });
+        }
+    };
+    let script: Value = serde_json::from_str(&base.script).unwrap_or_default();
+    let components = script
+        .pointer("/script/components")
+        .or_else(|| script.get("components"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let prefilled: Vec<Option<Value>> = plan
+        .parts
+        .iter()
+        .map(|part| {
+            if retry.contains(&part.name) {
+                None
+            } else {
+                components
+                    .iter()
+                    .find(|component| {
+                        component.get("name").and_then(Value::as_str) == Some(part.name.as_str())
+                    })
+                    .cloned()
+            }
+        })
+        .collect();
+    let first = ChatOutcome::new(String::new(), String::new(), false);
+    assembly_design_turn(
+        backend,
+        AssemblyTurn {
+            prompt,
+            cad_provider,
+            first_prompt: prompt,
+            started: Instant::now(),
+            prefilled: Some(prefilled),
+        },
+        &first,
+        ChatUsage::NONE,
+        Ok(plan),
+        &mut call,
+    )
+    .await
 }
 
 async fn validate_revision_component(
@@ -2575,6 +2708,8 @@ struct AssemblyTurn<'a> {
     cad_provider: Option<&'a str>,
     first_prompt: &'a str,
     started: Instant,
+    /// Parts already built (a retry of missing parts), by plan index.
+    prefilled: Option<Vec<Option<Value>>>,
 }
 
 /// Where one part stands.
@@ -2687,6 +2822,8 @@ where
         model: Some(model),
         usage,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
     let plan = match plan {
         Ok(plan) => plan,
@@ -2726,14 +2863,21 @@ where
     };
 
     let count = plan.parts.len();
+    report_progress("plan", 0, count, None, None).await;
+    let prefilled = context.prefilled.clone().unwrap_or_default();
     let mut states: Vec<PartState> = (0..count)
-        .map(|_| PartState::Waiting {
-            error: None,
-            previous: None,
+        .map(|index| match prefilled.get(index).cloned().flatten() {
+            Some(component) => PartState::Done(component),
+            None => PartState::Waiting {
+                error: None,
+                previous: None,
+            },
         })
         .collect();
     let mut attempts = vec![0_usize; count];
     let mut provider_failures: Vec<ProviderFailure> = Vec::new();
+    let mut answered_parts = vec![false; count];
+    let mut provider_failed_parts = vec![false; count];
     // A pool, not rounds: up to `limit` part calls are in flight, and the next
     // part (or a repair) starts the moment any call finishes, so one slow
     // reply never holds back the parts queued behind it.
@@ -2742,7 +2886,9 @@ where
     } else {
         assembly::PART_CALL_CONCURRENCY
     };
-    let mut queue: std::collections::VecDeque<usize> = (0..count).collect();
+    let mut queue: std::collections::VecDeque<usize> = (0..count)
+        .filter(|index| matches!(states[*index], PartState::Waiting { .. }))
+        .collect();
     let mut running = Vec::new();
     let plan_ref = &plan;
     loop {
@@ -2803,7 +2949,10 @@ where
         let (index, replies) = next_done(&mut running).await;
         let name = plan.parts[index].name.clone();
         let mut outcome = None;
+        let mut had_answer = false;
         for (result, reply, failure) in replies {
+            let answered = reply.is_some();
+            had_answer |= reply.is_some();
             if let Some(reply) = reply {
                 usage = usage.merge(reply.usage);
                 model = reply.model;
@@ -2811,14 +2960,16 @@ where
             if let Some(failure) = failure {
                 provider_failures.push(failure);
             }
-            if result.is_ok() || outcome.is_none() {
+            if result.is_ok() || outcome.is_none() || answered {
                 outcome = Some(result);
             }
         }
+        answered_parts[index] |= had_answer;
+        provider_failed_parts[index] = !had_answer;
         let outcome = outcome.expect("each part has at least one attempt");
         states[index] = match outcome {
             Ok(component) => PartState::Done(component),
-            Err((error, _)) if attempts[index] >= PART_ATTEMPTS => {
+            Err((error, _)) if !had_answer || attempts[index] >= PART_ATTEMPTS => {
                 PartState::Failed(format!("part '{name}': {error}"))
             }
             Err((error, previous)) => {
@@ -2829,32 +2980,89 @@ where
                 }
             }
         };
+        let authored = states
+            .iter()
+            .filter(|state| matches!(state, PartState::Done(_)))
+            .count();
+        let stage = match &states[index] {
+            PartState::Done(_) => "part_done",
+            PartState::Failed(_) => "part_failed",
+            PartState::Waiting { .. } => "part_retry",
+        };
+        let note = match &states[index] {
+            PartState::Waiting { .. } => Some("the answer was refused; asking again"),
+            PartState::Failed(_) => Some("out of attempts"),
+            PartState::Done(_) => None,
+        };
+        report_progress(stage, authored, count, Some(&name), note).await;
     }
 
     let mut components = Vec::with_capacity(count);
-    let mut failures = Vec::new();
-    for state in states {
-        match state {
-            PartState::Done(component) => components.push(component),
-            PartState::Failed(reason) => failures.push(reason),
-            PartState::Waiting { .. } => failures.push("a part was never authored".to_owned()),
+    let mut missing_parts: Vec<MissingPart> = Vec::new();
+    let mut included = Vec::new();
+    for (part, state) in plan.parts.iter().zip(states) {
+        let parent = match &part.place {
+            assembly::Placement::At(_) => None,
+            assembly::Placement::In { parent, .. } | assembly::Placement::On { parent, .. } => {
+                Some(parent)
+            }
+        };
+        let reason = if let Some(parent) =
+            parent.filter(|parent| missing_parts.iter().any(|missing| &missing.name == *parent))
+        {
+            Some(format!("depends on missing part {parent}"))
+        } else {
+            match &state {
+                PartState::Done(_) => None,
+                PartState::Failed(reason) if reason.contains("provider call failed") => {
+                    Some(reason.clone())
+                }
+                PartState::Failed(_) => Some("the part was refused after two attempts".to_owned()),
+                PartState::Waiting { .. } => Some("the part was not authored".to_owned()),
+            }
+        };
+        if let Some(reason) = reason {
+            missing_parts.push(MissingPart {
+                name: part.name.clone(),
+                reason: reason.chars().take(300).collect(),
+            });
+        } else if let PartState::Done(component) = state {
+            included.push(part.clone());
+            components.push(component);
         }
     }
-    if !failures.is_empty() {
-        if components.is_empty() && provider_failures.len() >= count {
-            // Every call failed at the provider: that is a provider failure,
-            // not an assembly problem, and the client offers a retry.
+    if components.is_empty() {
+        if answered_parts.iter().all(|answered| !answered)
+            && provider_failed_parts.iter().all(|failed| *failed)
+        {
             if let Some(failure) = provider_failures.into_iter().next() {
                 return Err(DesignTurnError::Provider(failure));
             }
         }
-        let reason = format!(
-            "{} of {count} parts could not be authored: {}",
-            failures.len(),
-            failures.join("; ")
-        );
-        return Ok(no_build(no_build_text(&prose, &reason), usage, model));
+        return Ok(no_build(
+            no_build_text(&prose, "no parts could be built."),
+            usage,
+            model,
+        ));
     }
+    let mut placed_plan = plan.clone();
+    placed_plan.parts = included;
+    placed_plan.fuse = plan
+        .fuse
+        .iter()
+        .filter_map(|group| {
+            let group: Vec<String> = group
+                .iter()
+                .filter(|name| placed_plan.parts.iter().any(|part| &part.name == *name))
+                .cloned()
+                .collect();
+            (group.len() >= 2).then_some(group)
+        })
+        .collect();
+    // The full plan is what is stored with the design, so its missing parts
+    // can be retried; placement and the build use the parts that were made.
+    let full_plan = assembly::plan_json(&plan);
+    let plan = placed_plan;
 
     let mut geometry = Vec::with_capacity(count);
     for (part, component) in plan.parts.iter().zip(&components) {
@@ -2866,6 +3074,7 @@ where
             }
         }
     }
+    report_progress("placing", components.len(), count, None, None).await;
     let translations = assembly::layout(&plan, &geometry);
     let notes = assembly::overlap_notes(&plan, &geometry, &translations);
     let intent_value = assembly::assembled_intent(&plan, &components, &translations);
@@ -2876,14 +3085,26 @@ where
             return Ok(no_build(no_build_text(&prose, &reason), usage, model));
         }
     };
-    let built = format!(
-        "Built as an assembly of {count} parts, each authored on its own and placed from the plan's connections: {}.",
-        plan.parts
-            .iter()
-            .map(|part| part.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    let built = if missing_parts.is_empty() {
+        format!(
+            "Built as an assembly of {count} parts, each authored on its own and placed from the plan's connections: {}.",
+            plan.parts
+                .iter()
+                .map(|part| part.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    } else {
+        format!(
+            "Built {} of {count} parts; missing: {}.",
+            components.len(),
+            missing_parts
+                .iter()
+                .map(|part| format!("{} ({})", part.name, part.reason))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
     let lead = join_text(&[&prose, &built]);
     let mut turn = DesignTurn {
         text: lead.clone(),
@@ -2894,12 +3115,25 @@ where
         model: Some(model),
         usage,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
+    turn.missing_parts = missing_parts;
+    turn.plan = Some(full_plan);
+    report_progress(
+        "building",
+        components.len(),
+        count,
+        None,
+        context.cad_provider,
+    )
+    .await;
     let build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
     if matches!(build, BuildOutcome::Built(_))
         && !notes.is_empty()
         && context.started.elapsed().as_secs() <= ASSEMBLY_REVIEW_DEADLINE_SECONDS
     {
+        report_progress("checking", components.len(), count, None, None).await;
         let checked = Checked {
             plan: &plan,
             translations: &translations,
@@ -2908,6 +3142,7 @@ where
         };
         self_check(backend, &context, &checked, &components, &mut turn, call).await?;
     }
+    report_progress("done", components.len(), count, None, None).await;
     Ok(turn)
 }
 
@@ -3043,6 +3278,8 @@ where
         model: turn.model.clone(),
         usage: ChatUsage::NONE,
         suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
     };
     match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
         BuildOutcome::Built(design) => {
@@ -3118,6 +3355,56 @@ pub fn no_build_reason(text: &str) -> Option<String> {
     }
     reason.push_str(rest);
     Some(reason.chars().take(500).collect())
+}
+
+/// Where live `assembly.progress` events go for the turn running on this task.
+///
+/// The front door scopes it around a design turn, so the assembly code reports
+/// progress without threading journal handles through every signature. Outside
+/// a scope (unit tests, the local helper) progress is simply not reported.
+#[derive(Clone)]
+pub struct ProgressContext {
+    pub turn_id: String,
+    pub conversation_id: Option<String>,
+    pub backend: std::sync::Arc<dyn GeometryBackend>,
+}
+
+tokio::task_local! {
+    pub static PROGRESS: ProgressContext;
+}
+
+/// Journal one live `assembly.progress` event when a turn scope is set.
+/// `note` must be harness text only, never model text; it is cut to 200 chars.
+pub async fn report_progress(
+    stage: &str,
+    done: usize,
+    total: usize,
+    part: Option<&str>,
+    note: Option<&str>,
+) {
+    let Ok(context) = PROGRESS.try_with(Clone::clone) else {
+        return;
+    };
+    let payload = serde_json::json!({
+        "turn_id": context.turn_id,
+        "conversation_id": context.conversation_id,
+        "stage": stage,
+        "done": done,
+        "total": total,
+        "part": part,
+        "note": note.map(|text| text.chars().take(200).collect::<String>()),
+    });
+    let request = serde_json::json!({"event_type": "assembly.progress", "aggregate_id": JOURNAL_AGGREGATE_ID, "payload": payload});
+    if let Err(error) = context
+        .backend
+        .journal_append(
+            &serde_json::to_vec(&request).unwrap_or_default(),
+            Some("application/json"),
+        )
+        .await
+    {
+        eprintln!("assembly progress could not be journalled: {error}");
+    }
 }
 
 /// Append a measured provider call without its prompt or response.
@@ -3445,9 +3732,29 @@ mod tests {
         assert_eq!(no_build_reason("What thickness do you want?"), None);
         let text = "Here is my plan. No part was built: 1 of 3 parts could not be authored: part 'cap': the reply held no JSON block; it said: I think the cap should; part 'nut': bad.";
         let reason = no_build_reason(text).unwrap();
-        assert!(reason.starts_with("No part was built: 1 of 3 parts"), "{reason}");
+        assert!(
+            reason.starts_with("No part was built: 1 of 3 parts"),
+            "{reason}"
+        );
         assert!(!reason.contains("I think"), "{reason}");
         assert!(reason.contains("part 'nut': bad."), "{reason}");
+    }
+
+    #[test]
+    fn long_prompt_uses_low_reasoning_only_on_auto() {
+        use crate::providers::remote::Reasoning;
+        assert_eq!(
+            call_reasoning(CallPurpose::Design, None, 2499),
+            Reasoning::Default
+        );
+        assert_eq!(
+            call_reasoning(CallPurpose::Design, None, 2500),
+            Reasoning::Low
+        );
+        assert_eq!(
+            call_reasoning(CallPurpose::Design, Some(Reasoning::High), 2500),
+            Reasoning::High
+        );
     }
 
     #[test]

@@ -2036,6 +2036,39 @@ impl Drop for CallTimer {
     }
 }
 
+/// Where the accepted assembly plan of a design is kept, beside the
+/// workspaces in the studio data directory.
+fn plan_path(data_dir: &std::path::Path, design_id: &str) -> PathBuf {
+    data_dir.join("plans").join(format!("{design_id}.json"))
+}
+
+/// Keep a built assembly's plan so its missing parts can be retried. A write
+/// that fails is reported and never fails the turn.
+fn store_plan(data_dir: &std::path::Path, design_id: &str, plan: &Value) {
+    if !crate::schemas::valid_design_id(design_id) {
+        return;
+    }
+    let path = plan_path(data_dir, design_id);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, serde_json::to_vec(plan).unwrap_or_default()));
+    if let Err(error) = written {
+        eprintln!("the assembly plan could not be stored: {error}");
+    }
+}
+
+/// Wait for the provider calls journaled in the background during a turn.
+async fn drain_flushes(pending: &std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>) {
+    let handles = pending
+        .lock()
+        .map(|mut handles| std::mem::take(&mut *handles))
+        .unwrap_or_default();
+    for handle in handles {
+        let _ = handle.await;
+    }
+}
+
 async fn flush_calls(
     backend: &dyn GeometryBackend,
     records: &std::sync::Mutex<Vec<serde_json::Value>>,
@@ -2059,6 +2092,8 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
     }
     let turn_id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
     let call_records = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let pending_flushes: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
     // ADR-0012: the shape of an edit turn is refused before anything else --
     // before the store is read and before any model call. A request that can
     // never be a design turn never reaches the worker.
@@ -2163,6 +2198,46 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         }
     }
 
+    // A retry of missing parts needs the plan stored with its base design,
+    // and every name must be one of that plan's parts.
+    let retry_plan: Option<Value> = match (&request.retry_parts, request.base_design_id.as_deref())
+    {
+        (Some(names), Some(design_id)) => {
+            let path = plan_path(&state.data_dir, design_id);
+            let stored = crate::schemas::valid_design_id(design_id)
+                .then(|| std::fs::read(&path).ok())
+                .flatten();
+            let Some(plan) = stored.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            else {
+                return sorted(FlatError::new(
+                    400,
+                    "retry_needs_plan",
+                    "this design has no stored assembly plan",
+                    Vec::new(),
+                ));
+            };
+            let known: Vec<&str> = plan["parts"]
+                .as_array()
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .filter_map(|part| part["name"].as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(unknown) = names.iter().find(|name| !known.contains(&name.as_str())) {
+                return sorted(FlatError::new(
+                    400,
+                    "unknown_part",
+                    "the part is not in this design's assembly plan",
+                    vec![format!("unknown part: {unknown}")],
+                ));
+            }
+            Some(plan)
+        }
+        _ => None,
+    };
+
     // The design hook: the worker owns the strict parser, so the front door
     // asks it whether the turn is a design request at all.
     let parsed = match state.backend.as_ref() {
@@ -2206,6 +2281,9 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         let timeout = Duration::from_secs(STUDIO_DESIGN_REQUEST_TIMEOUT_SECONDS);
         let records = Arc::clone(&call_records);
         let call_turn_id = turn_id.clone();
+        let call_backend = Arc::clone(&backend);
+        let call_flushes = Arc::clone(&pending_flushes);
+        let user_prompt_len = request.prompt.chars().count();
         let call = move |prompt: String, purpose: chat_design::CallPurpose| {
             let environ = environ.clone();
             let stored = stored.clone();
@@ -2215,80 +2293,159 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             let conversation_id = conversation_id.clone();
             let records = Arc::clone(&records);
             let turn_id = call_turn_id.clone();
+            let backend = Arc::clone(&call_backend);
+            let pending_flushes = Arc::clone(&call_flushes);
             async move {
-                let level = purpose.effective_reasoning(reasoning);
-                let mut timer = CallTimer {
-                    started: std::time::Instant::now(),
-                    records,
-                    payload: serde_json::json!({"turn_id": turn_id, "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model, "reasoning": format!("{level:?}").to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
-                };
-                let result = crate::providers::dispatch_with_limits(
-                    provider,
-                    model.as_deref(),
-                    &prompt,
-                    allow_remote,
-                    &environ,
-                    &stored,
-                    &stored_options,
-                    transport.as_ref(),
-                    timeout,
-                    conversation_id.as_deref(),
-                    level,
-                    purpose.output_cap(),
-                )
-                .await;
-                match &result {
-                    Ok(reply) => {
-                        timer.payload["model"] = serde_json::json!(reply.model);
-                        timer.payload["input_tokens"] = serde_json::json!(reply.usage.input_tokens);
-                        timer.payload["output_tokens"] =
-                            serde_json::json!(reply.usage.output_tokens);
-                        timer.payload["reasoning_tokens"] =
-                            serde_json::json!(reply.usage.reasoning_tokens);
-                        timer.payload["result"] = serde_json::json!("ok");
+                let level = chat_design::call_reasoning(purpose, reasoning, user_prompt_len);
+                let is_part = matches!(
+                    purpose,
+                    chat_design::CallPurpose::Part
+                        | chat_design::CallPurpose::PartRepair
+                        | chat_design::CallPurpose::PartRevision
+                );
+                let mut retry = 0;
+                loop {
+                    let mut timer = CallTimer {
+                        started: std::time::Instant::now(),
+                        records: Arc::clone(&records),
+                        payload: serde_json::json!({"turn_id": turn_id.clone(), "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model.clone(), "reasoning": format!("{level:?}").to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
+                    };
+                    let result = crate::providers::dispatch_with_limits(
+                        provider,
+                        model.as_deref(),
+                        &prompt,
+                        allow_remote,
+                        &environ,
+                        &stored,
+                        &stored_options,
+                        transport.as_ref(),
+                        timeout,
+                        conversation_id.as_deref(),
+                        level,
+                        purpose.output_cap(),
+                    )
+                    .await;
+                    match &result {
+                        Ok(reply) => {
+                            timer.payload["model"] = serde_json::json!(reply.model);
+                            timer.payload["input_tokens"] =
+                                serde_json::json!(reply.usage.input_tokens);
+                            timer.payload["output_tokens"] =
+                                serde_json::json!(reply.usage.output_tokens);
+                            timer.payload["reasoning_tokens"] =
+                                serde_json::json!(reply.usage.reasoning_tokens);
+                            timer.payload["result"] = serde_json::json!("ok");
+                        }
+                        Err(failure) => {
+                            timer.payload["result"] = serde_json::json!(failure.envelope_code())
+                        }
                     }
-                    Err(failure) => {
-                        timer.payload["result"] = serde_json::json!(failure.envelope_code())
+                    drop(timer);
+                    // Journal the call live, off the call's own path: the
+                    // reply returns at once (a hedge that is not needed is
+                    // never sent), and the turn waits for these writes before
+                    // it journals itself, so every call precedes its turn.
+                    let flush_backend = Arc::clone(&backend);
+                    let flush_records = Arc::clone(&records);
+                    let handle = tokio::spawn(async move {
+                        flush_calls(flush_backend.as_ref(), &flush_records).await;
+                    });
+                    if let Ok(mut pending) = pending_flushes.lock() {
+                        pending.push(handle);
                     }
+                    let retryable = match &result {
+                        Err(
+                            crate::providers::ProviderFailure::Network(_)
+                            | crate::providers::ProviderFailure::Timeout(_),
+                        ) => true,
+                        Err(crate::providers::ProviderFailure::Configuration { code, .. }) => {
+                            *code == "provider_rate_limited"
+                        }
+                        Err(crate::providers::ProviderFailure::Protocol(message)) => message
+                            .strip_prefix("the provider returned HTTP ")
+                            .and_then(|rest| rest.get(..3))
+                            .and_then(|status| status.parse::<u16>().ok())
+                            .is_some_and(|status| status >= 500),
+                        _ => false,
+                    };
+                    if !is_part || !retryable || retry == 2 {
+                        break result;
+                    }
+                    let wait = if retry == 0 { 2 } else { 6 };
+                    let note = format!(
+                        "{} failed at the provider ({}); retrying in {wait} s",
+                        purpose.as_str().replace('_', " "),
+                        result
+                            .as_ref()
+                            .err()
+                            .map_or("error", |failure| failure.envelope_code())
+                    );
+                    chat_design::report_progress("part_retry", 0, 0, None, Some(&note)).await;
+                    tokio::time::sleep(Duration::from_secs(wait)).await;
+                    retry += 1;
                 }
-                result
             }
         };
-        let result = if let (Some(parts), Some(base)) = (&request.parts, &base) {
-            if parts.is_empty() {
-                chat_design::remote_design_turn_with_history(
-                    backend.as_ref(),
-                    &request.prompt,
-                    request.cad_provider.as_deref(),
-                    Some(base),
-                    &request.history,
-                    call,
-                )
-                .await
-            } else {
-                chat_design::part_revision_turn(
-                    backend.as_ref(),
-                    &request.prompt,
-                    request.cad_provider.as_deref(),
-                    base,
-                    parts,
-                    call,
-                )
-                .await
-            }
-        } else {
-            chat_design::remote_design_turn_with_history(
-                backend.as_ref(),
-                &request.prompt,
-                request.cad_provider.as_deref(),
-                base.as_ref(),
-                &request.history,
-                call,
-            )
-            .await
+        let progress = chat_design::ProgressContext {
+            turn_id: turn_id.clone(),
+            conversation_id: request.conversation_id.clone(),
+            backend: Arc::clone(&backend),
         };
+        let result = chat_design::PROGRESS
+            .scope(progress, async {
+                if let (Some(names), Some(plan), Some(base)) =
+                    (&request.retry_parts, &retry_plan, &base)
+                {
+                    chat_design::retry_parts_turn(
+                        backend.as_ref(),
+                        &request.prompt,
+                        request.cad_provider.as_deref(),
+                        base,
+                        plan,
+                        names,
+                        call,
+                    )
+                    .await
+                } else if let (Some(parts), Some(base)) = (&request.parts, &base) {
+                    if parts.is_empty() {
+                        chat_design::remote_design_turn_with_history(
+                            backend.as_ref(),
+                            &request.prompt,
+                            request.cad_provider.as_deref(),
+                            Some(base),
+                            &request.history,
+                            call,
+                        )
+                        .await
+                    } else {
+                        chat_design::part_revision_turn(
+                            backend.as_ref(),
+                            &request.prompt,
+                            request.cad_provider.as_deref(),
+                            base,
+                            parts,
+                            call,
+                        )
+                        .await
+                    }
+                } else {
+                    chat_design::remote_design_turn_with_history(
+                        backend.as_ref(),
+                        &request.prompt,
+                        request.cad_provider.as_deref(),
+                        base.as_ref(),
+                        &request.history,
+                        call,
+                    )
+                    .await
+                }
+            })
+            .await;
         match result {
             Ok(turn) => {
+                if let (Some(design_id), Some(plan)) = (&turn.design_id, &turn.plan) {
+                    store_plan(&state.data_dir, design_id, plan);
+                }
                 let model = turn
                     .model
                     .clone()
@@ -2301,6 +2458,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 // it with the envelope code before answering. A journal
                 // failure must never mask the provider error.
                 let code = failure.envelope_code();
+                drain_flushes(&pending_flushes).await;
                 flush_calls(backend.as_ref(), &call_records).await;
                 if let Err(error) = chat_design::append_chat_turn(
                     backend.as_ref(),
@@ -2328,6 +2486,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 return provider_failure(failure);
             }
             Err(chat_design::DesignTurnError::Backend(error)) => {
+                drain_flushes(&pending_flushes).await;
                 flush_calls(backend.as_ref(), &call_records).await;
                 let _ = chat_design::append_chat_turn(
                     backend.as_ref(),
@@ -2397,6 +2556,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 }
                 drop(timer);
                 if let Some(backend) = state.backend.as_ref() {
+                    drain_flushes(&pending_flushes).await;
                     flush_calls(backend.as_ref(), &call_records).await;
                     let _ = chat_design::append_chat_turn(
                         backend.as_ref(),
@@ -2455,6 +2615,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         .then(|| chat_design::no_build_reason(&turn.text))
         .flatten();
     if let Some(backend) = state.backend.as_ref() {
+        drain_flushes(&pending_flushes).await;
         flush_calls(backend.as_ref(), &call_records).await;
         if let Err(error) = chat_design::append_chat_turn(
             backend.as_ref(),
@@ -2507,6 +2668,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         turn.design.as_ref(),
         usage,
         &turn.suggestions,
+        &turn.missing_parts,
     )
 }
 
@@ -2537,6 +2699,7 @@ fn chat_success(
     design: Option<&Value>,
     usage: crate::providers::ChatUsage,
     suggestions: &[crate::assembly::Suggestion],
+    missing_parts: &[chat_design::MissingPart],
 ) -> OutResponse {
     // `ChatResponse.model` is bounded to 256 characters. The Python route
     // constructs the response model, so a provider that names a longer model
@@ -2572,6 +2735,12 @@ fn chat_success(
         fields.push((
             "suggestions",
             Json::Raw(serde_json::to_string(suggestions).unwrap_or_else(|_| "[]".to_owned())),
+        ));
+    }
+    if !missing_parts.is_empty() {
+        fields.push((
+            "missing_parts",
+            Json::Raw(serde_json::to_string(missing_parts).unwrap_or_else(|_| "[]".to_owned())),
         ));
     }
     let body = Json::object(fields);

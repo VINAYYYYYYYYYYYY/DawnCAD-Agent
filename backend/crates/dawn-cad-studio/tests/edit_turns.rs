@@ -938,6 +938,36 @@ async fn a_part_revision_changes_only_that_part_and_suggests_for_the_others() {
     assert_eq!(journaled[0]["payload"]["design_id"], new_id);
     assert_eq!(journaled[0]["payload"]["suggestions"][0]["part"], "cap");
 
+    // Live progress: plan, the part, the build and done, all journaled before
+    // the turn itself, with no model text in them.
+    let journal = store.journal.lock().unwrap().clone();
+    let stages: Vec<String> = journal
+        .iter()
+        .filter(|event| event["event_type"] == "assembly.progress")
+        .map(|event| event["payload"]["stage"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        stages,
+        ["plan", "part_done", "building", "done"],
+        "{journal:?}"
+    );
+    let turn_at = journal
+        .iter()
+        .position(|event| event["event_type"] == "chat.turn")
+        .unwrap();
+    let last_progress = journal
+        .iter()
+        .rposition(|event| event["event_type"] == "assembly.progress")
+        .unwrap();
+    let last_call = journal
+        .iter()
+        .rposition(|event| event["event_type"] == "provider.call")
+        .unwrap();
+    assert!(
+        last_progress < turn_at && last_call < turn_at,
+        "{journal:?}"
+    );
+
     let prompts = transport.prompts();
     assert_eq!(prompts.len(), 2, "one revision call and one impact review");
     assert!(prompts[0].contains("make the post 24 mm"));
