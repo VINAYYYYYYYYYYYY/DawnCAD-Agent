@@ -53,6 +53,8 @@ export interface PreferencesState {
   /** Show the real journal stage lines in the waiting row. */
   showStageLines: boolean;
   freecadAfterBuild: FreecadAfterBuild;
+  /** Whether the one-time switch to building live in FreeCAD has run. */
+  afterBuildLiveMigrated: boolean;
   setFreecadAfterBuild(value: FreecadAfterBuild): void;
   setReasoningEffort(value: ReasoningEffort): void;
   setTheme(theme: ThemePreference): void;
@@ -101,6 +103,8 @@ interface PersistedPreferences {
   autoScroll: boolean;
   showStageLines: boolean;
   freecadAfterBuild: FreecadAfterBuild;
+  /** Whether the one-time switch to building live in FreeCAD has run. */
+  afterBuildLiveMigrated: boolean;
 }
 
 const DEFAULTS: PersistedPreferences = {
@@ -124,6 +128,7 @@ const DEFAULTS: PersistedPreferences = {
   autoScroll: true,
   showStageLines: true,
   freecadAfterBuild: 'live',
+  afterBuildLiveMigrated: true,
 };
 
 function clampWidth(width: number): number {
@@ -170,7 +175,16 @@ function readPersisted(): PersistedPreferences {
     const record = value as Record<string, unknown>;
     return {
       reasoningEffort: isReasoningEffort(record['reasoningEffort']) ? record['reasoningEffort'] : 'auto',
-      freecadAfterBuild: record['freecadAfterBuild'] === 'files' || record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live' ? record['freecadAfterBuild'] : DEFAULTS.freecadAfterBuild,
+      // 2026-11-12: the user asked for FreeCAD to open and show each build,
+      // so a saved 'files only' from before this release switches to live
+      // once; a choice made after the switch is kept.
+      freecadAfterBuild:
+        record['afterBuildLiveMigrated'] !== true
+          ? 'live'
+          : record['freecadAfterBuild'] === 'files' || record['freecadAfterBuild'] === 'open' || record['freecadAfterBuild'] === 'live'
+            ? record['freecadAfterBuild']
+            : DEFAULTS.freecadAfterBuild,
+      afterBuildLiveMigrated: true,
       theme: isTheme(record['theme']) ? record['theme'] : DEFAULTS.theme,
       density: isDensity(record['density']) ? record['density'] : DEFAULTS.density,
       motion: isMotion(record['motion']) ? record['motion'] : DEFAULTS.motion,
@@ -305,6 +319,7 @@ function persistCurrent(): void {
   writePersisted({
     reasoningEffort: state.reasoningEffort,
     freecadAfterBuild: state.freecadAfterBuild,
+    afterBuildLiveMigrated: true,
     theme: state.theme,
     density: state.density,
     motion: state.motion,

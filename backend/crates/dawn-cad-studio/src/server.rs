@@ -2651,14 +2651,19 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             (state.backend.as_ref(), turn.design_id.as_deref())
         {
             let event = serde_json::json!({"event_type":"design.suggestions", "aggregate_id":chat_design::JOURNAL_AGGREGATE_ID, "payload":{"design_id":design_id,"suggestions":turn.suggestions}});
-            if let Err(error) = backend
+            match backend
                 .journal_append(
                     &serde_json::to_vec(&event).unwrap_or_default(),
                     Some("application/json"),
                 )
                 .await
             {
-                eprintln!("suggestions could not be journalled: {error}");
+                Ok(response) if !(200..300).contains(&response.status) => eprintln!(
+                    "suggestions could not be journalled: status {}",
+                    response.status
+                ),
+                Ok(_) => {}
+                Err(error) => eprintln!("suggestions could not be journalled: {error}"),
             }
         }
     }

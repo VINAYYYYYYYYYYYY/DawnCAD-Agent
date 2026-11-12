@@ -3017,7 +3017,9 @@ where
                 PartState::Failed(reason) if reason.contains("provider call failed") => {
                     Some(reason.clone())
                 }
-                PartState::Failed(_) => Some("the part was refused after two attempts".to_owned()),
+                // The harness's own refusal, with any quoted model reply cut
+                // out: "length is outside the model bounds", not a vague line.
+                PartState::Failed(reason) => Some(missing_part_reason(reason)),
                 PartState::Waiting { .. } => Some("the part was not authored".to_owned()),
             }
         };
@@ -3338,6 +3340,29 @@ async fn author_part(
     Ok(component)
 }
 
+/// A failed part's reason for the response and the journal: the harness's
+/// refusal without its `part 'name': ` prefix, with any quoted model reply
+/// ("it said: ...") removed, at most 300 characters.
+fn missing_part_reason(reason: &str) -> String {
+    let reason = reason
+        .split_once("': ")
+        .filter(|(head, _)| head.starts_with("part '"))
+        .map_or(reason, |(_, rest)| rest);
+    let reason = match reason.find("it said:") {
+        Some(said) => format!(
+            "{} (reply not recorded)",
+            reason[..said].trim_end_matches([' ', ';', ','])
+        ),
+        None => reason.to_owned(),
+    };
+    let reason = if reason.trim().is_empty() {
+        "the part was refused after two attempts".to_owned()
+    } else {
+        reason
+    };
+    reason.chars().take(300).collect()
+}
+
 /// The harness's "No part was built: ..." sentence from a turn's text, with
 /// every quoted model reply ("it said: ...") cut out, for the journal. `None`
 /// when the turn has no such sentence (a clarifying question, for one).
@@ -3395,7 +3420,9 @@ pub async fn report_progress(
         "note": note.map(|text| text.chars().take(200).collect::<String>()),
     });
     let request = serde_json::json!({"event_type": "assembly.progress", "aggregate_id": JOURNAL_AGGREGATE_ID, "payload": payload});
-    if let Err(error) = context
+    // A refused append comes back as a status, not an error: report both,
+    // and never fail the turn over progress.
+    match context
         .backend
         .journal_append(
             &serde_json::to_vec(&request).unwrap_or_default(),
@@ -3403,7 +3430,14 @@ pub async fn report_progress(
         )
         .await
     {
-        eprintln!("assembly progress could not be journalled: {error}");
+        Ok(response) if !(200..300).contains(&response.status) => {
+            eprintln!(
+                "assembly progress could not be journalled: status {}",
+                response.status
+            );
+        }
+        Ok(_) => {}
+        Err(error) => eprintln!("assembly progress could not be journalled: {error}"),
     }
 }
 
@@ -3724,6 +3758,20 @@ mod tests {
                 "the reply did not include a design."
             ),
             "Please give the sizes. No part was built: the reply did not include a design."
+        );
+    }
+
+    #[test]
+    fn a_missing_part_reason_is_the_harness_refusal_without_model_text() {
+        assert_eq!(
+            missing_part_reason(
+                "part 'stud': script.components.0.steps.3.length: length is outside the model bounds"
+            ),
+            "script.components.0.steps.3.length: length is outside the model bounds"
+        );
+        assert_eq!(
+            missing_part_reason("part 'cap': the reply held no JSON block; it said: I am not sure"),
+            "the reply held no JSON block (reply not recorded)"
         );
     }
 

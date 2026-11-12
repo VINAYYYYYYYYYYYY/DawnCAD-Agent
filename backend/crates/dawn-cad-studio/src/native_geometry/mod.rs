@@ -59,8 +59,10 @@ pub const DEFAULT_JOURNAL_LIMIT: i64 = 200;
 /// The largest canonical journal payload the append route accepts.
 pub const MAX_APPEND_PAYLOAD_BYTES: usize = 64 * 1024;
 /// The event types the append route accepts.
-pub const ALLOWED_APPEND_EVENT_TYPES: [&str; 4] = [
+pub const ALLOWED_APPEND_EVENT_TYPES: [&str; 6] = [
+    "assembly.progress",
     "chat.turn",
+    "design.suggestions",
     "export.completed",
     "provider.call",
     "settings.changed",

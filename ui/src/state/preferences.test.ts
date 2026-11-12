@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ProviderRecord } from '../api/types';
 import { motionMs, exitMs, resolveMotion } from '../lib/motion';
@@ -51,6 +51,18 @@ describe('preferences', () => {
     usePreferences.getState().setReasoningEffort('high');
     expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"reasoningEffort":"high"');
     usePreferences.getState().reset();
+  });
+
+  it('switches a saved files-only choice to live once, then keeps the choice', async () => {
+    localStorage.setItem('dawn-cad-studio.preferences.v1', JSON.stringify({ freecadAfterBuild: 'files' }));
+    vi.resetModules();
+    const fresh = await import('./preferences');
+    expect(fresh.usePreferences.getState().freecadAfterBuild).toBe('live');
+    fresh.usePreferences.getState().setFreecadAfterBuild('files');
+    vi.resetModules();
+    const again = await import('./preferences');
+    expect(again.usePreferences.getState().freecadAfterBuild).toBe('files');
+    again.usePreferences.getState().reset();
   });
 
   it('remembers the CAD tool across restarts', () => {

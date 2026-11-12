@@ -136,7 +136,14 @@ WORKER_READY_PREFIX: Final[str] = "DAWN_CAD_WORKER_READY"
 MAX_INTENT_TEXT_LENGTH: Final[int] = 65_536
 MAX_APPEND_PAYLOAD_BYTES: Final[int] = min(DEFAULT_MAX_PAYLOAD_BYTES, 64 * 1024)
 ALLOWED_APPEND_EVENT_TYPES: Final[frozenset[str]] = frozenset(
-    {"chat.turn", "settings.changed", "provider.call", "export.completed"}
+    {
+        "assembly.progress",
+        "chat.turn",
+        "design.suggestions",
+        "export.completed",
+        "provider.call",
+        "settings.changed",
+    }
 )
 WORKER_BEARER_REALM: Final[bytes] = b'Bearer realm="dawn-cad-studio-worker"'
 BUILDER_PROVIDER: Final[str] = "opencascade"
