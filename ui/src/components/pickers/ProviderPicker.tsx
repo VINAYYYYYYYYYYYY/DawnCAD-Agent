@@ -4,6 +4,7 @@ import { useId } from 'react';
 import type { ModelRow, ProviderRecord } from '../../api/types';
 import { providerReadiness } from '../../lib/providerReadiness';
 import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
+import { isReasoningEffort, usePreferences } from '../../state/preferences';
 import { isLocalProviderId, providerDisplayName } from '../../lib/providerNames';
 import { ConsentControl } from './ConsentControl';
 import { ModelPicker } from './ModelPicker';
@@ -65,6 +66,8 @@ export function ProviderPicker({
   onOpenProviderSettings,
 }: ProviderPickerProps) {
   const groupName = useId();
+  const reasoning = usePreferences((state) => state.reasoningEffort);
+  const setReasoning = usePreferences((state) => state.setReasoningEffort);
   const selectedProvider =
     providerId === null
       ? null
@@ -215,6 +218,20 @@ export function ProviderPicker({
             catalogRequiresConsent={modelCatalogNeedsConsent(providerId)}
             variant="inline"
           />
+          {selectedProvider?.reasoning_supported ? (
+            <fieldset className="chat-reasoning" disabled={disabled}>
+              <legend>Reasoning effort</legend>
+              <div className="chat-reasoning__options">
+                {['auto', 'off', 'low', 'medium', 'high'].map((value) => (
+                  <label key={value} className="chat-reasoning__option">
+                    <input type="radio" name="reasoning-effort" value={value} checked={reasoning === value}
+                      onChange={() => { if (isReasoningEffort(value)) setReasoning(value); }} />
+                    <span>{value === 'auto' ? 'Auto' : value[0]?.toUpperCase() + value.slice(1)}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
           {onOpenProviderSettings && providerId !== null ? (
             <div className="chat-popover__footer">
               <button

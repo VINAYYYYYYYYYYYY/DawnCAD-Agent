@@ -34,7 +34,7 @@
 .logs-head__copy {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
@@ -132,11 +132,9 @@
 
 .logs-toolbar__label {
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
 }
 
 .logs-result-count {
@@ -232,7 +230,7 @@
 
 .logs-table tbody tr[data-selected='true'] {
   background: var(--row-selected);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--info);
 }
 
 .logs-row:focus-visible {
@@ -244,7 +242,7 @@
   display: inline-block;
   max-width: 100%;
   overflow: hidden;
-  color: var(--accent-text);
+  color: var(--info);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: 500;
@@ -316,11 +314,9 @@
 
 .logs-inspector__eyebrow {
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
 }
 
 .logs-inspector__seq {
@@ -397,7 +393,7 @@
 .logs-meta-row {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   padding: var(--space-1) 0;
   border-bottom: 1px solid var(--divider);
 }
@@ -408,11 +404,9 @@
 
 .logs-meta-row dt {
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
 }
 
 .logs-meta-row dd {

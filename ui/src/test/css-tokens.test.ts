@@ -50,7 +50,7 @@ describe('stylesheet colour discipline', () => {
   );
 });
 
-/** The exact Dawn values (docs/brand.md §3): First Light and Last Light. */
+/** Dawn palette and the softened dark working surfaces. */
 const CORE_LIGHT: Record<string, string> = {
   '--sheet': '#faf7f1',
   '--margin': '#f3efe6',
@@ -81,15 +81,15 @@ const CORE_LIGHT: Record<string, string> = {
 };
 
 const CORE_DARK: Record<string, string> = {
-  '--sheet': '#000000',
-  '--margin': '#05090a',
-  '--panel': '#070b0c',
-  '--card': '#0a0f10',
-  '--ink': '#f5f1e8',
-  '--construction': '#8d9a9e',
-  '--hairline': '#1a2326',
-  '--grid-major': '#141c1e',
-  '--grid-minor': '#0d1314',
+  '--sheet': '#141919',
+  '--margin': '#1b2121',
+  '--panel': '#1d2424',
+  '--card': '#242c2b',
+  '--ink': '#d9d7cf',
+  '--construction': '#a9b0ad',
+  '--hairline': '#394240',
+  '--grid-major': '#303936',
+  '--grid-minor': '#252e2c',
   '--redline': '#e2553d',
   '--redline-ink': '#f47b32',
   '--prussian': '#68a9bc',
@@ -97,16 +97,16 @@ const CORE_DARK: Record<string, string> = {
   '--sunrise-strong': '#ffa36b',
   '--amber': '#e3a43a',
   '--stamp': '#10b981',
-  '--boxwood': '#0d1416',
-  '--boxwood-border': '#22302f',
+  '--boxwood': '#29312f',
+  '--boxwood-border': '#414b47',
   '--error': '#ff8f8f',
   '--backdrop': 'rgba(0,0,0,0.7)',
   '--focus-ring': '#f08a4b',
-  '--drafting-pencil-face': '#10181a',
-  '--drafting-pencil-shade': '#172124',
+  '--drafting-pencil-face': '#29312f',
+  '--drafting-pencil-shade': '#343e3a',
   '--drafting-clay-face': '#b8572a',
   '--drafting-clay-shade': '#8e3f1d',
-  '--drafting-hatch': '#f5f1e8',
+  '--drafting-hatch': '#d9d7cf',
 };
 
 function declarations(block: string): Record<string, string> {

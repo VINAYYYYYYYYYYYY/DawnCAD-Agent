@@ -19,7 +19,7 @@ export type FreecadAfterBuild = 'files' | 'open' | 'live';
 export type ChatTextSize = 'small' | 'default' | 'large';
 
 export const PREFERENCES_STORAGE_KEY = 'dawn-cad-studio.preferences.v1';
-export const PANEL_DEFAULT_WIDTH = 420;
+export const PANEL_DEFAULT_WIDTH = 480;
 export const PANEL_MIN_WIDTH = 320;
 export const PANEL_MAX_WIDTH = 720;
 

@@ -240,7 +240,7 @@
 .playground-segmented {
   display: flex;
   gap: 1px;
-  padding: 2px;
+  padding: var(--space-1);
   border: 1px solid var(--border-quiet);
   border-radius: var(--radius-sm);
   background: var(--surface-code);

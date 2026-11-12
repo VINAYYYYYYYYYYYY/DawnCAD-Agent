@@ -881,11 +881,8 @@ async function run() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
 
-  // Import through the composer's one STEP action.
-  await page.getByRole('button', { name: 'New chat' }).first().click();
-  await page.waitForTimeout(300);
-  const composerFile = page.locator('input[type="file"][accept=".step,.stp"]');
-  await composerFile.setInputFiles(STEP_SAMPLE);
+  // Import a STEP file from the Playground.
+  await page.getByLabel('Choose a STEP file').setInputFiles(STEP_SAMPLE);
   await page.waitForTimeout(2_000);
   check(
     (await page.locator('main').innerText()).includes('View-only STEP import') ||
@@ -990,10 +987,7 @@ async function run() {
   await chooseProvider(page, 'Local Deterministic Helper');
   await page.waitForTimeout(200);
   check(
-    (await page.getByText(/Allow sharing with (OpenAI|OpenRouter|Claude|Codex)/).count()) === 0 &&
-      (await page.locator('body').innerText()).includes(
-        'Local helper · current message only. Nothing is sent remotely.',
-      ),
+    (await page.getByText(/Allow sharing with (OpenAI|OpenRouter|Claude|Codex)/).count()) === 0,
     'switching provider clears the remote consent state',
   );
 
@@ -1214,6 +1208,34 @@ async function run() {
   await page.waitForTimeout(800);
   await shot(page, '48-playground-narrow-dark-1024x640.png');
   await setTheme(page, 'First Light');
+
+  // Phone-sized window: retain access to the chat, model and settings.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator('.conversation-row__select', { hasText: 'Size an L-bracket' }).first().evaluate((element) => element.click());
+  await page.waitForTimeout(500);
+  if (await page.locator('.result-panel__close').count()) await page.locator('.result-panel__close').click();
+  await shot(page, '49-chat-light-375x812.png');
+  const phoneSize = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+  check(phoneSize.scrollWidth <= phoneSize.clientWidth + 1, 'the document does not scroll at 375 × 812', JSON.stringify(phoneSize));
+  await page.getByRole('button', { name: 'Open result panel' }).click();
+  await page.waitForTimeout(300);
+  await shot(page, '50-result-light-375x812.png');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await openSettings(page, 'General');
+  await shot(page, '51-settings-light-375x812.png');
+  await closeSettings(page);
+  for (const [name, file] of [
+    ['Builds', '52-builds-light-375x812.png'],
+    ['Logs', '53-logs-light-375x812.png'],
+    ['Playground', '54-playground-light-375x812.png'],
+  ]) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.waitForTimeout(500);
+    await shot(page, file);
+    const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+    check(size.scrollWidth <= size.clientWidth + 1, `${name} does not scroll the document at 375px`, JSON.stringify(size));
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(500);
 

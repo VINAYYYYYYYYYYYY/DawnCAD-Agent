@@ -1358,9 +1358,6 @@ export default function App() {
     onReviseFocusChange: setFocus,
     onClearRevise: clearRevise,
     onReloadModels: reloadModels,
-    onImportStep: (file) => void runImport(file),
-    importing,
-    importError,
     onOpenProviderSettings: (provider) => openSettings('models', provider),
     stopping: conversationStopping,
     cadPickerOpenToken,
@@ -1674,6 +1671,7 @@ export default function App() {
                 importing={importing}
                 importError={importError}
                 onImportStep={(file) => void runImport(file)}
+                showImportPicker
                 stepAvailable={health?.step_available ?? false}
                 onClearImport={() => {
                   setImported(null);

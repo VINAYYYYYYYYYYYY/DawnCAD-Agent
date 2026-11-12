@@ -1,17 +1,15 @@
-import { ArrowUp, Check, CheckCircle2, Square, Upload, X } from 'lucide-react';
+import { ArrowUp, Check, CheckCircle2, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import { formatCount } from '../../lib/format';
-import { providerDisplayName, isLocalProviderId } from '../../lib/providerNames';
-import { isReasoningEffort, usePreferences } from '../../state/preferences';
+import { providerDisplayName } from '../../lib/providerNames';
+import { usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
 import type { ComposerProps } from './Composer';
 import { CadPicker } from '../pickers/CadPicker';
 import { ConsentControl } from '../pickers/ConsentControl';
-import { PickerPopover } from '../pickers/PickerPopover';
-import { Tooltip } from '../shared/Tooltip';
 import { ProviderPicker } from '../pickers/ProviderPicker';
 import { KeyHint } from '../shared/KeyHint';
 import '../../styles/chat.css';
@@ -36,9 +34,6 @@ export interface PromptComposerProps extends ComposerProps {
   onReviseFocusChange?(value: string): void;
   onClearRevise?(): void;
   onReloadModels?(): void;
-  onImportStep?(file: File): void;
-  importing?: boolean;
-  importError?: string | null;
   onOpenProviderSettings?(providerId: string): void;
   stopping?: boolean;
   /** Increment to open the CAD picker (the empty-state Choose action). */
@@ -84,9 +79,6 @@ export function PromptComposer({
   onReviseFocusChange,
   onClearRevise,
   onReloadModels,
-  onImportStep,
-  importing = false,
-  importError: importErrorProp = null,
   onOpenProviderSettings,
   cadPickerOpenToken,
   history = [],
@@ -102,13 +94,10 @@ export function PromptComposer({
     });
   };
   const frameRef = useRef<HTMLDivElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const helpId = useId();
   const counterId = useId();
   const focusId = useId();
   const [focusError, setFocusError] = useState<string | null>(null);
-  const [localImportError, setLocalImportError] = useState<string | null>(null);
-  const importError = importErrorProp ?? localImportError;
 
   const trimmed = draft.trim();
   const sendShortcut = usePreferences((state) => state.sendShortcut);
@@ -214,16 +203,9 @@ export function PromptComposer({
     if (providerId === null) {
       return null;
     }
-    if (providerId === 'local') {
-      return 'Local helper · current message only. Nothing is sent remotely.';
-    }
-    if (isLocalProviderId(providerId)) {
-      return `${providerDisplayName(providerId)} · runs on this machine; nothing is sent remotely.`;
-    }
     if (consentRequired && consentGranted) {
       return `Sharing this message and recent context with ${providerDisplayName(providerId)}.`;
     }
-    if (!consentRequired) return 'This provider reports no egress requirement.';
     return null;
   })();
 
@@ -410,7 +392,6 @@ export function PromptComposer({
               disabled={sending}
               onOpenProviderSettings={onOpenProviderSettings}
             />
-            <ReasoningPicker provider={providers.find((item) => item.id === providerId)} disabled={sending} />
             <CadPicker
               cadProviders={cadProviders}
               cadProviderId={cadProviderId}
@@ -420,40 +401,7 @@ export function PromptComposer({
               disabled={sending}
               openToken={cadPickerOpenToken}
             />
-            {onImportStep ? (
-              <>
-                <button
-                  type="button"
-                  className="chat-chip chat-chip--icon"
-                  aria-label="Import STEP"
-                  title="Import STEP for inspection (view-only)"
-                  disabled={sending || importing}
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Upload size={14} strokeWidth={1.5} aria-hidden="true" />
-                  <span>{importing ? 'Importing…' : 'STEP'}</span>
-                </button>
-                <input
-                  ref={fileRef}
-                  className="visually-hidden"
-                  type="file"
-                  accept=".step,.stp"
-                  tabIndex={-1}
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = '';
-                    if (!file) return;
-                    const name = file.name.toLowerCase();
-                    if (!name.endsWith('.step') && !name.endsWith('.stp')) {
-                      setLocalImportError('Only .step or .stp files can be imported.');
-                      return;
-                    }
-                    setLocalImportError(null);
-                    onImportStep(file);
-                  }}
-                />
-              </>
-            ) : null}
+
           </div>
           <div className="chat-composer__right">
             <span
@@ -492,12 +440,6 @@ export function PromptComposer({
             )}
           </div>
         </div>
-
-        {importError ? (
-          <p className="chat-field-error" role="alert">
-            {importError}
-          </p>
-        ) : null}
 
         <div className="chat-composer__consent">
           {consentRequired && !consentGranted ? (
@@ -550,14 +492,4 @@ export function PromptComposer({
       </div>
     </div>
   );
-}
-
-function ReasoningPicker({ provider, disabled }: { provider: import('../../api/types').ProviderRecord | undefined; disabled: boolean }) {
-  const reasoning = usePreferences((state) => state.reasoningEffort);
-  const setReasoning = usePreferences((state) => state.setReasoningEffort);
-  const supported = provider?.reasoning_supported === true;
-  if (!supported) return <Tooltip label="This provider does not support reasoning control."><span tabIndex={0}><button type="button" className="chat-chip" disabled aria-label={`Reasoning: ${reasoning}`}>Reasoning: {reasoning}</button></span></Tooltip>;
-  return <PickerPopover buttonLabel={`Reasoning: ${reasoning}`} buttonContent={`Reasoning: ${reasoning}`} panelLabel="Reasoning effort" disabled={disabled}>
-    {(close) => <div>{['auto', 'off', 'low', 'medium', 'high'].map((value) => <label className="chat-option" key={value}><input type="radio" name="reasoning-effort" value={value} checked={reasoning === value} onChange={() => { if (isReasoningEffort(value)) setReasoning(value); close(); }} /> {value === 'auto' ? 'Auto (recommended)' : value[0]?.toUpperCase() + value.slice(1)}</label>)}<p className="chat-option__hint">Sets the conversation and the parts plan. Each part, repair and self-check always uses Low.</p></div>}
-  </PickerPopover>;
 }

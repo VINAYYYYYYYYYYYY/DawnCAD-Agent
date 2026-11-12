@@ -246,6 +246,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               }} />
           </div>
           {visibleSections.length === 0 ? <p className="settings-search-empty" role="status">No matching settings</p> : null}
+          <div className="settings-nav__sections">
           {SETTINGS_GROUPS.map((group) => {
             const entries = sectionsInGroup(visibleSections, group.id);
             if (entries.length === 0) return null;
@@ -281,6 +282,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               </div>
             );
           })}
+          </div>
         </nav>
 
         <div

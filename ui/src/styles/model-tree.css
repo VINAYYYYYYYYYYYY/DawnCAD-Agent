@@ -150,9 +150,7 @@
 
 .model-inspector__eyebrow {
   color: var(--text-muted);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
 }
 
 .model-inspector__grid {

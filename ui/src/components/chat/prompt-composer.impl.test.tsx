@@ -13,12 +13,6 @@ import {
   makeProvider,
 } from './chatTestFixtures';
 
-function fileInput(): HTMLInputElement {
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]');
-  if (!input) throw new Error('the STEP file input is missing');
-  return input;
-}
-
 describe('PromptComposer', () => {
   it('walks back and forward through earlier prompts with the arrows', async () => {
     function Harness() {
@@ -62,15 +56,15 @@ describe('PromptComposer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'nut' }));
     expect(onTogglePart).toHaveBeenCalledWith('nut');
   });
-  it('changes the reasoning chip and disables it for unsupported providers', async () => {
+  it('keeps reasoning in the model menu and hides it for unsupported providers', async () => {
     usePreferences.getState().reset();
     const provider = makeProvider({ id: 'openai', reasoning_supported: true });
     const { rerender } = render(<PromptComposer {...COMPOSER_PROPS} providers={[provider]} providerId="openai" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Reasoning: auto' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Model:/ }));
     await userEvent.click(screen.getByRole('radio', { name: 'High' }));
-    expect(screen.getByRole('button', { name: 'Reasoning: high' })).toBeEnabled();
+    expect(usePreferences.getState().reasoningEffort).toBe('high');
     rerender(<PromptComposer {...COMPOSER_PROPS} providers={[{ ...provider, reasoning_supported: false }]} providerId="openai" />);
-    expect(screen.getByRole('button', { name: 'Reasoning: high' })).toBeDisabled();
+    expect(screen.queryByRole('group', { name: 'Reasoning effort' })).not.toBeInTheDocument();
     usePreferences.getState().reset();
   });
 
@@ -282,21 +276,6 @@ describe('PromptComposer', () => {
 
     fireEvent.change(focus, { target: { value: 'the base' } });
     expect(onReviseFocusChange).toHaveBeenCalledWith('the base');
-  });
-
-  it('accepts only .step and .stp files for the view-only import', () => {
-    const onImportStep = vi.fn();
-    render(<PromptComposer {...COMPOSER_PROPS} onImportStep={onImportStep} />);
-
-    const input = fileInput();
-    const text = new File(['hello'], 'notes.txt', { type: 'text/plain' });
-    fireEvent.change(input, { target: { files: [text] } });
-    expect(onImportStep).not.toHaveBeenCalled();
-    expect(screen.getByText('Only .step or .stp files can be imported.')).toBeInTheDocument();
-
-    const step = new File(['STEP'], 'bracket.step', { type: 'application/step' });
-    fireEvent.change(input, { target: { files: [step] } });
-    expect(onImportStep).toHaveBeenCalledWith(step);
   });
 
   it('shows Stop but no second working indicator while a turn is in flight', async () => {
