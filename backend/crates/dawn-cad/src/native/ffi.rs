@@ -306,6 +306,16 @@ unsafe extern "C" {
         max_triangles: i64,
         error: *mut FfiError,
     ) -> *mut c_void;
+    pub(crate) fn dawn_cad_mesh_create_view(
+        handle: *const c_void,
+        deflection: f64,
+        angular_deflection: f64,
+        parallel: i32,
+        max_vertices: i64,
+        max_triangles: i64,
+        skipped: *mut i64,
+        error: *mut FfiError,
+    ) -> *mut c_void;
     pub(crate) fn dawn_cad_mesh_vertex_count(mesh: *const c_void) -> i64;
     pub(crate) fn dawn_cad_mesh_triangle_count(mesh: *const c_void) -> i64;
     pub(crate) fn dawn_cad_mesh_copy(

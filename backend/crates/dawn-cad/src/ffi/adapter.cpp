@@ -1014,10 +1014,15 @@ int32_t impl_dawn_cad_mesh_copy(const DawnCadMesh* mesh, double* positions,
     return kOk;
 }
 
+// With `skip_untriangulated`, a face the mesher leaves without triangles is
+// meshed again on its own at a finer setting, and left out of the display
+// mesh (counted in `*skipped`) only if that also fails. Without it, such a
+// face refuses the whole mesh.
 DawnCadMesh* impl_dawn_cad_mesh_create(const void* handle, double deflection,
                            double angular_deflection, int32_t parallel,
                            int64_t max_vertices, int64_t max_triangles,
-                           DawnCadError* error) noexcept {
+                           DawnCadError* error, int32_t skip_untriangulated = 0,
+                           int64_t* skipped = nullptr) noexcept {
     clear_error(error);
     if (handle == nullptr || !std::isfinite(deflection) || deflection <= 0.0 ||
         !std::isfinite(angular_deflection) || angular_deflection <= 0.0 ||
@@ -1041,8 +1046,19 @@ DawnCadMesh* impl_dawn_cad_mesh_create(const void* handle, double deflection,
         TopExp_Explorer explorer(shape, TopAbs_FACE);
         while (explorer.More()) {
             const TopoDS_Face face = TopoDS::Face(explorer.Current());
-            const Handle(Poly_Triangulation)& triangulation =
-                BRep_Tool::Triangulation(face, location);
+            Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
+            if (triangulation.IsNull() && skip_untriangulated != 0) {
+                BRepMesh_IncrementalMesh retry(face, deflection * 0.25, Standard_False,
+                                               angular_deflection * 0.5, Standard_False);
+                triangulation = BRep_Tool::Triangulation(face, location);
+                if (triangulation.IsNull() || triangulation->NbTriangles() == 0) {
+                    if (skipped != nullptr) {
+                        ++*skipped;
+                    }
+                    explorer.Next();
+                    continue;
+                }
+            }
             if (triangulation.IsNull()) {
                 set_error(error, kNullResult, "no triangulation");
                 return nullptr;
@@ -1956,6 +1972,13 @@ DawnCadMesh* dawn_cad_mesh_create(const void* handle, double deflection,
                            DawnCadError* error) noexcept {
     return impl_dawn_cad_mesh_create(handle, deflection, angular_deflection, parallel,
                               max_vertices, max_triangles, error);
+}
+DawnCadMesh* dawn_cad_mesh_create_view(const void* handle, double deflection,
+                           double angular_deflection, int32_t parallel,
+                           int64_t max_vertices, int64_t max_triangles,
+                           int64_t* skipped, DawnCadError* error) noexcept {
+    return impl_dawn_cad_mesh_create(handle, deflection, angular_deflection, parallel,
+                              max_vertices, max_triangles, error, 1, skipped);
 }
 void dawn_cad_buffer_free(DawnCadBuffer* buffer) noexcept {
     impl_dawn_cad_buffer_free(buffer);

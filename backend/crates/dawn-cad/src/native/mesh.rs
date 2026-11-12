@@ -27,6 +27,27 @@ use crate::native::shape::Shape;
 /// a failed kernel tessellation, a face with no triangulation, a mesh budget
 /// overflow, or a mesh with no triangles.
 pub fn tessellate(shape: &Shape, options: MeshOptions) -> Result<MeshData, MeshError> {
+    tessellate_with(shape, options, None)
+}
+
+/// Triangulate `shape` for display, where one face that will not mesh must
+/// not hide the whole model: such a face is meshed again on its own at a
+/// finer setting and, if that also fails, left out. Returns the mesh and the
+/// number of faces left out; the B-Rep itself is never changed.
+pub(crate) fn tessellate_view(
+    shape: &Shape,
+    options: MeshOptions,
+) -> Result<(MeshData, usize), MeshError> {
+    let mut skipped = 0_i64;
+    let mesh = tessellate_with(shape, options, Some(&mut skipped))?;
+    Ok((mesh, usize::try_from(skipped).unwrap_or(0)))
+}
+
+fn tessellate_with(
+    shape: &Shape,
+    options: MeshOptions,
+    skipped: Option<&mut i64>,
+) -> Result<MeshData, MeshError> {
     if !options.deflection_mm.is_finite() || options.deflection_mm <= 0.0 {
         return Err(MeshError::new(
             "the mesh deflection must be a positive finite number",
@@ -51,15 +72,27 @@ pub fn tessellate(shape: &Shape, options: MeshOptions) -> Result<MeshData, MeshE
     // keeps a session's kernel work deterministic and free of internal worker
     // pools. Triangle counts and geometry are the same algorithm.
     let raw = unsafe {
-        ffi::dawn_cad_mesh_create(
-            shape.as_ptr(),
-            options.deflection_mm,
-            options.angular_deflection_rad,
-            0,
-            max_vertices,
-            max_triangles,
-            &mut error,
-        )
+        match skipped {
+            Some(skipped) => ffi::dawn_cad_mesh_create_view(
+                shape.as_ptr(),
+                options.deflection_mm,
+                options.angular_deflection_rad,
+                0,
+                max_vertices,
+                max_triangles,
+                skipped,
+                &mut error,
+            ),
+            None => ffi::dawn_cad_mesh_create(
+                shape.as_ptr(),
+                options.deflection_mm,
+                options.angular_deflection_rad,
+                0,
+                max_vertices,
+                max_triangles,
+                &mut error,
+            ),
+        }
     };
     let Some(mesh) = NonNull::new(raw) else {
         return Err(match error.code {
@@ -144,5 +177,23 @@ impl Drop for MeshGuard {
     fn drop(&mut self) {
         // SAFETY: unique owner, freed once.
         unsafe { ffi::dawn_cad_mesh_free(self.0.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_display_mesher_matches_the_strict_one_when_every_face_meshes() {
+        let script = r#"{"summary":"spring on a seat","components":[{"name":"seat","steps":[{"op":"sketch","plane":"XZ","profile":"polygon","points":[[10,0],[35,0],[35,8],[10,8]]},{"op":"revolve"},{"op":"sketch","plane":"YZ","profile":"circle","diameter":4,"x":0,"y":4},{"op":"pocket"}]}]}"#;
+        let compiled = crate::compile_json_str(script, &crate::CompileOptions::default())
+            .expect("the seat compiles");
+        let options = MeshOptions::default();
+        let strict = tessellate(compiled.shape(), options).expect("strict mesh");
+        let (view, skipped) = tessellate_view(compiled.shape(), options).expect("view mesh");
+        assert_eq!(skipped, 0);
+        assert_eq!(view.indices, strict.indices);
+        assert_eq!(view.positions, strict.positions);
     }
 }

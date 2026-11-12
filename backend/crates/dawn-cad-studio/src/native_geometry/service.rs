@@ -1734,6 +1734,13 @@ impl NativeDesignService {
                 let reason = format!(
                     "the {provider_name} STEP export could not be imported for display: {error}"
                 );
+                // Keep the export that could not be shown, so the failure
+                // can be inspected; it is the provider's own file, unchanged.
+                let kept = self.journal.data_dir().join("rejected-exports");
+                if std::fs::create_dir_all(&kept).is_ok() {
+                    let _ =
+                        std::fs::write(kept.join(format!("{design_id}.step")), build.step_bytes());
+                }
                 self.provider_failed(design_id, provider_name, error.code(), &reason)?;
                 self.reject(design_id, &reason)?;
                 Err(DesignError::Rejected(reason))

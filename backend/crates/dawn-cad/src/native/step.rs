@@ -214,6 +214,9 @@ pub fn step_shape(data: &[u8]) -> Result<Shape, StepError> {
         .map_err(|failure| StepError::new(format!("the STEP reader produced no shape: {failure}")))
 }
 
+/// The mesher's message for a face it left without triangles.
+const NO_TRIANGULATION: &str = "a face of the shape has no triangulation";
+
 /// Read bounded STEP bytes, tessellate them for display and report the view.
 ///
 /// The shape is never modified and never re-exported. The caller owns the
@@ -259,6 +262,7 @@ pub fn import_step_view(
         max_vertices: options.max_vertices,
         max_triangles: options.max_triangles,
     };
+    let mut left_out = 0;
     let (display_mesh, coarsened) = match mesh::tessellate(&shape, base) {
         Ok(mesh) => (mesh, false),
         Err(_first_error) => {
@@ -269,6 +273,23 @@ pub fn import_step_view(
             };
             match mesh::tessellate(&shape, coarse) {
                 Ok(mesh) => (mesh, true),
+                // One face the mesher leaves bare must not hide the model:
+                // mesh the rest for display and say how many faces are not
+                // shown. The STEP file and its measurements are unchanged.
+                Err(coarse_error) if coarse_error.message() == NO_TRIANGULATION => {
+                    match mesh::tessellate_view(&shape, base) {
+                        Ok((mesh, skipped)) => {
+                            left_out = skipped;
+                            (mesh, false)
+                        }
+                        Err(_) => {
+                            return Err(StepImportError::new(
+                                StepImportErrorKind::TooComplex,
+                                coarse_error.message(),
+                            ));
+                        }
+                    }
+                }
                 Err(coarse_error) => {
                     // Python re-raises the *second* (coarser) attempt's message.
                     return Err(StepImportError::new(
@@ -343,6 +364,13 @@ pub fn import_step_view(
     }
     if coarsened {
         warnings.push(COARSENED_WARNING.to_owned());
+    }
+    if left_out > 0 {
+        warnings.push(format!(
+            "{left_out} face{} of the model could not be triangulated for display and {} not shown; the STEP file and its measurements are complete",
+            if left_out == 1 { "" } else { "s" },
+            if left_out == 1 { "is" } else { "are" }
+        ));
     }
     let warnings = warnings
         .into_iter()
