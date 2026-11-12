@@ -161,6 +161,11 @@ def compile_script(
     _refuse_unsupported(script, analysis=analysis, edits=edits, fillets=fillets)
 
     placements = _placements(script.assembly)
+    rotations = {
+        step.component: (step.rx, step.ry, step.rz)
+        for step in script.assembly
+        if step.op == "place" and step.component is not None
+    }
     compiled: list[CompiledComponent] = []
     warnings: list[str] = []
     try:
@@ -169,7 +174,9 @@ def compile_script(
             local_shape, component_warnings = _build_component(component, started, timeout_seconds)
             _require_publishable(local_shape, f"component {component.name!r}")
             placement = placements.get(component.name, (0.0, 0.0, 0.0))
-            placed_shape = _translated(local_shape, placement)
+            placed_shape = _translated(
+                local_shape, placement, rotations.get(component.name, (0.0, 0.0, 0.0))
+            )
             if placed_shape is not local_shape:
                 _require_publishable(placed_shape, f"placed component {component.name!r}")
             compiled.append(
@@ -668,11 +675,19 @@ def _prism(
 def _translated(
     shape: TopoDS_Shape,
     translation: tuple[float, float, float],
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> TopoDS_Shape:
-    if all(abs(value) <= _ZERO_MM for value in translation):
+    """Rotate about the origin (X, then Y, then Z, in degrees), then move."""
+    turned = any(value != 0.0 for value in rotation)
+    if not turned and all(abs(value) <= _ZERO_MM for value in translation):
         return shape
     transform = gp_Trsf()
     transform.SetTranslation(gp_Vec(translation[0], translation[1], translation[2]))
+    for axis, angle in zip(((0, 0, 1), (0, 1, 0), (1, 0, 0)), rotation[::-1], strict=True):
+        if angle != 0.0:
+            turn = gp_Trsf()
+            turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(*axis)), math.radians(angle))
+            transform = transform.Multiplied(turn)
     builder = BRepBuilderAPI_Transform(shape, transform, True)
     if not builder.IsDone():
         raise ConstructionError("the geometry kernel could not place a component")

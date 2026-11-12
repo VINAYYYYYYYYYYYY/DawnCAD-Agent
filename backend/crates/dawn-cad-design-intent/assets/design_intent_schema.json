@@ -28,6 +28,21 @@
           "title": "Op",
           "type": "string"
         },
+        "rx": {
+          "default": 0,
+          "title": "Rx",
+          "type": "number"
+        },
+        "ry": {
+          "default": 0,
+          "title": "Ry",
+          "type": "number"
+        },
+        "rz": {
+          "default": 0,
+          "title": "Rz",
+          "type": "number"
+        },
         "x": {
           "default": 0,
           "title": "X",

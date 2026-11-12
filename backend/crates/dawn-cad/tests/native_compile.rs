@@ -860,7 +860,13 @@ fn a_polygon_sketch_extrudes_a_hexagon() {
     let measured = measure_shape(&result.components[0].local_shape).unwrap();
     let area = 3.0 * 3.0_f64.sqrt() / 2.0 * r * r;
     assert_volume(measured.volume_mm3, area * 8.0, 1e-6, "hexagon");
-    assert_bounds(&measured.bounds, [-r, -h, 0.0], [r, h, 8.0], 1e-6, "hexagon");
+    assert_bounds(
+        &measured.bounds,
+        [-r, -h, 0.0],
+        [r, h, 8.0],
+        1e-6,
+        "hexagon",
+    );
 }
 
 #[test]
@@ -906,7 +912,11 @@ fn an_xz_revolve_across_the_axis_is_refused() {
         }]),
         json!([]),
     );
-    expect_error(&script_text, &CompileOptions::default(), "crosses the Z axis");
+    expect_error(
+        &script_text,
+        &CompileOptions::default(),
+        "crosses the Z axis",
+    );
 }
 
 #[test]
@@ -960,4 +970,38 @@ fn a_cross_hole_with_a_length_is_refused() {
         json!([]),
     );
     expect_error(&script_text, &CompileOptions::default(), "cross hole");
+}
+
+#[test]
+fn a_place_rotates_about_x_then_y_then_z_before_it_moves() {
+    let script = |assembly: &str| {
+        format!(
+            r#"{{"summary":"turned box","components":[{{"name":"box","steps":[{{"op":"sketch","plane":"XY","profile":"rectangle","width":10,"height":20}},{{"op":"extrude","length":30}}]}},{{"name":"pin","steps":[{{"op":"sketch","plane":"XY","profile":"circle","diameter":2}},{{"op":"extrude","length":2}}]}}],"assembly":[{assembly},{{"op":"place","component":"pin","x":500}}]}}"#
+        )
+    };
+    let turned = compile_json(&script(
+        r#"{"op":"place","component":"box","x":100,"rz":90}"#,
+    ));
+    let placed = measure_shape(&turned.components[0].placed_shape).unwrap();
+    assert_bounds(
+        &placed.bounds,
+        [80.0, 0.0, 0.0],
+        [100.0, 10.0, 30.0],
+        0.001,
+        "rz 90",
+    );
+    assert_volume(placed.volume_mm3, 6_000.0, 1e-6, "rz 90");
+
+    // X first: (x, y, z) -> (x, -z, y); then Z: (x, y, z) -> (-y, x, z).
+    let both = compile_json(&script(
+        r#"{"op":"place","component":"box","rx":90,"rz":90}"#,
+    ));
+    let placed = measure_shape(&both.components[0].placed_shape).unwrap();
+    assert_bounds(
+        &placed.bounds,
+        [0.0, 0.0, 0.0],
+        [30.0, 10.0, 20.0],
+        0.001,
+        "rx then rz",
+    );
 }

@@ -66,3 +66,57 @@ export function activityForMessage(events: readonly JournalEvent[], message: {de
 export function activeTurn(events: readonly JournalEvent[], conversationId: string, startedAt: number): string | null {
   const matches = events.filter(e => e.event_type === 'assembly.progress' && str(e,'conversation_id') === conversationId && Date.parse(e.occurred_at) >= startedAt && turnId(e)); return matches.length ? turnId(matches[matches.length-1]!) : null;
 }
+
+/** One thing that happened to one part, in the order it happened. */
+export interface PartStep { sequence: number; at: number; text: string; kind: 'call' | 'spare' | 'accepted' | 'refused' | 'failed' | 'placed' | 'check' | 'rebuilt' | 'retry'; running?: boolean; started?: number }
+/** Everything the journal says about one part of an assembly turn. */
+export interface PartTrace { name: string; status: 'waiting' | 'running' | 'authored' | 'retrying' | 'failed'; calls: number; input: number; output: number; reasoning: number; seconds: number; steps: PartStep[] }
+const noteAfter = (note: string | null, prefix: string) => note && note.startsWith(prefix) ? note.slice(prefix.length) : note;
+
+/**
+ * Per-part traces of a turn, in the order the parts first appear. Each part
+ * call is one model request (no tools, no loop); two copies of a first
+ * attempt are sent at once and the first good answer wins.
+ */
+export function derivePartTraces(events: readonly JournalEvent[], id: string): PartTrace[] {
+  const list = events.filter(e => turnId(e) === id).sort((a,b) => a.sequence-b.sequence);
+  if (!list.length) return [];
+  const start = Date.parse(list[0]!.occurred_at);
+  const traces = new Map<string, PartTrace>();
+  const trace = (name: string): PartTrace => { let t = traces.get(name); if (!t) { t = { name, status:'waiting', calls:0, input:0, output:0, reasoning:0, seconds:0, steps:[] }; traces.set(name,t); } return t; };
+  for (const e of list) {
+    const part = str(e,'part'); if (!part) continue;
+    const t = trace(part); const at = Math.max(0,(Date.parse(e.occurred_at)-start)/1000); const note = str(e,'note'); const stage = str(e,'stage');
+    const add = (text: string, kind: PartStep['kind']): PartStep => { const step: PartStep = { sequence:e.sequence, at, text, kind }; t.steps.push(step); return step; };
+    if (e.event_type === 'assembly.progress' && stage === 'call_started') {
+      t.calls++;
+      const [what, level] = (note ?? 'part call').split(' · ');
+      const twin = t.steps.some(s => s.running && s.kind === 'call' && Math.abs(s.at - at) < 2);
+      const text = twin
+        ? `Spare copy of the ${what} sent (${level ?? 'reasoning low'}): the same request twice, the first good answer is used`
+        : `${what!.replace(/^./, c => c.toUpperCase())} sent to the model (${level ?? 'reasoning low'})`;
+      const step = add(text, twin ? 'spare' : 'call'); step.running = true; step.started = Date.parse(e.occurred_at);
+      t.status = 'running';
+    } else if (e.event_type === 'provider.call') {
+      const result = str(e,'result') ?? 'ok'; const seconds = num(e,'seconds'); const i = num(e,'input_tokens'), o = num(e,'output_tokens'), r = num(e,'reasoning_tokens');
+      t.input += i ?? 0; t.output += o ?? 0; t.reasoning += r ?? 0; t.seconds += seconds ?? 0;
+      const step = t.steps.find(s => s.running && (s.kind === 'call' || s.kind === 'spare'));
+      const facts = [seconds === null ? null : duration(seconds), i === null ? null : `${i.toLocaleString('en-US')} tokens in`, o === null ? null : `${o.toLocaleString('en-US')} out${r ? ` (${r.toLocaleString('en-US')} reasoning)` : ''}`].filter(Boolean).join(' · ');
+      const ending = result === 'ok' ? 'answered' : result === 'cancelled' ? 'not needed, the other copy answered first' : `failed at the provider (${result.replaceAll('_',' ')})`;
+      if (step) { step.running = false; step.text = `${step.text.split(' sent')[0]} ${ending}${facts ? ` · ${facts}` : ''}`; }
+      else add(`Model call ${ending}${facts ? ` · ${facts}` : ''}`, 'call');
+    } else if (e.event_type === 'assembly.progress') {
+      if (stage === 'part_done') { t.status = 'authored'; add(`Accepted · ${noteAfter(note,'authored: ') ?? 'authored'}`, 'accepted'); }
+      else if (stage === 'part_retry') {
+        t.status = 'retrying';
+        const provider = note?.match(/failed at the provider \(([^)]*)\); retrying in (\d+) s/);
+        add(note?.startsWith('refused: ') ? `Answer refused by the checks: ${note.slice(9)}` : provider ? `The provider did not answer (${provider[1]!.replaceAll('_',' ')}); sending the same request again in ${provider[2]} s` : note ?? 'Asking again', note?.startsWith('refused') ? 'refused' : 'retry');
+      }
+      else if (stage === 'part_failed') { t.status = 'failed'; add(note ? note.replace(/^gave up: /, 'Gave up: ') : 'Gave up', 'failed'); }
+      else if (stage === 'part_placed') add(note ? note.replace(/^placed/, 'Placed') : 'Placed', 'placed');
+      else if (stage === 'part_check') add(note ? note.replace(/^fit check: /, 'Fit check found: ').replace(/^the self-check/, 'The self-check') : 'Sent back by the self-check', 'check');
+      else if (stage === 'part_rebuilt') { t.status = 'authored'; add(note ? note.replace(/^rebuilt: authored: /, 'Rebuilt · ').replace(/^the rebuild/, 'The rebuild') : 'Rebuilt', 'rebuilt'); }
+    }
+  }
+  return [...traces.values()];
+}

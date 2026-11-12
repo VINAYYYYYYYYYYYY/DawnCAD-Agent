@@ -380,7 +380,7 @@ fn general_number_format_matches_python() {
 #[test]
 fn schema_is_a_valid_bounded_schema() {
     let text = design_intent_schema_text();
-    assert_eq!(text.len(), 11_885);
+    assert_eq!(text.len(), 12_194);
     let schema = design_intent_json_schema();
     let dawn_cad_json::CanonicalValue::Object(fields) = &schema else {
         panic!("schema is not an object");

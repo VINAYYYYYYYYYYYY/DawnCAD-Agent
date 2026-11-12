@@ -136,6 +136,11 @@ def _component(
 ) -> list[dict[str, object]]:
     calls: list[dict[str, object]] = [_call("partdesign.body", name=component.name)]
     if place is not None:
+        rotation = {
+            key: value
+            for key, value in (("rx", place.rx), ("ry", place.ry), ("rz", place.rz))
+            if value != 0
+        }
         calls.append(
             _call(
                 "partdesign.placement",
@@ -143,6 +148,7 @@ def _component(
                 x=place.x,
                 y=place.y,
                 z=place.z,
+                **rotation,
             )
         )
     pending: ComponentStep | None = None
@@ -157,6 +163,12 @@ def _component(
             if pending is not None:
                 raise FreeCADInputError("a sketch must be followed by extrude, revolve, or pocket")
             calls.extend(_helix(step))
+            continue
+        if step.op == "coil":
+            if pending is not None:
+                raise FreeCADInputError("a sketch must be followed by extrude, revolve, or pocket")
+            calls.extend(_coil(step))
+            solid_plane = solid_plane or "XY"
             continue
         if step.op not in {"extrude", "revolve", "pocket"}:
             raise FreeCADInputError(f"unknown operation {step.op}")
@@ -321,6 +333,31 @@ def _helix(step: ComponentStep) -> list[dict[str, object]]:
         _call("sketch.validate"),
         _call("sketch.leave"),
         _call("partdesign.helix", height=length, pitch=pitch),
+        _call("partdesign.check"),
+    ]
+
+
+def _coil(step: ComponentStep) -> list[dict[str, object]]:
+    """A coil spring: a round wire swept up a helix about the body Z axis.
+
+    The wire circle sits on XZ with its centre at the coil radius and half a
+    wire above z = 0, so the spring spans z = 0 to its length exactly.
+    """
+    diameter = _required(step.diameter, "diameter")
+    wire = _required(step.width, "width")
+    pitch = _required(step.pitch, "pitch")
+    length = _required(step.length, "length")
+    centre_x = diameter / 2.0
+    centre_y = wire / 2.0
+    return [
+        _call("sketch.new", plane="XZ"),
+        _call("sketch.circle", radius=wire / 2.0, x=centre_x, y=centre_y),
+        _call("sketch.diameter", geo=0, length=wire),
+        _call("sketch.distance_x", geo=0, length=centre_x, pos=3),
+        _call("sketch.distance_y", geo=0, length=centre_y, pos=3),
+        _call("sketch.validate"),
+        _call("sketch.leave"),
+        _call("partdesign.helix", height=length - wire, pitch=pitch),
         _call("partdesign.check"),
     ]
 

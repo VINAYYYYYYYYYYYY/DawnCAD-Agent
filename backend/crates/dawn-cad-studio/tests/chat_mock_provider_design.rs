@@ -1223,12 +1223,14 @@ async fn an_assembly_part_that_cannot_be_authored_is_missing_from_the_build() {
     let backend = native_backend(work.path());
     let transport = Arc::new(ScriptedTransport::default());
     transport.push(assembly_plan_reply());
+    // The base bore clears the screw, so the self-check after the retry has
+    // no measured collision to send back.
     transport.push_keyed(
         "BUILD THIS PART NOW: base",
         part_reply(serde_json::json!({"name": "base", "steps": [
             {"op": "sketch", "profile": "circle", "diameter": 30},
             {"op": "extrude", "length": 10},
-            {"op": "sketch", "profile": "circle", "diameter": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 22},
             {"op": "pocket"}
         ]})),
     );
@@ -1511,6 +1513,55 @@ async fn the_self_check_rebuilds_the_part_it_names() {
     assert!(
         volume < full - 1.0 && volume > full - pi * 16.0 * 20.0,
         "the rebuilt assembly volume {volume} is not just under {full}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_measured_collision_is_repaired_even_when_the_review_passes() {
+    let work = tempfile::tempdir().unwrap();
+    let backend = native_backend(work.path());
+    let transport = Arc::new(ScriptedTransport::default());
+    transport.push(assembly_plan_reply());
+    // A 10 mm base bore under a 20 mm screw: the parts collide. The review
+    // misses it, but the fit check measured it, so the base goes back with
+    // where the screw really is.
+    lifting_post_parts(&transport, 10.0);
+    transport.push_keyed(REVIEW_MARKER, review_reply(r#"{"review":{"ok":true}}"#));
+    transport.push_keyed(
+        "BUILD THIS PART NOW: base",
+        part_reply(serde_json::json!({"name": "base", "steps": [
+            {"op": "sketch", "profile": "circle", "diameter": 120},
+            {"op": "extrude", "length": 10},
+            {"op": "sketch", "profile": "circle", "diameter": 22},
+            {"op": "pocket"}
+        ]})),
+    );
+    let server = start(work.path(), Arc::clone(&backend), Arc::clone(&transport)).await;
+
+    let response = chat_with_prompt(&server, "opencascade", "build the lifting post").await;
+    assert_eq!(response.status, 200);
+    let document = response.json();
+    let text = document["text"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(document["design"]["verified"], true, "{text}");
+    assert!(
+        text.contains("Self-check found: screw: 'base' and 'screw' overlap"),
+        "{text}"
+    );
+    assert!(text.contains("Rebuilt"), "{text}");
+    assert!(!text.contains("Self-check: every part matches"), "{text}");
+    let repair = transport
+        .requests()
+        .iter()
+        .map(wire_content)
+        .find(|content| {
+            content.contains("BUILD THIS PART NOW: base")
+                && content.contains("In the own coordinates of 'base'")
+        })
+        .expect("the base is sent back with the screw's real place");
+    assert!(
+        repair.contains("'screw' occupies x -10.0..10.0, y -10.0..10.0, z -10.0..140.0 mm"),
+        "{repair}"
     );
     server.stop().await;
 }

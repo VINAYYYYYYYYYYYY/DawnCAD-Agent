@@ -285,6 +285,18 @@ unsafe extern "C" {
         error: *mut FfiError,
     ) -> i32;
 
+    pub(crate) fn dawn_cad_place(
+        handle: *const c_void,
+        dx: f64,
+        dy: f64,
+        dz: f64,
+        rx: f64,
+        ry: f64,
+        rz: f64,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
+
     pub(crate) fn dawn_cad_mesh_create(
         handle: *const c_void,
         deflection: f64,

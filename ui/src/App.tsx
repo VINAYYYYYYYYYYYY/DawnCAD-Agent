@@ -1691,7 +1691,7 @@ export default function App() {
                 onReset={() => setPanelWidth(PANEL_DEFAULT_WIDTH)}
               /> : null}
               <LazyBoundary label="Result panel">
-                {showingActivity && activitySelection && conversation ? <ActivityPanel events={journalEvents} turn={activitySelection.follow && conversationSending ? activeTurn(journalEvents, conversation.id, useChatTurns.getState().activeStartedAt ?? 0) ?? activitySelection.turn : activitySelection.turn} onClose={() => { setActivitySelection(null); setPanelOpen(conversation.id, false); }} onResult={() => setActivitySelection(null)} /> : <ResultWorkspace
+                {showingActivity && activitySelection && conversation ? <ActivityPanel events={journalEvents} designs={designs} turn={activitySelection.follow && conversationSending ? activeTurn(journalEvents, conversation.id, useChatTurns.getState().activeStartedAt ?? 0) ?? activitySelection.turn : activitySelection.turn} onClose={() => { setActivitySelection(null); setPanelOpen(conversation.id, false); }} onResult={() => setActivitySelection(null)} /> : <ResultWorkspace
                   design={panelDesign}
                   workspaceId={manualPanel ? null : conversation?.id ?? null}
                   designs={designs}

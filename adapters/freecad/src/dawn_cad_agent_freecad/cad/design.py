@@ -588,6 +588,18 @@ class _Session:
             _coordinate(arguments, "y", default=0.0),
             _coordinate(arguments, "z", default=0.0),
         )
+        turns = [
+            (axis, _rotation(arguments, key))
+            for axis, key in (((1, 0, 0), "rx"), ((0, 1, 0), "ry"), ((0, 0, 1), "rz"))
+        ]
+        if any(angle != 0.0 for _, angle in turns):
+            # About the body's own origin: first X, then Y, then Z.
+            rotation = self.modules.freecad.Rotation()
+            for axis, angle in turns:
+                if angle != 0.0:
+                    turn = self.modules.freecad.Rotation(self.modules.freecad.Vector(*axis), angle)
+                    rotation = turn.multiply(rotation)
+            placement.Rotation = rotation
         body.Placement = placement
         if all(existing is not body for existing in self._occurrences):
             self._occurrences.append(body)
@@ -1200,6 +1212,15 @@ def _coordinate(
     number = _number(arguments[key], key)
     if abs(number) > MAX_COORDINATE_MM:
         raise FreeCADInputError(f"{key} is outside the model bounds")
+    return number
+
+
+def _rotation(arguments: Mapping[str, object], key: str) -> float:
+    if key not in arguments:
+        return 0.0
+    number = _number(arguments[key], key)
+    if abs(number) > 360.0:
+        raise FreeCADInputError(f"{key} must be within -360 to 360 degrees")
     return number
 
 

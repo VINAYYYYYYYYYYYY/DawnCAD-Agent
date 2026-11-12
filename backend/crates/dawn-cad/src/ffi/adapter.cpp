@@ -930,6 +930,48 @@ int32_t impl_dawn_cad_translate(const void* handle, double dx, double dy, double
     }
 }
 
+// Rotate about the shape's own origin, first about X, then Y, then Z (degrees),
+// then translate. The same order every Dawn CAD builder uses for a place step.
+int32_t impl_dawn_cad_place(const void* handle, double dx, double dy, double dz,
+                            double rx, double ry, double rz, void** out,
+                            DawnCadError* error) noexcept {
+    clear_error(error);
+    if (handle == nullptr || out == nullptr || !finite3(dx, dy, dz) ||
+        !finite3(rx, ry, rz)) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        const double degree = 3.14159265358979323846 / 180.0;
+        const gp_Pnt origin(0.0, 0.0, 0.0);
+        gp_Trsf about_x;
+        about_x.SetRotation(gp_Ax1(origin, gp_Dir(1.0, 0.0, 0.0)), rx * degree);
+        gp_Trsf about_y;
+        about_y.SetRotation(gp_Ax1(origin, gp_Dir(0.0, 1.0, 0.0)), ry * degree);
+        gp_Trsf about_z;
+        about_z.SetRotation(gp_Ax1(origin, gp_Dir(0.0, 0.0, 1.0)), rz * degree);
+        gp_Trsf shift;
+        shift.SetTranslation(gp_Vec(dx, dy, dz));
+        // gp_Trsf composes right to left: X turns first, the shift last.
+        gp_Trsf transform = shift * about_z * about_y * about_x;
+        BRepBuilderAPI_Transform builder(*as_shape(handle), transform, Standard_True);
+        if (!builder.IsDone()) {
+            return kNotDone;
+        }
+        *out = new_shape(builder.Shape());
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tessellation
 // ---------------------------------------------------------------------------
@@ -1889,6 +1931,10 @@ int32_t dawn_cad_compound(const void* const* shapes, size_t count, void** out,
 int32_t dawn_cad_translate(const void* handle, double dx, double dy, double dz,
                        void** out, DawnCadError* error) noexcept {
     return impl_dawn_cad_translate(handle, dx, dy, dz, out, error);
+}
+int32_t dawn_cad_place(const void* handle, double dx, double dy, double dz, double rx,
+                       double ry, double rz, void** out, DawnCadError* error) noexcept {
+    return impl_dawn_cad_place(handle, dx, dy, dz, rx, ry, rz, out, error);
 }
 void dawn_cad_mesh_free(DawnCadMesh* mesh) noexcept { impl_dawn_cad_mesh_free(mesh); }
 int64_t dawn_cad_mesh_vertex_count(const DawnCadMesh* mesh) noexcept {

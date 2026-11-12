@@ -513,3 +513,68 @@ def test_revision_refuses_an_unknown_component() -> None:
 
     with pytest.raises(FreeCADInputError, match="unknown component cup"):
         compile_revision(script, reading.tool_edit, None, RevisionAction.TOOL_EDIT)
+
+
+def test_a_coil_compiles_to_a_round_wire_swept_up_a_helix() -> None:
+    calls = parse_calls(
+        compile_construction(
+            load_construction(
+                {
+                    "components": [
+                        {
+                            "name": "spring",
+                            "steps": [
+                                {
+                                    "op": "coil",
+                                    "diameter": 50,
+                                    "width": 8,
+                                    "pitch": 20,
+                                    "length": 200,
+                                }
+                            ],
+                        }
+                    ],
+                    "summary": "A spring.",
+                }
+            )
+        )
+    )
+    tools = [call.tool for call in calls]
+    assert tools[:3] == ["partdesign.body", "sketch.new", "sketch.circle"]
+    circle = next(call for call in calls if call.tool == "sketch.circle")
+    assert circle.arguments == {"radius": 4.0, "x": 25.0, "y": 4.0}
+    helix = next(call for call in calls if call.tool == "partdesign.helix")
+    # The wire centre starts half a wire up, so the spring ends at its length.
+    assert helix.arguments == {"height": 192.0, "pitch": 20.0}
+
+
+def test_a_rotated_place_passes_its_angles_and_an_unrotated_one_does_not() -> None:
+    script = load_construction(
+        {
+            "components": [
+                {
+                    "name": name,
+                    "steps": [
+                        {"diameter": 10, "op": "sketch", "profile": "circle"},
+                        {"length": 20, "op": "extrude"},
+                    ],
+                }
+                for name in ("shock", "pin")
+            ],
+            "assembly": [
+                {"op": "place", "component": "shock", "x": 5, "ry": 20, "rz": -90},
+                {"op": "place", "component": "pin", "z": 3},
+            ],
+            "summary": "Two parts.",
+        }
+    )
+    placements = [
+        call.arguments
+        for call in parse_calls(compile_construction(script))
+        if call.tool == "partdesign.placement"
+    ]
+    assert placements == [
+        {"name": "shock", "x": 5.0, "y": 0.0, "z": 0.0, "ry": 20.0, "rz": -90.0},
+        {"name": "pin", "x": 0.0, "y": 0.0, "z": 3.0},
+    ]
+    assert "rx" not in script.model_dump(mode="json")["assembly"][0]

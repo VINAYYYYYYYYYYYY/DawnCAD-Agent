@@ -47,7 +47,7 @@ const MAX_PRESSURE_MPA: f64 = 5_000.0;
 const FULL_TURN: f64 = 360.0;
 
 /// Accepted component operations.
-pub const COMPONENT_OPS: [&str; 5] = ["sketch", "extrude", "revolve", "pocket", "helix"];
+pub const COMPONENT_OPS: [&str; 6] = ["sketch", "extrude", "revolve", "pocket", "helix", "coil"];
 /// Accepted assembly operations.
 pub const ASSEMBLY_OPS: [&str; 3] = ["place", "fuse", "compound"];
 /// Accepted analysis operations.
@@ -491,6 +491,14 @@ fn coordinate(value: &CanonicalValue, label: &str) -> Result<f64, String> {
     Ok(number)
 }
 
+fn rotation(value: &CanonicalValue, label: &str) -> Result<f64, String> {
+    let number = finite_number(value, label)?;
+    if number.abs() > FULL_TURN {
+        return Err(format!("{label} must be within -360 to 360 degrees"));
+    }
+    Ok(number)
+}
+
 fn optional_open_interval(
     value: &CanonicalValue,
     label: &str,
@@ -741,6 +749,11 @@ impl ContractModel for ComponentStep {
                     }
                     if length.is_none() {
                         push(&mut issues, "length", "helix requires a length");
+                    }
+                }
+                "coil" => {
+                    if let Err((field, message)) = check_coil(diameter, width, pitch, length) {
+                        push(&mut issues, field, message);
                     }
                 }
                 _ => {}
@@ -1156,6 +1169,36 @@ fn model_array_required<T: ContractModel>(
     }
 }
 
+/// A coil spring: round wire of `width` wound at `diameter` (the wire
+/// centre), `pitch` per turn, `length` tall from z = 0.
+fn check_coil(
+    diameter: Option<f64>,
+    width: Option<f64>,
+    pitch: Option<f64>,
+    length: Option<f64>,
+) -> Result<(), (&'static str, &'static str)> {
+    let diameter = diameter.ok_or(("diameter", "coil requires a diameter"))?;
+    let width = width.ok_or(("width", "coil requires a width (the wire diameter)"))?;
+    let pitch = pitch.ok_or(("pitch", "coil requires a pitch"))?;
+    let length = length.ok_or(("length", "coil requires a length"))?;
+    if width >= diameter {
+        return Err((
+            "width",
+            "a coil's wire width must be smaller than its diameter",
+        ));
+    }
+    if pitch <= width {
+        return Err(("pitch", "a coil's pitch must be larger than its wire width"));
+    }
+    if length < pitch + width {
+        return Err((
+            "length",
+            "a coil's length must be at least one pitch plus the wire width",
+        ));
+    }
+    Ok(())
+}
+
 fn check_component_sequence(steps: &[ComponentStep]) -> Result<(), &'static str> {
     let mut pending = false;
     let mut solid = false;
@@ -1174,6 +1217,12 @@ fn check_component_sequence(steps: &[ComponentStep]) -> Result<(), &'static str>
                 if pending {
                     return Err("a sketch must be consumed before a helix");
                 }
+            }
+            "coil" => {
+                if pending {
+                    return Err("a sketch must be consumed before a coil");
+                }
+                solid = true;
             }
             "pocket" => {
                 if !solid {
@@ -1220,6 +1269,9 @@ pub struct AssemblyStep {
     x: f64,
     y: f64,
     z: f64,
+    rx: f64,
+    ry: f64,
+    rz: f64,
 }
 
 impl ContractModel for AssemblyStep {
@@ -1262,11 +1314,36 @@ impl ContractModel for AssemblyStep {
             || 0.0,
             |value| coordinate(value, "z"),
         );
+        let [rx, ry, rz] = ["rx", "ry", "rz"].map(|name| {
+            default_value(
+                map,
+                name,
+                &mut issues,
+                || 0.0,
+                |value| rotation(value, name),
+            )
+        });
         reject_extra(
             map,
-            &["op", "component", "components", "x", "y", "z"],
+            &[
+                "op",
+                "component",
+                "components",
+                "x",
+                "y",
+                "z",
+                "rx",
+                "ry",
+                "rz",
+            ],
             &mut issues,
         );
+        if issues.is_empty()
+            && op.as_deref() != Some("place")
+            && (rx != 0.0 || ry != 0.0 || rz != 0.0)
+        {
+            push(&mut issues, "", "only a place step can rotate a component");
+        }
         if issues.is_empty() {
             match op.as_deref() {
                 Some("place") if component.is_none() => {
@@ -1293,11 +1370,14 @@ impl ContractModel for AssemblyStep {
             x,
             y,
             z,
+            rx,
+            ry,
+            rz,
         })
     }
 
     fn to_wire_value(&self) -> WireValue {
-        WireValue::object([
+        let mut fields = vec![
             ("op", WireValue::Text(Text::new(&self.op))),
             (
                 "component",
@@ -1317,11 +1397,27 @@ impl ContractModel for AssemblyStep {
             ("x", WireValue::Float(self.x)),
             ("y", WireValue::Float(self.y)),
             ("z", WireValue::Float(self.z)),
-        ])
+        ];
+        // An unrotated placement keeps exactly its pre-rotation wire form.
+        for (name, value) in [("rx", self.rx), ("ry", self.ry), ("rz", self.rz)] {
+            if value != 0.0 {
+                fields.push((name, WireValue::Float(value)));
+            }
+        }
+        WireValue::object(fields)
     }
 }
 
 impl AssemblyStep {
+    /// The rotation in degrees about the component's own X, Y and Z axes,
+    /// applied in that order about its origin before the translation.
+    pub fn rotation(&self) -> [f64; 3] {
+        [self.rx, self.ry, self.rz]
+    }
+    /// Whether this placement rotates its component.
+    pub fn is_rotated(&self) -> bool {
+        self.rx != 0.0 || self.ry != 0.0 || self.rz != 0.0
+    }
     pub fn op(&self) -> &str {
         &self.op
     }

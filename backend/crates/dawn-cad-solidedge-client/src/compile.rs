@@ -218,6 +218,13 @@ fn placements(
         if placements.contains_key(component) {
             return fail_duplicate_placement(component);
         }
+        if step.is_rotated() {
+            return Err(SolidEdgeClientError::compile(format!(
+                "component {} is rotated; the Solid Edge integration places parts \
+                 without rotation, so build this design in FreeCAD",
+                python_repr(component)
+            )));
+        }
         placements.insert(
             component.to_owned(),
             Placement {
@@ -319,6 +326,11 @@ fn component_operations(
             "helix" => {
                 return Err(SolidEdgeClientError::compile(
                     "helix and thread features are not supported by the Solid Edge integration",
+                ));
+            }
+            "coil" => {
+                return Err(SolidEdgeClientError::compile(
+                    "coil springs are not supported by the Solid Edge integration",
                 ));
             }
             "extrude" | "revolve" | "pocket" => {}

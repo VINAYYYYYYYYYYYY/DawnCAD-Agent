@@ -37,7 +37,7 @@ pub const PART_CALL_CONCURRENCY: usize = 6;
 pub const MAX_OVERLAP_NOTES: usize = 8;
 /// The features a part may declare. Each one is checked after the part is
 /// authored, against the steps it actually has.
-pub const PLAN_FEATURES: [&str; 5] = ["thread", "cross_hole", "polygon", "hole", "taper"];
+pub const PLAN_FEATURES: [&str; 6] = ["thread", "cross_hole", "polygon", "hole", "taper", "coil"];
 
 const MAX_MM: f64 = 5_000.0;
 /// Two boxes that share less than this on an axis do not overlap.
@@ -138,6 +138,9 @@ pub struct PlanPart {
     pub features: Vec<String>,
     /// Where the part goes.
     pub place: Placement,
+    /// Degrees the part is turned about its own X, then Y, then Z axis
+    /// before it is placed. Zero for an upright part.
+    pub rotate: [f64; 3],
 }
 
 /// A validated assembly plan.
@@ -170,6 +173,10 @@ pub fn plan_json(plan: &AssemblyPlan) -> Value {
                     offset,
                 } => json!({"on": parent, "face": face.name(), "inset": inset, "offset": offset}),
             };
+            let mut place = place;
+            if part.rotate != [0.0; 3] {
+                place["rotate"] = json!(part.rotate);
+            }
             let mut value = json!({"name": part.name, "spec": part.spec, "place": place});
             if !part.features.is_empty() {
                 value["features"] = json!(part.features);
@@ -313,12 +320,31 @@ fn parse_part(item: &Value, index: usize, earlier: &[PlanPart]) -> Result<PlanPa
         }
     }
     let place = parse_place(map.get("place"), name, earlier)?;
+    let rotate = parse_rotate(map.get("place"), name)?;
     Ok(PlanPart {
         name: name.to_owned(),
         spec,
         features,
         place,
+        rotate,
     })
+}
+
+/// The optional `rotate: [rx, ry, rz]` of a place, in degrees.
+fn parse_rotate(value: Option<&Value>, name: &str) -> Result<[f64; 3], String> {
+    let Some(rotate) = value.and_then(|place| place.get("rotate")) else {
+        return Ok([0.0; 3]);
+    };
+    if rotate.is_null() {
+        return Ok([0.0; 3]);
+    }
+    let angles = vector(rotate, &format!("part '{name}' rotate"))?;
+    if angles.iter().any(|angle| angle.abs() > 360.0) {
+        return Err(format!(
+            "part '{name}' rotate must be three angles within -360 to 360 degrees"
+        ));
+    }
+    Ok(angles)
 }
 
 fn parse_place(
@@ -340,12 +366,12 @@ fn parse_place(
     };
     for key in map.keys() {
         if ![
-            "at", "on", "face", "inset", "offset", "in", "centre", "center",
+            "at", "on", "face", "inset", "offset", "in", "centre", "center", "rotate",
         ]
         .contains(&key.as_str())
         {
             return Err(format!(
-                "part '{name}' place has an unknown field '{key}'; use at; or in and centre; or on, face, inset and offset"
+                "part '{name}' place has an unknown field '{key}'; use at; or in and centre; or on, face, inset and offset; and optionally rotate"
             ));
         }
     }
@@ -480,10 +506,10 @@ pub const ASSEMBLY_PART_INSTRUCTION: &str = r#"You are Dawn CAD, building ONE pa
 
 Answer with exactly one fenced ```json block holding {"component":{"name":"<the part name>","steps":[...]}} and nothing else. If the spec lacks a value you need, do not guess: answer with one short sentence naming the missing value and no JSON.
 
-Every step is an object whose "op" is exactly one of "sketch", "extrude", "revolve", "pocket" or "helix"; the shape of a sketch goes in its "profile" ("rectangle", "circle" or "polygon"), never in "op". For example, a 50 mm round head 40 mm tall with a 12 mm cross hole 20 mm below its top, and a 30 mm threaded shank below it, is:
+Every step is an object whose "op" is exactly one of "sketch", "extrude", "revolve", "pocket", "helix" or "coil"; the shape of a sketch goes in its "profile" ("rectangle", "circle" or "polygon"), never in "op". For example, a 50 mm round head 40 mm tall with a 12 mm cross hole 20 mm below its top, and a 30 mm threaded shank below it, is:
 {"component":{"name":"screw","steps":[{"op":"sketch","plane":"XY","profile":"circle","diameter":30},{"op":"extrude","length":250},{"op":"helix","diameter":30,"pitch":6,"length":250},{"op":"sketch","plane":"XZ","profile":"polygon","points":[[0,250],[25,250],[25,290],[0,290]]},{"op":"revolve","angle":360},{"op":"sketch","plane":"YZ","profile":"circle","diameter":12,"x":0,"y":270},{"op":"pocket"}]}}
 
-Steps, all in millimetres: sketch a rectangle (width, height; x/y is its lower-left corner), a circle (diameter; x/y is its centre) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first; x/y shifts them) on XY, XZ or YZ; extrude it by length; pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread. Each sketch is consumed by the next extrude, revolve or pocket, and the part must end with a solid. A circle is never revolved; extrude it.
+Steps, all in millimetres: sketch a rectangle (width, height; x/y is its lower-left corner), a circle (diameter; x/y is its centre) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first; x/y shifts them) on XY, XZ or YZ; extrude it by length; pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread; add a coil (diameter of the wire centre line, width of the wire, pitch, length) for a coil spring. Each sketch is consumed by the next extrude, revolve or pocket, and the part must end with a solid. A circle is never revolved; extrude it.
 
 Every length and size must be positive. To extend towards −Y, −X or −Z, place the solid at its far end instead of using a negative length. The XZ extrude direction is fixed.
 
@@ -493,7 +519,9 @@ Stand round parts upright along +Z, centred on x = 0, y = 0, with the bottom at 
 
 Pockets: a pocket on the plane of the sketch that made the solid opens on the face on that plane (on XY, the bottom face at z = 0) and runs along that plane's normal. A pocket sketched on another plane is a cross hole: it cuts straight through the whole part in both directions and takes no length. For a 10 mm hole along X through a part standing on XY at height h, sketch a 10 mm circle on YZ at x = 0, y = h; along Y, sketch it on XZ at x = 0, y = h. Every pocket must cut material the part already has.
 
-A helix adds a thread ring of max(1, 0.08 x diameter) mm outside the diameter, from z = 0.5 to the helix length, around the Z axis. Anything another part passes through must be wider than that part's outer size there; use the clearance the spec states.
+A helix adds a thread ring of max(1, 0.08 x diameter) mm outside the diameter, from z = 0.5 to the helix length, around the Z axis. A helix is a screw thread, never a spring. A coil spring is one coil step, alone or after the solid it winds on: {"op":"coil","diameter":<wire centre-line diameter>,"width":<wire diameter>,"pitch":<per turn, larger than the width>,"length":<free length>}; it stands on z = 0 about the Z axis and leaves an open bore of diameter - width. A tyre or any ring with a round section is a polygon of 16 to 32 points tracing that section on XZ, all at x > 0, revolved 360. Anything another part passes through must be wider than that part's outer size there; use the clearance the spec states.
+
+Build the part upright in its own coordinates even when the plan turns it: Dawn CAD applies the plan's turn when it places the part.
 
 Use only the dimensions in the spec and the plan; you may compute coordinates from them. Build every feature listed for the part."#;
 
@@ -514,7 +542,7 @@ pub fn part_prompt(plan: &AssemblyPlan, index: usize, request: &str) -> String {
         lines.push(format!(
             "- {} ({}): {}",
             other.name,
-            placement_text(&other.place),
+            part_place_text(other),
             other.spec
         ));
     }
@@ -534,13 +562,13 @@ pub fn part_prompt(plan: &AssemblyPlan, index: usize, request: &str) -> String {
             .join("; ")
     };
     lines.push(format!("REQUIRED FEATURES: {features}"));
-    lines.push(format!("IT IS PLACED: {}.", placement_text(&part.place)));
+    lines.push(format!("IT IS PLACED: {}.", part_place_text(part)));
     let carried: Vec<String> = plan
         .parts
         .iter()
         .filter_map(|other| match &other.place {
             Placement::On { parent, .. } | Placement::In { parent, .. } if parent == &part.name => {
-                Some(format!("{} ({})", other.name, placement_text(&other.place)))
+                Some(format!("{} ({})", other.name, part_place_text(other)))
             }
             _ => None,
         })
@@ -745,14 +773,17 @@ fn placed_boxes(intent: &Value) -> Vec<(String, String)> {
                 step.get("op").and_then(Value::as_str) == Some("place")
                     && step.get("component").and_then(Value::as_str) == Some(name.as_str())
             });
-            let at = ["x", "y", "z"].map(|axis| {
+            let read = |key: &str| {
                 place
-                    .and_then(|step| step.get(axis))
+                    .and_then(|step| step.get(key))
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0)
-            });
-            let text =
-                box_text(part_geometry(component).map(|geometry| geometry.bounds.shifted(at)));
+            };
+            let at = ["x", "y", "z"].map(read);
+            let turn = ["rx", "ry", "rz"].map(read);
+            let text = box_text(
+                part_geometry(component).map(|geometry| geometry.bounds.rotated(turn).shifted(at)),
+            );
             (name, text)
         })
         .collect()
@@ -819,7 +850,7 @@ pub fn part_repair_prompt(
     let mut error: String = error.chars().take(600).collect();
     if error.contains("unknown operation") {
         error.push_str(
-            " (op must be exactly sketch, extrude, revolve, pocket or helix; a rectangle, circle or polygon is the profile of a sketch step)",
+            " (op must be exactly sketch, extrude, revolve, pocket, helix or coil; a rectangle, circle or polygon is the profile of a sketch step)",
         );
     }
     let previous: String = previous.chars().take(20_000).collect();
@@ -869,8 +900,27 @@ fn placement_text(place: &Placement) -> String {
     }
 }
 
+/// Where a plan part goes, with the turn it is given.
+fn part_place_text(part: &PlanPart) -> String {
+    let mut text = placement_text(&part.place);
+    let turns: Vec<String> = ["X", "Y", "Z"]
+        .into_iter()
+        .zip(part.rotate)
+        .filter(|(_, angle)| *angle != 0.0)
+        .map(|(axis, angle)| format!("{angle} deg about {axis}"))
+        .collect();
+    if !turns.is_empty() {
+        text.push_str(&format!(
+            ", turned {} (about its own origin, before it is placed)",
+            turns.join(" then ")
+        ));
+    }
+    text
+}
+
 fn feature_text(feature: &str) -> String {
     match feature {
+        "coil" => "coil spring (a coil step)".to_owned(),
         "thread" => "thread (a helix step)".to_owned(),
         "cross_hole" => "cross hole (a pocket sketched on another plane than the solid)".to_owned(),
         "polygon" => "polygon outline (a polygon sketch)".to_owned(),
@@ -998,6 +1048,10 @@ pub fn missing_features(component: &Value, features: &[String]) -> Vec<String> {
                 pending = None;
             }
             "helix" => found.push("thread"),
+            "coil" => {
+                found.push("coil");
+                solid_plane.get_or_insert_with(|| "XY".to_owned());
+            }
             _ => {}
         }
     }
@@ -1088,6 +1142,43 @@ impl Aabb {
         }
     }
 
+    /// The box around this box turned by `rotate` (degrees about X, then Y,
+    /// then Z) about the origin.
+    fn rotated(self, rotate: [f64; 3]) -> Self {
+        if rotate == [0.0; 3] {
+            return self;
+        }
+        let mut out = Self {
+            min: [f64::INFINITY; 3],
+            max: [f64::NEG_INFINITY; 3],
+        };
+        for corner in 0..8 {
+            let point = [
+                if corner & 1 == 0 {
+                    self.min[0]
+                } else {
+                    self.max[0]
+                },
+                if corner & 2 == 0 {
+                    self.min[1]
+                } else {
+                    self.max[1]
+                },
+                if corner & 4 == 0 {
+                    self.min[2]
+                } else {
+                    self.max[2]
+                },
+            ];
+            let turned = rotate_point(point, rotate);
+            for (axis, value) in turned.into_iter().enumerate() {
+                out.min[axis] = out.min[axis].min(value);
+                out.max[axis] = out.max[axis].max(value);
+            }
+        }
+        out
+    }
+
     fn centre(self, axis: usize) -> f64 {
         (self.min[axis] + self.max[axis]) / 2.0
     }
@@ -1103,6 +1194,32 @@ impl Aabb {
         }
         Some(out)
     }
+}
+
+/// Turn a point about the origin: `rotate[0]` degrees about X first, then
+/// `rotate[1]` about Y, then `rotate[2]` about Z, the order every builder
+/// applies a place step's rx, ry and rz.
+#[must_use]
+pub fn rotate_point(point: [f64; 3], rotate: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = point;
+    let (sin, cos) = rotate[0].to_radians().sin_cos();
+    let (y, z) = (y * cos - z * sin, y * sin + z * cos);
+    let (sin, cos) = rotate[1].to_radians().sin_cos();
+    let (x, z) = (x * cos + z * sin, -x * sin + z * cos);
+    let (sin, cos) = rotate[2].to_radians().sin_cos();
+    let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+    [x, y, z]
+}
+
+/// Every part's shape turned as its plan says, ready for [`layout`] and
+/// the fit check.
+#[must_use]
+pub fn oriented(plan: &AssemblyPlan, geometry: &[PartGeometry]) -> Vec<PartGeometry> {
+    plan.parts
+        .iter()
+        .zip(geometry)
+        .map(|(part, shape)| shape.rotated(part.rotate))
+        .collect()
 }
 
 /// A hole through part of a solid: its box and the axis it runs along.
@@ -1130,6 +1247,40 @@ pub struct PartGeometry {
 }
 
 impl PartGeometry {
+    /// The shape turned by `rotate` about its own origin. A hole keeps its
+    /// meaning only when it still runs along an axis; a hole turned off the
+    /// axes is left out rather than guessed.
+    #[must_use]
+    pub fn rotated(&self, rotate: [f64; 3]) -> Self {
+        if rotate == [0.0; 3] {
+            return self.clone();
+        }
+        let holes = self
+            .holes
+            .iter()
+            .filter_map(|hole| {
+                let mut unit = [0.0; 3];
+                unit[hole.axis] = 1.0;
+                let turned = rotate_point(unit, rotate);
+                let axis = (0..3).find(|axis| turned[*axis].abs() > 1.0 - 1e-6)?;
+                Some(Hole {
+                    space: hole.space.rotated(rotate),
+                    axis,
+                    owner: hole.owner,
+                })
+            })
+            .collect();
+        Self {
+            solids: self
+                .solids
+                .iter()
+                .map(|solid| solid.rotated(rotate))
+                .collect(),
+            holes,
+            bounds: self.bounds.rotated(rotate),
+        }
+    }
+
     fn shifted(&self, by: [f64; 3]) -> Self {
         Self {
             solids: self.solids.iter().map(|solid| solid.shifted(by)).collect(),
@@ -1261,6 +1412,27 @@ pub fn part_geometry(component: &Value) -> Option<PartGeometry> {
                     .as_deref()
                     .is_some_and(|solid| solid != plane(sketch));
                 pending_holes.push((sketch.clone(), field(step, "length"), cross));
+            }
+            "coil" => {
+                let diameter = field(step, "diameter")?;
+                let wire = field(step, "width")?;
+                let length = field(step, "length")?;
+                // A spring: a ring of wire with the open bore inside it.
+                let outer = (diameter + wire) / 2.0;
+                let inner = (diameter - wire) / 2.0;
+                solids.push(Aabb {
+                    min: [-outer, -outer, 0.0],
+                    max: [outer, outer, length],
+                });
+                holes.push(Hole {
+                    space: Aabb {
+                        min: [-inner, -inner, 0.0],
+                        max: [inner, inner, length],
+                    },
+                    axis: 2,
+                    owner: Some(solids.len() - 1),
+                });
+                solid_plane.get_or_insert_with(|| "XY".to_owned());
             }
             "helix" => {
                 let diameter = field(step, "diameter")?;
@@ -1448,7 +1620,10 @@ pub fn layout(plan: &AssemblyPlan, geometry: &[PartGeometry]) -> Vec<[f64; 3]> {
                     .position(|other| &other.name == parent)
                     .unwrap_or(0);
                 let base = translations[parent_index];
-                std::array::from_fn(|axis| base[axis] + centre[axis] - own.centre(axis))
+                // The centre is in the parent's own coordinates, so it turns
+                // with the parent.
+                let point = rotate_point(*centre, plan.parts[parent_index].rotate);
+                std::array::from_fn(|axis| base[axis] + point[axis] - own.centre(axis))
             }
             Placement::On {
                 parent,
@@ -1643,7 +1818,7 @@ fn placed_parts(intent: &Value) -> Option<PlacedParts> {
         });
         let at = |key: &str| place.and_then(|step| field(step, key)).unwrap_or(0.0);
         names.push(name.to_owned());
-        geometry.push(shape);
+        geometry.push(shape.rotated([at("rx"), at("ry"), at("rz")]));
         translations.push([at("x"), at("y"), at("z")]);
     }
     let fuse: Vec<Vec<String>> = assembly
@@ -1805,8 +1980,140 @@ pub fn plan_request_prompt(base_prompt: &str, count: usize, previous: &str) -> S
 // The self-check after the build
 // ---------------------------------------------------------------------------
 
-/// The most parts one self-check may send back.
+/// The most parts one self-check review may name.
 pub const MAX_REVIEW_FIXES: usize = 4;
+
+/// The most parts one self-check sends back in all: the review's parts and
+/// the parts the fit check found colliding.
+pub const MAX_SELF_CHECK_FIXES: usize = 6;
+
+/// The box `turned` came from before `rotate` turned it: the reverse turn,
+/// Z first, then Y, then X.
+fn unrotated(turned: Aabb, rotate: [f64; 3]) -> Aabb {
+    let back = |point: [f64; 3]| {
+        let point = rotate_point(point, [0.0, 0.0, -rotate[2]]);
+        let point = rotate_point(point, [0.0, -rotate[1], 0.0]);
+        rotate_point(point, [-rotate[0], 0.0, 0.0])
+    };
+    let mut out = Aabb {
+        min: [f64::INFINITY; 3],
+        max: [f64::NEG_INFINITY; 3],
+    };
+    for corner in 0..8 {
+        let point = back([
+            if corner & 1 == 0 {
+                turned.min[0]
+            } else {
+                turned.max[0]
+            },
+            if corner & 2 == 0 {
+                turned.min[1]
+            } else {
+                turned.max[1]
+            },
+            if corner & 4 == 0 {
+                turned.min[2]
+            } else {
+                turned.max[2]
+            },
+        ]);
+        for (axis, value) in point.into_iter().enumerate() {
+            out.min[axis] = out.min[axis].min(value);
+            out.max[axis] = out.max[axis].max(value);
+        }
+    }
+    out
+}
+
+/// The parts the fit check found colliding, each with what to change.
+///
+/// When the later part of a pair is placed `in` the earlier one (a pin
+/// through a hole), only the earlier part goes back: it lacks the hole.
+/// Otherwise the boxes cannot say which part is wrong, so both go back,
+/// each told where the other really sits in its own coordinates (from the
+/// parts as built) and to keep its steps when it already matches its spec;
+/// the rebuild is kept only when it collides no more. A part in several
+/// collisions gets all of them in one problem. `geometry` is oriented (see
+/// [`oriented`]).
+#[must_use]
+pub fn collision_fixes(
+    plan: &AssemblyPlan,
+    geometry: &[PartGeometry],
+    translations: &[[f64; 3]],
+) -> Vec<(usize, String)> {
+    let names: Vec<String> = plan.parts.iter().map(|part| part.name.clone()).collect();
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for result in named_fit_results(&names, &plan.fuse, geometry, translations) {
+        if result.kind != "overlap" {
+            continue;
+        }
+        let (Some(a), Some(b)) = (
+            names.iter().position(|name| *name == result.parts[0]),
+            names.iter().position(|name| *name == result.parts[1]),
+        ) else {
+            continue;
+        };
+        let (earlier, later) = (a.min(b), a.max(b));
+        let through = matches!(
+            &plan.parts[later].place,
+            Placement::In { parent, .. } if *parent == names[earlier]
+        );
+        let targets: &[(usize, usize)] = if through {
+            &[(earlier, later)]
+        } else {
+            &[(later, earlier), (earlier, later)]
+        };
+        for &(target, other) in targets {
+            let other_placed = geometry[other].bounds.shifted(translations[other]);
+            let relative = other_placed.shifted(translations[target].map(|value| -value));
+            let local = unrotated(relative, plan.parts[target].rotate);
+            let change = if through {
+                format!(
+                    "'{other}' passes through '{target}', so give '{target}' the hole or bore '{other}' needs there, with the clearance the spec states.",
+                    other = names[other],
+                    target = names[target]
+                )
+            } else {
+                format!(
+                    "One of the two is wrong: if the spec of '{target}' gives it a hole, bore, slot or recess where '{other}' sits, add it; if '{target}' is larger than its spec, make it the spec size; if '{target}' already matches its spec exactly, answer the same steps unchanged.",
+                    other = names[other],
+                    target = names[target]
+                )
+            };
+            let problem = format!(
+                "{} In the own coordinates of '{}' (as you build it), '{}' occupies {}. {change}",
+                result.message,
+                names[target],
+                names[other],
+                box_text(Some(local)),
+            );
+            if let Some((_, seen)) = out.iter_mut().find(|(index, _)| *index == target) {
+                if seen.chars().count() < 1_500 {
+                    seen.push_str(" Also: ");
+                    seen.push_str(&problem);
+                }
+            } else if out.len() < MAX_SELF_CHECK_FIXES {
+                out.push((target, problem));
+            }
+        }
+    }
+    out
+}
+
+/// How many pairs of parts the fit check finds colliding. `geometry` is
+/// oriented (see [`oriented`]).
+#[must_use]
+pub fn collision_count(
+    plan: &AssemblyPlan,
+    geometry: &[PartGeometry],
+    translations: &[[f64; 3]],
+) -> usize {
+    let names: Vec<String> = plan.parts.iter().map(|part| part.name.clone()).collect();
+    named_fit_results(&names, &plan.fuse, geometry, translations)
+        .iter()
+        .filter(|result| result.kind == "overlap")
+        .count()
+}
 
 /// The instruction of the self-check call.
 pub const ASSEMBLY_REVIEW_INSTRUCTION: &str = r#"You are Dawn CAD, checking an assembly that was just built part by part. Below are the agreed plan and the parts as built: each part's box in the assembly (from its own script), the features its steps have, and the fit check. Compare every part with its spec and its place in the plan: its size, its features, where it sits, and whether it collides with or fits its neighbours.
@@ -1832,7 +2139,7 @@ pub fn review_prompt(
         lines.push(format!(
             "- {} ({}); features: {}; spec: {}",
             part.name,
-            placement_text(&part.place),
+            part_place_text(part),
             if part.features.is_empty() {
                 "none".to_owned()
             } else {
@@ -1843,7 +2150,8 @@ pub fn review_prompt(
     }
     lines.push("AS BUILT:".to_owned());
     for ((part, component), translation) in plan.parts.iter().zip(components).zip(translations) {
-        let shape = part_geometry(component).map(|shape| shape.bounds.shifted(*translation));
+        let shape = part_geometry(component)
+            .map(|shape| shape.bounds.rotated(part.rotate).shifted(*translation));
         let present = present_features(component);
         let size = shape.map_or_else(
             || "no readable shape".to_owned(),
@@ -2044,7 +2352,13 @@ pub fn assembled_intent(
         .iter()
         .zip(translations)
         .map(|(part, [x, y, z])| {
-            json!({"op": "place", "component": part.name, "x": round(*x), "y": round(*y), "z": round(*z)})
+            let mut step = json!({"op": "place", "component": part.name, "x": round(*x), "y": round(*y), "z": round(*z)});
+            for (key, angle) in ["rx", "ry", "rz"].into_iter().zip(part.rotate) {
+                if angle != 0.0 {
+                    step[key] = json!(angle);
+                }
+            }
+            step
         })
         .collect();
     for group in &plan.fuse {
@@ -2710,5 +3024,146 @@ mod tests {
         assert_eq!(runs.runs, vec![(0, 2), (1, 1), (-1, 1)]);
         let single = json!({"script": {"components": [{"name": "a", "steps": []}]}});
         assert!(triangle_part_runs(&single, &positions, &indices).is_none());
+    }
+
+    fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+        (0..3).all(|axis| (a[axis] - b[axis]).abs() < 1e-9)
+    }
+
+    #[test]
+    fn a_turn_goes_about_x_then_y_then_z() {
+        assert!(close(
+            rotate_point([0.0, 0.0, 1.0], [90.0, 0.0, 0.0]),
+            [0.0, -1.0, 0.0]
+        ));
+        assert!(close(
+            rotate_point([1.0, 0.0, 0.0], [0.0, 90.0, 0.0]),
+            [0.0, 0.0, -1.0]
+        ));
+        assert!(close(
+            rotate_point([1.0, 0.0, 0.0], [0.0, 0.0, 90.0]),
+            [0.0, 1.0, 0.0]
+        ));
+        // X first: (x, y, z) -> (x, -z, y); then Z: (x, y, z) -> (-y, x, z).
+        assert!(close(
+            rotate_point([1.0, 2.0, 3.0], [90.0, 0.0, 90.0]),
+            [3.0, 1.0, 2.0]
+        ));
+        let turned = Aabb {
+            min: [0.0, 0.0, 0.0],
+            max: [10.0, 20.0, 30.0],
+        }
+        .rotated([90.0, 0.0, 90.0]);
+        assert!(close(turned.min, [0.0, 0.0, 0.0]) && close(turned.max, [30.0, 10.0, 20.0]));
+        let back = unrotated(turned, [90.0, 0.0, 90.0]);
+        assert!(close(back.min, [0.0, 0.0, 0.0]) && close(back.max, [10.0, 20.0, 30.0]));
+    }
+
+    #[test]
+    fn a_plan_part_turns_and_the_turn_reaches_the_script() {
+        let plan = parse_plan(&json!({"summary": "tilted shock on a plate", "parts": [
+            {"name": "plate", "spec": "200 x 200 x 10 mm plate", "place": {"at": [0, 0, 0]}},
+            {"name": "shock", "spec": "30 mm rod 250 mm long", "place": {"on": "plate", "face": "top", "rotate": [0, 20, 0]}},
+            {"name": "spring", "spec": "coil", "features": ["coil"], "place": {"on": "plate", "face": "top", "offset": [60, 0, 0]}}
+        ]}))
+        .expect("a plan with a turned part");
+        assert_eq!(plan.parts[1].rotate, [0.0, 20.0, 0.0]);
+        assert_eq!(parse_plan(&plan_json(&plan)).expect("round trip"), plan);
+        assert!(part_place_text(&plan.parts[1]).contains("turned 20 deg about Y"));
+        let components = vec![
+            json!({"name": "plate", "steps": [
+                {"op": "sketch", "profile": "rectangle", "width": 200, "height": 200, "x": -100, "y": -100},
+                {"op": "extrude", "length": 10}]}),
+            json!({"name": "shock", "steps": [
+                {"op": "sketch", "profile": "circle", "diameter": 30},
+                {"op": "extrude", "length": 250}]}),
+            json!({"name": "spring", "steps": [
+                {"op": "coil", "diameter": 50, "width": 8, "pitch": 20, "length": 200}]}),
+        ];
+        let geometry: Vec<PartGeometry> = components
+            .iter()
+            .map(|component| part_geometry(component).unwrap())
+            .collect();
+        assert!(missing_features(&components[2], &["coil".to_owned()]).is_empty());
+        assert_eq!(geometry[2].bounds.max, [29.0, 29.0, 200.0]);
+        assert_eq!(
+            geometry[2].holes[0].space.max[0], 21.0,
+            "the spring's open bore"
+        );
+        let geometry = oriented(&plan, &geometry);
+        let translations = layout(&plan, &geometry);
+        // The turned rod's lowest corner sits on the plate's top face.
+        let placed = geometry[1].bounds.shifted(translations[1]);
+        assert!((placed.min[2] - 10.0).abs() < 1e-9, "{placed:?}");
+        let intent = assembled_intent(&plan, &components, &translations);
+        let steps = intent
+            .pointer("/script/assembly")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(steps[1]["ry"], json!(20.0));
+        assert!(steps[0].get("ry").is_none() && steps[2].get("rx").is_none());
+        // The script's own fit check turns the shock the same way.
+        let from_script = placed_parts(&intent).unwrap();
+        assert!((from_script.geometry[1].bounds.max[0] - geometry[1].bounds.max[0]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_collision_goes_back_to_the_part_that_needs_the_change() {
+        let plan = parse_plan(&json!({"summary": "bracket, stud and cap", "parts": [
+            {"name": "bracket", "spec": "50 x 50 x 8 plate", "place": {"at": [0, 0, 0]}},
+            {"name": "stud", "spec": "12 mm stud through the bracket", "place": {"in": "bracket", "centre": [0, 0, 4]}},
+            {"name": "cap", "spec": "cap on the bracket", "place": {"on": "bracket", "face": "top", "inset": 5}}
+        ]}))
+        .unwrap();
+        let components = [
+            json!({"name": "bracket", "steps": [
+                {"op": "sketch", "profile": "rectangle", "width": 50, "height": 50, "x": -25, "y": -25},
+                {"op": "extrude", "length": 8}]}),
+            cylinder(12.0, 30.0, None),
+            cylinder(40.0, 10.0, None),
+        ];
+        let geometry: Vec<PartGeometry> = components
+            .iter()
+            .map(|component| part_geometry(component).unwrap())
+            .collect();
+        let geometry = oriented(&plan, &geometry);
+        let translations = layout(&plan, &geometry);
+        let fixes = collision_fixes(&plan, &geometry, &translations);
+        let targets: Vec<usize> = fixes.iter().map(|(index, _)| *index).collect();
+        // The stud passes through the bracket, which lacks the hole; the cap
+        // sunk into the bracket (and onto the stud's top) could be wrong
+        // either way, so both go back, and the bracket gets both problems.
+        assert_eq!(targets, vec![0, 2, 1], "{fixes:?}");
+        assert!(
+            fixes[0]
+                .1
+                .contains("give 'bracket' the hole or bore 'stud' needs")
+        );
+        assert!(fixes[0].1.contains("Also: "), "{}", fixes[0].1);
+        assert!(fixes[1].1.contains("answer the same steps unchanged"));
+        assert_eq!(collision_count(&plan, &geometry, &translations), 3);
+        assert!(
+            fixes[0]
+                .1
+                .contains("'stud' occupies x -6.0..6.0, y -6.0..6.0")
+        );
+        let mut bored = components.to_vec();
+        bored[0] = json!({"name": "bracket", "steps": [
+            {"op": "sketch", "profile": "rectangle", "width": 50, "height": 50, "x": -25, "y": -25},
+            {"op": "extrude", "length": 8},
+            {"op": "sketch", "profile": "circle", "diameter": 13},
+            {"op": "pocket"}]});
+        let geometry: Vec<PartGeometry> = bored
+            .iter()
+            .map(|component| part_geometry(component).unwrap())
+            .collect();
+        let translations = layout(&plan, &geometry);
+        let fixes = collision_fixes(&plan, &geometry, &translations);
+        assert_eq!(
+            fixes.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            vec![2, 0, 1]
+        );
+        assert_eq!(collision_count(&plan, &geometry, &translations), 2);
     }
 }

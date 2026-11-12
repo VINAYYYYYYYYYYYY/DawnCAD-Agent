@@ -67,7 +67,7 @@ pub const DESIGN_INTENT_INSTRUCTION: &str = r#"You are Dawn CAD, a mechanical de
 - A part to build, while any value it needs is still open: work the dimensions out with the user in the chat. Take the part one component at a time and ask about a few values per message, not a long checklist. You may suggest typical values or standard sizes as options, clearly marked as suggestions, but a suggestion only counts once the user accepts it. Keep track of what is already agreed, and say briefly what is still open. Do not emit a JSON block yet.
 - A part to build, once every value it needs has been stated or accepted by the user: answer with a short prose explanation and exactly one fenced ```json block containing a DesignIntent object that validates against the JSON Schema below, or an assembly plan for an assembly (see Assemblies). All dimensions are millimetres.
 
-Use a template call when one of the templates (l_bracket, stepped_shaft, housing_envelope) matches the request, and only when every value it needs is stated. When no template matches, author a ConstructionScript from the dimensions the user stated, using only this supported subset: sketch a rectangle (width, height), a circle (diameter) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first) on XY, XZ or YZ at an optional x/y offset; extrude it by length (reversed stays false); pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread; place each component once with x/y/z; fuse two or more placed components. A component is one solid: each sketch must be consumed by an extrude, revolve or pocket before the next operation, and the component must end with a solid. Placement moves a component but never rotates it.
+Use a template call when one of the templates (l_bracket, stepped_shaft, housing_envelope) matches the request, and only when every value it needs is stated. When no template matches, author a ConstructionScript from the dimensions the user stated, using only this supported subset: sketch a rectangle (width, height), a circle (diameter) or a polygon (points: 3 to 64 [x, y] vertices in order, not repeating the first) on XY, XZ or YZ at an optional x/y offset; extrude it by length (reversed stays false); pocket it, omitting length for through-all or giving length for a finite depth; revolve a rectangle or polygon by angle (default 360); add a helix (diameter, pitch, length) after a solid for an external thread; add a coil (diameter at the wire centre, wire width, pitch, length) for a spring; place each component once with x/y/z and optional rx/ry/rz; fuse two or more placed components. A component is one solid: each sketch must be consumed by an extrude, revolve or pocket before the next operation, and the component must end with a solid. A place step's rx, ry, rz turn the component in degrees about its own origin (X, then Y, then Z) before it moves; build a leaning part upright and turn it.
 
 Revolve: on XZ a profile turns about the component's Z axis, so an upright turned part (a tapered body, a stepped shaft, a screw, a cap, a collar) is a half-profile on XZ with x as the radius (x >= 0) and y as the height; a profile that starts at x > 0 leaves a bore. On XY or YZ a revolve turns about the component's Y axis and the part lies along Y. A circle is never revolved: extrude it. A hexagon is a 6-point polygon; across flats F gives a corner radius of F / sqrt(3), so ask whether a stated size is across flats or across corners.
 
@@ -75,9 +75,9 @@ Sketch coordinates are in the sketch plane: a rectangle's x/y is its lower-left 
 
 A pocket on the plane of the sketch that made its component's solid opens on the face that lies on that plane (on XY, the bottom face at z = 0), never on the opposite face. To cut a blind pocket, recess or counterbore into the top face, stack components: a lower component of the full outline below the recess, and an upper component as thick as the recess depth with the recess pocketed through it, placed on top and fused. A pocket sketched on a different plane is a cross hole: it cuts straight through the whole component in both directions and takes no length; a hole along X through a part standing on XY at height h is a circle on YZ at x = 0, y = h, and along Y a circle on XZ at x = 0, y = h. Fusing fills any hole that another component's material covers, so never overlap material where a hole must stay open.
 
-A helix adds a thread ring of max(1, 0.08 x diameter) mm outside its diameter, from z = 0.5 to its length, about the Z axis; a nut or bore it passes through must be wider than that. There are no chamfers, fillets, slots or internal threads. When the part needs one of these, say so before building and ask whether and how to approximate it. Build an approximation only after the user accepts it, and name it in the prose. Every pocket must cut into material that its own component already has at that step; a cut where the component has no material removes nothing, and the build is rejected. A design may use up to 500 steps in total across up to 64 components, and one component may use all of them. Each solid body is one component: do not split a body into components just to save steps; split it only to stack a top-face recess as above.
+A helix adds a thread ring of max(1, 0.08 x diameter) mm outside its diameter, from z = 0.5 to its length, about the Z axis; a nut or bore it passes through must be wider than that. A helix is a thread, never a spring; a coil is a round-wire spring about Z from z = 0 to its length, bore diameter - width, pitch above the width. A tyre or round-section ring is a 16 to 32 point polygon of its section on XZ at x > 0, revolved. There are no chamfers, fillets, slots or internal threads. When the part needs one of these, say so before building and ask whether and how to approximate it. Build an approximation only after the user accepts it, and name it in the prose. Every pocket must cut into material that its own component already has at that step; a cut where the component has no material removes nothing, and the build is rejected. A design may use up to 500 steps in total across up to 64 components, and one component may use all of them. Each solid body is one component: do not split a body into components just to save steps; split it only to stack a top-face recess as above.
 
-Assemblies: for a design of three or more parts that connect (a screw jack, a vice, a pulley block, a housing with its cover and shaft), do not write the script yourself. Return one fenced json block holding {"assembly_plan":{"summary":"...","parts":[...]}}; Dawn CAD builds each part on its own, places the parts from the connections you state, and checks them. Each part is {"name","spec","features","place"}: name is a component name; spec is everything needed to build that part alone (every agreed dimension, bore, hole, thread, taper and flat, in mm, and the clearance to its neighbours); features lists those of thread, cross_hole, polygon, hole, taper the part must have, and each is checked; place is {"at":[x,y,z]} for the first part, and for every later part {"on":"<an earlier part>","face":"top","inset":0,"offset":[0,0,0]}: the part is centred on that face of the earlier part (top +Z, bottom -Z, right +X, left -X, back +Y, front -Y) and touches it, sunk in by inset mm and then moved by offset; or {"in":"<an earlier part>","centre":[x,y,z]}: the part's centre goes to that point of the earlier part's own coordinates, where every part stands on z = 0 centred on x = y = 0. Place a pin or bar through a hole with "in" and the hole's centre, and state hole heights in each spec in the part's own coordinates. An optional "fuse":[["a","b"]] lists parts that are one solid. One or two parts stay a script.
+Assemblies: for a design of three or more parts that connect (a screw jack, a vice, a pulley block, a housing with its cover and shaft), do not write the script yourself. Return one fenced json block holding {"assembly_plan":{"summary":"...","parts":[...]}}; Dawn CAD builds each part on its own, places the parts from the connections you state, and checks them. Each part is {"name","spec","features","place"}: name is a component name; spec is everything needed to build that part alone (every agreed dimension, bore, hole, thread, taper and flat, in mm, and the clearance to its neighbours); features lists those of thread, cross_hole, polygon, hole, taper, coil the part must have, and each is checked; place is {"at":[x,y,z]} for the first part, and for every later part {"on":"<an earlier part>","face":"top","inset":0,"offset":[0,0,0]}: the part is centred on that face of the earlier part (top +Z, bottom -Z, right +X, left -X, back +Y, front -Y) and touches it, sunk in by inset mm and then moved by offset; or {"in":"<an earlier part>","centre":[x,y,z]}: the part's centre goes to that point of the earlier part's own coordinates, where every part stands on z = 0 centred on x = y = 0. Any place may add "rotate":[rx,ry,rz] (degrees about the part's own X, then Y, then Z, before placing; the turned box touches the face; an "in" centre turns too): use it for every part that leans or lies down (a tilted shock, a spoke). Place a pin or bar through a hole with "in" and the hole's centre, and state hole heights in each spec in the part's own coordinates. An optional "fuse":[["a","b"]] lists parts that are one solid. One or two parts stay a script.
 
 Never use a dimension the user did not state or accept: no guessed thickness, diameter, spacing, radius or angle. You may compute coordinates from stated positions, such as a hole centre given as an edge distance. Never state a volume, surface area, or envelope as a result; the geometry kernel measures those. Include material, tolerances or a label only when the user stated them.
 
@@ -2996,12 +2996,17 @@ where
             PartState::Failed(_) => "part_failed",
             PartState::Waiting { .. } => "part_retry",
         };
+        // Harness facts only: the refusal reason with any quoted reply cut
+        // out, or what the accepted part is made of.
         let note = match &states[index] {
-            PartState::Waiting { .. } => Some("the answer was refused; asking again"),
-            PartState::Failed(_) => Some("out of attempts"),
-            PartState::Done(_) => None,
+            PartState::Waiting {
+                error: Some(error), ..
+            } => format!("refused: {}; asking again", missing_part_reason(error)),
+            PartState::Waiting { .. } => "no answer from the provider; asking again".to_owned(),
+            PartState::Failed(reason) => format!("gave up: {}", missing_part_reason(reason)),
+            PartState::Done(component) => authored_note(component),
         };
-        report_progress(stage, authored, count, Some(&name), note).await;
+        report_progress(stage, authored, count, Some(&name), Some(&note)).await;
     }
 
     let mut components = Vec::with_capacity(count);
@@ -3084,7 +3089,18 @@ where
         }
     }
     report_progress("placing", components.len(), count, None, None).await;
+    let geometry = assembly::oriented(&plan, &geometry);
     let translations = assembly::layout(&plan, &geometry);
+    for (part, at) in plan.parts.iter().zip(&translations) {
+        report_progress(
+            "part_placed",
+            components.len(),
+            count,
+            Some(&part.name),
+            Some(&placed_note(part, *at)),
+        )
+        .await;
+    }
     let notes = assembly::overlap_notes(&plan, &geometry, &translations);
     let intent_value = assembly::assembled_intent(&plan, &components, &translations);
     let intent = match validate_reply(backend, &intent_value.to_string()).await {
@@ -3145,6 +3161,7 @@ where
         report_progress("checking", components.len(), count, None, None).await;
         let checked = Checked {
             plan: &plan,
+            geometry: &geometry,
             translations: &translations,
             notes: &notes,
             lead: &lead,
@@ -3164,6 +3181,8 @@ pub const ASSEMBLY_REVIEW_DEADLINE_SECONDS: u64 = crate::providers::design_turn_
 /// What the self-check reviews: the first build's plan, layout and notes.
 struct Checked<'a> {
     plan: &'a AssemblyPlan,
+    /// The oriented analytic shapes the first build was placed from.
+    geometry: &'a [assembly::PartGeometry],
     translations: &'a [[f64; 3]],
     notes: &'a [String],
     lead: &'a str,
@@ -3191,7 +3210,10 @@ where
     Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
 {
     let plan = checked.plan;
-    let Ok(review) = call(
+    let mut fixes: Vec<(usize, String)> = Vec::new();
+    let mut from_review = 0;
+    let mut review_ok = false;
+    if let Ok(review) = call(
         assembly::review_prompt(
             plan,
             components,
@@ -3202,22 +3224,72 @@ where
         CallPurpose::SelfCheck,
     )
     .await
-    else {
-        return Ok(());
-    };
-    turn.usage = turn.usage.merge(review.usage);
-    let Some(fixes) = assembly::review_fixes(&review.reply, plan) else {
-        return Ok(());
-    };
+    {
+        turn.usage = turn.usage.merge(review.usage);
+        match assembly::review_fixes(&review.reply, plan) {
+            Some(found) if found.is_empty() => review_ok = true,
+            Some(found) => {
+                from_review = found.len();
+                fixes = found;
+            }
+            None => {}
+        }
+    }
+    // A collision the fit check measured always goes back, whatever the
+    // review said: two solids in one place is never the agreed design.
+    let collisions = assembly::collision_fixes(plan, checked.geometry, checked.translations);
+    let first_collisions = assembly::collision_count(plan, checked.geometry, checked.translations);
+    for (index, problem) in collisions {
+        if fixes.len() >= assembly::MAX_SELF_CHECK_FIXES {
+            break;
+        }
+        if !fixes.iter().any(|(seen, _)| *seen == index) {
+            fixes.push((index, problem));
+        }
+    }
+    for (position, (index, problem)) in fixes.iter().enumerate() {
+        // A collision is the harness's own measurement; a review problem is
+        // model text and stays out of the journal.
+        let note = if position < from_review {
+            "the self-check review sent it back to be rebuilt".to_owned()
+        } else {
+            format!(
+                "fit check: {}",
+                problem
+                    .split(" In the own coordinates of ")
+                    .next()
+                    .unwrap_or(problem)
+            )
+        };
+        report_progress(
+            "part_check",
+            components.len(),
+            plan.parts.len(),
+            Some(&plan.parts[*index].name),
+            Some(&note),
+        )
+        .await;
+    }
     if fixes.is_empty() {
-        turn.text = join_text(&[&turn.text, "Self-check: every part matches the plan."]);
+        if review_ok {
+            turn.text = join_text(&[&turn.text, "Self-check: every part matches the plan."]);
+        }
         return Ok(());
     }
     let found = format!(
         "Self-check found: {}.",
         fixes
             .iter()
-            .map(|(index, problem)| format!("{}: {problem}", plan.parts[*index].name))
+            .map(|(index, problem)| {
+                // The user reads what was measured; the repair instructions
+                // after it are for the part call.
+                let seen = problem
+                    .split(" In the own coordinates of ")
+                    .next()
+                    .unwrap_or(problem)
+                    .trim_end_matches('.');
+                format!("{}: {seen}", plan.parts[*index].name)
+            })
             .collect::<Vec<_>>()
             .join("; ")
     );
@@ -3239,9 +3311,34 @@ where
             continue;
         };
         turn.usage = turn.usage.merge(reply.usage);
-        if let Ok(component) = author_part(backend, plan, *index, &reply.reply).await {
-            revised[*index] = component;
-            rebuilt.push(plan.parts[*index].name.clone());
+        match author_part(backend, plan, *index, &reply.reply).await {
+            Ok(component) => {
+                let note = format!("rebuilt: {}", authored_note(&component));
+                report_progress(
+                    "part_rebuilt",
+                    components.len(),
+                    plan.parts.len(),
+                    Some(&plan.parts[*index].name),
+                    Some(&note),
+                )
+                .await;
+                revised[*index] = component;
+                rebuilt.push(plan.parts[*index].name.clone());
+            }
+            Err(error) => {
+                let note = format!(
+                    "the rebuild was refused: {}; the first version stays",
+                    missing_part_reason(&error)
+                );
+                report_progress(
+                    "part_rebuilt",
+                    components.len(),
+                    plan.parts.len(),
+                    Some(&plan.parts[*index].name),
+                    Some(&note),
+                )
+                .await;
+            }
         }
     }
     let keep_first = |turn: &mut DesignTurn, why: &str| {
@@ -3265,7 +3362,15 @@ where
         );
         return Ok(());
     };
+    let geometry = assembly::oriented(plan, &geometry);
     let translations = assembly::layout(plan, &geometry);
+    if assembly::collision_count(plan, &geometry, &translations) > first_collisions {
+        keep_first(
+            turn,
+            "The rebuilt parts collided more than the first build, so the first build stands.",
+        );
+        return Ok(());
+    }
     let intent_value = assembly::assembled_intent(plan, &revised, &translations);
     let Ok(intent) = validate_reply(backend, &intent_value.to_string()).await else {
         keep_first(
@@ -3311,6 +3416,50 @@ where
         BuildOutcome::NoProvider => {}
     }
     Ok(())
+}
+
+/// What an accepted part is made of, in harness words: its step count, its
+/// operations in order of first use, and the plan features it has.
+fn authored_note(component: &Value) -> String {
+    let steps = component
+        .get("steps")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut ops: Vec<&str> = Vec::new();
+    for op in steps
+        .iter()
+        .filter_map(|step| step.get("op").and_then(Value::as_str))
+    {
+        if !ops.contains(&op) {
+            ops.push(op);
+        }
+    }
+    let features = assembly::present_features(component);
+    format!(
+        "authored: {} steps ({}){}",
+        steps.len(),
+        ops.join(", "),
+        if features.is_empty() {
+            String::new()
+        } else {
+            format!("; features {}", features.join(", "))
+        }
+    )
+}
+
+/// Where layout put a part, in mm, with its turn.
+fn placed_note(part: &assembly::PlanPart, at: [f64; 3]) -> String {
+    let mut text = format!("placed at ({:.1}, {:.1}, {:.1}) mm", at[0], at[1], at[2]);
+    let turns: Vec<String> = ["X", "Y", "Z"]
+        .into_iter()
+        .zip(part.rotate)
+        .filter(|(_, angle)| *angle != 0.0)
+        .map(|(axis, angle)| format!("{angle}° about {axis}"))
+        .collect();
+    if !turns.is_empty() {
+        text.push_str(&format!(", turned {}", turns.join(" then ")));
+    }
+    text
 }
 
 /// The prose of a plan reply, without the placeholder an empty one gets.

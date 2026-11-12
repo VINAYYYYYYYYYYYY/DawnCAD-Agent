@@ -112,7 +112,7 @@ export function WorkspaceControls({ id, sending, onPreview, onCommitted }: {
 }
 
 const OPERATION_LABELS: Record<string, string> = {
-  sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', pocket: 'Pocket', helix: 'Thread',
+  sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', pocket: 'Pocket', helix: 'Thread', coil: 'Coil spring',
 };
 
 /** One plain line per operation, in the units an engineer reads. */
@@ -131,6 +131,7 @@ export function describeFeature(operation: string, parameters: Record<string, un
   if (operation === 'pocket') return n('length') ? `Pocket ${n('length')} deep` : 'Pocket through all';
   if (operation === 'revolve') return `Revolve ${n('angle') ?? '360'}°`;
   if (operation === 'helix' && n('diameter') && n('pitch')) return `Thread ⌀${n('diameter')} × ${n('pitch')} pitch`;
+  if (operation === 'coil' && n('diameter') && n('width') && n('pitch') && n('length')) return `Coil spring ⌀${n('diameter')}, ${n('width')} wire, ${n('pitch')} pitch, ${n('length')} long`;
   return label;
 }
 

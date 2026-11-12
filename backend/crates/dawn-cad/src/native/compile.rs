@@ -142,16 +142,20 @@ pub fn compile_script_with_options(
         let (local_shape, component_warnings) =
             build_component(component, started, options.timeout_seconds)?;
         require_publishable(&local_shape, &format!("component '{}'", component.name()))?;
-        let placement = placements
+        let (placement, rotation) = placements
             .get(component.name())
             .copied()
-            .unwrap_or((0.0, 0.0, 0.0));
-        let placed_shape = if is_zero_translation(placement) {
+            .unwrap_or(((0.0, 0.0, 0.0), [0.0; 3]));
+        let placed_shape = if is_zero_translation(placement) && rotation == [0.0; 3] {
             local_shape
                 .try_clone_shape()
                 .map_err(|error| CompileError::kernel(error.class_name()))?
         } else {
-            let placed = translated(&local_shape, placement)?;
+            let placed = if rotation == [0.0; 3] {
+                translated(&local_shape, placement)?
+            } else {
+                placed_rotated(&local_shape, placement, rotation)?
+            };
             require_publishable(&placed, &format!("placed component '{}'", component.name()))?;
             placed
         };
@@ -362,9 +366,10 @@ fn refuse_unsupported(
     Ok(())
 }
 
-fn placements(
-    assembly: &[AssemblyStep],
-) -> Result<BTreeMap<String, (f64, f64, f64)>, CompileError> {
+/// Each placed component's translation and its rotation in degrees.
+type PlacementMap = BTreeMap<String, ((f64, f64, f64), [f64; 3])>;
+
+fn placements(assembly: &[AssemblyStep]) -> Result<PlacementMap, CompileError> {
     let mut placements = BTreeMap::new();
     for step in assembly {
         if step.op() != "place" {
@@ -380,7 +385,10 @@ fn placements(
                 "component '{name}' is placed more than once"
             )));
         }
-        placements.insert(name.to_owned(), (step.x(), step.y(), step.z()));
+        placements.insert(
+            name.to_owned(),
+            ((step.x(), step.y(), step.z()), step.rotation()),
+        );
     }
     Ok(placements)
 }
@@ -991,6 +999,37 @@ fn translated(shape: &Shape, translation: (f64, f64, f64)) -> Result<Shape, Comp
             translation.0,
             translation.1,
             translation.2,
+            &mut raw,
+            &mut error,
+        )
+    };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::NOT_DONE => Err(CompileError::invariant(
+            "the geometry kernel could not place a component",
+        )),
+        status => Err(status_error(status, &error)),
+    }
+}
+
+fn placed_rotated(
+    shape: &Shape,
+    translation: (f64, f64, f64),
+    rotation: [f64; 3],
+) -> Result<Shape, CompileError> {
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: shape is live; every value is finite (validated by the
+    // contract); out-pointers are valid.
+    let status = unsafe {
+        ffi::dawn_cad_place(
+            shape.as_ptr(),
+            translation.0,
+            translation.1,
+            translation.2,
+            rotation[0],
+            rotation[1],
+            rotation[2],
             &mut raw,
             &mut error,
         )

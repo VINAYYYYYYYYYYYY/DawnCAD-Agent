@@ -194,6 +194,11 @@ def _placements(assembly: Sequence[AssemblyStep]) -> dict[str, AssemblyStep]:
             raise CompileError("an assembly place operation must name a component")
         if step.component in placements:
             raise CompileError(f"component {step.component!r} is placed more than once")
+        if step.rx or step.ry or step.rz:
+            raise CompileError(
+                f"component {step.component!r} is rotated; the Solid Edge integration places "
+                "parts without rotation, so build this design in FreeCAD"
+            )
         placements[step.component] = step
     return placements
 
@@ -240,6 +245,8 @@ def _component(component: ComponentScript) -> list[BridgeOp]:
             raise CompileError(
                 "helix and thread features are not supported by the Solid Edge integration"
             )
+        if step.op == "coil":
+            raise CompileError("coil springs are not supported by the Solid Edge integration")
         if step.op not in {"extrude", "revolve", "pocket"}:
             raise CompileError(f"unknown operation {step.op!r} in component {component.name!r}")
         if pending is None:

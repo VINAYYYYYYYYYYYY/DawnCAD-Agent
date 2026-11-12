@@ -2393,7 +2393,8 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                             .err()
                             .map_or("error", |failure| failure.envelope_code())
                     );
-                    chat_design::report_progress("part_retry", 0, 0, None, Some(&note)).await;
+                    chat_design::report_progress("part_retry", 0, 0, part.as_deref(), Some(&note))
+                        .await;
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                     retry += 1;
                 }

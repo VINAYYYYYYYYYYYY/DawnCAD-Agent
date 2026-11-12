@@ -34,7 +34,11 @@ export function modelNodes(script: Record<string, unknown>): Node {
 function assemblyLabel(op: Record<string, unknown>): string {
   const coordinate = (key: string): string => (typeof op[key] === 'number' ? String(op[key]) : '0');
   if (op.op === 'place' && typeof op.component === 'string') {
-    return `Place ${op.component} at (${coordinate('x')}, ${coordinate('y')}, ${coordinate('z')} mm)`;
+    const turns = (['rx', 'ry', 'rz'] as const)
+      .filter((key) => typeof op[key] === 'number' && op[key] !== 0)
+      .map((key) => `${op[key] as number}° about ${key[1]!.toUpperCase()}`);
+    const turned = turns.length ? `, turned ${turns.join(' then ')}` : '';
+    return `Place ${op.component} at (${coordinate('x')}, ${coordinate('y')}, ${coordinate('z')} mm)${turned}`;
   }
   const names = Array.isArray(op.components) ? op.components.filter((name) => typeof name === 'string').join(', ') : '';
   if (op.op === 'fuse') return `Fuse ${names}`;
@@ -44,8 +48,9 @@ function assemblyLabel(op: Record<string, unknown>): string {
 
 const PARAMETER_LABELS: Record<string, string> = {
   diameter: 'Diameter', width: 'Width', height: 'Height', length: 'Length', angle: 'Angle',
-  pitch: 'Pitch', x: 'X', y: 'Y', z: 'Z',
+  pitch: 'Pitch', x: 'X', y: 'Y', z: 'Z', rx: 'Turn about X', ry: 'Turn about Y', rz: 'Turn about Z',
 };
+const DEGREE_KEYS = new Set(['angle', 'rx', 'ry', 'rz']);
 
 /** The fields an operation actually uses; the normalised script carries the rest as defaults. */
 const OPERATION_FIELDS: Record<string, readonly string[]> = {
@@ -54,7 +59,8 @@ const OPERATION_FIELDS: Record<string, readonly string[]> = {
   pocket: ['length'],
   revolve: ['angle'],
   helix: ['diameter', 'pitch', 'length'],
-  place: ['component', 'x', 'y', 'z'],
+  coil: ['diameter', 'width', 'pitch', 'length'],
+  place: ['component', 'x', 'y', 'z', 'rx', 'ry', 'rz'],
   fuse: ['components'],
   compound: ['components'],
 };
@@ -70,13 +76,14 @@ function iconFor(node: Node) {
   if (node.kind === 'assembly') return Boxes;
   if (node.kind === 'component') return Box;
   const op = typeof node.parameters?.op === 'string' ? node.parameters.op : '';
-  return { sketch: PenLine, extrude: ArrowUpFromLine, pocket: CircleDot, revolve: RotateCw, helix: Spline, place: Move, fuse: Combine }[op] ?? Square;
+  return { sketch: PenLine, extrude: ArrowUpFromLine, pocket: CircleDot, revolve: RotateCw, helix: Spline, coil: Spline, place: Move, fuse: Combine }[op] ?? Square;
 }
 
 export function parameterError(key: string, value: string): string | null {
   if (!value.trim() || !Number.isFinite(Number(value))) return 'Enter a finite number.';
   const n = Number(value);
   if (key === 'angle') return n >= 0.001 && n <= 360 ? null : 'Enter an angle from 0.001 to 360 degrees.';
+  if (['rx', 'ry', 'rz'].includes(key)) return Math.abs(n) <= 360 ? null : 'Enter an angle from −360 to 360 degrees.';
   if (['x', 'y', 'z'].includes(key)) return Math.abs(n) <= 5000 ? null : 'Use a value between −5000 and 5000 mm.';
   return n >= 0.001 && n <= 5000 ? null : 'Use a value from 0.001 to 5000 mm.';
 }
@@ -161,7 +168,7 @@ export function ModelTree({ design, workspaceId, onRevisePart }: { design: Desig
       <header className="model-inspector__head"><span className="model-inspector__eyebrow">Feature</span><h3>{selected.label}</h3></header>
       <div className="model-inspector__grid">
         {Object.entries(selected.parameters ?? {}).filter(([key, value]) => relevantParameter(selected.parameters?.op, key, value)).map(([key, value]) => typeof value === 'number'
-          ? <Input key={key} label={`${PARAMETER_LABELS[key] ?? key} (${key === 'angle' ? '°' : 'mm'})`} type="number" mono value={values[key] ?? ''} error={errors[key] ?? null} readOnly={!editable} onChange={(e) => { setValues({ ...values, [key]: e.target.value }); setPreview(null); setError(null); }} />
+          ? <Input key={key} label={`${PARAMETER_LABELS[key] ?? key} (${DEGREE_KEYS.has(key) ? '°' : 'mm'})`} type="number" mono value={values[key] ?? ''} error={errors[key] ?? null} readOnly={!editable} onChange={(e) => { setValues({ ...values, [key]: e.target.value }); setPreview(null); setError(null); }} />
           : <div key={key} className="model-inspector__fact"><span>{PARAMETER_LABELS[key] ?? key}</span><span>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</span></div>)}
       </div>
       {dependents.length > 0 && <p className="model-inspector__note">Changing this also affects the later features of this part: {dependents.map((n) => n.label).join(', ')}.</p>}

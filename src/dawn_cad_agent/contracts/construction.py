@@ -17,10 +17,12 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     ValidationError,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -46,7 +48,7 @@ _FULL_TURN: Final[float] = 360.0
 _NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
 COMPONENT_OPS: Final[frozenset[str]] = frozenset(
-    {"sketch", "extrude", "revolve", "pocket", "helix"}
+    {"sketch", "extrude", "revolve", "pocket", "helix", "coil"}
 )
 ASSEMBLY_OPS: Final[frozenset[str]] = frozenset({"place", "fuse", "compound"})
 ANALYSIS_OPS: Final[frozenset[str]] = frozenset(
@@ -261,11 +263,31 @@ class ComponentStep(_ScriptModel):
             _require(self.diameter, "helix requires a diameter")
             _require(self.pitch, "helix requires a pitch")
             _require(self.length, "helix requires a length")
+        elif self.op == "coil":
+            _check_coil(self)
         if self.reversed and self.op != "extrude":
             raise ValueError("reversed is only meaningful on extrude")
         if self.points is not None and self.op != "sketch":
             raise ValueError("points are only used by a polygon sketch")
         return self
+
+
+def _check_coil(step: ComponentStep) -> None:
+    """A coil spring: round wire of ``width`` wound at ``diameter`` (wire centre)."""
+    _require(step.diameter, "coil requires a diameter")
+    _require(step.width, "coil requires a width (the wire diameter)")
+    _require(step.pitch, "coil requires a pitch")
+    _require(step.length, "coil requires a length")
+    diameter = step.diameter or 0.0
+    width = step.width or 0.0
+    pitch = step.pitch or 0.0
+    length = step.length or 0.0
+    if width >= diameter:
+        raise ValueError("a coil's wire width must be smaller than its diameter")
+    if pitch <= width:
+        raise ValueError("a coil's pitch must be larger than its wire width")
+    if length < pitch + width:
+        raise ValueError("a coil's length must be at least one pitch plus the wire width")
 
 
 def _polygon_points(value: object) -> tuple[tuple[float, float], ...]:
@@ -413,6 +435,11 @@ class ComponentScript(_ScriptModel):
                 if pending:
                     raise ValueError("a sketch must be consumed before a helix")
                 continue
+            if step.op == "coil":
+                if pending:
+                    raise ValueError("a sketch must be consumed before a coil")
+                solid = True
+                continue
             if step.op == "pocket":
                 if not solid:
                     raise ValueError("a pocket must follow a solid")
@@ -443,11 +470,32 @@ class AssemblyStep(_ScriptModel):
     x: float = 0
     y: float = 0
     z: float = 0
+    rx: float = 0
+    ry: float = 0
+    rz: float = 0
 
     @field_validator("op", mode="before")
     @classmethod
     def check_op(cls, value: object) -> str:
         return _known_operation(value, ASSEMBLY_OPS)
+
+    @field_validator("rx", "ry", "rz", mode="before")
+    @classmethod
+    def check_rotation(cls, value: object, info: ValidationInfo) -> float:
+        label = info.field_name or "rotation"
+        number = _finite_number(value, label)
+        if abs(number) > _FULL_TURN:
+            raise ValueError(f"{label} must be within -360 to 360 degrees")
+        return number
+
+    @model_serializer(mode="wrap")
+    def drop_zero_rotation(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """Leave an unrotated placement exactly as it was before rotations existed."""
+        data: dict[str, object] = handler(self)
+        for key in ("rx", "ry", "rz"):
+            if data.get(key) == 0:
+                data.pop(key, None)
+        return data
 
     @field_validator("component")
     @classmethod
@@ -468,6 +516,8 @@ class AssemblyStep(_ScriptModel):
 
     @model_validator(mode="after")
     def check_operation(self) -> Self:
+        if self.op != "place" and (self.rx or self.ry or self.rz):
+            raise ValueError("only a place step can rotate a component")
         if self.op == "place":
             _require_text(self.component, "place requires a component")
         elif len(self.components) < 2:

@@ -22,7 +22,7 @@ const MAX_ASSEMBLY_STEPS: usize = 128;
 const MAX_DIMENSION_MM: f64 = 5_000.0;
 const MIN_DIMENSION_MM: f64 = 0.001;
 const FULL_TURN: f64 = 360.0;
-const COMPONENT_OPS: [&str; 5] = ["sketch", "extrude", "revolve", "pocket", "helix"];
+const COMPONENT_OPS: [&str; 6] = ["sketch", "extrude", "revolve", "pocket", "helix", "coil"];
 const ASSEMBLY_OPS: [&str; 3] = ["place", "fuse", "compound"];
 const PLANES: [&str; 3] = ["XY", "XZ", "YZ"];
 const PROFILE_ALIASES: [(&str, &str); 15] = [
@@ -110,6 +110,14 @@ fn coordinate(value: &JsonValue, label: &str) -> Result<f64, String> {
     let number = finite_number(value, label)?;
     if number.abs() > MAX_DIMENSION_MM {
         return Err(format!("{label} is outside the model bounds"));
+    }
+    Ok(number)
+}
+
+fn rotation(value: &JsonValue, label: &str) -> Result<f64, String> {
+    let number = finite_number(value, label)?;
+    if number.abs() > FULL_TURN {
+        return Err(format!("{label} must be within -360 to 360 degrees"));
     }
     Ok(number)
 }
@@ -495,6 +503,11 @@ fn validate_step(
                 issues.push(issue(location, "helix requires a length"));
             }
         }
+        "coil" => {
+            if let Some(message) = coil_error(diameter, width, pitch, length) {
+                issues.push(issue(location, message));
+            }
+        }
         _ => {}
     }
     if issues.is_empty() && reversed == Some(true) && op_value != "extrude" {
@@ -538,6 +551,37 @@ fn tuple_bounds(
     }
 }
 
+/// The first rule a coil spring breaks: round wire of `width` wound at
+/// `diameter` (the wire centre), `pitch` per turn, `length` tall.
+fn coil_error(
+    diameter: Option<f64>,
+    width: Option<f64>,
+    pitch: Option<f64>,
+    length: Option<f64>,
+) -> Option<&'static str> {
+    let Some(diameter) = diameter else {
+        return Some("coil requires a diameter");
+    };
+    let Some(width) = width else {
+        return Some("coil requires a width (the wire diameter)");
+    };
+    let Some(pitch) = pitch else {
+        return Some("coil requires a pitch");
+    };
+    let Some(length) = length else {
+        return Some("coil requires a length");
+    };
+    if width >= diameter {
+        Some("a coil's wire width must be smaller than its diameter")
+    } else if pitch <= width {
+        Some("a coil's pitch must be larger than its wire width")
+    } else if length < pitch + width {
+        Some("a coil's length must be at least one pitch plus the wire width")
+    } else {
+        None
+    }
+}
+
 fn sequence_error(steps: &[StepData]) -> Option<&'static str> {
     let mut pending = false;
     let mut solid = false;
@@ -556,6 +600,12 @@ fn sequence_error(steps: &[StepData]) -> Option<&'static str> {
                 if pending {
                     return Some("a sketch must be consumed before a helix");
                 }
+            }
+            "coil" => {
+                if pending {
+                    return Some("a sketch must be consumed before a coil");
+                }
+                solid = true;
             }
             "pocket" => {
                 if !solid {
@@ -795,12 +845,22 @@ fn validate_assembly(
             },
         }
     }
+    let mut rotated = false;
+    for name in ["rx", "ry", "rz"] {
+        match entry(entries, name) {
+            None => {}
+            Some(value) => match rotation(value, name) {
+                Ok(value) => rotated |= value != 0.0,
+                Err(message) => issues.push(field_issue(location, name, message)),
+            },
+        }
+    }
 
     for (key, _) in entries {
         let field = key.to_string_lossy();
         if !matches!(
             field.as_str(),
-            "op" | "component" | "components" | "x" | "y" | "z"
+            "op" | "component" | "components" | "x" | "y" | "z" | "rx" | "ry" | "rz"
         ) {
             issues.push(field_issue(
                 location,
@@ -817,7 +877,9 @@ fn validate_assembly(
     if !issues.is_empty() {
         return Err(issues);
     }
-    if op_value == "place" {
+    if op_value != "place" && rotated {
+        issues.push(issue(location, "only a place step can rotate a component"));
+    } else if op_value == "place" {
         if component.is_none() {
             issues.push(issue(location, "place requires a component"));
         }
