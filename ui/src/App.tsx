@@ -1,3 +1,5 @@
+import { ActivityPanel } from './components/activity/ActivityPanel';
+import { activeTurn } from './components/activity/activity';
 import { useWorkspaces } from './state/workspaces';
 import { prepareBase, STALE_DESIGN_DETAIL } from './state/reviseBase';
 import { selectionCount, useSelection } from './state/selection';
@@ -171,6 +173,7 @@ export default function App() {
   const [artifactError, setArtifactError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [panelTab, setPanelTab] = useState<ResultTab>('3d');
+  const [activitySelection, setActivitySelection] = useState<{ turn: string; conversation: string; follow: boolean } | null>(null);
   const [selectedDesign, setSelectedDesign] = useState<Record<string, string>>({});
   const [manualPanel, setManualPanel] = useState<ManualPanel | null>(null);
   const [searchFocusToken, setSearchFocusToken] = useState(0);
@@ -429,6 +432,7 @@ export default function App() {
     panelDesign === null && panelDesignId !== null ? panelDesignId : null;
   const panelOpen =
     manualPanel !== null || (route === 'chat' && (conversation?.panelOpen ?? false));
+  const showingActivity = !!activitySelection && activitySelection.conversation === conversation?.id && !manualPanel;
   const narrowPanelOpen = narrow && panelOpen;
   const narrowSidebarOverlay = narrow && narrowSidebarOpen;
   useOverlayInert({
@@ -1549,7 +1553,8 @@ export default function App() {
                   onDelete={() => setConfirm({ kind: 'conversation', conversationId: conversation.id })}
                   onCopyDesignId={(designId) => void copyValue(designId, 'Copied design ID')}
                   onNewChat={newChat}
-                  onOpenDesign={(designId) => openDesignPanel(designId)}
+                  onOpenActivity={(turn) => { setManualPanel(null); setActivitySelection({ turn, conversation: conversation.id, follow: conversationSending && turn === activeTurn(journalEvents, conversation.id, useChatTurns.getState().activeStartedAt ?? 0) }); setPanelOpen(conversation.id, true); }}
+                  onOpenDesign={(designId) => { setActivitySelection(null); openDesignPanel(designId); }}
                   onOpenExport={(designId) => openExport(designId)}
                   sending={conversationSending}
                   stopping={conversationStopping}
@@ -1671,20 +1676,22 @@ export default function App() {
 
         <div
           className="result-region"
+          data-activity={showingActivity ? "true" : undefined}
+          style={showingActivity ? { width: panelDisplayWidth } : undefined}
           data-open={panelOpen ? 'true' : 'false'}
           aria-hidden={panelOpen ? undefined : true}
         >
           {panelOpen ? (
             <>
-              <Splitter
+              {!showingActivity ? <Splitter
                 width={panelDisplayWidth}
                 min={320}
                 max={720}
                 onResize={setPanelWidth}
                 onReset={() => setPanelWidth(PANEL_DEFAULT_WIDTH)}
-              />
+              /> : null}
               <LazyBoundary label="Result panel">
-                <ResultWorkspace
+                {showingActivity && activitySelection && conversation ? <ActivityPanel events={journalEvents} turn={activitySelection.follow && conversationSending ? activeTurn(journalEvents, conversation.id, useChatTurns.getState().activeStartedAt ?? 0) ?? activitySelection.turn : activitySelection.turn} onClose={() => { setActivitySelection(null); setPanelOpen(conversation.id, false); }} onResult={() => setActivitySelection(null)} /> : <ResultWorkspace
                   design={panelDesign}
                   workspaceId={manualPanel ? null : conversation?.id ?? null}
                   designs={designs}
@@ -1725,7 +1732,7 @@ export default function App() {
                         ? 'The local helper cannot revise a stored design. Choose a remote provider.'
                         : null
                   }
-                />
+                />}
               </LazyBoundary>
             </>
           ) : null}

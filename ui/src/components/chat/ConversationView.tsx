@@ -26,11 +26,11 @@ import type { TurnFailure } from './TurnFailureRow';
 export type { TurnFailure } from './TurnFailureRow';
 import { UserMessage } from './UserMessage';
 import { WorkingRow } from './WorkingRow';
+import { activeTurn, activityForMessage, deriveActivity, duration } from '../activity/activity';
 import { useJournal } from '../../state/journal';
 import { useChatTurns } from '../../state/chatTurns';
 import {
   deriveAssemblyProgress,
-  usePendingStageLines,
   useTurnElapsedMs,
 } from './conversationSupport';
 import { Button } from '../shared/Button';
@@ -62,6 +62,7 @@ export interface ConversationViewProps extends ConversationProps {
   onOpenApiKeys?(): void;
   onReconnect?(): void;
   onCheckBuilds?(): void;
+  onOpenActivity?(turn: string): void;
 }
 
 interface GroupedFailures {
@@ -123,6 +124,7 @@ export function ConversationView({
   onOpenApiKeys,
   onReconnect,
   onCheckBuilds,
+  onOpenActivity,
 }: ConversationViewProps) {
   const [editing, setEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -141,10 +143,10 @@ export function ConversationView({
   const messages = conversation?.messages ?? EMPTY_MESSAGES;
   const failureList = failures ?? EMPTY_FAILURES;
   const groupedFailures = useMemo(() => groupFailures(failureList), [failureList]);
-  const pendingLines = usePendingStageLines(sending, stageLines);
   const journalEvents = useJournal((state) => state.events);
   const startedAt = useChatTurns((state) => state.activeConversationId === conversation?.id ? state.activeStartedAt : null);
   const progress = sending && conversation && startedAt !== null ? deriveAssemblyProgress(journalEvents, conversation.id, startedAt) : null;
+  const runningTurn = sending && conversation && startedAt !== null ? activeTurn(journalEvents, conversation.id, startedAt) : null;
   const pendingElapsed = useTurnElapsedMs(sending, elapsedMs);
 
   const lastMessage = messages[messages.length - 1];
@@ -450,10 +452,13 @@ export function ConversationView({
                     );
                   }
                   const messageDesign = designFor(message.designId);
+                  const activityId = activityForMessage(journalEvents, message, conversation?.id);
+                  const activity = activityId ? deriveActivity(journalEvents, activityId) : null;
                   return (
                     <Fragment key={message.id}>
                       <AssistantMessage
                         message={message}
+                        activity={activity && activityId && onOpenActivity ? { label: `Activity · ${activity.rows.length} steps · ${duration(activity.elapsed)}`, open: () => onOpenActivity(activityId) } : undefined}
                         design={messageDesign}
                         designMissing={message.designId !== null && messageDesign === null}
                         onOpenDesign={onOpenDesign}
@@ -472,10 +477,12 @@ export function ConversationView({
 
               {sending ? (
                 <WorkingRow
+                  compact
                   elapsedMs={pendingElapsed}
-                  stageLines={progress?.lines ?? pendingLines}
+                  stageLines={stageLines ?? []}
                   progress={progress}
                   stopping={stopping}
+                  onDetails={runningTurn && onOpenActivity ? () => onOpenActivity(runningTurn) : undefined}
                 />
               ) : null}
 

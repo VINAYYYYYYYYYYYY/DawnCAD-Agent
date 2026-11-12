@@ -8,6 +8,8 @@ export interface WorkingRowProps {
   stageLines: readonly string[];
   stopping?: boolean;
   progress?: AssemblyProgress | null;
+  onDetails?: (() => void) | undefined;
+  compact?: boolean | undefined;
 }
 
 /**
@@ -15,7 +17,7 @@ export interface WorkingRowProps {
  * three real journal lines. There is no percentage, no fake progress and no
  * streamed text (SPEC §1 rule 8, §5.3 CV-23–24).
  */
-export function WorkingRow({ elapsedMs, stageLines, progress, stopping = false }: WorkingRowProps) {
+export function WorkingRow({ elapsedMs, stageLines, progress, onDetails, compact = false, stopping = false }: WorkingRowProps) {
   const showStageLines = usePreferences((state) => state.showStageLines);
   return (
     <div className="chat-working">
@@ -33,17 +35,18 @@ export function WorkingRow({ elapsedMs, stageLines, progress, stopping = false }
         <span className="chat-working__clock mono" aria-hidden="true">
           {formatTimer(elapsedMs)}
         </span>
+        {onDetails ? <button type="button" className="activity-link" onClick={onDetails}>Details</button> : null}
       </div>
       {progress ? <>
         <p className="chat-working__progress">{progress.summary}</p>
-        <progress className="chat-working__determinate" value={progress.done} max={progress.total} aria-label="Parts authored" />
+        {progress.total > 0 ? <progress className="chat-working__determinate" value={progress.done} max={progress.total} aria-label="Parts authored" /> : <div className="chat-working__rail" aria-hidden="true"><span /></div>}
       </> : <div className="chat-working__rail" aria-hidden="true"><span /></div>}
       {stopping ? (
         <p className="chat-working__note">
           Waiting for the backend. A build that already started may still finish.
         </p>
       ) : null}
-      {!showStageLines ? null : stageLines.length > 0 ? (
+      {compact || !showStageLines ? null : stageLines.length > 0 ? (
         <ul className="chat-stages" aria-live="polite">
           {stageLines.map((line, index) => (
             <li key={`${line}-${index}`}>{line}</li>

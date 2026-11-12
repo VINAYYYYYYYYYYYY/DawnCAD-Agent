@@ -53,3 +53,10 @@ it('renders real assembly progress only after a matching plan', () => {
   expect(screen.getByText('pivot authored')).toBeInTheDocument();
   expect(screen.getByText('shock: provider network error, retrying in 2 s')).toBeInTheDocument();
 });
+
+it('keeps authored counts across call and build events and shows planning', () => {
+  const event = (sequence: number, stage: string, done: number, total: number, note: string | null = null): JournalEvent => ({ sequence, event_type: 'assembly.progress', aggregate_id: '', payload: { conversation_id: 'chat', stage, done, total, note }, occurred_at: '2026-11-12T12:00:01Z', digest: '', previous_event_digest: '', event_digest: '' });
+  const start = Date.parse('2026-11-12T12:00:00Z');
+  expect(deriveAssemblyProgress([event(1,'call_started',0,0,'design call · reasoning default')], 'chat', start)?.summary).toBe('Planning');
+  expect(deriveAssemblyProgress([event(1,'plan',0,20),event(2,'part_done',12,20),event(3,'call_started',0,0),event(4,'build_started',0,0)],'chat',start)?.done).toBe(12);
+});

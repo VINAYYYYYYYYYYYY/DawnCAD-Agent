@@ -176,8 +176,8 @@ describe('ConversationView', () => {
 
     expect(screen.getByText('Working…')).toBeInTheDocument();
     expect(screen.getByText('0:42')).toBeInTheDocument();
-    expect(screen.getByText('provider.build.requested')).toBeInTheDocument();
-    expect(screen.getByText('view.imported — 1,842 triangles')).toBeInTheDocument();
+    expect(screen.queryByText('provider.build.requested')).toBeNull();
+    expect(screen.queryByText('view.imported — 1,842 triangles')).toBeNull();
     expect(screen.getByText('Cancelled — the turn was stopped.')).toBeInTheDocument();
     expect(screen.getByText('—')).toBeInTheDocument();
   });

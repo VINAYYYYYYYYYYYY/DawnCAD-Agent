@@ -181,9 +181,11 @@ export function deriveAssemblyProgress(events: readonly JournalEvent[], conversa
   const matching = events.filter((event) => event.event_type === 'assembly.progress' && event.payload?.['conversation_id'] === conversationId && Date.parse(event.occurred_at) >= startedAt).sort((a, b) => a.sequence - b.sequence);
   const plan = matching.find((event) => event.payload?.['stage'] === 'plan');
   const total = plan?.payload?.['total'];
-  if (typeof total !== 'number' || !Number.isInteger(total) || total <= 0) return null;
+  if (typeof total !== 'number' || !Number.isInteger(total) || total <= 0) {
+    return matching.some((event) => event.payload?.['stage'] === 'call_started' && typeof event.payload?.['note'] === 'string' && event.payload['note'].startsWith('design call')) ? { done: 0, total: 0, summary: 'Planning', lines: [] } : null;
+  }
   const latest = matching.at(-1)?.payload;
-  const done = latest?.['done'];
+  const done = matching.findLast((event) => ['plan', 'part_done', 'part_failed', 'part_retry'].includes(String(event.payload?.['stage'])))?.payload?.['done'];
   if (typeof done !== 'number' || !Number.isInteger(done) || done < 0 || done > total) return null;
   const retrying = new Set<string>();
   const lines: string[] = [];
@@ -199,6 +201,6 @@ export function deriveAssemblyProgress(events: readonly JournalEvent[], conversa
     else if (note) lines.push(note);
   }
   const stage = latest?.['stage'];
-  const phase = stage === 'building' ? 'building in CAD' : stage === 'placing' ? 'placing parts' : stage === 'checking' ? 'checking' : stage === 'done' ? 'done' : null;
+  const phase = (stage === 'building' || stage === 'build_started') ? 'building in CAD' : stage === 'placing' ? 'placing parts' : stage === 'checking' ? 'checking' : stage === 'done' ? 'done' : null;
   return { done, total, summary: [`Parts ${done} of ${total} authored`, retrying.size ? `${retrying.size} retrying` : null, phase].filter(Boolean).join(' · '), lines: lines.slice(-3) };
 }

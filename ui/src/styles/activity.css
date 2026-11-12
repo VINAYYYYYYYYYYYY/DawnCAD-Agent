@@ -1,0 +1,11 @@
+.activity-totals { color: var(--construction); font-size: var(--text-sm, 0.8rem); display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.activity-list { list-style: none; margin: 0; padding: 0; }
+.activity-row { display: grid; grid-template-columns: 3.2rem 1rem minmax(0, 1fr); gap: 0.5rem; align-items: start; padding: 0.45rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.activity-time { font-family: var(--font-mono, monospace); color: var(--construction); }
+.activity-group summary { cursor: pointer; padding: 0.5rem 0; color: var(--ink); }
+.activity-group .activity-list { padding-left: 0.5rem; }
+.activity-link { background: none; border: 0; color: var(--construction); cursor: pointer; font: inherit; text-decoration: underline; }
+.activity-spinner { animation: activity-spin 1s linear infinite; }
+@keyframes activity-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .activity-spinner { animation: none; } }
+.result-region[data-activity='true'] { position: fixed; top: 0; right: 0; bottom: var(--statusbar-height); z-index: 44; max-width: 100vw; box-shadow: var(--shadow-modal); }

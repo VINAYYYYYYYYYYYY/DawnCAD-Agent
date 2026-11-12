@@ -19,6 +19,7 @@ import { useConversations } from '../../state/conversations';
 
 export interface AssistantMessageProps {
   message: ChatMessage;
+  activity?: { label: string; open(): void } | undefined;
   design: DesignResult | null;
   designMissing: boolean;
   onOpenDesign(designId: string): void;
@@ -44,6 +45,7 @@ function providerChipLabel(message: ChatMessage): string | null {
 /** The full-width assistant reply, its header facts and its design card. */
 export function AssistantMessage({
   message,
+  activity,
   design,
   designMissing,
   onOpenDesign,
@@ -100,6 +102,7 @@ export function AssistantMessage({
               </>
             ) : null}
           </span>
+          {activity ? <button type="button" className="activity-link" onClick={activity.open}>{activity.label}</button> : null}
         </div>
 
         <p className="chat-assistant__text">
