@@ -2,6 +2,8 @@ import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { usePreferences } from '../../state/preferences';
+import type { JournalEvent } from '../../api/types';
+import { deriveAssemblyProgress } from './conversationSupport';
 import { WorkingRow } from './WorkingRow';
 
 beforeEach(() => {
@@ -37,4 +39,17 @@ describe('WorkingRow', () => {
     expect(screen.getByText('Stopping…')).toBeInTheDocument();
     expect(screen.getByText(/may still finish/)).toBeInTheDocument();
   });
+});
+
+it('renders real assembly progress only after a matching plan', () => {
+  const event = (sequence: number, stage: string, done: number, part: string | null, note: string | null, conversation = 'chat'): JournalEvent => ({ sequence, event_type: 'assembly.progress', aggregate_id: '', payload: { conversation_id: conversation, stage, done, total: 20, part, note }, occurred_at: '2026-11-12T12:00:01Z', digest: '', previous_event_digest: '', event_digest: '' });
+  const events = [event(1, 'plan', 0, null, null), event(2, 'part_done', 1, 'pivot', null), event(3, 'part_retry', 1, 'shock', 'provider network error, retrying in 2 s'), event(4, 'building', 1, null, null), event(5, 'part_done', 20, 'other', null, 'other-chat')];
+  expect(deriveAssemblyProgress(events.slice(1), 'chat', Date.parse('2026-11-12T12:00:00Z'))).toBeNull();
+  expect(deriveAssemblyProgress(events, 'chat', Date.parse('2026-11-12T12:00:02Z'))).toBeNull();
+  const progress = deriveAssemblyProgress(events, 'chat', Date.parse('2026-11-12T12:00:00Z'));
+  render(<WorkingRow elapsedMs={1000} stageLines={progress?.lines ?? []} progress={progress} />);
+  expect(screen.getByText('Parts 1 of 20 authored · 1 retrying · building in CAD')).toBeInTheDocument();
+  expect(screen.getByRole('progressbar')).toHaveAttribute('value', '1');
+  expect(screen.getByText('pivot authored')).toBeInTheDocument();
+  expect(screen.getByText('shock: provider network error, retrying in 2 s')).toBeInTheDocument();
 });

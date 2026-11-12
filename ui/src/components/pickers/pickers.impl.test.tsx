@@ -295,3 +295,17 @@ describe('CadPicker', () => {
     expect(within(dialog).getByRole('radio', { name: /FreeCAD/ })).not.toBeChecked();
   });
 });
+
+it('offers and persists the FreeCAD after-build choice only for FreeCAD', async () => {
+  const user = userEvent.setup();
+  const props = { cadProviders: [makeCad()], onCadProviderChange: () => undefined, loading: false, error: null };
+  const view = render(<CadPicker {...props} cadProviderId={null} />);
+  await user.click(screen.getByRole('button', { name: 'CAD tool: none' }));
+  expect(screen.queryByText('After a build')).toBeNull();
+  view.unmount();
+  render(<CadPicker {...props} cadProviderId="freecad" />);
+  await user.click(screen.getByRole('button', { name: /CAD tool: FreeCAD/ }));
+  expect(screen.getByText('After a build')).toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: 'Files only' }));
+  expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain('"freecadAfterBuild":"files"');
+});

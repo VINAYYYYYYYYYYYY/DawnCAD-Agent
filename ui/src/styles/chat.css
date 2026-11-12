@@ -2807,3 +2807,11 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
 }
+
+.chat-working__progress { margin: var(--space-2) 0; color: var(--text-muted); font-size: var(--text-sm); }
+.chat-working__determinate { display: block; width: 100%; height: 3px; accent-color: var(--accent); }
+.chat-missing-parts { padding: var(--space-3); }
+.chat-missing-parts p { margin: 0 0 var(--space-2); }
+.chat-missing-parts ul { color: var(--text-muted); margin: 0 0 var(--space-2); }
+.chat-cad-after-build { display: grid; gap: var(--space-2); border: 0; padding: var(--space-3); margin: 0; }
+.chat-cad-after-build label { display: block; }

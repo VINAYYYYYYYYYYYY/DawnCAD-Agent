@@ -12,7 +12,7 @@ import { formatTimestamp, formatUsage, truncate } from '../lib/format';
 import { newId } from '../lib/ids';
 import { nowIso, dayBucket, relativeTime } from '../lib/time';
 import type { DayBucket } from '../lib/time';
-import type { ChatUsage, DesignResult, Suggestion } from '../api/types';
+import type { ChatUsage, DesignResult, Suggestion, MissingPart } from '../api/types';
 import {
   clearConversations as clearStored,
   deleteConversation as deleteStored,
@@ -39,6 +39,7 @@ export interface ChatMessage {
   offline?: boolean | null;
   /** The user row this assistant response answers, including older-turn retries. */
   suggestions?: Suggestion[];
+  missingParts?: MissingPart[];
   dismissedSuggestions?: number[];
   replyToMessageId?: string;
 }
@@ -78,6 +79,7 @@ export interface NewMessageInput {
   cancelled?: boolean;
   offline?: boolean | null;
   suggestions?: Suggestion[];
+  missingParts?: MissingPart[];
   dismissedSuggestions?: number[];
   replyToMessageId?: string;
 }
@@ -99,6 +101,7 @@ function newMessage(input: NewMessageInput): ChatMessage {
     cancelled: input.cancelled ?? false,
     offline: input.offline ?? null,
     ...(input.suggestions ? { suggestions: input.suggestions } : {}),
+    ...(input.missingParts ? { missingParts: input.missingParts } : {}),
     ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
   };
 }

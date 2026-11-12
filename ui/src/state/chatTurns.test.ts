@@ -802,3 +802,12 @@ describe('conversation history assembly', () => {
     expect(latest()!.messages.filter((entry) => entry.role === 'user')).toHaveLength(2);
   });
 });
+
+it('sends a missing-parts retry and stores a partial response', async () => {
+  seedTurn();
+  usePreferences.getState().setFreecadAfterBuild('files');
+  sendChatMock.mockResolvedValue(response({ design: makeDesign(), missing_parts: [{ name: 'shock', reason: 'Unavailable' }] }));
+  await useChatTurns.getState().retryParts(latest()!.id, DESIGN_ID, ['shock']);
+  expect(sendChatMock).toHaveBeenCalledWith(expect.objectContaining({ base_design_id: DESIGN_ID, cad_provider: 'freecad', retry_parts: ['shock'] }), expect.anything());
+  expect(latest()!.messages.at(-1)?.missingParts).toEqual([{ name: 'shock', reason: 'Unavailable' }]);
+});

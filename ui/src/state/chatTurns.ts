@@ -44,6 +44,7 @@ export interface TurnRequestContext {
   baseDesignId: string | null;
   focus: string | null;
   parts: string[];
+  retryParts?: string[];
   allowRemote: boolean;
 }
 
@@ -64,6 +65,7 @@ export interface ChatTurnsState {
   failures: Record<string, TurnFailureRecord[]>;
   /** Send the conversation's draft with the current routing. */
   sendTurn(conversationId: string, promptOverride?: string): Promise<boolean>;
+  retryParts(conversationId: string, designId: string, names: string[]): Promise<boolean>;
   /** Stop the active turn (or the named one). Returns false if none matched. */
   stopTurn(conversationId?: string): boolean;
   /** Explicit retry of one failed attempt, with its original request. */
@@ -327,6 +329,7 @@ function requestFrom(
   if (context.baseDesignId !== null) {
     request.base_design_id = context.baseDesignId;
     if (context.parts.length) request.parts = context.parts;
+    if (context.retryParts) request.retry_parts = context.retryParts;
     const focus = context.focus?.trim();
     if (focus) request.focus = focus;
   }
@@ -474,6 +477,7 @@ async function runTurn(
       cancelled: false,
       offline: response.offline,
       ...(response.suggestions ? { suggestions: response.suggestions } : {}),
+      ...(response.missing_parts ? { missingParts: response.missing_parts } : {}),
       ...(replyToMessageId ? { replyToMessageId } : {}),
     });
     const routing = useRouting.getState();
@@ -540,6 +544,13 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       appendUser: true,
       history: buildConversationHistory(conversation.messages),
     });
+  },
+
+  retryParts: async (conversationId, designId, names) => {
+    const conversation = useConversations.getState().items.find((item) => item.id === conversationId);
+    const context = buildContext();
+    if (!conversation || !context || !context.cadProviderId) return false;
+    return runTurn(conversationId, 'Retry the missing parts', { ...context, baseDesignId: designId, parts: [], focus: null, retryParts: names }, { clearDraft: false, appendUser: true, history: buildConversationHistory(conversation.messages) });
   },
 
   stopTurn: (conversationId) => {
