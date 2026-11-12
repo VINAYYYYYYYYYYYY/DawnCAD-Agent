@@ -2304,11 +2304,24 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                         | chat_design::CallPurpose::PartRevision
                 );
                 let mut retry = 0;
+                let part = chat_design::prompt_part_name(&prompt).map(str::to_owned);
                 loop {
+                    let reasoning_name = format!("{level:?}").to_lowercase();
+                    chat_design::report_progress(
+                        "call_started",
+                        0,
+                        0,
+                        part.as_deref(),
+                        Some(&format!(
+                            "{} call · reasoning {reasoning_name}",
+                            purpose.as_str().replace('_', " ")
+                        )),
+                    )
+                    .await;
                     let mut timer = CallTimer {
                         started: std::time::Instant::now(),
                         records: Arc::clone(&records),
-                        payload: serde_json::json!({"turn_id": turn_id.clone(), "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model.clone(), "reasoning": format!("{level:?}").to_lowercase(), "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
+                        payload: serde_json::json!({"turn_id": turn_id.clone(), "conversation_id": conversation_id.clone(), "part": part.clone(), "provider": provider.as_str(), "purpose": purpose.as_str(), "model": model.clone(), "reasoning": reasoning_name, "input_tokens": null, "output_tokens": null, "reasoning_tokens": null, "result": "cancelled"}),
                     };
                     let result = crate::providers::dispatch_with_limits(
                         provider,

@@ -2364,9 +2364,16 @@ async fn finish_design(
         turn.text = join_text(&[&turn.text, &provider_choice_message(&providers)]);
         return Ok(BuildOutcome::NoProvider);
     };
+    report_progress("build_started", 0, 0, None, Some(cad_provider)).await;
     let outcome = compile_design(backend, intent, cad_provider)
         .await
         .map_err(DesignTurnError::Backend)?;
+    let finished = match &outcome {
+        Ok(design) if design.get("verified") == Some(&Value::Bool(true)) => "verified".to_owned(),
+        Ok(_) => "built, checks not all passed".to_owned(),
+        Err(failure) => format!("refused by {cad_provider} ({})", failure.code),
+    };
+    report_progress("build_finished", 0, 0, None, Some(&finished)).await;
     match outcome {
         Ok(design) => {
             let design_id = design
@@ -3396,6 +3403,18 @@ pub struct ProgressContext {
 
 tokio::task_local! {
     pub static PROGRESS: ProgressContext;
+}
+
+/// The part a part-level prompt asks for, from the harness's own heading
+/// ("BUILD THIS PART NOW: x", "REVISE THIS PART NOW: x"); `None` otherwise.
+#[must_use]
+pub fn prompt_part_name(prompt: &str) -> Option<&str> {
+    ["BUILD THIS PART NOW: ", "REVISE THIS PART NOW: "]
+        .iter()
+        .find_map(|marker| prompt.find(marker).map(|at| &prompt[at + marker.len()..]))
+        .and_then(|rest| rest.lines().next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.chars().count() <= 64)
 }
 
 /// Journal one live `assembly.progress` event when a turn scope is set.

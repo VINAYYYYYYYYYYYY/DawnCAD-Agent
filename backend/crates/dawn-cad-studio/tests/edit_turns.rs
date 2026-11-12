@@ -126,9 +126,11 @@ impl StubStore {
             .lock()
             .unwrap()
             .iter()
-            // One row per turn: the per-call `provider.call` timing rows are
-            // checked on their own.
-            .filter(|event| event["event_type"] != "provider.call")
+            // One row per turn: the per-call `provider.call` timing rows and
+            // the live `assembly.progress` rows are checked on their own.
+            .filter(|event| {
+                event["event_type"] != "provider.call" && event["event_type"] != "assembly.progress"
+            })
             .map(|event| event["payload"].clone())
             .collect()
     }
@@ -948,7 +950,16 @@ async fn a_part_revision_changes_only_that_part_and_suggests_for_the_others() {
         .collect();
     assert_eq!(
         stages,
-        ["plan", "part_done", "building", "done"],
+        [
+            "plan",
+            "call_started",
+            "part_done",
+            "building",
+            "build_started",
+            "build_finished",
+            "call_started",
+            "done"
+        ],
         "{journal:?}"
     );
     let turn_at = journal
