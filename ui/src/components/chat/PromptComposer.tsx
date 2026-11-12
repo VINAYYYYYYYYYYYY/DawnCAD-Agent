@@ -43,6 +43,8 @@ export interface PromptComposerProps extends ComposerProps {
   stopping?: boolean;
   /** Increment to open the CAD picker (the empty-state Choose action). */
   cadPickerOpenToken?: number | undefined;
+  /** The user's earlier prompts, oldest first, for the up and down arrows. */
+  history?: readonly string[];
 }
 
 /**
@@ -87,8 +89,18 @@ export function PromptComposer({
   importError: importErrorProp = null,
   onOpenProviderSettings,
   cadPickerOpenToken,
+  history = [],
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  // Where the arrows are in the prompt history, and the draft to come back to.
+  const recall = useRef<{ index: number; saved: string } | null>(null);
+  const showRecalled = (text: string) => {
+    onDraftChange(text);
+    requestAnimationFrame(() => {
+      const area = textAreaRef.current;
+      if (area) area.setSelectionRange(text.length, text.length);
+    });
+  };
   const frameRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const helpId = useId();
@@ -332,7 +344,10 @@ export function PromptComposer({
           aria-label="Message Dawn CAD"
           aria-describedby={`${helpId} ${counterId}`}
           aria-invalid={overLimit ? true : undefined}
-          onChange={(event) => onDraftChange(event.currentTarget.value)}
+          onChange={(event) => {
+            recall.current = null;
+            onDraftChange(event.currentTarget.value);
+          }}
           onPaste={(event) => {
             const text = event.clipboardData.getData('text/plain');
             if (!text) return;
@@ -341,8 +356,36 @@ export function PromptComposer({
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            const area = event.currentTarget;
+            const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+            const caret = area.selectionStart === area.selectionEnd ? area.selectionStart : -1;
+            // Up on the first line walks back through earlier prompts, down on
+            // the last line walks forward and ends at the draft you had.
+            if (plain && event.key === 'ArrowUp' && history.length > 0 && caret >= 0 && !area.value.slice(0, caret).includes('\n')) {
+              const state = recall.current ?? { index: history.length, saved: area.value };
+              if (state.index > 0) {
+                event.preventDefault();
+                state.index -= 1;
+                recall.current = state;
+                showRecalled(history[state.index]!);
+              }
+              return;
+            }
+            if (plain && event.key === 'ArrowDown' && recall.current && caret >= 0 && !area.value.slice(caret).includes('\n')) {
+              event.preventDefault();
+              const state = recall.current;
+              state.index += 1;
+              if (state.index >= history.length) {
+                recall.current = null;
+                showRecalled(state.saved);
+              } else {
+                showRecalled(history[state.index]!);
+              }
+              return;
+            }
             if (sendShortcut === 'enter' && event.key === 'Enter' && !event.shiftKey && !(event.metaKey || event.ctrlKey)) {
               event.preventDefault();
+              recall.current = null;
               if (canSend) onSend();
             }
           }}

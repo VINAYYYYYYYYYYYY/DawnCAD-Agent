@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 
 import { usePreferences } from '../../state/preferences';
 import { PromptComposer } from './PromptComposer';
@@ -19,6 +20,40 @@ function fileInput(): HTMLInputElement {
 }
 
 describe('PromptComposer', () => {
+  it('walks back and forward through earlier prompts with the arrows', async () => {
+    function Harness() {
+      const [draft, setDraft] = useState('half typed');
+      return <PromptComposer {...COMPOSER_PROPS} draft={draft} onDraftChange={setDraft} history={['first prompt', 'second prompt']} />;
+    }
+    render(<Harness />);
+    const box = screen.getByLabelText('Message Dawn CAD') as HTMLTextAreaElement;
+    box.setSelectionRange(0, 0);
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('second prompt');
+    box.setSelectionRange(0, 0);
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('first prompt');
+    box.setSelectionRange(0, 0);
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('first prompt');
+    box.setSelectionRange(box.value.length, box.value.length);
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    expect(box.value).toBe('second prompt');
+    box.setSelectionRange(box.value.length, box.value.length);
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    expect(box.value).toBe('half typed');
+  });
+  it('leaves the up arrow to move the caret inside a multi-line draft', () => {
+    function Harness() {
+      const [draft, setDraft] = useState('line one\nline two');
+      return <PromptComposer {...COMPOSER_PROPS} draft={draft} onDraftChange={setDraft} history={['earlier']} />;
+    }
+    render(<Harness />);
+    const box = screen.getByLabelText('Message Dawn CAD') as HTMLTextAreaElement;
+    box.setSelectionRange(box.value.length, box.value.length);
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('line one\nline two');
+  });
   it('shows selectable parts in revise mode', async () => {
     const onTogglePart = vi.fn();
     render(<PromptComposer {...COMPOSER_PROPS} revise={{ designId: DESIGN_ID, label: 'Assembly' }} reviseParts={['base', 'nut']} selectedParts={['base']} onTogglePart={onTogglePart} />);

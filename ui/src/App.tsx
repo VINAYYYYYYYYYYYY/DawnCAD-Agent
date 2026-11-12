@@ -14,7 +14,7 @@ import {
   SunMoon,
   Terminal,
 } from 'lucide-react';
-import { lazy, useEffect, useRef, useState } from 'react';
+import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { getArtifact } from './api/design';
@@ -213,6 +213,16 @@ export default function App() {
   const healthError = useSession((state) => state.healthError);
 
   const items = useConversations((state) => state.items);
+  // Every prompt the user sent, oldest first, repeats collapsed, for the
+  // composer's up and down arrows.
+  const promptHistory = useMemo(() => {
+    const sent = items
+      .flatMap((item) => item.messages)
+      .filter((message) => message.role === 'user' && message.text.trim())
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((message) => message.text);
+    return sent.filter((text, index) => text !== sent[index - 1]).slice(-200);
+  }, [items]);
   const activeId = useConversations((state) => state.activeId);
   const conversationsLoaded = useConversations((state) => state.loaded);
   const storageError = useConversations((state) => state.storageError);
@@ -1299,6 +1309,7 @@ export default function App() {
   }
 
   const composer: PromptComposerProps = {
+    history: promptHistory,
     draft: conversation?.draft ?? '',
     onDraftChange: (value) => {
       if (conversation) setDraft(conversation.id, value);
