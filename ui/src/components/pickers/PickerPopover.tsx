@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 export interface PickerPopoverProps {
@@ -23,9 +24,8 @@ function firstFocusable(panel: HTMLElement | null): HTMLElement | null {
 }
 
 /**
- * A small anchored dialog for the composer chips. It is deliberately not a
- * native select: each panel needs prose, status dots and a consent control.
- * Escape closes and returns focus to the chip; an outside pointer closes it.
+ * Anchored floating dialog for composer pickers, backed by Radix Popover for
+ * viewport collision avoidance, smooth motion, and accessible focus return.
  */
 export function PickerPopover({
   buttonLabel,
@@ -40,10 +40,8 @@ export function PickerPopover({
 }: PickerPopoverProps) {
   const [open, setOpen] = useState(false);
   const lastOpenToken = useRef(openToken);
-  const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const panelId = useId();
 
   const closePanel = useCallback((): void => {
     setOpen(false);
@@ -56,31 +54,6 @@ export function PickerPopover({
     setOpen(true);
   }, [openToken]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (rootRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    const focusTimer = setTimeout(() => firstFocusable(panelRef.current)?.focus(), 0);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-      clearTimeout(focusTimer);
-    };
-  }, [open]);
-
   const buttonClasses = [
     'chat-chip',
     buttonClassName ?? '',
@@ -90,37 +63,51 @@ export function PickerPopover({
     .join(' ');
 
   return (
-    <div className="chat-picker" ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={buttonClasses}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        aria-label={buttonLabel}
-        disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-      >
-        {buttonContent}
-      </button>
-      {open ? (
-        <div
-          ref={panelRef}
-          id={panelId}
-          role="dialog"
-          aria-label={panelLabel}
-          className={[
-            'chat-popover',
-            align === 'end' ? 'chat-popover--end' : '',
-            panelClassName ?? '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          {children(closePanel)}
-        </div>
-      ) : null}
+    <div className="chat-picker">
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={buttonClasses}
+            aria-label={buttonLabel}
+            disabled={disabled}
+          >
+            {buttonContent}
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            ref={panelRef}
+            role="dialog"
+            aria-label={panelLabel}
+            side="top"
+            align={align}
+            sideOffset={8}
+            collisionPadding={12}
+            className={[
+              'chat-popover',
+              align === 'end' ? 'chat-popover--end' : '',
+              panelClassName ?? '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            onOpenAutoFocus={(event) => {
+              const target = firstFocusable(panelRef.current);
+              if (target) {
+                event.preventDefault();
+                target.focus();
+              }
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              triggerRef.current?.focus();
+            }}
+          >
+            {children(closePanel)}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </div>
   );
 }

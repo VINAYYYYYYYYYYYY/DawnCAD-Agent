@@ -26,3 +26,7 @@ studio-settings.json
 /Rust+buid123/
 /studio/
 /packaging/
+
+# Local tooling
+.claude/
+.hallmark/

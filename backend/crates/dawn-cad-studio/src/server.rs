@@ -215,6 +215,9 @@ enum RouteKind {
     JournalVerify,
     Drawing,
     Section,
+    Compare,
+    Feature,
+    Manufacturing,
     Artifact,
     Workspace,
     StoredDesign,
@@ -231,6 +234,9 @@ impl RouteKind {
                 | Self::JournalVerify
                 | Self::Drawing
                 | Self::Section
+                | Self::Compare
+                | Self::Feature
+                | Self::Manufacturing
                 | Self::Artifact
                 | Self::ProvidersCad
                 | Self::ProviderModels
@@ -289,6 +295,21 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
                         return Some((RouteKind::Section, Some(design_id.to_owned())));
                     }
                 }
+                if let Some(design_id) = rest.strip_suffix("/compare") {
+                    if !design_id.is_empty() && !design_id.contains('/') {
+                        return Some((RouteKind::Compare, Some(design_id.to_owned())));
+                    }
+                }
+                if let Some(design_id) = rest.strip_suffix("/feature") {
+                    if !design_id.is_empty() && !design_id.contains('/') {
+                        return Some((RouteKind::Feature, Some(design_id.to_owned())));
+                    }
+                }
+                if let Some(design_id) = rest.strip_suffix("/manufacturing") {
+                    if !design_id.is_empty() && !design_id.contains('/') {
+                        return Some((RouteKind::Manufacturing, Some(design_id.to_owned())));
+                    }
+                }
                 // `GET /design/{design_id}/artifact/{kind}`: both segments
                 // are validated by the route handler against strict patterns;
                 // a slash inside either one is not this route.
@@ -320,6 +341,9 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::JournalVerify
         | RouteKind::Drawing
         | RouteKind::Section
+        | RouteKind::Compare
+        | RouteKind::Feature
+        | RouteKind::Manufacturing
         | RouteKind::Artifact
         | RouteKind::StoredDesign => &[Method::GET],
         RouteKind::Settings | RouteKind::Workspace | RouteKind::OpenDesign => {
@@ -1217,6 +1241,9 @@ async fn route(
         | RouteKind::JournalVerify
         | RouteKind::Drawing
         | RouteKind::Section
+        | RouteKind::Compare
+        | RouteKind::Feature
+        | RouteKind::Manufacturing
         | RouteKind::Artifact
         | RouteKind::StoredDesign
         | RouteKind::ProvidersCad => {
@@ -1876,7 +1903,12 @@ async fn proxy_route(
     };
     if matches!(
         kind,
-        RouteKind::Drawing | RouteKind::Section | RouteKind::StoredDesign
+        RouteKind::Drawing
+            | RouteKind::Section
+            | RouteKind::Compare
+            | RouteKind::Feature
+            | RouteKind::Manufacturing
+            | RouteKind::StoredDesign
     ) {
         let Some(design_id) = design_id else {
             return not_found();
@@ -1936,6 +1968,13 @@ async fn proxy_route(
         RouteKind::Section => {
             let design_id = design_id.unwrap_or_default();
             backend.section(design_id, query).await
+        }
+        RouteKind::Compare => backend.compare(design_id.unwrap_or_default(), query).await,
+        RouteKind::Feature => backend.feature(design_id.unwrap_or_default(), query).await,
+        RouteKind::Manufacturing => {
+            backend
+                .manufacturing(design_id.unwrap_or_default(), query)
+                .await
         }
         RouteKind::Artifact => {
             let encoded = design_id.unwrap_or_default();
@@ -2992,6 +3031,9 @@ mod tests {
         assert!(RouteKind::ProvidersCad.requires_route_bearer());
         assert!(RouteKind::ProviderModels.requires_route_bearer());
         assert!(RouteKind::Journal.requires_route_bearer());
+        assert!(RouteKind::Compare.requires_route_bearer());
+        assert!(RouteKind::Feature.requires_route_bearer());
+        assert!(RouteKind::Manufacturing.requires_route_bearer());
         assert!(!RouteKind::Health.requires_route_bearer());
         assert!(!RouteKind::Providers.requires_route_bearer());
     }

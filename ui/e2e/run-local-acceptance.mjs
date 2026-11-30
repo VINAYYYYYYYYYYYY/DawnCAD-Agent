@@ -565,6 +565,17 @@ async function run() {
   const collapsedSidebar = await page
     .locator('.sidebar')
     .evaluate((element) => element.getBoundingClientRect().width);
+  const railAlignment = await page.locator('.sidebar').evaluate((sidebar) => {
+    const center = (selector) => {
+      const rect = sidebar.querySelector(selector).getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    };
+    const footer = sidebar.querySelector('.sidebar__footer').getBoundingClientRect();
+    const divider = sidebar.querySelector('.sidebar__divider').getBoundingClientRect();
+    return { toggle: center('.sidebar__collapse'), create: center('.sidebar__new-chat'), nav: center('.sidebar__nav-row'), footerLeft: footer.left, footerRight: footer.right, dividerLeft: divider.left, dividerRight: divider.right };
+  });
+  check(Math.abs(railAlignment.toggle - railAlignment.create) < 1 && Math.abs(railAlignment.toggle - railAlignment.nav) < 1, 'collapsed rail controls share a center line', JSON.stringify(railAlignment));
+  check(Math.abs(railAlignment.footerLeft - railAlignment.dividerLeft) < 1 && Math.abs(railAlignment.footerRight - railAlignment.dividerRight) < 1, 'sidebar divider aligns with the footer edge', JSON.stringify(railAlignment));
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await page.waitForTimeout(400);
   const restoredSidebar = await page
@@ -581,6 +592,34 @@ async function run() {
   await page.waitForTimeout(400);
   check((await panel.getAttribute('data-open')) === 'true', 'the design opened the result panel');
   await shot(page, '05-result-3d-light-1440x900.png');
+  const splitter = page.getByRole('separator', { name: 'Resize result panel' });
+  await splitter.focus();
+  await page.keyboard.press('End');
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.waitForTimeout(300);
+  const compactLayout = await page.evaluate(() => ({
+    main: document.querySelector('.main-column').getBoundingClientRect().width,
+    panel: document.querySelector('.result-region').getBoundingClientRect().width,
+  }));
+  check(compactLayout.main >= 419 && compactLayout.panel <= 525, 'result panel adapts to a narrower window', JSON.stringify(compactLayout));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  const restoredPanel = await page.locator('.result-region').evaluate((node) => node.getBoundingClientRect().width);
+  check(Math.abs(restoredPanel - 720) < 1, 'result panel restores its saved width after expanding the window', `${restoredPanel}`);
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.waitForTimeout(300);
+  const minimumLayout = await page.evaluate(() => ({
+    panel: document.querySelector('.result-region').getBoundingClientRect().width,
+    mainInert: document.querySelector('.main-column').inert,
+    viewport: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  check(minimumLayout.mainInert && minimumLayout.panel > 0 && minimumLayout.panel <= minimumLayout.viewport && minimumLayout.scrollWidth <= minimumLayout.viewport + 1, 'open result adapts at the minimum desktop window size', JSON.stringify(minimumLayout));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  const afterOverlay = await page.locator('.result-region').evaluate((node) => node.getBoundingClientRect().width);
+  check(Math.abs(afterOverlay - 720) < 1, 'panel width survives the narrow overlay transition', `${afterOverlay}`);
+  await splitter.dblclick();
   await page.getByRole('tab', { name: '2D' }).click();
   await page.waitForSelector('.hlr svg', { timeout: 60_000 });
   const hlrPolylines = await page.locator('.hlr svg polyline, .hlr svg path').count();
@@ -863,6 +902,68 @@ async function run() {
     'the Playground renders the primitive preview',
   );
   await shot(page, '20-playground-light-1440x900.png');
+  await page.getByRole('button', { name: 'Inspect a design' }).click();
+  await page.getByRole('heading', { name: 'Engineering workbench' }).waitFor();
+  check((await page.getByLabel('Design').locator('option').count()) > 0, 'workbench opens loaded designs');
+  await shot(page, '20a-workbench-light-1440x900.png');
+  await page.getByRole('button', { name: 'Section', exact: true }).click();
+  await page.getByText(/Kernel area/).waitFor({ timeout: 60000 });
+  check(true, 'workbench section uses the saved design geometry');
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  const baselines = page.getByLabel('Baseline').locator('option');
+  check((await baselines.count()) > 1, 'workbench has a second loaded design for comparison');
+  await page.getByLabel('Baseline').selectOption(await baselines.nth(1).getAttribute('value'));
+  await page.getByRole('button', { name: 'Compare solid volumes' }).click();
+  await page.getByText('Shared volume').waitFor({ timeout: 60000 });
+  check(true, 'workbench compares stored solids using the geometry kernel');
+  check((await page.locator('.engineering-difference-legend').innerText()).includes('Added'), 'difference overlay displays a color legend');
+  await shot(page, '20c-workbench-difference-1440x900.png');
+  await page.locator('.engineering-tabs').getByRole('button', { name: 'Measure', exact: true }).click();
+  const featureCanvas = page.locator('.engineering-view .view3d__canvas');
+  const featureBox = await featureCanvas.boundingBox();
+  for (const [x, y] of [[0.5, 0.5], [0.45, 0.6], [0.55, 0.45]]) {
+    await featureCanvas.click({ position: { x: featureBox.width * x, y: featureBox.height * y } });
+    await page.waitForTimeout(1_000);
+    if (await page.getByText(/Nearest face ·/).isVisible()) break;
+  }
+  await page.getByText(/Nearest face ·/).waitFor({ timeout: 60000 });
+  check((await page.getByText(/Nearest edge ·/).count()) === 1, 'workbench measures the nearest exact face and edge');
+  await page.getByText('Enter coordinates', { exact: true }).click();
+  for (const axis of ['X', 'Y', 'Z']) await page.getByLabel(`Point ${axis} (mm)`).fill('0');
+  const coordinatesResponse = page.waitForResponse((response) => response.url().includes('/feature?') && response.status() === 200);
+  await page.getByRole('button', { name: 'Find nearest features' }).click();
+  await coordinatesResponse;
+  check(true, 'workbench measures features from typed coordinates');
+  await shot(page, '20d-workbench-feature-1440x900.png');
+  await page.locator('.engineering-tabs').getByRole('button', { name: 'Manufacturing', exact: true }).click();
+  await page.getByLabel(/Flag cylindrical faces/).fill('10');
+  await page.getByLabel('Max X (mm)').fill('1');
+  await page.getByRole('button', { name: 'Screen model' }).click();
+  await page.getByText(/exceeds limit/).waitFor({ timeout: 60000 });
+  check(true, 'workbench screens kernel geometry against user manufacturing limits');
+  await shot(page, '20e-workbench-manufacturing-1440x900.png');
+  await page.locator('.engineering-tabs').getByRole('button', { name: 'Fit', exact: true }).click();
+  const fitOptions = page.getByLabel('Other design').locator('option');
+  await page.getByLabel('Other design').selectOption(await fitOptions.nth(1).getAttribute('value'));
+  await page.getByRole('button', { name: 'Check static fit' }).click();
+  await page.getByText(/Material overlap:/).waitFor({ timeout: 60000 });
+  check(true, 'workbench reports static overlap from stored solids');
+  await page.getByRole('button', { name: 'Experiment' }).click();
+  const trialValue = page.getByLabel(/Trial value/);
+  const originalValue = Number(await trialValue.inputValue());
+  await trialValue.fill(String(originalValue * 1.05));
+  await page.getByRole('button', { name: 'Build preview' }).click();
+  await page.getByText(/Preview built\. The viewport shows the experiment/).waitFor({ timeout: 90000 });
+  check(true, 'workbench builds an independent parameter experiment');
+  await page.getByRole('button', { name: 'Tolerance' }).click();
+  check((await page.getByText('Linear tolerance stack').count()) === 1, 'workbench exposes the tolerance worksheet');
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.waitForTimeout(300);
+  const workbenchSize = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, view: document.querySelector('.engineering-view').getBoundingClientRect().height, tools: document.querySelector('.engineering-tools').getBoundingClientRect().height }));
+  check(workbenchSize.scroll <= workbenchSize.width + 1 && workbenchSize.view > 0 && workbenchSize.tools > 0, 'workbench adapts to the minimum window', JSON.stringify(workbenchSize));
+  await shot(page, '20b-workbench-640x480.png');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Primitives and STEP' }).click();
   const primitiveDownload = page.waitForEvent('download', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Export STEP' }).click();
   const primitiveFile = await primitiveDownload;
@@ -889,6 +990,16 @@ async function run() {
       (await page.locator('main').innerText()).includes('view-only STEP import'),
     'a real STEP import opens in the Playground as view-only',
   );
+  const importFacts = page.locator('main dl').filter({ hasText: 'Kernel validity' });
+  await importFacts.waitFor();
+  check((await importFacts.innerText()).includes('Valid') && !/Volume\s+Not reported/.test(await importFacts.innerText()), 'the imported STEP shows kernel validity and measured volume');
+  const inspectionDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export inspection' }).click();
+  const inspectionFile = await inspectionDownload;
+  const inspectionPath = path.join(temporaryRoot, inspectionFile.suggestedFilename());
+  await inspectionFile.saveAs(inspectionPath);
+  const inspection = JSON.parse(fs.readFileSync(inspectionPath, 'utf8'));
+  check(JSON.stringify(inspection).includes('volume_mm3'), 'the imported STEP inspection export includes kernel properties');
   await shot(page, '22-playground-import-light-1440x900.png');
 
   // Local edit refusal: the client blocks the local helper before sending, and
@@ -1052,6 +1163,15 @@ async function run() {
   await page.getByRole('button', { name: 'Logs' }).click();
   await page.waitForTimeout(500);
   await shot(page, '29-logs-dark-1440x900.png');
+  await page.getByRole('button', { name: 'Playground' }).click();
+  await page.getByRole('button', { name: 'Inspect a design' }).click();
+  await page.locator('.engineering-tabs').getByRole('button', { name: 'Compare', exact: true }).click();
+  await page.getByLabel('Baseline').selectOption(await page.getByLabel('Baseline').locator('option').nth(1).getAttribute('value'));
+  await page.getByRole('button', { name: 'Compare solid volumes' }).click();
+  await page.getByText('Shared volume').waitFor({ timeout: 60000 });
+  await shot(page, '29a-workbench-difference-dark-1440x900.png');
+  const workbenchContrast = await contrastFailures(page);
+  check(workbenchContrast.length === 0, 'workbench text meets contrast checks in dark theme', JSON.stringify(workbenchContrast.slice(0, 4)));
 
   // Contrast and clipping in both themes at the desktop width.
   await setTheme(page, 'First Light');

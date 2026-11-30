@@ -51,7 +51,7 @@ describe('the section tab', () => {
     expect(screen.getByText('1100.00 mm²')).toBeInTheDocument();
     expect(screen.getByText('22.50 mm')).toBeInTheDocument();
     expect(screen.getByText('1 outer · 1 inner')).toBeInTheDocument();
-    expect(onResolved).toHaveBeenCalledWith(makeSection());
+    await waitFor(() => expect(onResolved).toHaveBeenCalledWith(makeSection()));
   });
 
   it('changes the plane immediately and keeps the mid-plane request', async () => {

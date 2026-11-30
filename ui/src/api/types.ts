@@ -358,6 +358,10 @@ export interface ImportResponse {
   view: ImportView;
   step_sha256: string;
   solids: number;
+  valid?: boolean | null;
+  volume_mm3?: number | null;
+  surface_area_mm2?: number | null;
+  centroid_mm?: [number, number, number] | null;
   warnings: string[];
 }
 

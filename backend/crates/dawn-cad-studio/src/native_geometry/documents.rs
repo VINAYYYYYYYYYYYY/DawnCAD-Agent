@@ -287,6 +287,24 @@ pub fn import_document(view: &ImportedView, step_sha256: &str) -> Value {
         Value::Number(Number::from(view.solids)),
     );
     map.insert(
+        "valid".to_owned(),
+        view.valid.map_or(Value::Null, Value::Bool),
+    );
+    map.insert(
+        "volume_mm3".to_owned(),
+        optional_float(view.measured.as_ref().map(|m| m.volume_mm3)),
+    );
+    map.insert(
+        "surface_area_mm2".to_owned(),
+        optional_float(view.measured.as_ref().map(|m| m.surface_area_mm2)),
+    );
+    map.insert(
+        "centroid_mm".to_owned(),
+        view.measured
+            .as_ref()
+            .map_or(Value::Null, |m| float_array(m.centroid_mm)),
+    );
+    map.insert(
         "warnings".to_owned(),
         Value::Array(
             view.warnings

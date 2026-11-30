@@ -151,7 +151,7 @@ export function PromptComposer({
     const area = textAreaRef.current;
     if (!area) return;
     area.style.height = 'auto';
-    const next = Math.max(88, Math.min(240, area.scrollHeight || 88));
+    const next = Math.max(54, Math.min(220, area.scrollHeight || 54));
     area.style.height = `${next}px`;
   }, [draft]);
 
@@ -204,6 +204,8 @@ export function PromptComposer({
       {banner}
       <div
         className="chat-composer"
+        data-sending={sending ? 'true' : 'false'}
+        data-has-revise={revise ? 'true' : 'false'}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           const mod = event.metaKey || event.ctrlKey;
@@ -310,7 +312,7 @@ export function PromptComposer({
           className="chat-composer__textarea"
           placeholder="Ask Dawn CAD to design or explain…"
           value={draft}
-          rows={3}
+          rows={2}
           maxLength={MAX_PROMPT_LENGTH * 2}
           disabled={sending}
           aria-label="Message Dawn CAD"

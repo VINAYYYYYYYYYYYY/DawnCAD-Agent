@@ -95,6 +95,166 @@ async fn get(addr: std::net::SocketAddr, path: &str) -> common::TestResponse {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn solid_comparison_uses_stored_step_and_rejects_bad_ids() {
+    let work = tempfile::tempdir().unwrap();
+    let server = start_native(work.path().join("data")).await;
+    let old = post(server.addr, "/api/studio/design", &bracket())
+        .await
+        .json();
+    let mut wider = bracket();
+    wider["template"]["width"] = json!(70.0);
+    let new = post(server.addr, "/api/studio/design", &wider).await.json();
+    let baseline = old["design_id"].as_str().expect("baseline design");
+    let current = new["design_id"].as_str().expect("current design");
+    let response = get(
+        server.addr,
+        &format!("/api/studio/design/{current}/compare?baseline={baseline}"),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    let comparison = response.json();
+    assert_eq!(comparison["measured_by"], json!("OpenCascade"));
+    assert!(
+        comparison["minimum_distance_mm"].is_null(),
+        "overlapping solids must not report clearance"
+    );
+    assert!((comparison["common_volume_mm3"].as_f64().unwrap() - 28440.0).abs() < 1e-5);
+    assert!(comparison["removed_volume_mm3"].as_f64().unwrap() < 1e-5);
+    assert!((comparison["added_volume_mm3"].as_f64().unwrap() - 4740.0).abs() < 1e-5);
+    let overlay = get(
+        server.addr,
+        &format!("/api/studio/design/{current}/compare?baseline={baseline}&overlay=1"),
+    )
+    .await;
+    assert_eq!(overlay.status, 200, "{}", overlay.body_text());
+    let overlay = overlay.json();
+    assert!(overlay["difference_meshes"]["removed"].is_null());
+    assert!(
+        !overlay["difference_meshes"]["added"]["indices"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        get(
+            server.addr,
+            &format!("/api/studio/design/{current}/compare?baseline={baseline}&overlay=bad")
+        )
+        .await
+        .status,
+        422
+    );
+    assert_eq!(
+        get(
+            server.addr,
+            &format!("/api/studio/design/{current}/compare?baseline=bad")
+        )
+        .await
+        .status,
+        422
+    );
+    assert_eq!(
+        get(
+            server.addr,
+            &format!("/api/studio/design/{current}/compare")
+        )
+        .await
+        .status,
+        422
+    );
+    assert_eq!(
+        get(
+            server.addr,
+            &format!(
+                "/api/studio/design/{current}/compare?baseline={}",
+                "f".repeat(64)
+            )
+        )
+        .await
+        .status,
+        404
+    );
+
+    let block = |x: f64| {
+        json!({ "provider": "opencascade", "script": {
+            "summary": format!("block at {x}"),
+            "components": [{"name":"block", "steps":[{"op":"sketch", "plane":"XY", "profile":"rectangle", "width":10, "height":10}, {"op":"extrude", "length":10}]}],
+            "assembly": [{"op":"place", "component":"block", "x":x}]
+        }})
+    };
+    let left = post(server.addr, "/api/studio/design", &block(0.0))
+        .await
+        .json();
+    let right = post(server.addr, "/api/studio/design", &block(13.0))
+        .await
+        .json();
+    let left_id = left["design_id"].as_str().expect("left block");
+    let right_id = right["design_id"].as_str().expect("right block");
+    let feature = get(
+        server.addr,
+        &format!("/api/studio/design/{left_id}/feature?x=0&y=0&z=10"),
+    )
+    .await;
+    assert_eq!(feature.status, 200, "{}", feature.body_text());
+    let feature = feature.json();
+    assert_eq!(feature["face"]["kind"], "plane");
+    assert!((feature["face"]["area_mm2"].as_f64().unwrap() - 100.0).abs() < 1e-6);
+    assert!((feature["edge"]["length_mm"].as_f64().unwrap() - 10.0).abs() < 1e-6);
+    assert_eq!(
+        get(
+            server.addr,
+            &format!("/api/studio/design/{left_id}/feature?x=NaN&y=0&z=0")
+        )
+        .await
+        .status,
+        422
+    );
+    let screen = get(
+        server.addr,
+        &format!("/api/studio/design/{left_id}/manufacturing?diameter=5"),
+    )
+    .await;
+    assert_eq!(screen.status, 200, "{}", screen.body_text());
+    let screen = screen.json();
+    assert_eq!(screen["cylindrical_faces"], 0);
+    assert_eq!(screen["smallest_cylinder_diameter_mm"], Value::Null);
+    for size in screen["size_mm"].as_array().unwrap() {
+        assert!((size.as_f64().unwrap() - 10.0).abs() < 1e-6);
+    }
+    assert_eq!(
+        get(
+            server.addr,
+            &format!("/api/studio/design/{left_id}/manufacturing?diameter=-1")
+        )
+        .await
+        .status,
+        422
+    );
+    let plate = post(server.addr, "/api/studio/design", &four_hole_plate())
+        .await
+        .json();
+    let plate_id = plate["design_id"].as_str().expect("plate design");
+    let holes = get(
+        server.addr,
+        &format!("/api/studio/design/{plate_id}/manufacturing?diameter=7"),
+    )
+    .await;
+    assert_eq!(holes.status, 200, "{}", holes.body_text());
+    let holes = holes.json();
+    assert!(holes["faces_below_threshold"].as_u64().unwrap() >= 4);
+    assert!((holes["smallest_cylinder_diameter_mm"].as_f64().unwrap() - 6.0).abs() < 1e-6);
+    let separated = get(
+        server.addr,
+        &format!("/api/studio/design/{right_id}/compare?baseline={left_id}"),
+    )
+    .await;
+    assert_eq!(separated.status, 200, "{}", separated.body_text());
+    let separated = separated.json();
+    assert_eq!(separated["common_volume_mm3"], json!(0.0));
+    assert!((separated["minimum_distance_mm"].as_f64().expect("distance") - 3.0).abs() < 1e-6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_native_backend_builds_a_design_without_python() {
     let work = tempfile::tempdir().unwrap();
     let server = start_native(work.path().join("data")).await;
@@ -297,6 +457,10 @@ async fn the_native_backend_imports_a_step_file_for_display() {
     let document = response.json();
     assert_eq!(document["step_sha256"], json!(digest));
     assert_eq!(document["solids"], json!(1));
+    assert_eq!(document["valid"], json!(true));
+    assert!((document["volume_mm3"].as_f64().unwrap() - 28440.0).abs() < 0.01);
+    assert!(document["surface_area_mm2"].as_f64().unwrap() > 0.0);
+    assert_eq!(document["centroid_mm"].as_array().unwrap().len(), 3);
     assert_eq!(document["warnings"], json!([]));
     assert_eq!(document["view"]["bounds"]["min"], json!([-30.0, 0.0, 0.0]));
     assert_eq!(document["view"]["bounds"]["max"], json!([30.0, 45.0, 40.0]));

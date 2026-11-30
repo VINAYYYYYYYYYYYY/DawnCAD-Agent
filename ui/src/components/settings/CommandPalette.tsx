@@ -1,3 +1,4 @@
+import { Command } from 'cmdk';
 import { Box, CornerDownLeft, MessageSquare, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -118,6 +119,7 @@ function recentConversations(
     .slice(0, limit);
 }
 
+/** Command palette built on cmdk with deterministic fuzzy ranking. */
 export function CommandPalette({
   open,
   onOpenChange,
@@ -132,23 +134,12 @@ export function CommandPalette({
   platform,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const [selectedValue, setSelectedValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const listId = 'palette-results';
   const trimmed = query.trim();
   const searching = trimmed.length > 0;
   const platformProps = platform ? { platform } : {};
   const keyHint = (keys: string) => <KeyHint keys={keys} {...platformProps} />;
-
-  useEffect(() => {
-    if (!open) return undefined;
-    setQuery('');
-    setActive(0);
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [open]);
 
   const designEntries = useMemo<PaletteDesign[]>(() => {
     const found = new Map<string, PaletteDesign>();
@@ -309,44 +300,22 @@ export function CommandPalette({
   const flat = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
 
   useEffect(() => {
-    if (active >= flat.length) setActive(0);
-  }, [active, flat.length]);
+    if (!open) return undefined;
+    setQuery('');
+    const firstEnabled = flat.find((entry) => !entry.disabled);
+    setSelectedValue(firstEnabled?.key ?? '');
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [open]);
 
-  const moveActive = (direction: 1 | -1): void => {
-    if (flat.length === 0) return;
-    let index = active;
-    for (let step = 0; step < flat.length; step += 1) {
-      index = (index + direction + flat.length) % flat.length;
-      if (!flat[index]?.disabled) {
-        setActive(index);
-        return;
-      }
+  useEffect(() => {
+    if (!flat.some((entry) => !entry.disabled && entry.key === selectedValue)) {
+      const firstEnabled = flat.find((entry) => !entry.disabled);
+      setSelectedValue(firstEnabled?.key ?? '');
     }
-  };
-
-  const moveToEdge = (edge: 'first' | 'last'): void => {
-    if (flat.length === 0) return;
-    if (edge === 'first') {
-      const index = flat.findIndex((entry) => !entry.disabled);
-      if (index >= 0) setActive(index);
-    } else {
-      for (let index = flat.length - 1; index >= 0; index -= 1) {
-        if (!flat[index]?.disabled) {
-          setActive(index);
-          return;
-        }
-      }
-    }
-  };
-
-  const runActive = (): void => {
-    const entry = flat[active];
-    if (entry && !entry.disabled) entry.run();
-  };
-
-  const activeEntry = flat[active];
-  const activeId = activeEntry ? activeEntry.key : undefined;
-  let cursor = 0;
+  }, [flat, selectedValue]);
 
   return (
     <Dialog
@@ -357,106 +326,88 @@ export function CommandPalette({
       showClose={false}
       className="palette palette--command"
     >
-      <div className="palette__search">
-        <Search size={18} strokeWidth={1.5} aria-hidden="true" />
-        <input
-          ref={inputRef}
-          className="palette__input"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={activeId}
-          aria-autocomplete="list"
-          aria-label="Search commands, conversations and settings"
-          placeholder="Search conversations, actions and settings…"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              moveActive(1);
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              moveActive(-1);
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              moveToEdge('first');
-            } else if (event.key === 'End') {
-              event.preventDefault();
-              moveToEdge('last');
-            } else if (event.key === 'Enter') {
-              event.preventDefault();
-              runActive();
-            }
-          }}
-        />
-      </div>
+      <Command
+        className="palette-cmdk"
+        shouldFilter={false}
+        loop
+        value={selectedValue}
+        onValueChange={setSelectedValue}
+        label="Search commands, conversations and settings"
+      >
+        <div className="palette__search">
+          <Search size={16} strokeWidth={1.75} className="palette__search-icon" aria-hidden="true" />
+          <Command.Input
+            ref={inputRef}
+            className="palette__input"
+            aria-label="Search commands, conversations and settings"
+            placeholder="Search conversations, actions and settings…"
+            value={query}
+            onValueChange={(next) => {
+              setQuery(next);
+            }}
+          />
+          <span className="palette__esc">{keyHint('escape')}</span>
+        </div>
 
-      <div className="palette__list" id={listId} role="listbox" aria-label="Commands">
-        {groups.length === 0 ? (
-          <p className="palette__empty" role="status">
-            No matches for “{trimmed}”.
-          </p>
-        ) : (
-          groups.map((group) => (
-            <div
-              className="palette__group"
-              role="group"
-              aria-label={group.label}
-              key={group.id}
-            >
-              <div className="palette__group-label">{group.label}</div>
-              {group.entries.map((entry) => {
-                const index = cursor;
-                cursor += 1;
-                const Icon = entry.icon;
-                return (
-                  <div
-                    key={entry.key}
-                    id={entry.key}
-                    role="option"
-                    aria-selected={index === active}
-                    aria-disabled={entry.disabled || undefined}
-                    className="palette__row"
-                    data-active={index === active ? 'true' : 'false'}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => {
-                      if (!entry.disabled) entry.run();
-                    }}
-                  >
-                    <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-                    <span className="palette__label">{entry.label}</span>
-                    {entry.hint ? (
-                      entry.hint.startsWith('mod') ||
-                      entry.hint.includes('+') ||
-                      entry.hint === 'escape' ? (
-                        keyHint(entry.hint)
-                      ) : (
-                        <span className="palette__hint">{entry.hint}</span>
-                      )
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          ))
-        )}
-      </div>
+        <Command.List className="palette__list" aria-label="Commands">
+          {groups.length === 0 ? (
+            <Command.Empty className="palette__empty" role="status">
+              No matches for “{trimmed}”.
+            </Command.Empty>
+          ) : (
+            groups.map((group) => (
+              <Command.Group
+                key={group.id}
+                heading={group.label}
+                className="palette__group"
+              >
+                {group.entries.map((entry) => {
+                  const Icon = entry.icon;
+                  const isActive = selectedValue === entry.key && !entry.disabled;
+                  return (
+                    <Command.Item
+                      key={entry.key}
+                      value={entry.key}
+                      disabled={entry.disabled}
+                      className="palette__row"
+                      data-active={isActive ? 'true' : 'false'}
+                      onSelect={() => {
+                        if (!entry.disabled) entry.run();
+                      }}
+                    >
+                      <span className="palette__icon" aria-hidden="true">
+                        <Icon size={15} strokeWidth={1.6} />
+                      </span>
+                      <span className="palette__label">{entry.label}</span>
+                      {entry.hint ? (
+                        entry.hint.startsWith('mod') ||
+                        entry.hint.includes('+') ||
+                        entry.hint === 'escape' ? (
+                          keyHint(entry.hint)
+                        ) : (
+                          <span className="palette__hint">{entry.hint}</span>
+                        )
+                      ) : null}
+                    </Command.Item>
+                  );
+                })}
+              </Command.Group>
+            ))
+          )}
+        </Command.List>
 
-      <div className="palette__footer">
-        <span>
-          {keyHint('up+down')} navigate
-        </span>
-        <span>
-          {keyHint('enter')} run
-        </span>
-        <span>
-          {keyHint('escape')} close
-        </span>
-      </div>
+        <div className="palette__footer">
+          <span>
+            {keyHint('up+down')} navigate
+          </span>
+          <span>
+            {keyHint('enter')} run
+          </span>
+          <span>
+            {keyHint('escape')} close
+          </span>
+        </div>
+      </Command>
     </Dialog>
   );
 }

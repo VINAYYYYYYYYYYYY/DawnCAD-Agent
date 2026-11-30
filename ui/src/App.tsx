@@ -3,7 +3,7 @@ import { activeTurn } from './components/activity/activity';
 import { useWorkspaces } from './state/workspaces';
 import { prepareBase, STALE_DESIGN_DETAIL } from './state/reviseBase';
 import { selectionCount, useSelection } from './state/selection';
-import { Dialog } from './components/shared/Dialog';
+import { StudioDrawer } from './components/shared/Drawer';
 import { ShortcutsSection } from './components/settings/ShortcutsSection';
 import {
   Boxes,
@@ -84,6 +84,7 @@ import { Splitter } from './components/shell/Splitter';
 import { Banner } from './components/shell/Banner';
 import { BootCard } from './components/shell/BootCard';
 import { useMediaQuery } from './components/shell/useMediaQuery';
+import { panelWidthForWindow, useWindowWidth } from './components/shell/useWindowWidth';
 import { useOverlayFocus, useOverlayInert } from './components/shell/useOverlayFocus';
 import { ConversationView } from './components/chat/ConversationView';
 import { WorkspaceControls } from './components/chat/WorkspaceControls';
@@ -201,6 +202,7 @@ export default function App() {
   const previewController = useRef<AbortController | null>(null);
 
   const narrow = useMediaQuery('(max-width: 1199px)');
+  const windowWidth = useWindowWidth();
   const medium = useMediaQuery('(max-width: 1359px)');
 
   const boot = useSession((state) => state.boot);
@@ -461,9 +463,16 @@ export default function App() {
     initialSelector: '[aria-label="Collapse sidebar"]',
     restoreSelector: '[aria-label="Expand sidebar"]',
   });
-  const panelDisplayWidth =
-    medium && panelWidth === PANEL_DEFAULT_WIDTH ? 360 : panelWidth;
   const effectiveCollapsed = narrow ? !narrowSidebarOpen : collapsed;
+  const requestedPanelWidth = medium && panelWidth === PANEL_DEFAULT_WIDTH ? 360 : panelWidth;
+  const panelDisplayWidth = narrow ? requestedPanelWidth : panelWidthForWindow(
+    requestedPanelWidth, windowWidth, effectiveCollapsed ? 64 : 256,
+  );
+  const panelMaxWidth = panelWidthForWindow(720, windowWidth, effectiveCollapsed ? 64 : 256);
+
+  useEffect(() => {
+    if (!narrow) setNarrowSidebarOpen(false);
+  }, [narrow]);
   const runningRows = deriveBuildRows(journalEvents, designs);
   const runningDesignIds = runningRows
     .filter((row) => row.status === 'building')
@@ -1660,6 +1669,8 @@ export default function App() {
             <LazyBoundary label="Playground" rows={6}>
               <Playground
                 health={health}
+                designs={Object.values(designs)}
+                onOpenDesign={(id) => { openDesignPanel(id); setRoute('chat'); }}
                 cadProviders={cadProviders}
                 cadLoading={cadQuery.isLoading}
                 cadError={cadError}
@@ -1692,10 +1703,10 @@ export default function App() {
         >
           {panelOpen ? (
             <>
-              {!showingActivity ? <Splitter
+              {!showingActivity && !narrow ? <Splitter
                 width={panelDisplayWidth}
                 min={320}
-                max={720}
+                max={panelMaxWidth}
                 onResize={setPanelWidth}
                 onReset={() => setPanelWidth(PANEL_DEFAULT_WIDTH)}
               /> : null}
@@ -1773,9 +1784,14 @@ export default function App() {
         turnActive={activeTurnConversationId !== null}
       />
 
-      <Dialog open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} title="Keyboard shortcuts" width={720}>
+      <StudioDrawer
+        open={shortcutHelpOpen}
+        onOpenChange={setShortcutHelpOpen}
+        title="Keyboard shortcuts"
+        description="Global and panel shortcuts for Dawn CAD."
+      >
         <ShortcutsSection />
-      </Dialog>
+      </StudioDrawer>
 
       <SettingsDialog
         open={settingsOpen}

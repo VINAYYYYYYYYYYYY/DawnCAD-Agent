@@ -9,13 +9,17 @@ pub(crate) mod shape;
 pub(crate) mod step;
 
 pub use compile::{
-    CompilationResult, CompileOptions, CompiledComponent, compile_json_bytes, compile_json_str,
-    compile_script, compile_script_with_options,
+    CompilationResult, CompileOptions, CompiledComponent, common_volume, compile_json_bytes,
+    compile_json_str, compile_script, compile_script_with_options, difference_shape,
+    shape_distance,
 };
 pub use drawing::{
     default_section_offset, hlr_views, hlr_views_with_options, section, section_with_options,
 };
-pub use measure::{measure_and_check, measure_shape, topology};
+pub use measure::{
+    FeatureMeasurement, cylinder_summary, feature_at_point, measure_and_check, measure_shape,
+    topology,
+};
 pub use mesh::tessellate;
 pub use shape::Shape;
 pub use step::{

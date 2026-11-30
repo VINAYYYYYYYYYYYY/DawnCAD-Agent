@@ -74,6 +74,28 @@ pub(crate) struct FfiTopology {
     pub vertices: i64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FfiFeatureMeasurement {
+    pub face_distance: f64,
+    pub face_area: f64,
+    pub face_radius: f64,
+    pub edge_distance: f64,
+    pub edge_length: f64,
+    pub edge_radius: f64,
+    pub face_index: i32,
+    pub face_kind: i32,
+    pub edge_index: i32,
+    pub edge_kind: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FfiCylinderSummary {
+    pub minimum_diameter: f64,
+    pub total_faces: i32,
+    pub below_threshold: i32,
+}
+
 /// Publishability fields, matching the C struct layout.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -123,6 +145,26 @@ unsafe extern "C" {
     pub(crate) fn dawn_cad_shape_volume(
         handle: *const c_void,
         out: *mut f64,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_shape_distance(
+        left: *const c_void,
+        right: *const c_void,
+        out: *mut f64,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_feature_at(
+        handle: *const c_void,
+        x: f64,
+        y: f64,
+        z: f64,
+        out: *mut FfiFeatureMeasurement,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_cylinders(
+        handle: *const c_void,
+        threshold: f64,
+        out: *mut FfiCylinderSummary,
         error: *mut FfiError,
     ) -> i32;
     pub(crate) fn dawn_cad_shape_topology(

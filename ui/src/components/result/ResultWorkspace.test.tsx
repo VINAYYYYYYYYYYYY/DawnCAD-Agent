@@ -185,9 +185,9 @@ describe('the result workspace', () => {
     expect(screen.getByText(/could not be loaded from the backend \(404 design_not_found\)/)).toBeInTheDocument();
   });
 
-  it('mounts the 3D viewer on the 3D tab', () => {
+  it('mounts the 3D viewer on the 3D tab', async () => {
     render(<Harness initialTab="3d" />);
-    expect(scene.createViewerScene).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(scene.createViewerScene).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('img', { name: /OpenCascade import/ })).toBeInTheDocument();
   });
 

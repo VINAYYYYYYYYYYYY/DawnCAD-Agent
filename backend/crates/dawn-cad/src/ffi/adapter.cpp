@@ -20,13 +20,16 @@
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -84,6 +87,7 @@
 #include <exception>
 #include <istream>
 #include <memory>
+#include <limits>
 #include <new>
 #include <ostream>
 #include <sstream>
@@ -179,6 +183,15 @@ struct DawnCadSectionLoopInfo {
     int32_t area_measured;
     int32_t simple;
     int32_t reserved;
+};
+
+struct DawnCadFeatureMeasurement {
+    double face_distance, face_area, face_radius, edge_distance, edge_length, edge_radius;
+    int32_t face_index, face_kind, edge_index, edge_kind;
+};
+struct DawnCadCylinderSummary {
+    double minimum_diameter;
+    int32_t total_faces, below_threshold;
 };
 
 constexpr double kGeometryEpsilon = 1e-9;
@@ -456,6 +469,94 @@ int32_t impl_dawn_cad_shape_volume(const void* handle, double* out, DawnCadError
         set_exception(error);
         return kException;
     }
+}
+
+int32_t impl_dawn_cad_shape_distance(const void* left, const void* right, double* out, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (left == nullptr || right == nullptr || out == nullptr) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        BRepExtrema_DistShapeShape distance(*as_shape(left), *as_shape(right));
+        if (!distance.IsDone() || distance.NbSolution() == 0) return kNotDone;
+        *out = distance.Value();
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure)); return kException;
+    } catch (...) {
+        set_exception(error); return kException;
+    }
+}
+
+int32_t impl_dawn_cad_feature_at(const void* handle, double x, double y, double z,
+                                 DawnCadFeatureMeasurement* out, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (!handle || !out || !finite3(x, y, z)) { set_error(error, kInvalidArgument, "arguments"); return kInvalidArgument; }
+    try {
+        const TopoDS_Shape& shape = *as_shape(handle);
+        TopTools_IndexedMapOfShape faces, edges;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        if (faces.Extent() < 1 || edges.Extent() < 1 || faces.Extent() > 2000 || edges.Extent() > 5000) {
+            set_error(error, kInvalidArgument, "topology limits"); return kInvalidArgument;
+        }
+        const TopoDS_Shape point = BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, z)).Vertex();
+        double face_distance = std::numeric_limits<double>::infinity();
+        double edge_distance = std::numeric_limits<double>::infinity();
+        int face_index = 0, edge_index = 0;
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            BRepExtrema_DistShapeShape distance(point, faces(i));
+            if (!distance.IsDone() || distance.NbSolution() == 0) { set_error(error, kNotDone, "face distance"); return kNotDone; }
+            if (distance.Value() < face_distance) { face_distance = distance.Value(); face_index = i; }
+        }
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            BRepExtrema_DistShapeShape distance(point, edges(i));
+            if (!distance.IsDone() || distance.NbSolution() == 0) { set_error(error, kNotDone, "edge distance"); return kNotDone; }
+            if (distance.Value() < edge_distance) { edge_distance = distance.Value(); edge_index = i; }
+        }
+        const TopoDS_Face face = TopoDS::Face(faces(face_index));
+        const TopoDS_Edge edge = TopoDS::Edge(edges(edge_index));
+        GProp_GProps face_props, edge_props;
+        BRepGProp::SurfaceProperties(face, face_props, Standard_False, Standard_False);
+        BRepGProp::LinearProperties(edge, edge_props, Standard_False, Standard_False);
+        BRepAdaptor_Surface surface(face, Standard_True);
+        BRepAdaptor_Curve curve(edge);
+        int face_kind = 0, edge_kind = 0;
+        double face_radius = -1, edge_radius = -1;
+        if (surface.GetType() == GeomAbs_Plane) face_kind = 1;
+        else if (surface.GetType() == GeomAbs_Cylinder) { face_kind = 2; face_radius = surface.Cylinder().Radius(); }
+        else if (surface.GetType() == GeomAbs_Sphere) { face_kind = 3; face_radius = surface.Sphere().Radius(); }
+        if (curve.GetType() == GeomAbs_Line) edge_kind = 1;
+        else if (curve.GetType() == GeomAbs_Circle) { edge_kind = 2; edge_radius = curve.Circle().Radius(); }
+        *out = {face_distance, face_props.Mass(), face_radius, edge_distance, edge_props.Mass(), edge_radius, face_index, face_kind, edge_index, edge_kind};
+        return kOk;
+    } catch (const Standard_Failure& failure) { set_error(error, kException, exception_class(failure)); return kException;
+    } catch (...) { set_exception(error); return kException; }
+}
+
+int32_t impl_dawn_cad_cylinders(const void* handle, double threshold, DawnCadCylinderSummary* out, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (!handle || !out || !std::isfinite(threshold) || threshold < 0) { set_error(error, kInvalidArgument, "arguments"); return kInvalidArgument; }
+    try {
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(*as_shape(handle), TopAbs_FACE, faces);
+        if (faces.Extent() > 2000) { set_error(error, kInvalidArgument, "topology limits"); return kInvalidArgument; }
+        int count = 0, below = 0;
+        double minimum = std::numeric_limits<double>::infinity();
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const BRepAdaptor_Surface surface(TopoDS::Face(faces(i)), Standard_True);
+            if (surface.GetType() != GeomAbs_Cylinder) continue;
+            const double diameter = surface.Cylinder().Radius() * 2.0;
+            if (!std::isfinite(diameter) || diameter <= 0) { set_error(error, kInvalidArgument, "cylinder diameter"); return kInvalidArgument; }
+            ++count;
+            if (diameter < threshold) ++below;
+            minimum = std::min(minimum, diameter);
+        }
+        *out = {count ? minimum : -1.0, count, below};
+        return kOk;
+    } catch (const Standard_Failure& failure) { set_error(error, kException, exception_class(failure)); return kException;
+    } catch (...) { set_exception(error); return kException; }
 }
 
 int32_t impl_dawn_cad_shape_measure(const void* handle, DawnCadMeasurement* out,
@@ -1890,6 +1991,15 @@ int32_t dawn_cad_shape_topology(const void* handle, DawnCadTopology* out,
 int32_t dawn_cad_shape_volume(const void* handle, double* out,
                           DawnCadError* error) noexcept {
     return impl_dawn_cad_shape_volume(handle, out, error);
+}
+int32_t dawn_cad_shape_distance(const void* left, const void* right, double* out, DawnCadError* error) noexcept {
+    return impl_dawn_cad_shape_distance(left, right, out, error);
+}
+int32_t dawn_cad_feature_at(const void* handle, double x, double y, double z, DawnCadFeatureMeasurement* out, DawnCadError* error) noexcept {
+    return impl_dawn_cad_feature_at(handle, x, y, z, out, error);
+}
+int32_t dawn_cad_cylinders(const void* handle, double threshold, DawnCadCylinderSummary* out, DawnCadError* error) noexcept {
+    return impl_dawn_cad_cylinders(handle, threshold, out, error);
 }
 int32_t dawn_cad_shape_measure(const void* handle, DawnCadMeasurement* out,
                            DawnCadError* error) noexcept {

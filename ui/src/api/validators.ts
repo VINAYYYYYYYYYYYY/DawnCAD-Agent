@@ -859,6 +859,10 @@ export function parseImportResponse(value: unknown): ImportResponse {
     },
     step_sha256: digest,
     solids: requireInteger(record, 'solids', path),
+    valid: optionalBoolean(record, 'valid', path),
+    volume_mm3: optionalNumber(record, 'volume_mm3', path),
+    surface_area_mm2: optionalNumber(record, 'surface_area_mm2', path),
+    centroid_mm: record['centroid_mm'] == null ? null : triple(record['centroid_mm'], `${path}.centroid_mm`),
     warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
   };
 }

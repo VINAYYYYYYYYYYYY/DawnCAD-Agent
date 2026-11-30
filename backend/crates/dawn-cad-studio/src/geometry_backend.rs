@@ -202,6 +202,37 @@ pub trait GeometryBackend: Send + Sync {
         Box::pin(async { Err(BackendError::Unsupported("section".to_owned())) })
     }
 
+    /// Compare two stored solids using the native kernel when available.
+    fn compare<'a>(
+        &'a self,
+        _design_id: &'a str,
+        _query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async { Err(BackendError::Unsupported("solid comparison".to_owned())) })
+    }
+
+    /// Measure features of a stored solid using the native kernel.
+    fn feature<'a>(
+        &'a self,
+        _design_id: &'a str,
+        _query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async { Err(BackendError::Unsupported("feature measurement".to_owned())) })
+    }
+
+    /// Screen stored solid geometry for selected manufacturing review checks.
+    fn manufacturing<'a>(
+        &'a self,
+        _design_id: &'a str,
+        _query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async {
+            Err(BackendError::Unsupported(
+                "manufacturing screening".to_owned(),
+            ))
+        })
+    }
+
     /// `GET /internal/v1/design/{design_id}/artifact/{kind}`.
     ///
     /// The front door validates both path segments before it calls, so the

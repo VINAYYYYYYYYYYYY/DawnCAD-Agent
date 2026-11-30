@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Toaster, toast as sonnerToast } from 'sonner';
 import { create } from 'zustand';
 
 import { newId } from '../../lib/ids';
@@ -46,6 +47,12 @@ const DEFAULT_DURATIONS: Record<ToastTone, number> = {
   error: Number.POSITIVE_INFINITY,
 };
 
+const IS_TEST_ENV =
+  (typeof import.meta !== 'undefined' &&
+    ((import.meta as unknown as { env?: Record<string, unknown> }).env?.MODE === 'test' ||
+      Boolean((import.meta as unknown as { env?: Record<string, unknown> }).env?.VITEST))) ||
+  (typeof process !== 'undefined' && Boolean(process.env?.VITEST));
+
 export const useToasts = create<ToastStore>()((set, get) => ({
   toasts: [],
   push: (input) => {
@@ -76,8 +83,14 @@ export const useToasts = create<ToastStore>()((set, get) => ({
     set((state) => ({ toasts: [...state.toasts, record] }));
     return record.id;
   },
-  dismiss: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
-  clear: () => set({ toasts: [] }),
+  dismiss: (id) => {
+    if (!IS_TEST_ENV) sonnerToast.dismiss(id);
+    set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
+  },
+  clear: () => {
+    if (!IS_TEST_ENV) sonnerToast.dismiss();
+    set({ toasts: [] });
+  },
 }));
 
 export function pushToast(input: ToastInput): string {
@@ -134,7 +147,9 @@ function ToastItem({ toast }: { toast: ToastRecord }) {
       onFocusCapture={() => setPaused(true)}
       onBlurCapture={() => setPaused(false)}
     >
-      <Icon className="toast__icon" size={16} strokeWidth={1.5} aria-hidden="true" />
+      <span className="toast__icon-wrap" aria-hidden="true">
+        <Icon className="toast__icon" size={16} strokeWidth={1.75} />
+      </span>
       <div className="toast__body">
         <div className="toast__title">
           {toast.title}
@@ -169,18 +184,71 @@ function ToastItem({ toast }: { toast: ToastRecord }) {
 }
 
 /**
- * Bottom-right stack, at most 3 visible. It sits above the chat composer
- * through the `--composer-offset` the composer publishes, and falls back to
- * 16 px above the status bar on screens without a composer.
+ * Bottom-right toast stack powered by Sonner in the browser (stacked cards,
+ * swipe-to-dismiss, expand-on-hover) with a synchronous store view under
+ * Vitest fake timers. Clears the composer through `--composer-offset`.
  */
 export function ToastHost() {
   const toasts = useToasts((state) => state.toasts);
   const visible = toasts.slice(-3);
+  const publishedRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    if (IS_TEST_ENV) return;
+    const visibleIds = new Set(visible.map((item) => item.id));
+    for (const id of Array.from(publishedRef.current.keys())) {
+      if (!visibleIds.has(id)) {
+        sonnerToast.dismiss(id);
+        publishedRef.current.delete(id);
+      }
+    }
+    for (const item of visible) {
+      const stamp = `${item.count}:${item.createdAt}:${item.title}:${item.detail ?? ''}`;
+      if (publishedRef.current.get(item.id) !== stamp) {
+        publishedRef.current.set(item.id, stamp);
+        sonnerToast.custom(() => <ToastItem toast={item} />, {
+          id: item.id,
+          duration: Number.POSITIVE_INFINITY,
+          unstyled: true,
+          onDismiss: () => {
+            if (useToasts.getState().toasts.some((entry) => entry.id === item.id)) {
+              useToasts.getState().dismiss(item.id);
+            }
+          },
+        });
+      }
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (IS_TEST_ENV) return undefined;
+    return () => {
+      sonnerToast.dismiss();
+      publishedRef.current.clear();
+    };
+  }, []);
+
+  if (IS_TEST_ENV) {
+    return (
+      <div className="toast-region">
+        {visible.map((toast) => (
+          <ToastItem key={toast.id} toast={toast} />
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="toast-region">
-      {visible.map((toast) => (
-        <ToastItem key={toast.id} toast={toast} />
-      ))}
-    </div>
+    <Toaster
+      className="dawn-toaster"
+      position="bottom-right"
+      visibleToasts={3}
+      gap={10}
+      expand={false}
+      toastOptions={{
+        unstyled: true,
+        className: 'dawn-sonner-slot',
+      }}
+    />
   );
 }

@@ -262,6 +262,34 @@ pub fn boolean_common(left: &Shape, right: &Shape, label: &str) -> Result<Shape,
     }
 }
 
+/// Kernel volume shared by two solids; an empty compound measures zero.
+pub fn common_volume(left: &Shape, right: &Shape) -> Result<f64, CompileError> {
+    let common = boolean_common(left, right, "the selected designs")?;
+    let volume = measure::volume(&common).map_err(wrap_kernel)?;
+    if !volume.is_finite() || volume < 0.0 {
+        return Err(CompileError::invariant(
+            "the common volume is not finite and nonnegative",
+        ));
+    }
+    Ok(volume)
+}
+
+/// Shortest distance between two shapes; caller must account for containment or overlap.
+pub fn shape_distance(left: &Shape, right: &Shape) -> Result<f64, CompileError> {
+    let mut value = 0.0;
+    let mut error = FfiError::default();
+    // SAFETY: both shapes are live and the output pointers remain valid for the call.
+    let status = unsafe {
+        ffi::dawn_cad_shape_distance(left.as_ptr(), right.as_ptr(), &mut value, &mut error)
+    };
+    if status != ffi::OK || !value.is_finite() || value < 0.0 {
+        return Err(CompileError::invariant(
+            "the geometry kernel could not determine a minimum distance",
+        ));
+    }
+    Ok(value)
+}
+
 /// Round every edge of `shape` with the same radius.
 #[allow(dead_code)]
 pub fn fillet_all_edges(shape: &Shape, radius: f64, label: &str) -> Result<Shape, CompileError> {
@@ -951,6 +979,11 @@ fn boolean_cut(left: &Shape, right: &Shape, component_name: &str) -> Result<Shap
     }
 }
 
+/// Compute material in `left` that is absent from `right`.
+pub fn difference_shape(left: &Shape, right: &Shape) -> Result<Shape, CompileError> {
+    boolean_cut(left, right, "the selected solids")
+}
+
 fn fuse(left: &Shape, right: &Shape, label: &str) -> Result<Shape, CompileError> {
     let mut raw = std::ptr::null_mut();
     let mut error = FfiError::default();
@@ -1109,6 +1142,54 @@ mod tests {
             (volume - 500.0).abs() < 1e-6,
             "expected an overlap volume of 500 mm^3, got {volume}"
         );
+    }
+
+    #[test]
+    fn common_volume_handles_separate_and_touching_boxes() {
+        let left = box_shape([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        for x in [10.0, 20.0] {
+            let right = box_shape([x, 0.0, 0.0], [x + 10.0, 10.0, 10.0]);
+            assert!(
+                common_volume(&left, &right)
+                    .expect("boolean should succeed")
+                    .abs()
+                    < 1e-7
+            );
+        }
+    }
+
+    #[test]
+    fn exact_shape_distance_handles_separation_and_contact() {
+        let left = box_shape([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let touching = box_shape([10.0, 0.0, 0.0], [20.0, 10.0, 10.0]);
+        let separate = box_shape([13.0, 0.0, 0.0], [23.0, 10.0, 10.0]);
+        assert!(shape_distance(&left, &touching).unwrap().abs() < 1e-7);
+        assert!((shape_distance(&left, &separate).unwrap() - 3.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn feature_measurement_uses_exact_face_area_and_edge_length() {
+        let block = box_shape([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]);
+        let found = measure::feature_at_point(&block, [5.0, 10.0, 30.0]).unwrap();
+        assert_eq!(found.face_kind, "plane");
+        assert!((found.face_area_mm2 - 200.0).abs() < 1e-7);
+        assert_eq!(found.edge_kind, "line");
+        assert!((found.edge_distance_mm - 5.0).abs() < 1e-7);
+        assert!((found.edge_length_mm - 20.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn cylinder_screen_uses_actual_surface_diameter() {
+        let face = circle_face([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 3.0).unwrap();
+        let solid = prism(&face, [0.0, 0.0, 1.0], 10.0).unwrap();
+        let (total, below, minimum) = measure::cylinder_summary(&solid, 7.0).unwrap();
+        assert_eq!((total, below), (1, 1));
+        assert!((minimum.unwrap() - 6.0).abs() < 1e-7);
+        assert_eq!(measure::cylinder_summary(&solid, 6.0).unwrap().1, 0);
+        assert!(measure::cylinder_summary(&solid, f64::NAN).is_err());
+        let feature = measure::feature_at_point(&solid, [3.0, 0.0, 5.0]).unwrap();
+        assert_eq!(feature.face_kind, "cylinder");
+        assert!((feature.face_radius_mm.unwrap() - 3.0).abs() < 1e-7);
     }
 
     #[test]

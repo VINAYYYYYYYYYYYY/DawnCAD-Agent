@@ -14,6 +14,7 @@ import {
   orDash,
 } from '../../lib/format';
 import { shortId } from '../../lib/ids';
+import { AnimatedNumber } from '../shared/AnimatedNumber';
 import { Badge } from '../shared/Badge';
 import { CopyButton } from '../shared/CopyButton';
 
@@ -138,23 +139,43 @@ export function DataTab({ design }: DataTabProps) {
             <tr>
               <th scope="row">Volume</th>
               <td className="mono">
-                {measured.volume_mm3 === null
-                  ? EM_DASH
-                  : `${formatNumber(measured.volume_mm3)} mm³`}
+                {measured.volume_mm3 === null ? (
+                  EM_DASH
+                ) : (
+                  <AnimatedNumber
+                    value={measured.volume_mm3}
+                    format={{ useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                    suffix=" mm³"
+                  />
+                )}
               </td>
             </tr>
             <tr>
               <th scope="row">Surface area</th>
               <td className="mono">
-                {measured.surface_area_mm2 === null
-                  ? EM_DASH
-                  : `${formatNumber(measured.surface_area_mm2)} mm²`}
+                {measured.surface_area_mm2 === null ? (
+                  EM_DASH
+                ) : (
+                  <AnimatedNumber
+                    value={measured.surface_area_mm2}
+                    format={{ useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                    suffix=" mm²"
+                  />
+                )}
               </td>
             </tr>
             <tr>
               <th scope="row">Mass</th>
               <td className="mono">
-                {measured.mass_g === null ? EM_DASH : `${formatNumber(measured.mass_g)} g`}
+                {measured.mass_g === null ? (
+                  EM_DASH
+                ) : (
+                  <AnimatedNumber
+                    value={measured.mass_g}
+                    format={{ useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                    suffix=" g"
+                  />
+                )}
               </td>
             </tr>
             <tr>

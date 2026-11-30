@@ -53,6 +53,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "dawn-cad"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "dawn-cad-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "dawn-cad-budget"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-json",
+ "num-bigint",
+ "num-traits",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "dawn-cad-contracts"
+version = "0.1.0"
+dependencies = [
+ "dawn-cad-budget",
+ "dawn-cad-json",
+ "idna",
+ "num-bigint",
+ "num-traits",
+ "thiserror",
+ "unicode-casefold",
+]
+
+[[package]]
+name = "dawn-cad-json"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "ryu",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -196,49 +239,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "dawn-cad-budget"
-version = "0.1.0"
-dependencies = [
- "dawn-cad-json",
- "num-bigint",
- "num-traits",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "dawn-cad"
-version = "0.1.0"
-dependencies = [
- "cc",
- "dawn-cad-contracts",
- "serde_json",
-]
-
-[[package]]
-name = "dawn-cad-contracts"
-version = "0.1.0"
-dependencies = [
- "idna",
- "dawn-cad-budget",
- "dawn-cad-json",
- "num-bigint",
- "num-traits",
- "thiserror",
- "unicode-casefold",
-]
-
-[[package]]
-name = "dawn-cad-json"
-version = "0.1.0"
-dependencies = [
- "num-bigint",
- "ryu",
- "sha2",
- "thiserror",
-]
 
 [[package]]
 name = "libc"

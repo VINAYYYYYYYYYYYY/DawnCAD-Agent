@@ -1,3 +1,5 @@
+import { Collapsible } from '@base-ui/react/collapsible';
+import { Separator } from '@base-ui/react/separator';
 import {
   Check,
   ChevronDown,
@@ -114,13 +116,11 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
   const mark = designCardMark(design);
 
   return (
-    <section className="chat-design" aria-label={`Design ${design.label}`}>
+    <Collapsible.Root open={expanded} onOpenChange={setExpanded} render={<section className="chat-design" aria-label={`Design ${design.label}`} />}>
       <div className="chat-design__head">
-        <button
+        <Collapsible.Trigger
           type="button"
           className="chat-design__toggle"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
         >
           <span className="chat-design__mark" data-state={failed ? 'failed' : design.verified ? 'verified' : 'unverified'} aria-hidden="true">
             {mark}
@@ -145,7 +145,7 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
           ) : (
             <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
           )}
-        </button>
+        </Collapsible.Trigger>
         <div className="chat-design__actions">
           <Button
             size="sm"
@@ -185,7 +185,7 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
           <Button size="sm" disabled={!conversationId || retrying || active || base === 'stale'} onClick={() => void retryMissing()}>{base === 'pending' ? 'Approve & retry missing parts' : 'Retry missing parts'}</Button>
         </section>
       ) : null}
-      {expanded ? (
+      <Collapsible.Panel className="chat-design__panel">
         <div className="chat-design__body">
           <table className="chat-design__table">
             <caption className="visually-hidden">Measured values reported for {design.label}</caption>
@@ -282,6 +282,8 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
             </div>
           ) : null}
 
+          <Separator className="chat-design__separator" />
+
           <div className="chat-design__artifacts">
             <div className="chat-design__section-title">Artifact digests</div>
             <div className="chat-design__artifact-row">
@@ -322,7 +324,7 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
             </div>
           ) : null}
         </div>
-      ) : null}
-    </section>
+      </Collapsible.Panel>
+    </Collapsible.Root>
   );
 }

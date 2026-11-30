@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { exportPrimitive } from '../../api/export';
 import type { ImportResponse, PreviewResponse } from '../../api/types';
-import { downloadBytes } from '../../lib/download';
+import { downloadBytes, downloadText } from '../../lib/download';
 import { Playground } from './Playground';
 import type { PlaygroundProps } from './Playground';
 import { PREVIEW_DEBOUNCE_MS } from './primitive';
@@ -15,6 +15,7 @@ vi.mock('../../api/export', () => ({
 
 vi.mock('../../lib/download', () => ({
   downloadBytes: vi.fn(),
+  downloadText: vi.fn(),
 }));
 
 const PREVIEW: PreviewResponse = {
@@ -76,6 +77,28 @@ afterEach(() => {
 });
 
 describe('Playground primitives', () => {
+  it('shows and exports kernel properties when the backend reports them', async () => {
+    const imported = { ...IMPORTED, valid: true, volume_mm3: 500, surface_area_mm2: 400, centroid_mm: [1, 2, 3] as [number, number, number] };
+    render(<Playground {...baseProps({ imported })} />);
+    expect(screen.getByText('500 mm³')).toBeInTheDocument();
+    expect(screen.getByText('400 mm²')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Export inspection' }));
+    const report = JSON.parse(vi.mocked(downloadText).mock.calls.at(-1)?.[0] ?? '{}');
+    expect(report.valid).toBe(true);
+    expect(report.volume_mm3).toBe(500);
+    expect(report.measured_by).toBe('OpenCascade');
+  });
+
+  it('exports imported STEP identity and bounds without claiming measured properties', async () => {
+    render(<Playground {...baseProps({ imported: IMPORTED })} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Export inspection' }));
+    const report = JSON.parse(vi.mocked(downloadText).mock.calls.at(-1)?.[0] ?? '{}');
+    expect(report.step_sha256).toBe(IMPORTED.step_sha256);
+    expect(report.bounds_mm).toEqual(IMPORTED.view.bounds);
+    expect(report.solids).toBe(2);
+    expect(report.limitations.join(' ')).toContain('approximate');
+    expect(report.volume_mm3).toBeNull();
+  });
   it('previews the box defaults after the 220 ms debounce', () => {
     vi.useFakeTimers();
     const onPreview = vi.fn();

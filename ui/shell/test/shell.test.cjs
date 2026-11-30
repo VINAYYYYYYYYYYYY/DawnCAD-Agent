@@ -798,8 +798,8 @@ test('the main process creates the specified window and wires the bridge', () =>
 
   assert.equal(win.options.width, 1280);
   assert.equal(win.options.height, 820);
-  assert.equal(win.options.minWidth, 1024);
-  assert.equal(win.options.minHeight, 640);
+  assert.equal(win.options.minWidth, 640);
+  assert.equal(win.options.minHeight, 480);
   assert.equal(win.options.frame, true);
   assert.equal(win.options.webPreferences.contextIsolation, true);
   assert.equal(win.options.webPreferences.sandbox, true);

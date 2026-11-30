@@ -14,13 +14,14 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { formatApiError } from '../../api/errors';
 import { exportPrimitive } from '../../api/export';
 import type {
+  DesignResult,
   CadProviderRecord,
   HealthResponse,
   ImportResponse,
   PreviewResponse,
 } from '../../api/types';
 import { verifyBytesDigest } from '../../lib/artifact-integrity';
-import { downloadBytes } from '../../lib/download';
+import { downloadBytes, downloadText } from '../../lib/download';
 import {
   boundsSize,
   formatBytes,
@@ -48,11 +49,14 @@ import type { PrimitiveKind, PrimitiveSurface } from './primitive';
 import { PlaygroundScene } from './PlaygroundScene';
 import type { PlaygroundSceneHandle } from './PlaygroundScene';
 import '../../styles/playground.css';
+import { EngineeringWorkbench } from './EngineeringWorkbench';
 
 export type { PrimitiveKind };
 
 export interface PlaygroundProps {
   health: HealthResponse | null;
+  designs?: readonly DesignResult[];
+  onOpenDesign?(designId: string): void;
   cadProviders: readonly CadProviderRecord[];
   cadLoading: boolean;
   cadError: string | null;
@@ -243,6 +247,8 @@ function ParameterField({
 
 export function Playground({
   health,
+  designs = [],
+  onOpenDesign,
   cadProviders,
   cadLoading,
   cadError,
@@ -260,6 +266,7 @@ export function Playground({
   onExport,
   onOpenHandoff,
 }: PlaygroundProps) {
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [kind, setKind] = useState<PrimitiveKind>('box');
   const [drafts, setDrafts] = useState(() => allDefaultDrafts());
   const [surface, setSurface] = useState<PrimitiveSurface>('shaded');
@@ -383,6 +390,8 @@ export function Playground({
       )} triangles. Drag to orbit, wheel to zoom, arrow keys orbit 15 degrees, plus and minus zoom, and 0 or F fits the model.`
     : 'Playground viewport: no mesh loaded yet.';
 
+  if (workbenchOpen) return <EngineeringWorkbench designs={designs} onClose={() => setWorkbenchOpen(false)} onOpenDesign={(id) => onOpenDesign?.(id)} />;
+
   return (
     <div className="screen playground">
       <header className="screen__header">
@@ -393,6 +402,7 @@ export function Playground({
             {health ? <span>· backend v{health.version}</span> : null}
           </div>
         </div>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => setWorkbenchOpen(true)}>Inspect a design</button>
         {previewing && !importShown ? (
           <Badge tone="info">Previewing…</Badge>
         ) : null}
@@ -583,6 +593,13 @@ export function Playground({
                   {importShown ? 'view-only STEP import' : (preview?.engine ?? '—')}
                 </dd>
               </div>
+              {imported ? <>
+                <div><dt>Solids</dt><dd className="playground-mono">{formatCount(imported.solids)}</dd></div>
+                <div><dt>Kernel validity</dt><dd>{imported.valid == null ? 'Not reported' : imported.valid ? 'Valid' : 'Invalid'}</dd></div>
+                <div><dt>Volume</dt><dd className="playground-mono">{imported.volume_mm3 == null ? 'Not reported' : `${imported.volume_mm3} mm³`}</dd></div>
+                <div><dt>Surface area</dt><dd className="playground-mono">{imported.surface_area_mm2 == null ? 'Not reported' : `${imported.surface_area_mm2} mm²`}</dd></div>
+                <div><dt>Centroid</dt><dd className="playground-mono">{imported.centroid_mm == null ? 'Not reported' : `${imported.centroid_mm.join(', ')} mm`}</dd></div>
+              </> : null}
               <div>
                 <dt>Triangles</dt>
                 <dd className="playground-mono">{formatCount(triangles)}</dd>
@@ -605,6 +622,15 @@ export function Playground({
           <div className="playground-panel__section">
             <h2 className="playground-panel__title">Actions</h2>
             <div className="playground-actions">
+              {imported ? <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
+                const report = { format: 'dawn-cad-step-inspection-v1', created_at: new Date().toISOString(),
+                  step_sha256: imported.step_sha256, solids: imported.solids, bounds_mm: imported.view.bounds,
+                  valid: imported.valid ?? null, volume_mm3: imported.volume_mm3 ?? null,
+                  surface_area_mm2: imported.surface_area_mm2 ?? null, centroid_mm: imported.centroid_mm ?? null,
+                  measured_by: imported.volume_mm3 != null ? 'OpenCascade' : null, warnings: imported.warnings,
+                  limitations: ['Imported STEP is not editable as a saved design.', 'Point measurements from the display mesh are approximate.', 'This report does not constitute an approval.'] };
+                downloadText(JSON.stringify(report, null, 2), `dawn-step-inspection-${imported.step_sha256.slice(0, 8)}.json`, 'application/json');
+              }}>Export inspection</button> : null}
               <Button
                 variant="primary"
                 size="sm"

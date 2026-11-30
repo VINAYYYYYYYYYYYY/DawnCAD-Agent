@@ -1,17 +1,21 @@
-/* Hallmark · shape: app screen · direction: Dawn identity and drafting workbench · v2.0.0 */
-/* Critique: precise seams and semantic color keep the model and work in focus. */
 /*
  * Design tokens — the only file in the product that names a colour.
  *
- * Colour: SPEC §2.2 (core), §2.3 (drafting and 3D), §2.5 (roles).
- * Type: §3.2. Spacing: §3.3. Radii: §3.4. Elevation: §3.5. Density: §3.7.
- * Motion: §8.2. Every other stylesheet composes these tokens.
+ * Architectural surface hierarchy (shadcn / Base UI / Emil Kowalski craft):
+ *   1. Shell frame (sidebar rail & status bar) — deepest grounded tone
+ *   2. Main workspace canvas — crisp primary reading & drafting sheet
+ *   3. Secondary inspector / result panel — distinct tonal workbench surface
+ *   4. Recessed 3D/2D viewport well — calibrated backdrop for CAD geometry
+ *   5. Elevated controls (composer dock, cards, popovers, dialogs) — crisp lift
+ *
+ * Every other stylesheet composes these tokens; no raw colour appears outside
+ * this file.
  */
 
 /*
- * Dawn identity (docs/brand.md). Brand constants are the same in both themes:
- * Sun Gold, Ember, Sunset Red and Water Blue. The sun gradient is for the
- * mark only; it is never a surface fill.
+ * Dawn identity (docs/brand.md). Brand constants are identical across themes:
+ * Sun Gold, Ember, Sunset Red and Water Blue. The sun gradient lives inside
+ * the sun mark only.
  */
 :root {
   --dawn-sun-gold: #ffc15c;
@@ -19,143 +23,209 @@
   --dawn-sunset-red: #c9402a;
   --dawn-water-blue: #68a9bc;
   --dawn-amoled: #000000;
-  --dawn-paper: #faf7f1;
+  --dawn-paper: #fbfaf7;
   --dawn-sun-glint: #fff1cf;
 }
 
-/* First Light — the light theme (Paper ground). */
+/* First Light — crisp architectural studio light theme. */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --sheet: #faf7f1;
-  --margin: #f3efe6;
-  --panel: #f3efe6;
+  --sheet: #fbfaf7;
+  --margin: #f2f0e9;
+  --panel: #ece9e0;
   --card: #ffffff;
-  --ink: #1c2a2e;
-  --construction: #5c6b70;
-  --hairline: #e3ddd1;
-  --grid-major: #e8e2d6;
-  --grid-minor: #f0ebe1;
+  --ink: #12171b;
+  --construction: #4e5a61;
+  --hairline: #dbd6ca;
+  --grid-major: #e1dcd0;
+  --grid-minor: #ede9df;
   --redline: #c9402a;
-  --redline-ink: #b23a26;
-  --prussian: #276c81;
-  --sunrise: #c2461b;
-  --sunrise-strong: #a83a14;
-  --amber: #946000;
-  --stamp: #2a6b4c;
-  --boxwood: #f1ece2;
-  --boxwood-border: #dcd4c4;
-  --error: #ba1a1a;
-  --backdrop: rgba(28, 42, 46, 0.32);
+  --redline-ink: #b23622;
+  --prussian: #1f667a;
+  --sunrise: #c84718;
+  --sunrise-strong: #ab3910;
+  --amber: #9c5905;
+  --stamp: #1d734c;
+  --boxwood: #ece8de;
+  --boxwood-border: #d6d0c3;
+  --error: #c42828;
+  --backdrop: rgba(18, 23, 27, 0.36);
   --focus-ring: var(--sunrise);
 
-  --drafting-pencil-face: #f3eee4;
-  --drafting-pencil-shade: #e6dfd1;
-  --drafting-clay-face: #e98a52;
-  --drafting-clay-shade: #c9663a;
-  --drafting-hatch: #1c2a2e;
+  /* Dedicated surface roles for clear panel-to-panel contrast */
+  --surface-statusbar: #e7e3d9;
+  --surface-viewport: #f5f4ef;
+  --surface-composer: #ffffff;
+  --surface-input: #ffffff;
+  --surface-input-recessed: #e4e0d6;
+  --surface-user-bubble: #f1eee6;
+  --surface-sidebar-active: #ffffff;
+  --surface-result-header: #ece9e1;
+  --surface-pill-track: #e6e2d8;
+  --border-composer: #d1cbc0;
+  --text-on-accent-solid: #ffffff;
 
-  --mark-horizon: #3f8aa3;
-  --mark-horizon-low: #7fb6c6;
+  --drafting-pencil-face: #f2ede3;
+  --drafting-pencil-shade: #e4ddd0;
+  --drafting-clay-face: #e5844c;
+  --drafting-clay-shade: #c46235;
+  --drafting-hatch: #12171b;
 
-  --row-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --mark-horizon: #2b7790;
+  --mark-horizon-low: #6da6b8;
+
+  --row-hover: rgba(18, 23, 27, 0.045);
+  --row-selected: rgba(18, 23, 27, 0.075);
+  --accent-ring: rgba(200, 71, 24, 0.16);
+  --dot-grid: rgba(18, 23, 27, 0.09);
+
+  /* Multi-layered shadows (shadcn / Emil Kowalski elevation ladder) */
+  --shadow-control: 0 1px 2px rgba(18, 23, 27, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --shadow-card: 0 1px 2px rgba(18, 23, 27, 0.05), 0 0 0 1px rgba(18, 23, 27, 0.03);
+  --shadow-composer:
+    0 2px 6px rgba(18, 23, 27, 0.05),
+    0 12px 28px -8px rgba(18, 23, 27, 0.11);
+  --shadow-popover:
+    0 8px 24px -4px rgba(18, 23, 27, 0.13),
+    0 2px 6px -1px rgba(18, 23, 27, 0.06);
+  --shadow-modal:
+    0 24px 64px -12px rgba(18, 23, 27, 0.24),
+    0 8px 24px -6px rgba(18, 23, 27, 0.12);
+  --shadow-toast:
+    0 10px 28px -6px rgba(18, 23, 27, 0.16),
+    0 2px 6px rgba(18, 23, 27, 0.06);
+  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-/* Last Light — softened dark working surfaces. */
+/* Last Light — precision obsidian dark studio theme. */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --sheet: #141919;
-  --margin: #1b2121;
-  --panel: #1d2424;
-  --card: #242c2b;
-  --ink: #d9d7cf;
-  --construction: #a9b0ad;
-  --hairline: #394240;
-  --grid-major: #303936;
-  --grid-minor: #252e2c;
-  --redline: #e2553d;
+  --sheet: #111317;
+  --margin: #16191f;
+  --panel: #090a0d;
+  --card: #1b1f27;
+  --ink: #f3f4f6;
+  --construction: #9aa3b2;
+  --hairline: #232832;
+  --grid-major: #232833;
+  --grid-minor: #191d25;
+  --redline: #ea5b43;
   --redline-ink: #f47b32;
-  --prussian: #68a9bc;
-  --sunrise: #f08a4b;
-  --sunrise-strong: #ffa36b;
-  --amber: #e3a43a;
-  --stamp: #10b981;
-  --boxwood: #29312f;
-  --boxwood-border: #414b47;
-  --error: #ff8f8f;
-  --backdrop: rgba(0, 0, 0, 0.7);
-  --focus-ring: #f08a4b;
+  --prussian: #65b4cf;
+  --sunrise: #f07c3e;
+  --sunrise-strong: #ff9458;
+  --amber: #eab348;
+  --stamp: #2dd49a;
+  --boxwood: #1c212a;
+  --boxwood-border: #2e3542;
+  --error: #f87171;
+  --backdrop: rgba(0, 0, 0, 0.72);
+  --focus-ring: #f07c3e;
 
-  --drafting-pencil-face: #29312f;
-  --drafting-pencil-shade: #343e3a;
-  --drafting-clay-face: #b8572a;
-  --drafting-clay-shade: #8e3f1d;
-  --drafting-hatch: #d9d7cf;
+  /* Dedicated surface roles for clear panel-to-panel contrast */
+  --surface-statusbar: #07080a;
+  --surface-viewport: #0c0e12;
+  --surface-composer: #181c23;
+  --surface-input: #14171d;
+  --surface-input-recessed: #12151b;
+  --surface-user-bubble: #1c212a;
+  --surface-sidebar-active: #161a22;
+  --surface-result-header: #13161c;
+  --surface-pill-track: #0e1015;
+  --border-composer: #2c3340;
+  --text-on-accent-solid: #090a0d;
 
-  --mark-horizon: #68a9bc;
-  --mark-horizon-low: #33697a;
+  --drafting-pencil-face: #232832;
+  --drafting-pencil-shade: #2e3542;
+  --drafting-clay-face: #c46134;
+  --drafting-clay-shade: #964420;
+  --drafting-hatch: #f3f4f6;
 
-  --row-hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --mark-horizon: #65b4cf;
+  --mark-horizon-low: #336c80;
+
+  --row-hover: rgba(255, 255, 255, 0.045);
+  --row-selected: rgba(255, 255, 255, 0.08);
+  --accent-ring: rgba(240, 124, 62, 0.22);
+  --dot-grid: rgba(255, 255, 255, 0.07);
+
+  /* Dark-mode specular highlights + deep ambient elevation */
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-composer:
+    0 14px 36px -8px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-popover:
+    0 12px 32px -4px rgba(0, 0, 0, 0.58),
+    0 4px 10px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-modal:
+    0 28px 72px -12px rgba(0, 0, 0, 0.74),
+    0 10px 28px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-toast:
+    0 12px 32px -6px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* Role map — every row of SPEC §2.5, written as a token composition. */
+/* Role map — every row of SPEC §2.5, composed cleanly from theme tokens. */
 :root {
   --surface-app: var(--margin);
   --surface-sidebar: var(--panel);
   --surface-content: var(--sheet);
+  --surface-result: var(--margin);
   --surface-card: var(--card);
   --surface-popover: var(--card);
   --surface-dialog: var(--sheet);
-  --surface-disabled: var(--margin);
+  --surface-disabled: color-mix(in srgb, var(--margin) 75%, var(--sheet));
   --surface-code: var(--boxwood);
-  --surface-table-head: var(--panel);
-  --surface-table-stripe: color-mix(in srgb, var(--boxwood) 40%, transparent);
+  --surface-table-head: var(--margin);
+  --surface-table-stripe: color-mix(in srgb, var(--boxwood) 32%, transparent);
 
   --border-quiet: var(--hairline);
-  --border-strong: color-mix(in srgb, var(--construction) 60%, transparent);
+  --border-strong: color-mix(in srgb, var(--construction) 45%, var(--hairline));
   --border-code: var(--boxwood-border);
-  --border-warning: color-mix(in srgb, var(--amber) 45%, transparent);
-  --border-danger: color-mix(in srgb, var(--error) 45%, transparent);
+  --border-warning: color-mix(in srgb, var(--amber) 42%, transparent);
+  --border-danger: color-mix(in srgb, var(--error) 42%, transparent);
   --divider: var(--hairline);
 
   --text-primary: var(--ink);
   --text-secondary: var(--construction);
-  --text-muted: color-mix(in srgb, var(--construction) 90%, transparent);
-  --text-on-accent: var(--sheet);
+  --text-muted: color-mix(in srgb, var(--construction) 78%, var(--sheet));
+  --text-on-accent: var(--text-on-accent-solid);
   --text-disabled: color-mix(in srgb, var(--construction) 45%, transparent);
 
-  /* The accent is the sunrise: a golden red between Ember and Sunset Red.
-     Blue (prussian) stays for information only, amber for warnings. */
+  /* Dawn sunrise accent for primary actions and focus; Prussian for technical metadata. */
   --accent: var(--sunrise);
   --accent-hover: var(--sunrise-strong);
   --accent-pressed: color-mix(in srgb, var(--sunrise-strong) 88%, var(--ink));
   --accent-text: var(--sunrise);
-  --accent-tint: color-mix(in srgb, var(--sunrise) 8%, transparent);
-  --accent-tint-strong: color-mix(in srgb, var(--sunrise) 14%, transparent);
+  --accent-tint: color-mix(in srgb, var(--sunrise) 9%, transparent);
+  --accent-tint-strong: color-mix(in srgb, var(--sunrise) 16%, transparent);
   --selection-bg: color-mix(in srgb, var(--sunrise) 22%, transparent);
   --selection-text: var(--ink);
-  /* Selected rows are neutral: the accent bar and focus ring carry the colour,
-     so a selected row never reads as an error. */
-  --row-selected: color-mix(in srgb, var(--ink) 7%, transparent);
   --row-active-bar: var(--sunrise);
 
   --success: var(--stamp);
-  --success-tint: color-mix(in srgb, var(--stamp) 10%, transparent);
+  --success-tint: color-mix(in srgb, var(--stamp) 11%, transparent);
   --warning: var(--amber);
   --warning-line: var(--amber);
-  --warning-tint: color-mix(in srgb, var(--amber) 10%, transparent);
+  --warning-tint: color-mix(in srgb, var(--amber) 11%, transparent);
   --danger: var(--error);
-  --danger-tint: color-mix(in srgb, var(--error) 8%, transparent);
+  --danger-tint: color-mix(in srgb, var(--error) 10%, transparent);
   --info: var(--prussian);
-  --info-tint: color-mix(in srgb, var(--prussian) 8%, transparent);
+  --info-tint: color-mix(in srgb, var(--prussian) 10%, transparent);
 
-  --scrollbar-thumb: var(--hairline);
-  --scrollbar-thumb-hover: var(--construction);
+  --scrollbar-thumb: color-mix(in srgb, var(--construction) 30%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--construction) 55%, transparent);
 
   --hlr-visible: var(--ink);
-  --hlr-hidden: color-mix(in srgb, var(--construction) 80%, transparent);
+  --hlr-hidden: color-mix(in srgb, var(--construction) 78%, transparent);
   --dimension-line: var(--redline);
   --dimension-text: var(--redline-ink);
   --section-hatch: var(--drafting-hatch);
@@ -211,43 +281,37 @@
   --radius-xl: 16px;
   --radius-full: 999px;
 
-  /* Elevation (SPEC §3.5). */
-  --shadow-popover: 0 4px 12px -4px var(--backdrop), 0 1px 2px var(--backdrop);
-  --shadow-card: 0 1px 2px var(--backdrop);
-  --shadow-modal: 0 24px 64px -16px var(--backdrop), 0 8px 24px -8px var(--backdrop);
-  --shadow-toast: 0 8px 24px -8px var(--backdrop);
-
-  /* Motion (SPEC §8.2). */
+  /* Motion (Emil Kowalski precision curves, SPEC §8.2). */
   --motion-instant: 90ms;
-  --motion-fast: 140ms;
-  --motion-base: 200ms;
+  --motion-fast: 150ms;
+  --motion-base: 210ms;
   --motion-panel: 260ms;
-  --motion-slow: 320ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --motion-slow: 340ms;
+  --ease-standard: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Layout (SPEC §4.3). */
-  --sidebar-width: 256px;
-  --sidebar-collapsed-width: 64px;
-  --panel-width: 480px;
+  --sidebar-width: 260px;
+  --sidebar-collapsed-width: 60px;
+  --panel-width: 490px;
   --panel-min-width: 320px;
   --panel-max-width: 720px;
   --panel-overlay-width: 400px;
-  --conversation-header-height: 56px;
-  --panel-header-height: 44px;
-  --statusbar-height: 24px;
+  --conversation-header-height: 52px;
+  --panel-header-height: 48px;
+  --statusbar-height: 26px;
   --chat-column-max: 760px;
-  --composer-max: 820px;
-  --splitter-width: 4px;
-  --splitter-hit-width: 8px;
+  --composer-max: 780px;
+  --splitter-width: 5px;
+  --splitter-hit-width: 10px;
   --thread-padding: var(--space-8);
   --banner-height: 40px;
 
   /* Density (SPEC §3.7): comfortable is the default. */
-  --density-row-height: 40px;
-  --density-table-row-height: 40px;
-  --density-message-gap: 20px;
+  --density-row-height: 38px;
+  --density-table-row-height: 38px;
+  --density-message-gap: 22px;
   --density-panel-padding: 16px;
   --density-font: var(--text-base);
   --density-leading: var(--leading-base);
@@ -256,7 +320,7 @@
 :root[data-density='compact'] {
   --density-row-height: 32px;
   --density-table-row-height: 32px;
-  --density-message-gap: 12px;
+  --density-message-gap: 14px;
   --density-panel-padding: 12px;
   --density-font: var(--text-sm);
   --density-leading: var(--leading-sm);
@@ -264,7 +328,7 @@
 
 @media (max-width: 1359px) {
   :root {
-    --panel-width: 360px;
+    --panel-width: 380px;
   }
 }
 

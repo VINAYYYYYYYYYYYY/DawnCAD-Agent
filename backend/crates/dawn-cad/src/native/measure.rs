@@ -13,6 +13,131 @@ use crate::native::ffi;
 use crate::native::ffi::{FfiError, FfiMeasurement, FfiPublishState, FfiTopology};
 use crate::native::shape::Shape;
 
+/// Measurements of the closest exact face and edge to a supplied point.
+#[derive(Clone, Debug)]
+pub struct FeatureMeasurement {
+    pub face_distance_mm: f64,
+    pub face_area_mm2: f64,
+    pub face_radius_mm: Option<f64>,
+    pub edge_distance_mm: f64,
+    pub edge_length_mm: f64,
+    pub edge_radius_mm: Option<f64>,
+    pub face_index: i32,
+    pub face_kind: &'static str,
+    pub edge_index: i32,
+    pub edge_kind: &'static str,
+}
+
+/// Locate the nearest B-rep face and edge. The point may originate from a display mesh.
+pub fn feature_at_point(
+    shape: &Shape,
+    point: [f64; 3],
+) -> Result<FeatureMeasurement, MeasurementError> {
+    if point
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > 10_000_000.0)
+    {
+        return Err(MeasurementError::new(
+            "the selection point must be finite and within the supported range",
+        ));
+    }
+    let mut result = ffi::FfiFeatureMeasurement::default();
+    let mut error = FfiError::default();
+    // SAFETY: the shape and the output pointers remain live for this call.
+    let status = unsafe {
+        ffi::dawn_cad_feature_at(
+            shape.as_ptr(),
+            point[0],
+            point[1],
+            point[2],
+            &mut result,
+            &mut error,
+        )
+    };
+    if status != ffi::OK
+        || [
+            result.face_distance,
+            result.face_area,
+            result.edge_distance,
+            result.edge_length,
+        ]
+        .iter()
+        .any(|x| !x.is_finite() || *x < 0.0)
+        || result.face_index < 1
+        || result.edge_index < 1
+    {
+        return Err(MeasurementError::new(
+            "the kernel could not identify and measure the nearest face and edge",
+        ));
+    }
+    let radius = |v: f64| {
+        if v.is_finite() && v >= 0.0 {
+            Some(v)
+        } else {
+            None
+        }
+    };
+    Ok(FeatureMeasurement {
+        face_distance_mm: result.face_distance,
+        face_area_mm2: result.face_area,
+        face_radius_mm: radius(result.face_radius),
+        edge_distance_mm: result.edge_distance,
+        edge_length_mm: result.edge_length,
+        edge_radius_mm: radius(result.edge_radius),
+        face_index: result.face_index,
+        face_kind: match result.face_kind {
+            1 => "plane",
+            2 => "cylinder",
+            3 => "sphere",
+            _ => "other",
+        },
+        edge_index: result.edge_index,
+        edge_kind: match result.edge_kind {
+            1 => "line",
+            2 => "circle",
+            _ => "other",
+        },
+    })
+}
+
+/// Count analytic cylindrical faces below a user-specified diameter; faces may be internal or external.
+pub fn cylinder_summary(
+    shape: &Shape,
+    minimum_diameter_mm: f64,
+) -> Result<(usize, usize, Option<f64>), MeasurementError> {
+    if !minimum_diameter_mm.is_finite() || !(0.0..=10_000_000.0).contains(&minimum_diameter_mm) {
+        return Err(MeasurementError::new(
+            "the diameter threshold must be finite and nonnegative",
+        ));
+    }
+    let mut out = ffi::FfiCylinderSummary::default();
+    let mut error = FfiError::default();
+    // SAFETY: shape and both out pointers remain valid for the duration of the call.
+    let status = unsafe {
+        ffi::dawn_cad_cylinders(shape.as_ptr(), minimum_diameter_mm, &mut out, &mut error)
+    };
+    if status != ffi::OK
+        || out.total_faces < 0
+        || out.below_threshold < 0
+        || out.below_threshold > out.total_faces
+        || (out.total_faces > 0
+            && (!out.minimum_diameter.is_finite() || out.minimum_diameter <= 0.0))
+    {
+        return Err(MeasurementError::new(
+            "the kernel could not inspect cylindrical faces",
+        ));
+    }
+    Ok((
+        out.total_faces as usize,
+        out.below_threshold as usize,
+        if out.total_faces > 0 {
+            Some(out.minimum_diameter)
+        } else {
+            None
+        },
+    ))
+}
+
 /// Measure a shape with the exact kernel property and bounds algorithms.
 pub fn measure_shape(shape: &Shape) -> Result<Measurement, MeasurementError> {
     if shape.is_null() {

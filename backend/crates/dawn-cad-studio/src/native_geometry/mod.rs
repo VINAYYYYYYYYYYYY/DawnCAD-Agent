@@ -304,6 +304,134 @@ impl GeometryBackend for NativeGeometryBackend {
         })
     }
 
+    fn compare<'a>(
+        &'a self,
+        design_id: &'a str,
+        query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async move {
+            let Some(baseline) = first_query_value(query, "baseline") else {
+                return Ok(query_refusal(QueryRefusal::Route(vec![
+                    "baseline design id is required".to_owned(),
+                ])));
+            };
+            if !crate::schemas::valid_design_id(&baseline) {
+                return Ok(query_refusal(QueryRefusal::Route(vec![
+                    "baseline must be a sha256 design id".to_owned(),
+                ])));
+            }
+            let service = Arc::clone(&self.design_service);
+            let overlay = match first_query_value(query, "overlay").as_deref() {
+                None | Some("0") => false,
+                Some("1") => true,
+                _ => {
+                    return Ok(query_refusal(QueryRefusal::Route(vec![
+                        "overlay must be 0 or 1".to_owned(),
+                    ])));
+                }
+            };
+            let current = design_id.to_owned();
+            let selected = current.clone();
+            let before = baseline.clone();
+            match tokio::task::spawn_blocking(move || {
+                service.compare_solids(&before, &selected, overlay)
+            })
+            .await
+            {
+                Ok(Ok(([before, after, common], distance, differences))) => Ok(json_response(
+                    200,
+                    &serde_json::json!({
+                        "baseline_id": baseline, "design_id": current, "baseline_volume_mm3": before,
+                        "current_volume_mm3": after, "common_volume_mm3": common,
+                        "removed_volume_mm3": (before - common).max(0.0), "added_volume_mm3": (after - common).max(0.0),
+                        "minimum_distance_mm": distance,
+                        "difference_meshes": differences.map(|[removed, added]| {
+                            let mesh = |value: Option<dawn_cad::MeshData>| value.map(|m| serde_json::json!({"positions": m.positions, "normals": m.normals, "indices": m.indices, "deflection_mm": m.deflection_mm}));
+                            serde_json::json!({"removed": mesh(removed), "added": mesh(added)})
+                        }),
+                        "measured_by": "OpenCascade", "coordinates": "stored"
+                    }),
+                )),
+                Ok(Err(error)) => Ok(design_failure(&error, Some(current))),
+                Err(_) => Ok(internal_failure()),
+            }
+        })
+    }
+
+    fn feature<'a>(
+        &'a self,
+        design_id: &'a str,
+        query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async move {
+            let mut point = [0.0; 3];
+            for (index, key) in ["x", "y", "z"].iter().enumerate() {
+                let value = first_query_value(query, key).and_then(|text| text.parse::<f64>().ok());
+                match value {
+                    Some(v) if v.is_finite() && v.abs() <= 10_000_000.0 => point[index] = v,
+                    _ => {
+                        return Ok(query_refusal(QueryRefusal::Route(vec![format!(
+                            "{key} must be a finite coordinate within +/-10000000 mm"
+                        )])));
+                    }
+                }
+            }
+            let service = Arc::clone(&self.design_service);
+            let id = design_id.to_owned();
+            let selected = id.clone();
+            match tokio::task::spawn_blocking(move || service.feature_at(&selected, point)).await {
+                Ok(Ok(m)) => Ok(json_response(
+                    200,
+                    &serde_json::json!({"design_id": id, "point_mm": point, "measured_by": "OpenCascade",
+                        "face": {"index": m.face_index, "kind": m.face_kind, "distance_mm": m.face_distance_mm, "area_mm2": m.face_area_mm2, "radius_mm": m.face_radius_mm},
+                        "edge": {"index": m.edge_index, "kind": m.edge_kind, "distance_mm": m.edge_distance_mm, "length_mm": m.edge_length_mm, "radius_mm": m.edge_radius_mm}
+                    }),
+                )),
+                Ok(Err(error)) => Ok(design_failure(&error, Some(id))),
+                Err(_) => Ok(internal_failure()),
+            }
+        })
+    }
+
+    fn manufacturing<'a>(
+        &'a self,
+        design_id: &'a str,
+        query: Option<&'a str>,
+    ) -> BackendFuture<'a, Result<WorkerResponse, BackendError>> {
+        Box::pin(async move {
+            let diameter =
+                first_query_value(query, "diameter").and_then(|text| text.parse::<f64>().ok());
+            let Some(diameter) =
+                diameter.filter(|v| v.is_finite() && (0.0..=10_000_000.0).contains(v))
+            else {
+                return Ok(query_refusal(QueryRefusal::Route(vec![
+                    "diameter must be a finite number between 0 and 10000000 mm".to_owned(),
+                ])));
+            };
+            let service = Arc::clone(&self.design_service);
+            let id = design_id.to_owned();
+            let selected = id.clone();
+            match tokio::task::spawn_blocking(move || {
+                service.manufacturing_screen(&selected, diameter)
+            })
+            .await
+            {
+                Ok(Ok((measurement, (total, below, minimum)))) => {
+                    let size = std::array::from_fn::<_, 3, _>(|i| {
+                        measurement.bounds.max_mm[i] - measurement.bounds.min_mm[i]
+                    });
+                    Ok(json_response(
+                        200,
+                        &serde_json::json!({"design_id": id, "measured_by": "OpenCascade", "size_mm": size, "solid_count": measurement.solid_count,
+                        "diameter_threshold_mm": diameter, "cylindrical_faces": total, "faces_below_threshold": below, "smallest_cylinder_diameter_mm": minimum}),
+                    ))
+                }
+                Ok(Err(error)) => Ok(design_failure(&error, Some(id))),
+                Err(_) => Ok(internal_failure()),
+            }
+        })
+    }
+
     fn open_design<'a>(
         &'a self,
         design_id: &'a str,

@@ -48,8 +48,8 @@ const CHANNEL_BACKEND_LOG = 'dawncad:get-backend-log';
 const APP_ID = 'dev.dawncad.studio';
 const WINDOW_WIDTH = 1280;
 const WINDOW_HEIGHT = 820;
-const MIN_WINDOW_WIDTH = 1024;
-const MIN_WINDOW_HEIGHT = 640;
+const MIN_WINDOW_WIDTH = 640;
+const MIN_WINDOW_HEIGHT = 480;
 const LOG_READ_BYTES = 256 * 1024;
 
 let backendProcess = null;

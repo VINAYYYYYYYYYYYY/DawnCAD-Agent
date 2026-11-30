@@ -957,6 +957,10 @@ def main() -> int:
         checked += 1
         oracle_document = normalise(json.loads(oracle_body))
         native_document = normalise(json.loads(native_body))
+        # Native import adds kernel inspection properties; the Python worker's
+        # view-only contract remains the parity baseline for shared fields.
+        for key in ("valid", "volume_mm3", "surface_area_mm2", "centroid_mm"):
+            native_document.pop(key, None)
         if native_status != oracle_status or canonical(oracle_document) != canonical(
             native_document
         ):

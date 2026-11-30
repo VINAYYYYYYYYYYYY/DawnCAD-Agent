@@ -20,6 +20,7 @@ import {
 import { shortId } from '../../lib/ids';
 import { BUILD_STATUS_LABELS, deriveBuildRows } from '../../state/journal';
 import type { BuildRow, BuildStatus } from '../../state/journal';
+import { AnimatedNumber } from '../shared/AnimatedNumber';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
@@ -331,19 +332,25 @@ export function BuildsScreen(props: BuildsScreenProps) {
               <section className="builds-kpis" aria-label="Build summary from journal rows">
                 <div className="builds-kpi">
                   <div className="builds-kpi__label">Builds</div>
-                  <div className="builds-kpi__value">{formatCount(kpis.total)}</div>
+                  <div className="builds-kpi__value">
+                    <AnimatedNumber value={kpis.total} />
+                  </div>
                   <div className="builds-kpi__meta">
                     {formatCount(kpis.running)} running · {formatCount(kpis.byStatus.unknown)} unknown
                   </div>
                 </div>
-                <div className="builds-kpi">
+                <div className="builds-kpi builds-kpi--success">
                   <div className="builds-kpi__label">Verified</div>
-                  <div className="builds-kpi__value">{formatCount(kpis.verified)}</div>
+                  <div className="builds-kpi__value">
+                    <AnimatedNumber value={kpis.verified} />
+                  </div>
                   <div className="builds-kpi__meta">design.checked with verified: true</div>
                 </div>
-                <div className="builds-kpi">
+                <div className="builds-kpi builds-kpi--danger">
                   <div className="builds-kpi__label">Failed</div>
-                  <div className="builds-kpi__value">{formatCount(kpis.failed)}</div>
+                  <div className="builds-kpi__value">
+                    <AnimatedNumber value={kpis.failed} />
+                  </div>
                   <div className="builds-kpi__meta">
                     {formatCount(kpis.checksFailed)} checks failed ·{' '}
                     {formatCount(kpis.buildFailed)} build failed

@@ -1,0 +1,341 @@
+/* Engineering workbench — framed 3D stage + distinct right tool inspector. */
+
+.engineering-workbench {
+  min-width: 0;
+  background: var(--surface-content);
+}
+
+.engineering-header {
+  flex-wrap: wrap;
+}
+
+.engineering-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface-result-header);
+  font-size: var(--text-sm);
+}
+
+.engineering-select,
+.engineering-content input,
+.engineering-content select,
+.engineering-content textarea {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  font: inherit;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.engineering-select:hover,
+.engineering-content input:hover,
+.engineering-content select:hover,
+.engineering-content textarea:hover {
+  border-color: var(--border-strong);
+}
+
+.engineering-select:focus-visible,
+.engineering-content input:focus-visible,
+.engineering-content select:focus-visible,
+.engineering-content textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.engineering-source .engineering-select {
+  flex: 1;
+}
+
+.engineering-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 430px);
+  flex: 1;
+  min-height: 0;
+}
+
+.engineering-view {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-content);
+}
+
+.engineering-view > .view3d {
+  height: 100%;
+}
+
+.engineering-view .view3d__stage {
+  min-height: 0;
+}
+
+/* Distinct right-hand tools pane */
+.engineering-tools {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--divider);
+  background: var(--surface-result);
+}
+
+.engineering-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface-result-header);
+}
+
+.engineering-tabs button {
+  flex: none;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.engineering-tabs button:hover {
+  background: var(--row-hover);
+  color: var(--text-primary);
+}
+
+.engineering-tabs button[aria-pressed='true'] {
+  background: var(--surface-card);
+  border-color: var(--border-quiet);
+  box-shadow: var(--shadow-control);
+  color: var(--text-primary);
+}
+
+.engineering-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5) var(--space-6);
+  font-size: var(--text-sm);
+}
+
+.engineering-content section {
+  min-width: 0;
+}
+
+.engineering-content h2 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.engineering-content h3 {
+  margin: var(--space-4) 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.engineering-content label {
+  display: block;
+  margin-top: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.engineering-content label input,
+.engineering-content label select,
+.engineering-content > section > select,
+.engineering-content textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.engineering-content ul {
+  padding-left: var(--space-6);
+  list-style: disc;
+}
+
+.engineering-content li {
+  margin-top: var(--space-3);
+}
+
+.engineering-note {
+  margin: var(--space-4) 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.engineering-facts {
+  display: grid;
+  gap: 0;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+
+.engineering-facts > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--divider);
+}
+
+.engineering-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.engineering-facts dt {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.engineering-facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.engineering-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.engineering-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.engineering-table-wrap th,
+.engineering-table-wrap td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.engineering-table-wrap tr:last-child td {
+  border-bottom: 0;
+}
+
+.engineering-stack {
+  display: grid;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.engineering-stack fieldset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+
+.engineering-stack fieldset label {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.engineering-stack fieldset button {
+  align-self: end;
+  color: var(--accent-text);
+  text-align: left;
+  font-size: var(--text-xs);
+}
+
+.engineering-result {
+  margin-top: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.engineering-difference-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: var(--space-3) 0;
+  font-size: var(--text-xs);
+}
+
+.engineering-difference-legend span:first-child {
+  color: var(--success);
+}
+
+.engineering-difference-legend span:last-child {
+  color: var(--danger);
+}
+
+.engineering-screening {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--divider);
+}
+
+.engineering-screening__bounds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.engineering-empty {
+  padding: var(--space-8);
+  color: var(--text-secondary);
+}
+
+.engineering-section .section-view {
+  min-height: 360px;
+}
+
+@media (max-width: 1199px) {
+  .engineering-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+  }
+
+  .engineering-tools {
+    border-left: 0;
+    border-top: 1px solid var(--divider);
+  }
+}
+
+@media (max-width: 700px) {
+  .engineering-view .view3d__gesture-hint {
+    display: none;
+  }
+}

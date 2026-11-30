@@ -1,7 +1,9 @@
+import { ArrowUpRight } from 'lucide-react';
+
 import { SunMark } from '../shared/BrandMarks';
-import { Button } from '../shared/Button';
 
 export interface StarterPrompt {
+  tag: string;
   title: string;
   detail: string;
   prompt: string;
@@ -9,24 +11,28 @@ export interface StarterPrompt {
 
 export const STARTER_PROMPTS: readonly StarterPrompt[] = [
   {
+    tag: 'Bracket',
     title: 'Size an L-bracket',
     detail: 'A 200 N bracket with two ⌀8 mm mounting holes.',
     prompt:
       'Size an L-bracket for a 200 N downward load, 60 mm wide, 45 mm tall, 40 mm deep, 6 mm wall, with two ⌀8 mm mounting holes. State assumptions.',
   },
   {
+    tag: 'Shaft',
     title: 'Stepped shaft',
     detail: 'Three diameters with a 1 mm shoulder relief.',
     prompt:
       'Design a stepped shaft with a 12 mm input section, a 20 mm bearing seat and a 10 mm output, 120 mm overall. Include a 1 mm shoulder relief.',
   },
   {
+    tag: 'Enclosure',
     title: 'Housing envelope',
     detail: 'Walls, a lid and four M3 bosses.',
     prompt:
       'Give me a 120 × 80 × 55 mm housing envelope with 4 mm walls, a 3 mm lid, and four M3 bosses. Report the measured envelope and volume.',
   },
   {
+    tag: 'Export',
     title: 'STEP hand-off',
     detail: 'List the real artifacts and export formats.',
     prompt:
@@ -39,20 +45,21 @@ export interface EmptyThreadProps {
 }
 
 /**
- * The empty conversation: what Dawn CAD can do and four prompt starters that only
- * fill the composer (SPEC §5.3). A missing CAD tool is shown once, on the
- * composer's CAD chip, not repeated here.
+ * The empty conversation: Dawn mark, calm engineering lead and four starter
+ * specifications that fill the composer without spending a turn.
  */
 export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
   return (
     <div className="chat-empty">
-      <SunMark size={88} animation="rise" className="chat-empty__sun" />
-      <h2 className="chat-empty__title">How can I help?</h2>
-      <p className="chat-empty__text">
-        Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has
-        built something.
-      </p>
-      <Button onClick={() => document.querySelector<HTMLElement>('[data-composer-input]')?.focus()}>Ask Dawn</Button>
+      <div className="chat-empty__hero">
+        <SunMark size={76} animation="rise" className="chat-empty__sun" />
+        <span className="chat-empty__eyebrow">CAD AGENT</span>
+        <h2 className="chat-empty__title">How can I help?</h2>
+        <p className="chat-empty__text">
+          Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has
+          built something.
+        </p>
+      </div>
       <div className="chat-suggestions">
         {STARTER_PROMPTS.map((starter) => (
           <button
@@ -61,6 +68,10 @@ export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
             className="chat-suggestion"
             onClick={() => onUsePrompt?.(starter.prompt)}
           >
+            <span className="chat-suggestion__top">
+              <span className="chat-suggestion__tag">{starter.tag}</span>
+              <ArrowUpRight className="chat-suggestion__arrow" size={14} strokeWidth={1.75} aria-hidden="true" />
+            </span>
             <span className="chat-suggestion__title">{starter.title}</span>
             <span className="chat-suggestion__detail">{starter.detail}</span>
           </button>

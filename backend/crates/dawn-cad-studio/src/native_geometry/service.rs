@@ -150,6 +150,10 @@ pub struct ImportedView {
     pub solids: usize,
     /// The display warnings.
     pub warnings: Vec<String>,
+    /// Kernel validity, when the check completed.
+    pub valid: Option<bool>,
+    /// Exact solid properties, when available for a valid solid.
+    pub measured: Option<dawn_cad::Measurement>,
 }
 
 /// Every provider-reported fact about one design, plus the display view.
@@ -1420,7 +1424,7 @@ impl NativeDesignService {
                 detail: "the file does not start with an ISO-10303-21 header".to_owned(),
             });
         }
-        let view = self.import_bytes(bytes).map_err(|error| {
+        let view = self.import_bytes(bytes, true).map_err(|error| {
             let (code, message) = match error.code() {
                 "payload_too_large" => (
                     "payload_too_large",
@@ -1539,6 +1543,138 @@ impl NativeDesignService {
             dawn_cad::DEFAULT_SECTION_CHORD_TOLERANCE_MM,
         )
         .map_err(drawing_error)
+    }
+
+    /// Compare the volume of two valid single-solid STEP artifacts in their stored coordinates.
+    pub fn compare_solids(
+        &self,
+        baseline: &str,
+        current: &str,
+        overlay: bool,
+    ) -> Result<([f64; 3], Option<f64>, Option<[Option<MeshData>; 2]>), DesignError> {
+        let _guard = self.geometry.lock().map_err(|_| {
+            DesignError::Journal("the design geometry lock was poisoned".to_owned())
+        })?;
+        let left = self.imported_shape(baseline)?;
+        let right = self.imported_shape(current)?;
+        let measure = |shape: &dawn_cad::Shape| -> Result<f64, DesignError> {
+            let result = dawn_cad::measure_shape(shape).map_err(|_| {
+                DesignError::Rejected("the kernel could not measure a design".to_owned())
+            })?;
+            if !result.valid
+                || result.solid_count != 1
+                || !result.volume_mm3.is_finite()
+                || result.volume_mm3 <= 0.0
+            {
+                return Err(DesignError::Rejected(
+                    "comparison requires valid single-solid designs with positive finite volume"
+                        .to_owned(),
+                ));
+            }
+            Ok(result.volume_mm3)
+        };
+        let before = measure(&left)?;
+        let after = measure(&right)?;
+        let common = dawn_cad::common_volume(&left, &right).map_err(|_| {
+            DesignError::Rejected("the geometry kernel could not compare these designs".to_owned())
+        })?;
+        let epsilon = before.max(after) * 1e-7;
+        if common > before.min(after) + epsilon {
+            return Err(DesignError::Rejected(
+                "the geometry comparison returned inconsistent volumes".to_owned(),
+            ));
+        }
+        // Distance is meaningful as clearance only when the common volume is zero.
+        // Do not turn an unsuccessful distance computation into a zero clearance.
+        let distance = if common == 0.0 {
+            dawn_cad::shape_distance(&left, &right).ok()
+        } else {
+            None
+        };
+        let differences = if overlay {
+            let mesh_difference = |a: &dawn_cad::Shape,
+                                   b: &dawn_cad::Shape|
+             -> Result<Option<MeshData>, DesignError> {
+                let shape = dawn_cad::difference_shape(a, b).map_err(|_| {
+                    DesignError::Rejected(
+                        "the kernel could not compute the difference geometry".to_owned(),
+                    )
+                })?;
+                let topology = dawn_cad::topology(&shape).map_err(|_| {
+                    DesignError::Rejected(
+                        "the difference geometry could not be inspected".to_owned(),
+                    )
+                })?;
+                if topology.solids == 0 {
+                    return Ok(None);
+                }
+                let options = dawn_cad::MeshOptions {
+                    max_vertices: 50_000,
+                    max_triangles: 100_000,
+                    ..Default::default()
+                };
+                dawn_cad::tessellate(&shape, options)
+                    .map(Some)
+                    .map_err(|_| {
+                        DesignError::Rejected(
+                            "the difference geometry could not be displayed within the mesh limits"
+                                .to_owned(),
+                        )
+                    })
+            };
+            Some([
+                mesh_difference(&left, &right)?,
+                mesh_difference(&right, &left)?,
+            ])
+        } else {
+            None
+        };
+        Ok((
+            [before, after, common.min(before).min(after)],
+            distance,
+            differences,
+        ))
+    }
+
+    /// Measure the nearest exact face and edge of a stored STEP artifact.
+    pub fn feature_at(
+        &self,
+        design_id: &str,
+        point: [f64; 3],
+    ) -> Result<dawn_cad::FeatureMeasurement, DesignError> {
+        let _guard = self.geometry.lock().map_err(|_| {
+            DesignError::Journal("the design geometry lock was poisoned".to_owned())
+        })?;
+        let shape = self.imported_shape(design_id)?;
+        dawn_cad::feature_at_point(&shape, point).map_err(|_| {
+            DesignError::Rejected(
+                "the kernel could not measure the nearest face and edge".to_owned(),
+            )
+        })
+    }
+
+    /// Screen exact solid bounds and analytic cylindrical faces against an explicit diameter.
+    pub fn manufacturing_screen(
+        &self,
+        design_id: &str,
+        diameter: f64,
+    ) -> Result<(dawn_cad::Measurement, (usize, usize, Option<f64>)), DesignError> {
+        let _guard = self.geometry.lock().map_err(|_| {
+            DesignError::Journal("the design geometry lock was poisoned".to_owned())
+        })?;
+        let shape = self.imported_shape(design_id)?;
+        let measured = dawn_cad::measure_shape(&shape).map_err(|_| {
+            DesignError::Rejected("the kernel could not measure the solid".to_owned())
+        })?;
+        if !measured.valid || measured.solid_count == 0 {
+            return Err(DesignError::Rejected(
+                "manufacturing screening requires a valid solid".to_owned(),
+            ));
+        }
+        let cylinders = dawn_cad::cylinder_summary(&shape, diameter).map_err(|_| {
+            DesignError::Rejected("the kernel could not screen cylindrical faces".to_owned())
+        })?;
+        Ok((measured, cylinders))
     }
 
     /// The exact shape of a stored design's provider STEP artifact.
@@ -1728,7 +1864,7 @@ impl NativeDesignService {
         provider_name: &str,
         build: &ProviderBuild,
     ) -> Result<ImportedView, DesignError> {
-        match self.import_bytes(build.step_bytes()) {
+        match self.import_bytes(build.step_bytes(), false) {
             Ok(view) => Ok(view),
             Err(error) => {
                 let reason = format!(
@@ -1749,7 +1885,7 @@ impl NativeDesignService {
     }
 
     fn import_stored_view(&self, bytes: &[u8]) -> Result<ImportedView, DesignError> {
-        self.import_bytes(bytes).map_err(|error| {
+        self.import_bytes(bytes, false).map_err(|error| {
             DesignError::Rejected(format!(
                 "the stored STEP artifact could not be imported: {}",
                 error.message()
@@ -1757,7 +1893,11 @@ impl NativeDesignService {
         })
     }
 
-    fn import_bytes(&self, bytes: &[u8]) -> Result<ImportedView, dawn_cad::StepImportError> {
+    fn import_bytes(
+        &self,
+        bytes: &[u8],
+        inspect: bool,
+    ) -> Result<ImportedView, dawn_cad::StepImportError> {
         let outcome = dawn_cad::import_step_view(
             bytes,
             StepImportOptions {
@@ -1765,7 +1905,25 @@ impl NativeDesignService {
                 ..StepImportOptions::default()
             },
         )?;
+        let valid = if inspect {
+            outcome.shape.is_valid().ok()
+        } else {
+            None
+        };
+        let measured = if inspect && valid == Some(true) && outcome.solids > 0 {
+            dawn_cad::measure_shape(&outcome.shape).ok().filter(|m| {
+                m.volume_mm3.is_finite()
+                    && m.volume_mm3 >= 0.0
+                    && m.surface_area_mm2.is_finite()
+                    && m.surface_area_mm2 >= 0.0
+                    && m.centroid_mm.iter().all(|value| value.is_finite())
+            })
+        } else {
+            None
+        };
         Ok(ImportedView {
+            valid,
+            measured,
             mesh: outcome.mesh,
             bounds: outcome.bounds,
             solids: outcome.solids,

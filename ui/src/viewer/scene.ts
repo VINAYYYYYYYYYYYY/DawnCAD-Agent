@@ -43,6 +43,7 @@ import {
 import type { Material } from 'three';
 
 import type { Bounds } from '../api/types';
+import type { DifferenceMeshes } from '../api/design';
 import type { SectionPlane } from '../lib/ids';
 import {
   VIEWER_FOV_DEG,
@@ -102,6 +103,7 @@ export interface ViewerHandle {
   setSelected?(selected: boolean): void;
   /** Tint these triangle ranges (`[first triangle, count]`) as selected. */
   setHighlightRanges?(ranges: readonly (readonly [number, number])[] | null): void;
+  setDifferenceMeshes?(meshes: DifferenceMeshes | null): void;
   /** The index of the triangle under the pointer, or null. */
   pickTriangle?(clientX: number, clientY: number): number | null;
   setGrid(visible: boolean): void;
@@ -217,13 +219,15 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   const axesGroup = new Group();
   const sectionGroup = new Group();
   const measureGroup = new Group();
-  root.add(gridGroup, axesGroup, sectionGroup, measureGroup);
+  const differenceGroup = new Group();
+  root.add(gridGroup, axesGroup, sectionGroup, measureGroup, differenceGroup);
 
   let renderMode = options.renderMode;
   let showGrid = options.grid;
   let showAxes = options.axes;
   let showEdges = options.edges;
   let section = options.section ?? null;
+  let differenceActive = false;
 
   let meshGeometry = new BufferGeometry();
   let faceMesh: Mesh | null = null;
@@ -406,6 +410,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   function faceMaterialFor(mode: RenderMode): MeshStandardMaterial | MeshLambertMaterial {
     if (mode === 'flat') {
       return new MeshLambertMaterial({
+        transparent: differenceActive, opacity: differenceActive ? 0.25 : 1, depthWrite: !differenceActive,
         color: tokenColor(canvas, selected ? '--accent' : '--drafting-pencil-face', 0xf1ead9),
         emissive: tokenColor(canvas, '--drafting-pencil-shade', 0xe4dcc7),
         emissiveIntensity: 0.12,
@@ -415,6 +420,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       });
     }
     return new MeshStandardMaterial({
+      transparent: differenceActive, opacity: differenceActive ? 0.25 : 1, depthWrite: !differenceActive,
       color: tokenColor(canvas, selected ? '--accent' : '--drafting-clay-face', 0xc98f6b),
       roughness: 1,
       metalness: 0,
@@ -802,6 +808,22 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     setHighlightRanges(ranges) {
       highlightRanges = ranges && ranges.length > 0 ? ranges : null;
       applyHighlight();
+      render();
+    },
+    setDifferenceMeshes(meshes) {
+      clearGroup(differenceGroup);
+      differenceActive = meshes !== null;
+      applyHighlight();
+      if (meshes) for (const [key, token, fallback] of [['added', '--success', 0x48855e], ['removed', '--danger', 0xb5533d]] as const) {
+        const part = meshes[key];
+        if (!part) continue;
+        const geometry = new BufferGeometry();
+        geometry.setAttribute('position', new Float32BufferAttribute(Float32Array.from(part.positions), 3));
+        geometry.setAttribute('normal', new Float32BufferAttribute(Float32Array.from(part.normals), 3));
+        geometry.setIndex(part.indices);
+        const material = new MeshStandardMaterial({ color: tokenColor(canvas, token, fallback), roughness: 0.8, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+        differenceGroup.add(new Mesh(geometry, material));
+      }
       render();
     },
     pickTriangle(clientX, clientY) {

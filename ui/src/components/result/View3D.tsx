@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { DesignResult, DesignViewParts } from '../../api/types';
+import type { DifferenceMeshes } from '../../api/design';
 import { formatCount, formatDimension, formatMeasuredBy } from '../../lib/format';
 import type { SectionPlane } from '../../lib/ids';
 import { cadDisplayName } from '../../lib/providerNames';
@@ -42,6 +43,8 @@ export interface View3DProps {
   section?: View3DSection | null | undefined;
   /** Opens the export dialog with this design preselected. */
   onOpenExport?: (() => void) | undefined;
+  differenceMeshes?: DifferenceMeshes | null | undefined;
+  onFeaturePick?: ((point: [number, number, number]) => void) | undefined;
 }
 
 type ViewerStatus = 'loading' | 'ready' | 'error';
@@ -64,7 +67,7 @@ function messageOf(error: unknown): string {
 }
 
 /** Three.js rendering of the backend's display mesh (SPEC §5.5.1). */
-export function View3D({ design, section = null, onOpenExport }: View3DProps) {
+export function View3D({ design, section = null, onOpenExport, differenceMeshes = null, onFeaturePick }: View3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<ViewerHandle | null>(null);
   const [status, setStatus] = useState<ViewerStatus>('loading');
@@ -107,6 +110,11 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   cameraChangeRef.current = () => publishLabel(measurementRef.current);
 
   tapRef.current = (clientX, clientY) => {
+    if (onFeaturePick) {
+      const point = viewerRef.current?.pick(clientX, clientY);
+      if (point) onFeaturePick([point.x, point.y, point.z]);
+      return;
+    }
     if (!measureActive) {
       // A click on the model selects its part; a click on empty space clears.
       const parts = design.view.parts;
@@ -218,6 +226,9 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
     viewerRef.current?.setSelected?.(selected);
   }, [selected, status, renderMode]);
 
+  useEffect(() => { viewerRef.current?.setDifferenceMeshes?.(differenceMeshes); }, [differenceMeshes, status, renderMode]);
+  useEffect(() => { if (onFeaturePick) { setMeasureActive(false); clearMeasurement(); } }, [Boolean(onFeaturePick)]);
+
   // A multi-part design carries which part each run of triangles belongs to:
   // the selected part (or the part of a selected feature) is tinted.
   const selectedPart = selectedPartIndex(selection, design.design_id);
@@ -261,6 +272,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
   }
 
   function toggleMeasure(): void {
+    if (onFeaturePick) return;
     if (measureActive) {
       setMeasureActive(false);
       clearMeasurement();
@@ -487,7 +499,7 @@ export function View3D({ design, section = null, onOpenExport }: View3DProps) {
           size="sm"
           className="view3d__tool"
           active={measureActive}
-          disabled={disabled}
+          disabled={disabled || Boolean(onFeaturePick)}
           aria-pressed={measureActive}
           tooltip="Measure two points on the mesh"
           onClick={toggleMeasure}

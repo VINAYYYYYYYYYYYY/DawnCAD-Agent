@@ -1,3 +1,4 @@
+import { Separator } from '@base-ui/react/separator';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   Boxes,
@@ -303,7 +304,7 @@ export function Sidebar(props: SidebarProps) {
           className="sidebar__collapse"
           label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           icon={collapsed ? PanelLeftOpen : PanelLeftClose}
-          size="sm"
+          size="md"
           shortcut="mod+b"
           onClick={onToggleCollapse}
         />
@@ -441,7 +442,7 @@ export function Sidebar(props: SidebarProps) {
             <span className="sidebar__nav-label">Playground</span>
           </button>
         </div>
-        <div className="sidebar__divider" />
+        <Separator className="sidebar__divider" />
         <div className="sidebar__nav">
           <button
             type="button"

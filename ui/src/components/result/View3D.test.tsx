@@ -56,6 +56,15 @@ afterEach(() => {
 });
 
 describe('the 3D result viewer', () => {
+  it('passes a clicked mesh point to exact feature inspection and disables the mesh ruler', () => {
+    const onFeaturePick = vi.fn();
+    handle.pick.mockReturnValue({ x: 2, y: 3, z: 4 });
+    render(<View3D design={makeDesign()} onFeaturePick={onFeaturePick} />);
+    expect(screen.getByRole('button', { name: 'Measure' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reset view' })).toBeEnabled();
+    act(() => captured?.onTap?.(20, 20));
+    expect(onFeaturePick).toHaveBeenCalledWith([2, 3, 4]);
+  });
   it('mounts one focusable canvas with provenance and the full toolbar', () => {
     render(<View3D design={makeDesign()} />);
     const canvas = screen.getByRole('img', { name: /OpenCascade import/ });
