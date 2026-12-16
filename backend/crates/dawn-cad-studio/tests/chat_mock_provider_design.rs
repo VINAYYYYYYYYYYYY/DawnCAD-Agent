@@ -913,10 +913,11 @@ async fn a_repair_that_is_still_unverified_never_claims_verified() {
     server.stop().await;
 }
 
-/// A script the builder refuses: a helix is a valid DesignIntent step, but
-/// the Studio OCP compiler does not support it.
+/// A script the builder refuses: an XZ rectangle spanning x < 0 crosses the
+/// Z revolution axis, so it is a contract-valid DesignIntent step that the
+/// Studio OCCT compiler refuses at build time.
 fn refused_script() -> &'static str {
-    r#"{"script":{"summary":"a shaft with a helix","components":[{"name":"shaft","steps":[{"op":"sketch","plane":"XY","profile":"circle","diameter":10},{"op":"extrude","length":20},{"op":"helix","diameter":10,"pitch":2,"length":10}]}]}}"#
+    r#"{"script":{"summary":"a wheel crossing the revolution axis","components":[{"name":"wheel","steps":[{"op":"sketch","plane":"XZ","profile":"rectangle","width":4,"height":5,"x":-2},{"op":"revolve"}]}]}}"#
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

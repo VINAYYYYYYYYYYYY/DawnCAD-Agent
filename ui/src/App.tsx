@@ -27,6 +27,8 @@ import { getHealth } from './api/health';
 import { importStep } from './api/import';
 import { previewPrimitive } from './api/preview';
 import { saveProviderKey, saveProviderOptions } from './api/settings';
+import { getStorageSnapshot, pruneStorageArtifacts } from './api/state';
+import type { StoragePruneResult, StorageSnapshot } from './api/state';
 import { formatApiError } from './api/errors';
 import { pageOrigin } from './api/connection';
 import type {
@@ -51,6 +53,7 @@ import { isLocalProviderId, providerDisplayName } from './lib/providerNames';
 import { providerReadiness } from './lib/providerReadiness';
 import { modelCatalogNeedsConsent } from './lib/modelCatalog';
 import {
+  CURRENT_SAFETY_DISCLAIMER_VERSION,
   PANEL_DEFAULT_WIDTH,
   applyAppearance,
   installSystemThemeListener,
@@ -106,6 +109,7 @@ import {
 } from './components/exports/ExportWorkspace';
 import type { ExportReceipt } from './components/exports/export-types';
 import { Confirm } from './components/shared/Confirm';
+import { SafetyDisclaimerDialog } from './components/shared/SafetyDisclaimerDialog';
 import { LazyBoundary } from './components/shared/LazyBoundary';
 import { Skeleton } from './components/shared/Skeleton';
 import { ToastHost, toastError, toastInfo, toastSuccess, toastWarning } from './components/shared/Toast';
@@ -132,6 +136,20 @@ type ConfirmState =
   | { kind: 'clear-history' }
   | { kind: 'disconnect' }
   | null;
+
+type PendingSafetyAction =
+  | { kind: 'turn'; conversationId: string }
+  | {
+      kind: 'preview';
+      primitiveKind: 'box' | 'cylinder' | 'sphere';
+      parameters: Record<string, number>;
+    }
+  | { kind: 'primitive-export'; request: PrimitiveRequest; format: ExportFormat }
+  | {
+      kind: 'open-handoff';
+      primitiveKind: 'box' | 'cylinder' | 'sphere';
+      parameters: Record<string, number>;
+    };
 
 interface ManualPanel {
   designId: string;
@@ -199,7 +217,20 @@ export default function App() {
   const [primitiveReceipt, setPrimitiveReceipt] = useState<ExportReceipt | null>(null);
   const [primitiveExporting, setPrimitiveExporting] = useState(false);
   const [primitiveError, setPrimitiveError] = useState<string | null>(null);
+  const [dataStorage, setDataStorage] = useState<StorageSnapshot | null>(null);
+  const [dataStorageLoading, setDataStorageLoading] = useState(false);
+  const [dataStorageError, setDataStorageError] = useState<string | null>(null);
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const pendingSafetyAction = useRef<PendingSafetyAction | null>(null);
   const previewController = useRef<AbortController | null>(null);
+
+  const safetyAccepted = (): boolean =>
+    usePreferences.getState().safetyDisclaimerVersion === CURRENT_SAFETY_DISCLAIMER_VERSION;
+
+  const requestSafetyAcceptance = (action: PendingSafetyAction): void => {
+    pendingSafetyAction.current = action;
+    setSafetyOpen(true);
+  };
 
   const narrow = useMediaQuery('(max-width: 1199px)');
   const windowWidth = useWindowWidth();
@@ -329,6 +360,7 @@ export default function App() {
     if (boot !== 'ready') return;
     startHealthPoller();
     startJournalPoller();
+    void usePreferences.getState().hydrateFromBackend();
     if (!useConversations.getState().loaded && !useConversations.getState().loading) {
       void loadConversations();
     }
@@ -503,6 +535,47 @@ export default function App() {
     void settingsQuery.refetch();
   };
 
+  const refreshStorage = async (): Promise<void> => {
+    setDataStorageLoading(true);
+    setDataStorageError(null);
+    try {
+      const snapshot = await getStorageSnapshot();
+      setDataStorage(snapshot);
+    } catch (error) {
+      setDataStorageError(formatApiError(error));
+    } finally {
+      setDataStorageLoading(false);
+    }
+  };
+
+  const pruneStorage = async (
+    keepLatest: number,
+    dryRun: boolean,
+  ): Promise<StoragePruneResult | null> => {
+    setDataStorageError(null);
+    try {
+      const result = await pruneStorageArtifacts({
+        keep_latest: keepLatest,
+        dry_run: dryRun,
+      });
+      setDataStorage(result.storage);
+      if (!dryRun) {
+        toastSuccess(
+          `Reclaimed ${formatBytes(result.reclaimed_bytes)} from ${result.removed_blobs} binary artifacts`,
+        );
+      }
+      return result;
+    } catch (error) {
+      setDataStorageError(formatApiError(error));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (boot !== 'ready' || !settingsOpen || settingsSection !== 'data') return;
+    void refreshStorage();
+  }, [boot, settingsOpen, settingsSection]);
+
   const navigate = (next: ShellRoute): void => {
     setManualPanel(null);
     setRoute(next);
@@ -592,7 +665,7 @@ export default function App() {
     setExportOpen(true);
   };
 
-  const openPrimitiveHandoff = (
+  const performOpenPrimitiveHandoff = (
     kind: 'box' | 'cylinder' | 'sphere',
     parameters: Record<string, number>,
   ): void => {
@@ -603,6 +676,21 @@ export default function App() {
     setPrimitiveReceipt(null);
     setPrimitiveError(null);
     setExportOpen(true);
+  };
+
+  const openPrimitiveHandoff = (
+    kind: 'box' | 'cylinder' | 'sphere',
+    parameters: Record<string, number>,
+  ): void => {
+    if (!safetyAccepted()) {
+      requestSafetyAcceptance({
+        kind: 'open-handoff',
+        primitiveKind: kind,
+        parameters: { ...parameters },
+      });
+      return;
+    }
+    performOpenPrimitiveHandoff(kind, parameters);
   };
 
   const copyValue = async (value: string, message: string): Promise<void> => {
@@ -694,7 +782,7 @@ export default function App() {
     }
   };
 
-  const runPrimitiveExport = async (
+  const executePrimitiveExport = async (
     request: PrimitiveRequest,
     format: ExportFormat,
   ): Promise<ExportReceipt | void> => {
@@ -734,6 +822,17 @@ export default function App() {
     } finally {
       setPrimitiveExporting(false);
     }
+  };
+
+  const runPrimitiveExport = async (
+    request: PrimitiveRequest,
+    format: ExportFormat,
+  ): Promise<ExportReceipt | void> => {
+    if (!safetyAccepted()) {
+      requestSafetyAcceptance({ kind: 'primitive-export', request, format });
+      return undefined;
+    }
+    return executePrimitiveExport(request, format);
   };
 
   const runPrimitiveHandoff = async (
@@ -888,6 +987,10 @@ export default function App() {
 
   const sendTurn = (): void => {
     if (!conversation) return;
+    if (useRouting.getState().cadProviderId !== null && !safetyAccepted()) {
+      requestSafetyAcceptance({ kind: 'turn', conversationId: conversation.id });
+      return;
+    }
     void useChatTurns.getState().sendTurn(conversation.id);
   };
 
@@ -1038,7 +1141,7 @@ export default function App() {
     toastSuccess(`Saved dawn-cad-studio-journal.jsonl · ${journalEvents.length} events`);
   };
 
-  const runPreview = async (
+  const executePreview = async (
     kind: 'box' | 'cylinder' | 'sphere',
     parameters: Record<string, number>,
   ): Promise<void> => {
@@ -1055,6 +1158,21 @@ export default function App() {
     } finally {
       setPreviewing(false);
     }
+  };
+
+  const runPreview = async (
+    kind: 'box' | 'cylinder' | 'sphere',
+    parameters: Record<string, number>,
+  ): Promise<void> => {
+    if (!safetyAccepted()) {
+      requestSafetyAcceptance({
+        kind: 'preview',
+        primitiveKind: kind,
+        parameters: { ...parameters },
+      });
+      return;
+    }
+    await executePreview(kind, parameters);
   };
 
   const runImport = async (file: File): Promise<void> => {
@@ -1074,6 +1192,35 @@ export default function App() {
     } finally {
       setImporting(false);
     }
+  };
+
+  const acceptSafetyAndResume = (): void => {
+    usePreferences.getState().acceptSafetyDisclaimer();
+    setSafetyOpen(false);
+    const pending = pendingSafetyAction.current;
+    pendingSafetyAction.current = null;
+    if (!pending) return;
+    switch (pending.kind) {
+      case 'turn':
+        void useChatTurns.getState().sendTurn(pending.conversationId);
+        break;
+      case 'preview':
+        void executePreview(pending.primitiveKind, pending.parameters);
+        break;
+      case 'primitive-export':
+        void executePrimitiveExport(pending.request, pending.format);
+        break;
+      case 'open-handoff':
+        performOpenPrimitiveHandoff(pending.primitiveKind, pending.parameters);
+        break;
+      default:
+        break;
+    }
+  };
+
+  const cancelSafety = (): void => {
+    pendingSafetyAction.current = null;
+    setSafetyOpen(false);
   };
 
   const confirmTitle =
@@ -1861,6 +2008,12 @@ export default function App() {
         defaultModels={defaultModels}
         onDefaultModelChange={changeDefaultModel}
         confirmClearHistory={false}
+        storage={dataStorage}
+        storageLoading={dataStorageLoading}
+        storageError={dataStorageError}
+        onRefreshStorage={() => void refreshStorage()}
+        onPruneStorage={pruneStorage}
+        dataFolderPath={dataStorage?.data_dir ?? null}
       />
 
       <CommandPalette
@@ -1982,6 +2135,12 @@ export default function App() {
           initialStep={welcomeStep}
         />
       ) : null}
+
+      <SafetyDisclaimerDialog
+        open={safetyOpen}
+        onAccept={acceptSafetyAndResume}
+        onCancel={cancelSafety}
+      />
 
       <ToastHost />
     </div>

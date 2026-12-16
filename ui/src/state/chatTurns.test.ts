@@ -811,3 +811,37 @@ it('sends a missing-parts retry and stores a partial response', async () => {
   expect(sendChatMock).toHaveBeenCalledWith(expect.objectContaining({ base_design_id: DESIGN_ID, cad_provider: 'freecad', retry_parts: ['shock'] }), expect.anything());
   expect(latest()!.messages.at(-1)?.missingParts).toEqual([{ name: 'shock', reason: 'Unavailable' }]);
 });
+
+it('collects streaming delta, reasoning and stage events while the turn is active', async () => {
+  seedTurn();
+  let release!: (value: ChatResponse) => void;
+  sendChatMock.mockImplementation(
+    (_request, options) =>
+      new Promise<ChatResponse>((resolve) => {
+        options?.onDelta?.('Hel');
+        options?.onDelta?.('lo');
+        options?.onReasoning?.('thinking');
+        options?.onStage?.({ stage: 'plan', done: 0, total: 3 });
+        options?.onStage?.({ stage: 'part_done', part: 'base' });
+        options?.onStage?.({ stage: 'part_retry', note: 'provider retrying' });
+        release = resolve;
+      }),
+  );
+  const id = latest()!.id;
+  const pending = useChatTurns.getState().sendTurn(id);
+
+  await vi.waitFor(() => expect(useChatTurns.getState().activeConversationId).toBe(id));
+  expect(useChatTurns.getState().streamingText).toBe('Hello');
+  expect(useChatTurns.getState().streamingReasoning).toBe('thinking');
+  expect(useChatTurns.getState().streamingStages).toEqual([
+    'plan',
+    'part_done: base',
+    'provider retrying',
+  ]);
+
+  release(response());
+  await expect(pending).resolves.toBe(true);
+  expect(useChatTurns.getState().streamingText).toBe('');
+  expect(useChatTurns.getState().streamingReasoning).toBe('');
+  expect(useChatTurns.getState().streamingStages).toEqual([]);
+});

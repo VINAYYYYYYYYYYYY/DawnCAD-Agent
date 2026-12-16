@@ -51,31 +51,43 @@ export interface EmptyThreadProps {
 export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
   return (
     <div className="chat-empty">
-      <div className="chat-empty__hero">
-        <SunMark size={76} animation="rise" className="chat-empty__sun" />
-        <span className="chat-empty__eyebrow">CAD AGENT</span>
-        <h2 className="chat-empty__title">How can I help?</h2>
-        <p className="chat-empty__text">
-          Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has
-          built something.
-        </p>
+      <div className="chat-empty__center">
+        <div className="chat-empty__hero">
+          <span className="chat-empty__badge" aria-hidden="true">
+            <SunMark size={26} className="chat-empty__sun" />
+            <span className="chat-empty__badge-bar" />
+          </span>
+          <span className="chat-empty__eyebrow">
+            <span className="chat-empty__eyebrow-dot" aria-hidden="true" />
+            CAD AGENT
+          </span>
+          <h2 className="chat-empty__title">How can I help?</h2>
+          <p className="chat-empty__text">
+            Describe a part, a tolerance, or a CAD hand-off. A drawing appears when a CAD tool has
+            built something.
+          </p>
+        </div>
+        <div className="chat-suggestions">
+          {STARTER_PROMPTS.map((starter) => (
+            <button
+              key={starter.title}
+              type="button"
+              className="chat-suggestion"
+              onClick={() => onUsePrompt?.(starter.prompt)}
+            >
+              <span className="chat-suggestion__top">
+                <span className="chat-suggestion__tag">{starter.tag}</span>
+                <ArrowUpRight className="chat-suggestion__arrow" size={14} strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="chat-suggestion__title">{starter.title}</span>
+              <span className="chat-suggestion__detail">{starter.detail}</span>
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="chat-suggestions">
-        {STARTER_PROMPTS.map((starter) => (
-          <button
-            key={starter.title}
-            type="button"
-            className="chat-suggestion"
-            onClick={() => onUsePrompt?.(starter.prompt)}
-          >
-            <span className="chat-suggestion__top">
-              <span className="chat-suggestion__tag">{starter.tag}</span>
-              <ArrowUpRight className="chat-suggestion__arrow" size={14} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <span className="chat-suggestion__title">{starter.title}</span>
-            <span className="chat-suggestion__detail">{starter.detail}</span>
-          </button>
-        ))}
+      <div className="chat-empty__status" role="status">
+        <span className="chat-empty__status-dot" aria-hidden="true" />
+        <span>Workspace clean · No geometry in memory</span>
       </div>
     </div>
   );

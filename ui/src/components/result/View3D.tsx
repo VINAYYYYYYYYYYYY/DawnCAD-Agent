@@ -12,7 +12,7 @@ import {
   SquareDashed,
   TriangleAlert,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { DesignResult, DesignViewParts } from '../../api/types';
@@ -30,6 +30,12 @@ import { createViewerScene } from '../../viewer/scene';
 import { distanceBetween, formatMeasurement, midpoint } from '../../viewer/measure';
 import type { Point3 } from '../../viewer/measure';
 import { SunMark } from '../shared/BrandMarks';
+import {
+  getStandardView,
+  setStandardView,
+  subscribeStandardView,
+} from './standard-view';
+import type { StandardView } from './standard-view';
 
 export interface View3DSection {
   plane: SectionPlane;
@@ -91,6 +97,11 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
   const tapRef = useRef<(clientX: number, clientY: number) => void>(() => undefined);
   const cameraChangeRef = useRef<() => void>(() => undefined);
 
+  const activeStandardView = useSyncExternalStore(
+    subscribeStandardView,
+    getStandardView,
+    getStandardView,
+  );
   const selection = useSelection((state) => state.selection);
   const selected = selection?.designId === design.design_id && selection.kind === 'component' && selection.id === 'component-0' && Array.isArray(design.script.components) && design.script.components.length === 1;
   const view = design.view;
@@ -221,6 +232,16 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
     // the effects below so toggling them never rebuilds the scene.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [design.design_id, view, hasMesh, attempt]);
+
+  // The inspector header's camera pill and the in-stage view cube share one
+  // preset. Apply the latest choice whenever the viewer (re)mounts.
+  useEffect(() => {
+    const apply = (preset: StandardView) => {
+      viewerRef.current?.setStandardView(preset);
+    };
+    apply(getStandardView());
+    return subscribeStandardView(apply);
+  }, [status]);
 
   useEffect(() => {
     viewerRef.current?.setSelected?.(selected);
@@ -404,7 +425,16 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
         ) : null}
         <div className="view3d__cube" role="group" aria-label="View cube">
           {(['top', 'front', 'right', 'iso'] as const).map((name) => (
-            <button key={name} type="button" disabled={disabled} onClick={() => viewerRef.current?.setStandardView(name)} aria-label={`${name === 'iso' ? 'Isometric' : name[0]?.toUpperCase() + name.slice(1)} view`}>{name === 'iso' ? 'Iso' : name[0]?.toUpperCase() + name.slice(1)}</button>
+            <button
+              key={name}
+              type="button"
+              data-active={activeStandardView === name ? 'true' : 'false'}
+              disabled={disabled}
+              onClick={() => setStandardView(name)}
+              aria-label={`${name === 'iso' ? 'Isometric' : name[0]?.toUpperCase() + name.slice(1)} view`}
+            >
+              {name === 'iso' ? 'Iso' : name[0]?.toUpperCase() + name.slice(1)}
+            </button>
           ))}
         </div>
         {axes && status === 'ready' ? (
@@ -552,7 +582,7 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
                 <DropdownMenu.Item
                   key={viewName}
                   className="menu-item"
-                  onSelect={() => viewerRef.current?.setStandardView(viewName)}
+                  onSelect={() => setStandardView(viewName)}
                 >
                   {viewName === 'iso' ? 'Isometric' : viewName[0]?.toUpperCase() + viewName.slice(1)}
                 </DropdownMenu.Item>

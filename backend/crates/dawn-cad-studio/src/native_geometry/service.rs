@@ -1546,6 +1546,7 @@ impl NativeDesignService {
     }
 
     /// Compare the volume of two valid single-solid STEP artifacts in their stored coordinates.
+    #[allow(clippy::type_complexity)]
     pub fn compare_solids(
         &self,
         baseline: &str,
@@ -1654,6 +1655,7 @@ impl NativeDesignService {
     }
 
     /// Screen exact solid bounds and analytic cylindrical faces against an explicit diameter.
+    #[allow(clippy::type_complexity)]
     pub fn manufacturing_screen(
         &self,
         design_id: &str,

@@ -82,6 +82,7 @@ export function WorkspaceControls({ id, sending, onPreview, onCommitted }: {
     const steps = proposal.model.features.reduce((count, part) => count + part.features.length, 0);
     return <section className="plan-card" aria-label="CAD workspace review" aria-busy={busy}>
       <header className="plan-card__header">
+        <span className="plan-card__dot" aria-hidden="true" />
         <span className="plan-card__title">Proposal</span>
         <Badge tone="warning">Awaiting approval</Badge>
         <span className="plan-card__meta">
@@ -89,11 +90,13 @@ export function WorkspaceControls({ id, sending, onPreview, onCommitted }: {
         </span>
       </header>
       {model && model.features.length > 0 && <FeatureTree model={model} />}
-      <p className="plan-card__note">Nothing is committed until you approve. Preview opens the proposed geometry without changing the saved model.</p>
-      <div className="plan-card__actions">
-        <Button size="sm" variant="ghost" disabled={locked} onClick={() => void transact('reject')}>Reject</Button>
-        <Button size="sm" disabled={locked} onClick={() => proposal.model.design_id && void preview(proposal.model.design_id)}>Preview</Button>
-        <Button size="sm" variant="primary" disabled={locked} onClick={() => void transact('approve')}>Approve</Button>
+      <div className="plan-card__footer">
+        <p className="plan-card__note">Nothing is committed until you approve. Preview opens the proposed geometry without changing the saved model.</p>
+        <div className="plan-card__actions">
+          <Button size="sm" variant="ghost" disabled={locked} onClick={() => void transact('reject')}>Reject</Button>
+          <Button size="sm" disabled={locked} onClick={() => proposal.model.design_id && void preview(proposal.model.design_id)}>Preview</Button>
+          <Button size="sm" variant="primary" disabled={locked} onClick={() => void transact('approve')}>Approve</Button>
+        </div>
       </div>
       {error && <p className="plan-card__error" role="alert">{error}</p>}
     </section>;

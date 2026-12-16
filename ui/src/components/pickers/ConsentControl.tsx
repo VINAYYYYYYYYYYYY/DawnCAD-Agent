@@ -31,7 +31,7 @@ export function ConsentControl({
   if (!required || providerId === null) return null;
   if (granted && !alwaysVisible) return null;
 
-  const classes = ['chat-consent', className ?? ''].filter(Boolean).join(' ');
+  const classes = ['chat-consent', 'chat-consent--with-warning', className ?? ''].filter(Boolean).join(' ');
   return (
     <div className={classes}>
       <input
@@ -46,6 +46,10 @@ export function ConsentControl({
         Allow <strong>{providerDisplayName(providerId)}</strong> to receive this message and recent
         conversation context from this chat. They leave this machine.
       </label>
+      <p className="chat-consent__warning">
+        Do not send confidential, proprietary, export-controlled (ITAR/EAR), or regulated CAD data
+        unless permitted by your organization and provider terms.
+      </p>
     </div>
   );
 }

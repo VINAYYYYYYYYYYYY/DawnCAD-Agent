@@ -77,8 +77,21 @@ pub use step_common::{
 /// plate in 2.5 s. Sixty seconds covers the whole budget with margin while
 /// still refusing a runaway compile.
 pub const DEFAULT_COMPILE_TIMEOUT_SECONDS: f64 = 60.0;
-/// Component operations the v1 compiler can lower.
-pub const SUPPORTED_COMPONENT_OPS: [&str; 4] = ["sketch", "extrude", "revolve", "pocket"];
+/// Cooperative cancellation check passed into native OCCT compile operations.
+pub trait CancelCheck: Sync {
+    /// Return `true` once the caller has requested cancellation.
+    fn is_cancelled(&self) -> bool;
+}
+
+impl CancelCheck for std::sync::atomic::AtomicBool {
+    fn is_cancelled(&self) -> bool {
+        self.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Component operations the native OCCT compiler can lower.
+pub const SUPPORTED_COMPONENT_OPS: [&str; 6] =
+    ["sketch", "extrude", "revolve", "pocket", "helix", "coil"];
 /// Assembly operations the v1 compiler can lower.
 pub const SUPPORTED_ASSEMBLY_OPS: [&str; 2] = ["place", "fuse"];
 /// The exact refusal prefix for every unsupported operation.

@@ -165,6 +165,19 @@ test('resolveBackendCommand resolves the packaged bundle and strips dev override
     resolved.env.DAWN_CAD_FREECAD_SYS_PATH,
     path.join(backendDir, 'adapters', 'freecad', 'src'),
   );
+  assert.equal(resolved.env.DAWN_CAD_STUDIO_CREDENTIAL_STORE, 'auto');
+
+  const overridden = resolveBackendCommand({
+    isPackaged: true,
+    resourcesPath: resources,
+    repoRoot: path.join(root, 'repo'),
+    platform: 'linux',
+    environ: {
+      PATH: '/usr/bin',
+      DAWN_CAD_STUDIO_CREDENTIAL_STORE: 'file',
+    },
+  });
+  assert.equal(overridden.env.DAWN_CAD_STUDIO_CREDENTIAL_STORE, 'file');
 });
 
 test('resolveBackendCommand prefers the development release binary and ui/dist', (t) => {

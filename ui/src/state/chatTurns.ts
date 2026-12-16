@@ -18,6 +18,7 @@ import { openInFreecad } from '../api/design';
 import { pushToast, dismissToast, toastSuccess } from '../components/shared/Toast';
 import { usePreferences } from './preferences';
 import { sendChat } from '../api/chat';
+import type { ChatStageEvent } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
 import type { ChatHistoryMessage, ChatRequest, DesignResult } from '../api/types';
@@ -62,6 +63,12 @@ export interface ChatTurnsState {
   activeConversationId: string | null;
   activeStartedAt: number | null;
   stopping: boolean;
+  /** Arriving prose from `delta` events for the active turn. */
+  streamingText: string;
+  /** Arriving reasoning from `reasoning` events for the active turn. */
+  streamingReasoning: string;
+  /** Human-readable stage lines from `stage` events for the active turn. */
+  streamingStages: string[];
   failures: Record<string, TurnFailureRecord[]>;
   /** Send the conversation's draft with the current routing. */
   sendTurn(conversationId: string, promptOverride?: string): Promise<boolean>;
@@ -374,6 +381,15 @@ interface RunTurnOptions {
   userMessageId?: string | null;
 }
 
+function stageLine(event: ChatStageEvent): string {
+  const stage = event.stage.trim();
+  const part = event.part?.trim();
+  if (part) return stage ? `${stage}: ${part}` : part;
+  const note = event.note?.trim();
+  if (note) return note;
+  return stage;
+}
+
 async function runTurn(
   conversationId: string,
   prompt: string,
@@ -430,18 +446,39 @@ async function runTurn(
     activeConversationId: conversationId,
     activeStartedAt: startedAt,
     stopping: false,
+    streamingText: '',
+    streamingReasoning: '',
+    streamingStages: [],
   });
   useSession.getState().beginTurn(conversationId);
   wakeJournal();
 
   try {
     const request = requestFrom(conversationId, context, text, history);
-    const chatOptions = {
+    const workspaceOptions = {
       signal: controller.signal,
       designTurnBudgetSeconds: useSession.getState().health?.design_turn_budget_seconds,
     };
+    const chatOptions = {
+      ...workspaceOptions,
+      onDelta: (chunk: string) => {
+        useChatTurns.setState((state) => ({ streamingText: state.streamingText + chunk }));
+      },
+      onReasoning: (chunk: string) => {
+        useChatTurns.setState((state) => ({
+          streamingReasoning: state.streamingReasoning + chunk,
+        }));
+      },
+      onStage: (event: ChatStageEvent) => {
+        const line = stageLine(event);
+        if (!line) return;
+        useChatTurns.setState((state) => ({
+          streamingStages: [...state.streamingStages, line],
+        }));
+      },
+    };
     const review = useSession.getState().health?.workspace_api_version === 1
-      ? await sendWorkspaceChat(conversationId, request, chatOptions) : null;
+      ? await sendWorkspaceChat(conversationId, request, workspaceOptions) : null;
     const response = review?.chat ?? await sendChat(request, chatOptions);
     if (review) useWorkspaces.getState().put(review.workspace);
     if (review?.preview) useDesigns.getState().put(review.preview, conversationId);
@@ -520,6 +557,9 @@ async function runTurn(
       activeConversationId: null,
       activeStartedAt: null,
       stopping: false,
+      streamingText: '',
+      streamingReasoning: '',
+      streamingStages: [],
     });
   }
 }
@@ -528,6 +568,9 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
   activeConversationId: null,
   activeStartedAt: null,
   stopping: false,
+  streamingText: '',
+  streamingReasoning: '',
+  streamingStages: [],
   failures: {},
 
   sendTurn: async (conversationId, promptOverride) => {
@@ -636,6 +679,9 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       activeConversationId: null,
       activeStartedAt: null,
       stopping: false,
+      streamingText: '',
+      streamingReasoning: '',
+      streamingStages: [],
       failures: {},
     });
   },

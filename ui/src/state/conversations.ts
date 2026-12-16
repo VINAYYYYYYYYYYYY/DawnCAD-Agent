@@ -8,6 +8,13 @@
 
 import { create } from 'zustand';
 
+import { getConnection } from '../api/connection';
+import {
+  clearBackendConversations,
+  deleteBackendConversation,
+  listBackendConversations,
+  saveBackendConversation,
+} from '../api/state';
 import { formatTimestamp, formatUsage, truncate } from '../lib/format';
 import { newId } from '../lib/ids';
 import { nowIso, dayBucket, relativeTime } from '../lib/time';
@@ -150,15 +157,30 @@ export interface ConversationsState {
   syncLocalHistory(enabled: boolean): Promise<void>;
 }
 
+function reportStorageWriteError(error: unknown): void {
+  useConversations.setState({
+    storageError: `History could not be written: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  });
+}
+
 function persist(record: ConversationRecord): void {
   if (!usePreferences.getState().localHistory) return;
-  void writeConversation(record).catch((error: unknown) => {
-    useConversations.setState({
-      storageError: `History could not be written: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+  if (getConnection() !== null) {
+    // Backend SQLite is the durable copy; IndexedDB stays a best-effort cache.
+    // Older backends (404) and offline test mocks fall back to IndexedDB only.
+    const backend = saveBackendConversation(record);
+    const cache = writeConversation(record).catch((cacheError: unknown) => {
+      void backend.catch(() => {
+        reportStorageWriteError(cacheError);
+      });
     });
-  });
+    void backend.catch(() => undefined);
+    void cache;
+    return;
+  }
+  void writeConversation(record).catch(reportStorageWriteError);
 }
 
 let draftPersistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -192,6 +214,47 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
     if (!localHistory) {
       set({ items: [], activeId: null, loaded: true, loading: false, storageError: null });
       return;
+    }
+    if (getConnection() !== null) {
+      try {
+        const response = await listBackendConversations();
+        const backendItems = response.conversations
+          .filter((record) => typeof record.id === 'string')
+          .sort(byUpdatedDesc);
+        let localItems: ConversationRecord[] = [];
+        try {
+          const stored = await readAllConversations<ConversationRecord>();
+          localItems = stored
+            .filter((record) => typeof record.id === 'string')
+            .sort(byUpdatedDesc);
+        } catch {
+          /* the local cache is optional once backend SQLite is reachable */
+        }
+        const known = new Set(backendItems.map((item) => item.id));
+        const missing = localItems.filter((item) => !known.has(item.id));
+        if (missing.length > 0) {
+          await Promise.all(
+            missing.map(async (record) => {
+              try {
+                await saveBackendConversation(record);
+              } catch {
+                /* keep the local record visible; retry on a later persist */
+              }
+            }),
+          );
+        }
+        const merged = [...backendItems, ...missing].sort(byUpdatedDesc);
+        set({
+          items: merged,
+          activeId: merged[0]?.id ?? null,
+          loaded: true,
+          loading: false,
+          storageError: null,
+        });
+        return;
+      } catch {
+        // 404, not_connected, network or older backend: fall back to IndexedDB.
+      }
     }
     try {
       const stored = await readAllConversations<ConversationRecord>();
@@ -257,6 +320,9 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
         state.activeId === id ? (items[0]?.id ?? null) : state.activeId;
       return { items, activeId };
     });
+    if (getConnection() !== null) {
+      void deleteBackendConversation(id).catch(() => undefined);
+    }
     if (usePreferences.getState().localHistory) {
       void deleteStored(id).catch((error: unknown) => {
         set({
@@ -270,6 +336,13 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
 
   clearAll: async () => {
     set({ items: [], activeId: null });
+    if (getConnection() !== null) {
+      try {
+        await clearBackendConversations();
+      } catch {
+        /* older backend or disconnected mock: still clear the local cache */
+      }
+    }
     if (!usePreferences.getState().localHistory) return;
     try {
       await clearStored();
@@ -412,6 +485,20 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
   syncLocalHistory: async (enabled) => {
     if (!enabled) return;
     const items = get().items;
+    if (getConnection() !== null) {
+      const backendResults = await Promise.allSettled(
+        items.map((record) => saveBackendConversation(record)),
+      );
+      try {
+        for (const record of items) await writeConversation(record);
+        set({ storageError: null });
+      } catch (error) {
+        if (backendResults.every((result) => result.status === 'rejected')) {
+          reportStorageWriteError(error);
+        }
+      }
+      return;
+    }
     try {
       for (const record of items) await writeConversation(record);
       set({ storageError: null });

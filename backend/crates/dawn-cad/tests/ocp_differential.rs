@@ -283,12 +283,34 @@ fn extra_scripts() -> Vec<(&'static str, String)> {
         }]),
         json!([{"op": "place", "component": "body", "x": 3.0, "y": -4.0, "z": 5.0}]),
     );
+    let helix_bolt = common::script(
+        json!([{
+            "name": "bolt",
+            "steps": [
+                {"op": "sketch", "profile": "circle", "plane": "XY", "diameter": 8.0},
+                {"op": "extrude", "length": 10.0},
+                {"op": "helix", "diameter": 8.0, "pitch": 1.25, "length": 7.5}
+            ]
+        }]),
+        json!([]),
+    );
+    let coil_spring = common::script(
+        json!([{
+            "name": "spring",
+            "steps": [
+                {"op": "coil", "diameter": 16.0, "width": 2.0, "pitch": 5.0, "length": 15.0}
+            ]
+        }]),
+        json!([]),
+    );
     vec![
         ("l_bracket", common::l_bracket_script()),
         ("xz_revolve", xz_revolve),
         ("cross_plane_pocket", cross_plane),
         ("hexagon", hexagon),
         ("tapered_body", tapered_body),
+        ("helix_bolt", helix_bolt),
+        ("coil_spring", coil_spring),
         ("multi_additive", multi_additive),
         ("hole_plate", hole_plate),
         ("translated", translated),
@@ -473,17 +495,6 @@ fn native_refusal(spec: &RefusalSpec) -> String {
 }
 
 fn refusal_specs() -> Vec<RefusalSpec> {
-    let helix = common::script(
-        json!([{
-            "name": "screw",
-            "steps": [
-                {"op": "sketch", "profile": "rectangle", "width": 4.0, "height": 4.0},
-                {"op": "extrude", "length": 10.0},
-                {"op": "helix", "diameter": 4.0, "pitch": 1.0, "length": 5.0}
-            ]
-        }]),
-        json!([]),
-    );
     let compound = common::script(
         json!([
             common::rectangle_component("a", "XY", 20.0, 20.0, 10.0, 0.0, 0.0, false),
@@ -539,11 +550,38 @@ fn refusal_specs() -> Vec<RefusalSpec> {
         }]),
         json!([]),
     );
+    let helix_unused_sketch = common::script(
+        json!([{
+            "name": "bolt",
+            "steps": [
+                {"op": "sketch", "profile": "circle", "plane": "XY", "diameter": 8.0},
+                {"op": "helix", "diameter": 8.0, "pitch": 1.25, "length": 6.0}
+            ]
+        }]),
+        json!([]),
+    );
+    let coil_unused_sketch = common::script(
+        json!([{
+            "name": "spring",
+            "steps": [
+                {"op": "sketch", "profile": "circle", "plane": "XY", "diameter": 8.0},
+                {"op": "coil", "diameter": 16.0, "width": 2.0, "pitch": 5.0, "length": 15.0}
+            ]
+        }]),
+        json!([]),
+    );
     let plate = common::box_script(20.0, 20.0, 10.0);
     vec![
         RefusalSpec {
-            id: "helix",
-            script: helix,
+            id: "helix_unused_sketch",
+            script: helix_unused_sketch,
+            analysis: None,
+            edits: None,
+            fillets: None,
+        },
+        RefusalSpec {
+            id: "coil_unused_sketch",
+            script: coil_unused_sketch,
             analysis: None,
             edits: None,
             fillets: None,

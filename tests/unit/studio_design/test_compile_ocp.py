@@ -480,21 +480,40 @@ def test_a_no_op_pocket_is_reported_not_claimed_as_removal() -> None:
 # --------------------------------------------------------------------- refusals
 
 
-def test_helix_is_refused_by_name() -> None:
-    script = _script(
+def test_helix_and_coil_compile_as_valid_solids() -> None:
+    helix_script = _script(
         [
             {
                 "name": "screw",
                 "steps": [
-                    {"op": "sketch", "profile": "rectangle", "width": 4.0, "height": 4.0},
-                    {"op": "extrude", "length": 10.0},
-                    {"op": "helix", "diameter": 4.0, "pitch": 1.0, "length": 5.0},
+                    {"op": "sketch", "profile": "circle", "diameter": 12.0},
+                    {"op": "extrude", "length": 20.0},
+                    {"op": "helix", "diameter": 12.0, "pitch": 3.0, "length": 12.0},
                 ],
             }
         ]
     )
-    with pytest.raises(ConstructionError, match="unsupported by the Studio OCP compiler v1: helix"):
-        compile_script(script)
+    helix_result = compile_script(helix_script)
+    helix_measured = measure_shape(helix_result.assembly_shape)
+    assert helix_measured.valid
+    assert helix_measured.volume_mm3 > math.pi * 36.0 * 20.0
+
+    coil_script = _script(
+        [
+            {
+                "name": "spring",
+                "steps": [
+                    {"op": "coil", "diameter": 40.0, "width": 6.0, "pitch": 14.0, "length": 60.0},
+                ],
+            }
+        ]
+    )
+    coil_result = compile_script(coil_script)
+    coil_measured = measure_shape(coil_result.assembly_shape)
+    assert coil_measured.valid
+    assert coil_measured.solid_count == 1
+    assert abs(coil_measured.bounds.min_mm[2]) < 0.05
+    assert abs(coil_measured.bounds.max_mm[2] - 60.0) < 0.05
 
 
 def test_compound_is_refused_by_name() -> None:

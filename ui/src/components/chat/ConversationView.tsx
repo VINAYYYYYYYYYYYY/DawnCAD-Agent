@@ -41,6 +41,7 @@ import '../../styles/chat.css';
 
 const EMPTY_MESSAGES: ConversationRecord['messages'] = [];
 const EMPTY_FAILURES: readonly TurnFailure[] = [];
+const EMPTY_STAGES: readonly string[] = [];
 
 export interface ConversationViewProps extends ConversationProps {
   /** Older designs of this conversation, when the screen keeps them. */
@@ -145,6 +146,23 @@ export function ConversationView({
   const groupedFailures = useMemo(() => groupFailures(failureList), [failureList]);
   const journalEvents = useJournal((state) => state.events);
   const startedAt = useChatTurns((state) => state.activeConversationId === conversation?.id ? state.activeStartedAt : null);
+  const streamingText = useChatTurns((state) =>
+    sending && conversation && state.activeConversationId === conversation.id
+      ? state.streamingText
+      : '',
+  );
+  const streamingStages = useChatTurns((state) =>
+    sending && conversation && state.activeConversationId === conversation.id
+      ? state.streamingStages
+      : EMPTY_STAGES,
+  );
+  const mergedStageLines = useMemo(() => {
+    const base = stageLines ?? EMPTY_STAGES;
+    if (streamingStages.length === 0) return base;
+    const seen = new Set(base);
+    const extra = streamingStages.filter((line) => !seen.has(line));
+    return extra.length > 0 ? [...base, ...extra] : base;
+  }, [stageLines, streamingStages]);
   const progress = sending && conversation && startedAt !== null ? deriveAssemblyProgress(journalEvents, conversation.id, startedAt) : null;
   const runningTurn = sending && conversation && startedAt !== null ? activeTurn(journalEvents, conversation.id, startedAt) : null;
   const pendingElapsed = useTurnElapsedMs(sending, elapsedMs);
@@ -322,6 +340,9 @@ export function ConversationView({
                 </button>
               </h1>
             )}
+            {subline ? (
+              <span className="chat-header__separator" aria-hidden="true">/</span>
+            ) : null}
             <div className="chat-subline">
               {subline ? <span>{subline}</span> : null}
               {conversation.pinned ? (
@@ -479,9 +500,10 @@ export function ConversationView({
                 <WorkingRow
                   compact
                   elapsedMs={pendingElapsed}
-                  stageLines={stageLines ?? []}
+                  stageLines={mergedStageLines}
                   progress={progress}
                   stopping={stopping}
+                  streamingText={streamingText}
                   onDetails={runningTurn && onOpenActivity ? () => onOpenActivity(runningTurn) : undefined}
                 />
               ) : null}

@@ -128,7 +128,7 @@
   /* Dedicated surface roles for clear panel-to-panel contrast */
   --surface-statusbar: #07080a;
   --surface-viewport: #0c0e12;
-  --surface-composer: #181c23;
+  --surface-composer: #161a22;
   --surface-input: #14171d;
   --surface-input-recessed: #12151b;
   --surface-user-bubble: #1c212a;
@@ -292,17 +292,17 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Layout (SPEC §4.3). */
-  --sidebar-width: 260px;
+  --sidebar-width: 232px;
   --sidebar-collapsed-width: 60px;
-  --panel-width: 490px;
+  --panel-width: 440px;
   --panel-min-width: 320px;
   --panel-max-width: 720px;
   --panel-overlay-width: 400px;
-  --conversation-header-height: 52px;
-  --panel-header-height: 48px;
+  --conversation-header-height: 48px;
+  --panel-header-height: 40px;
   --statusbar-height: 26px;
   --chat-column-max: 760px;
-  --composer-max: 780px;
+  --composer-max: 960px;
   --splitter-width: 5px;
   --splitter-hit-width: 10px;
   --thread-padding: var(--space-8);
@@ -315,6 +315,28 @@
   --density-panel-padding: 16px;
   --density-font: var(--text-base);
   --density-leading: var(--leading-base);
+}
+
+/*
+ * Stitch surface parity. Derived roles only — the tested core palette above
+ * stays untouched. The obsidian drafting stack uses the exact tonal steps from
+ * the reference studio (rail, canvas, inspector, composer, popover) so every
+ * panel reads as one continuous surface hierarchy.
+ */
+:root[data-theme='dark'] {
+  --surface-result: #14171d;
+  --surface-popover: #181c24;
+  --text-muted: #6b7485;
+  --dot-grid: color-mix(in srgb, var(--hairline) 78%, transparent);
+}
+
+:root[data-theme='light'] {
+  --surface-sidebar: #efece4;
+  --surface-content: #faf9f5;
+  --surface-result: #f4f1ea;
+  --surface-user-bubble: #efece4;
+  --surface-statusbar: #eae6dd;
+  --surface-composer: #ffffff;
 }
 
 :root[data-density='compact'] {

@@ -204,25 +204,22 @@ function ParameterField({
         <label className="playground-field__label" htmlFor={id}>
           {field.label}
         </label>
-        {field.unit ? <span className="playground-field__unit">{field.unit}</span> : null}
-      </div>
-      <div className="playground-field__row">
-        <input
-          id={id}
-          className="input playground-field__input"
-          type="number"
-          inputMode={field.integer ? 'numeric' : 'decimal'}
-          min={field.min}
-          max={field.max}
-          step={field.step}
-          value={raw}
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        <span className="playground-field__range">
-          {field.min}–{field.max}
+        <span className="playground-field__row">
+          <input
+            id={id}
+            className="input playground-field__input"
+            type="number"
+            inputMode={field.integer ? 'numeric' : 'decimal'}
+            min={field.min}
+            max={field.max}
+            step={field.step}
+            value={raw}
+            disabled={disabled}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          {field.unit ? <span className="playground-field__unit">{field.unit}</span> : null}
         </span>
       </div>
       <input

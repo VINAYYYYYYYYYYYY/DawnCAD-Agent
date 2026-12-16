@@ -52,8 +52,13 @@ export function DataTab({ design }: DataTabProps) {
 
   return (
     <div className="result-scroll result-data">
-      <section className="result-data__section" aria-labelledby="result-verified-heading">
+      <section className="result-data__section result-data__section--hero" aria-labelledby="result-verified-heading">
         <div className="result-data__verification">
+          <span
+            className="result-data__status-dot"
+            data-verified={verified ? 'true' : 'false'}
+            aria-hidden="true"
+          />
           {verified ? (
             <Badge tone="success" icon={BadgeCheck}>
               Verified
@@ -63,8 +68,8 @@ export function DataTab({ design }: DataTabProps) {
               Not verified
             </Badge>
           )}
-          <div>
-            <div className="panel-section-title" id="result-verified-heading">
+          <div className="result-data__verification-copy">
+            <div className="panel-section-title visually-hidden" id="result-verified-heading">
               Verification
             </div>
             <p className="result-data__verification-text">
@@ -76,51 +81,50 @@ export function DataTab({ design }: DataTabProps) {
             </p>
           </div>
         </div>
-      </section>
 
-      <section className="result-data__section" aria-labelledby="result-identity-heading">
-        <div className="panel-section-title" id="result-identity-heading">
-          Identity
-        </div>
-        <dl className="fact-list">
-          <FactRow label="Label" value={orDash(design.label)} />
-          <div className="fact-row">
-            <dt>Design ID</dt>
-            <dd className="result-data__id">
-              <span className="mono">{design.design_id}</span>
-              <CopyButton
-                value={design.design_id}
-                label="design ID"
-                toastMessage="Copied design ID"
-              />
-            </dd>
-          </div>
-          <FactRow label="CAD provider" value={orDash(design.provider)} />
-          <FactRow label="Provider version" value={orDash(design.provider_version)} />
-          <FactRow
-            label="Measured by"
-            value={measuredByValue(design.measured_by, design.provider_version)}
-          />
-          <FactRow
-            label="Result"
-            value={design.cached ? 'Cached result from the backend' : 'Not cached'}
-          />
-          {design.journal_head ? (
-            <div className="fact-row">
-              <dt>Journal head</dt>
-              <dd className="result-data__id">
-                <span className="mono" title={design.journal_head}>
-                  {shortId(design.journal_head)}
-                </span>
-                <CopyButton
-                  value={design.journal_head}
-                  label="journal head"
-                  toastMessage="Copied journal head"
+        <div className="result-data__kpis" aria-label="Headline measurements">
+          <div className="result-data__kpi">
+            <span className="result-data__kpi-label">Volume</span>
+            <span className="result-data__kpi-value mono">
+              {measured.volume_mm3 === null ? (
+                EM_DASH
+              ) : (
+                <AnimatedNumber
+                  value={measured.volume_mm3}
+                  format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
                 />
-              </dd>
-            </div>
-          ) : null}
-        </dl>
+              )}
+            </span>
+            {measured.volume_mm3 !== null ? (
+              <span className="result-data__kpi-unit mono">mm³</span>
+            ) : null}
+          </div>
+          <div className="result-data__kpi">
+            <span className="result-data__kpi-label">Surface area</span>
+            <span className="result-data__kpi-value mono">
+              {measured.surface_area_mm2 === null ? (
+                EM_DASH
+              ) : (
+                <AnimatedNumber
+                  value={measured.surface_area_mm2}
+                  format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}
+                />
+              )}
+            </span>
+            {measured.surface_area_mm2 !== null ? (
+              <span className="result-data__kpi-unit mono">mm²</span>
+            ) : null}
+          </div>
+          <div className="result-data__kpi">
+            <span className="result-data__kpi-label">Envelope</span>
+            <span className="result-data__kpi-value mono">
+              {envelope
+                ? `${formatNumber(envelope[0], 0)} × ${formatNumber(envelope[1], 0)} × ${formatNumber(envelope[2], 0)}`
+                : EM_DASH}
+            </span>
+            {envelope ? <span className="result-data__kpi-unit mono">mm</span> : null}
+          </div>
+        </div>
       </section>
 
       <section className="result-data__section" aria-labelledby="result-measured-heading">
@@ -226,6 +230,51 @@ export function DataTab({ design }: DataTabProps) {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="result-data__section" aria-labelledby="result-identity-heading">
+        <div className="panel-section-title" id="result-identity-heading">
+          Identity
+        </div>
+        <dl className="fact-list">
+          <FactRow label="Label" value={orDash(design.label)} />
+          <div className="fact-row">
+            <dt>Design ID</dt>
+            <dd className="result-data__id">
+              <span className="mono">{design.design_id}</span>
+              <CopyButton
+                value={design.design_id}
+                label="design ID"
+                toastMessage="Copied design ID"
+              />
+            </dd>
+          </div>
+          <FactRow label="CAD provider" value={orDash(design.provider)} />
+          <FactRow label="Provider version" value={orDash(design.provider_version)} />
+          <FactRow
+            label="Measured by"
+            value={measuredByValue(design.measured_by, design.provider_version)}
+          />
+          <FactRow
+            label="Result"
+            value={design.cached ? 'Cached result from the backend' : 'Not cached'}
+          />
+          {design.journal_head ? (
+            <div className="fact-row">
+              <dt>Journal head</dt>
+              <dd className="result-data__id">
+                <span className="mono" title={design.journal_head}>
+                  {shortId(design.journal_head)}
+                </span>
+                <CopyButton
+                  value={design.journal_head}
+                  label="journal head"
+                  toastMessage="Copied journal head"
+                />
+              </dd>
+            </div>
+          ) : null}
+        </dl>
       </section>
 
       <section className="result-data__section" aria-labelledby="result-checks-heading">

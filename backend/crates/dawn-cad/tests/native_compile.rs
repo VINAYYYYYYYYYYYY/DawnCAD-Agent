@@ -533,24 +533,40 @@ fn the_flange_repro_warns_once_for_every_ineffective_pocket() {
 }
 
 #[test]
-fn helix_is_refused_by_name_before_any_geometry() {
-    let script_text = script(
+fn helix_and_coil_compile_as_valid_occt_solids() {
+    let helix_text = script(
         json!([{
             "name": "screw",
             "steps": [
-                {"op": "sketch", "profile": "rectangle", "width": 4.0, "height": 4.0},
-                {"op": "extrude", "length": 10.0},
-                {"op": "helix", "diameter": 4.0, "pitch": 1.0, "length": 5.0}
+                {"op": "sketch", "profile": "circle", "diameter": 12.0},
+                {"op": "extrude", "length": 20.0},
+                {"op": "helix", "diameter": 12.0, "pitch": 3.0, "length": 12.0}
             ]
         }]),
         json!([]),
     );
-    let error = expect_error(
-        &script_text,
-        &CompileOptions::default(),
-        "unsupported by the Studio OCP compiler v1: helix",
+    let compiled = compile_json_str(&helix_text, &CompileOptions::default())
+        .expect("helix thread should compile");
+    let measured = measure_shape(compiled.shape()).expect("measure helix");
+    assert!(measured.valid);
+    assert!(measured.volume_mm3 > std::f64::consts::PI * 36.0 * 20.0);
+
+    let coil_text = script(
+        json!([{
+            "name": "spring",
+            "steps": [
+                {"op": "coil", "diameter": 40.0, "width": 6.0, "pitch": 14.0, "length": 60.0}
+            ]
+        }]),
+        json!([]),
     );
-    assert_eq!(error.kind(), CompileErrorKind::Unsupported);
+    let compiled = compile_json_str(&coil_text, &CompileOptions::default())
+        .expect("coil spring should compile");
+    let measured = measure_shape(compiled.shape()).expect("measure coil");
+    assert!(measured.valid);
+    assert_eq!(measured.solid_count, 1);
+    assert!(measured.bounds.min_mm[2].abs() < 0.05);
+    assert!((measured.bounds.max_mm[2] - 60.0).abs() < 0.05);
 }
 
 #[test]

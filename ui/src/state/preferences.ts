@@ -5,6 +5,8 @@
 
 import { create } from 'zustand';
 
+import { getConnection } from '../api/connection';
+import { getBackendPreferences, saveBackendPreferences } from '../api/state';
 import type { ProviderRecord } from '../api/types';
 import { isCadProviderId, isLegacyChatProviderId } from '../lib/ids';
 import { applyMotion } from '../lib/motion';
@@ -19,6 +21,7 @@ export type FreecadAfterBuild = 'files' | 'open' | 'live';
 export type ChatTextSize = 'small' | 'default' | 'large';
 
 export const PREFERENCES_STORAGE_KEY = 'dawn-cad-studio.preferences.v1';
+export const CURRENT_SAFETY_DISCLAIMER_VERSION = '2026-04-v1';
 export const PANEL_DEFAULT_WIDTH = 480;
 export const PANEL_MIN_WIDTH = 320;
 export const PANEL_MAX_WIDTH = 720;
@@ -55,6 +58,9 @@ export interface PreferencesState {
   freecadAfterBuild: FreecadAfterBuild;
   /** Whether the one-time switch to building live in FreeCAD has run. */
   afterBuildLiveMigrated: boolean;
+  /** The accepted engineering safety notice version, or null until accepted. */
+  safetyDisclaimerVersion: string | null;
+  safetyDisclaimerAcceptedAt: string | null;
   setFreecadAfterBuild(value: FreecadAfterBuild): void;
   setReasoningEffort(value: ReasoningEffort): void;
   setTheme(theme: ThemePreference): void;
@@ -79,6 +85,10 @@ export interface PreferencesState {
   setGenerationAnimations(enabled: boolean): void;
   setAutoScroll(enabled: boolean): void;
   setShowStageLines(enabled: boolean): void;
+  /** Record that the user explicitly accepted the engineering safety notice. */
+  acceptSafetyDisclaimer(): void;
+  /** Pull persisted preferences from backend SQLite (no-op when disconnected). */
+  hydrateFromBackend(): Promise<void>;
   reset(): void;
 }
 
@@ -105,6 +115,8 @@ interface PersistedPreferences {
   freecadAfterBuild: FreecadAfterBuild;
   /** Whether the one-time switch to building live in FreeCAD has run. */
   afterBuildLiveMigrated: boolean;
+  safetyDisclaimerVersion: string | null;
+  safetyDisclaimerAcceptedAt: string | null;
 }
 
 const DEFAULTS: PersistedPreferences = {
@@ -129,6 +141,8 @@ const DEFAULTS: PersistedPreferences = {
   showStageLines: true,
   freecadAfterBuild: 'live',
   afterBuildLiveMigrated: true,
+  safetyDisclaimerVersion: null,
+  safetyDisclaimerAcceptedAt: null,
 };
 
 function clampWidth(width: number): number {
@@ -227,6 +241,10 @@ function readPersisted(): PersistedPreferences {
         ? record['autoScroll'] : DEFAULTS.autoScroll,
       showStageLines: typeof record['showStageLines'] === 'boolean'
         ? record['showStageLines'] : DEFAULTS.showStageLines,
+      safetyDisclaimerVersion: typeof record['safetyDisclaimerVersion'] === 'string'
+        ? record['safetyDisclaimerVersion'] : null,
+      safetyDisclaimerAcceptedAt: typeof record['safetyDisclaimerAcceptedAt'] === 'string'
+        ? record['safetyDisclaimerAcceptedAt'] : null,
     };
   } catch {
     return { ...DEFAULTS };
@@ -314,9 +332,8 @@ export function resolveLegacyProvider(
   return 'local';
 }
 
-function persistCurrent(): void {
-  const state = usePreferences.getState();
-  writePersisted({
+function persistedFromState(state: PreferencesState): PersistedPreferences {
+  return {
     reasoningEffort: state.reasoningEffort,
     freecadAfterBuild: state.freecadAfterBuild,
     afterBuildLiveMigrated: true,
@@ -338,8 +355,154 @@ function persistCurrent(): void {
     generationAnimations: state.generationAnimations,
     autoScroll: state.autoScroll,
     showStageLines: state.showStageLines,
-  });
+    safetyDisclaimerVersion: state.safetyDisclaimerVersion,
+    safetyDisclaimerAcceptedAt: state.safetyDisclaimerAcceptedAt,
+  };
 }
+
+/** Push the browser preference document to backend SQLite, best effort. */
+function syncPreferencesToBackend(state: PreferencesState): void {
+  if (getConnection() === null) return;
+  const payload = { ...persistedFromState(state) } as Record<string, unknown>;
+  // Never let a backend failure surface as an unhandled rejection: the local
+  // copy remains authoritative when the older backend has no preferences route.
+  void saveBackendPreferences(payload).catch(() => undefined);
+}
+
+function persistCurrent(): void {
+  const state = usePreferences.getState();
+  writePersisted(persistedFromState(state));
+  syncPreferencesToBackend(state);
+}
+
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+/** Whether the current in-memory document differs from the factory defaults. */
+function hasNonDefaultPreferences(state: PreferencesState): boolean {
+  const persisted = persistedFromState(state);
+  return (
+    persisted.reasoningEffort !== DEFAULTS.reasoningEffort ||
+    persisted.theme !== DEFAULTS.theme ||
+    persisted.density !== DEFAULTS.density ||
+    persisted.motion !== DEFAULTS.motion ||
+    persisted.sidebarCollapsed !== DEFAULTS.sidebarCollapsed ||
+    persisted.panelWidth !== DEFAULTS.panelWidth ||
+    persisted.localHistory !== DEFAULTS.localHistory ||
+    persisted.startup !== DEFAULTS.startup ||
+    Object.keys(persisted.defaultModels).length > 0 ||
+    persisted.providerId !== DEFAULTS.providerId ||
+    persisted.cadProviderId !== DEFAULTS.cadProviderId ||
+    persisted.sendShortcut !== DEFAULTS.sendShortcut ||
+    persisted.chatTextSize !== DEFAULTS.chatTextSize ||
+    persisted.showTimestamps !== DEFAULTS.showTimestamps ||
+    persisted.chatAnimations !== DEFAULTS.chatAnimations ||
+    persisted.generationAnimations !== DEFAULTS.generationAnimations ||
+    persisted.autoScroll !== DEFAULTS.autoScroll ||
+    persisted.showStageLines !== DEFAULTS.showStageLines ||
+    persisted.freecadAfterBuild !== DEFAULTS.freecadAfterBuild ||
+    persisted.safetyDisclaimerVersion !== null ||
+    persisted.safetyDisclaimerAcceptedAt !== null
+  );
+}
+
+/** Validate the known preference fields from a backend preferences document. */
+function parseBackendPreferencesPatch(
+  record: Record<string, unknown>,
+): Partial<PreferencesState> {
+  const patch: Partial<PreferencesState> = {};
+  if (hasOwn(record, 'reasoningEffort') && isReasoningEffort(record['reasoningEffort'])) {
+    patch.reasoningEffort = record['reasoningEffort'];
+  }
+  if (hasOwn(record, 'theme') && isTheme(record['theme'])) patch.theme = record['theme'];
+  if (hasOwn(record, 'density') && isDensity(record['density'])) {
+    patch.density = record['density'];
+  }
+  if (hasOwn(record, 'motion') && isMotion(record['motion'])) patch.motion = record['motion'];
+  if (hasOwn(record, 'sidebarCollapsed') && typeof record['sidebarCollapsed'] === 'boolean') {
+    patch.sidebarCollapsed = record['sidebarCollapsed'];
+  }
+  if (hasOwn(record, 'panelWidth') && typeof record['panelWidth'] === 'number') {
+    patch.panelWidth = clampWidth(record['panelWidth']);
+  }
+  if (hasOwn(record, 'localHistory') && typeof record['localHistory'] === 'boolean') {
+    patch.localHistory = record['localHistory'];
+  }
+  if (hasOwn(record, 'startup') && isStartup(record['startup'])) {
+    patch.startup = record['startup'];
+  }
+  if (hasOwn(record, 'defaultModels')) {
+    patch.defaultModels = readDefaultModels(record['defaultModels']);
+  }
+  if (hasOwn(record, 'providerId')) {
+    const value = record['providerId'];
+    if (value === null) patch.providerId = null;
+    else if (typeof value === 'string' && value.length > 0) patch.providerId = value;
+  }
+  if (hasOwn(record, 'cadProviderId')) {
+    const value = record['cadProviderId'];
+    if (value === null) patch.cadProviderId = null;
+    else if (typeof value === 'string' && isCadProviderId(value)) patch.cadProviderId = value;
+  }
+  if (
+    hasOwn(record, 'providerMigrationDone') &&
+    typeof record['providerMigrationDone'] === 'boolean'
+  ) {
+    patch.providerMigrationDone = record['providerMigrationDone'];
+  }
+  if (hasOwn(record, 'freecadAfterBuild')) {
+    const value = record['freecadAfterBuild'];
+    if (record['afterBuildLiveMigrated'] !== true) {
+      patch.freecadAfterBuild = 'live';
+    } else if (value === 'files' || value === 'open' || value === 'live') {
+      patch.freecadAfterBuild = value;
+    }
+    patch.afterBuildLiveMigrated = true;
+  }
+  if (hasOwn(record, 'sendShortcut')) {
+    patch.sendShortcut = record['sendShortcut'] === 'mod-enter' ? 'mod-enter' : 'enter';
+  }
+  if (hasOwn(record, 'chatTextSize')) {
+    patch.chatTextSize =
+      record['chatTextSize'] === 'small' || record['chatTextSize'] === 'large'
+        ? record['chatTextSize']
+        : 'default';
+  }
+  if (hasOwn(record, 'showTimestamps') && typeof record['showTimestamps'] === 'boolean') {
+    patch.showTimestamps = record['showTimestamps'];
+  }
+  if (hasOwn(record, 'chatAnimations') && typeof record['chatAnimations'] === 'boolean') {
+    patch.chatAnimations = record['chatAnimations'];
+  }
+  if (
+    hasOwn(record, 'generationAnimations') &&
+    typeof record['generationAnimations'] === 'boolean'
+  ) {
+    patch.generationAnimations = record['generationAnimations'];
+  }
+  if (hasOwn(record, 'autoScroll') && typeof record['autoScroll'] === 'boolean') {
+    patch.autoScroll = record['autoScroll'];
+  }
+  if (hasOwn(record, 'showStageLines') && typeof record['showStageLines'] === 'boolean') {
+    patch.showStageLines = record['showStageLines'];
+  }
+  if (hasOwn(record, 'safetyDisclaimerVersion')) {
+    const value = record['safetyDisclaimerVersion'];
+    if (value === null || typeof value === 'string') {
+      patch.safetyDisclaimerVersion = value;
+    }
+  }
+  if (hasOwn(record, 'safetyDisclaimerAcceptedAt')) {
+    const value = record['safetyDisclaimerAcceptedAt'];
+    if (value === null || typeof value === 'string') {
+      patch.safetyDisclaimerAcceptedAt = value;
+    }
+  }
+  return patch;
+}
+
+let preferenceMigrationAttempted = false;
 
 /** The theme, density and motion preferences (SPEC §2.1, §3.7, §8.4). */
 export const usePreferences = create<PreferencesState>()((set, get) => ({
@@ -446,12 +609,44 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
     set({ showStageLines });
     persistCurrent();
   },
+  acceptSafetyDisclaimer: () => {
+    set({
+      safetyDisclaimerVersion: CURRENT_SAFETY_DISCLAIMER_VERSION,
+      safetyDisclaimerAcceptedAt: new Date().toISOString(),
+    });
+    persistCurrent();
+  },
+  hydrateFromBackend: async () => {
+    if (getConnection() === null) return;
+    let envelope: { preferences: Record<string, unknown>; updated_at: number | null };
+    try {
+      envelope = await getBackendPreferences();
+    } catch {
+      // Older backends answer 404; unit tests may have no route at all.
+      return;
+    }
+    if (Object.keys(envelope.preferences).length === 0) {
+      if (!preferenceMigrationAttempted && hasNonDefaultPreferences(get())) {
+        preferenceMigrationAttempted = true;
+        syncPreferencesToBackend(get());
+      }
+      return;
+    }
+    const patch = parseBackendPreferencesPatch(envelope.preferences);
+    if (Object.keys(patch).length === 0) return;
+    set(patch);
+    writePersisted(persistedFromState(get()));
+    applyAppearance();
+  },
   reset: () => {
+    const current = get();
     set({
       ...DEFAULTS,
       providerId: null,
       providerMigrationDone: true,
-      localHistory: get().localHistory,
+      localHistory: current.localHistory,
+      safetyDisclaimerVersion: current.safetyDisclaimerVersion,
+      safetyDisclaimerAcceptedAt: current.safetyDisclaimerAcceptedAt,
     });
     persistCurrent();
     applyAppearance();

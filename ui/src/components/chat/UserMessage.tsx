@@ -22,14 +22,14 @@ export function UserMessage({ message, entering = false }: UserMessageProps) {
       data-entering={entering ? 'true' : undefined}
     >
       <div className="chat-user">
-        <div className="chat-user__meta">
-          <span>You</span>
-          {showTimestamps ? (
+        <span className="visually-hidden">You</span>
+        {showTimestamps ? (
+          <div className="chat-user__meta">
             <time className="mono" dateTime={message.createdAt}>
               {formatTimestamp(message.createdAt)}
             </time>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <p className="chat-user__text">{message.text.trim().length > 0 ? message.text : EM_DASH}</p>
         <div className="chat-actions">
           <button

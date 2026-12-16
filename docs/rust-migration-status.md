@@ -95,14 +95,14 @@ recorded as such; a review that recommends **ACCEPT** is recorded as such.
 | `src/dawn_cad_agent/api/app.py` (every route, the body layer, the answers) + `src/dawn_cad_agent/api/dependencies.py` | `dawn-cad-api` — `routes`, `jsoninput`, `wire` | accepted, difference declared (7 differences, §4.3) | *(the 124 above)* | **96-case** route differential over a real socket, **0 unexplained mismatches**; 95 of 96 compared strictly (status, `content-type`, `content-length`, `location`, exact body bytes) | `api-routes-r1` |
 | `src/dawn_cad_agent/cli/main.py` — the `serve` launch contract | `dawn-cad-api/server` — the `dawn-cad-api-server` binary | accepted | 10 (8 launch contract, 1 unit, 1 differential) | the 96-case route differential, run against the native server | `api-routes-r1` |
 | `src/dawn_cad_agent/application.py` (the composition root) | `dawn-cad-application` — `DawnCadApplication` and its DTOs | accepted, difference declared (D1, §4.1) | 53 (33 cell tests + 20 independent review probes) | main scenario (71 recorded operations, 59 events, 64 snapshots, 11 approvals, 6 artifacts), a **52-case** deterministic corpus, **11 DTOs** compared as exact transport bytes, and the **cross-reader in both directions** (Python writes → Rust reads → Python reads → Rust reads): **0 unexplained mismatches** | `application-r1`; `application-review` (**ACCEPT**, D1 recorded) |
-| `src/dawn_cad_agent/cli/{main,__init__,__main__.py` (12 subcommands) | `dawn-cad-cli` — the `dawn-cad-agent` binary | **follow-up**: `serve` does not launch (§5) | 22 | **262-step** live differential: 143 help documents (byte-identical at 11 terminal widths) + 119 behaviour steps; 0 unexplained mismatches; the two data directories are compared structurally at the end | `cli-r1` |
+| `src/dawn_cad_agent/cli/{main,__init__,__main__.py` (12 subcommands) | `dawn-cad-cli` — the `dawn-cad-agent` binary | accepted (`serve` wired to `dawn-cad-api-server`, §5.2) | 22 | **262-step** live differential: 143 help documents (byte-identical at 11 terminal widths) + 119 behaviour steps; 0 unexplained mismatches; the two data directories are compared structurally at the end | `cli-r1` |
 | `src/dawn_cad_agent/runtime/model_gateway.py` | `dawn-cad-runtime` — `gateway` | accepted | 112 (crate total) | **26 mock-provider cases** (results, ledger bytes, digests, transcripts, manifests, wire traffic) + a **3,324-entry** randomized deterministic corpus; 0 mismatches | `gateway-r1` |
 | `src/dawn_cad_agent/runtime/agent.py` | `dawn-cad-runtime` — `agent` | accepted | *(the 112 above)* | **36-case** live differential against the repository's Python agent; 0 unexplained mismatches | `agent-r1` |
 | `src/dawn_cad_agent/domains/**` (the three packages: `mechanical`, `building`, `wing`) | `dawn-cad-domains` | accepted, difference declared (the native identity, §4.7) | 29 (15 domain contract, 5 lib, 5 source-mutation, 4 differential) | **67** valid parameter cases + **51** invalid-input cases compared by first field and exact Pydantic message + **35** raw model-JSON documents + **19** workflow-score cases; 0 mismatches | `domains` REVIEW-1, REVIEW-2 |
 | `src/dawn_cad_agent/studio/design/{templates,intent}.py` + the design half of `studio/providers/local.py` | `dawn-cad-design-intent` | accepted, **on the product path** (the native geometry backend's intent contract) | 54 (40 contract, 8 lib, 6 differential) | **1,721 cases**: 908 template cases (valid + an infeasible randomized grid), 563 local design prompts, 58 model replies, 192 raw intent payloads; 0 mismatches | `design-intent-r1` |
 | `adapters/solidedge/src/dawn_cad_agent_solidedge/compile.py` + `adapters/solidedge-bridge/.../protocol.py` | `dawn-cad-solidedge-client` (the `ConstructionScript` lowering and the loopback bridge client, protocol v1) | accepted as a **client only** — no live Solid Edge proof (§5) | 79 (45 unit, 33 lowering, 1 doc) | **54-case** compile differential against the live Python adapter; 0 mismatches | `r4-solidedge-client` |
 | `src/dawn_cad_agent/studio/design/providers/**` — the *connection* half of the ADR-0011 provider model | `dawn-cad-providers` (the contract, a real `FreeCADCmd` provider, a Solid Edge bridge probe) | accepted, **on the product path** (§3.1) — the connections are the product's CAD provider connections; the `opencascade` builder is `dawn-cad` | 40 (23 FreeCAD unit, 1 live FreeCAD differential, 3 Solid Edge differential, 13 Solid Edge mock bridge) | a live FreeCAD differential: **43 builds** (28 frozen corpus + 15 randomized), **0 refusals**, 0 mismatches, every STEP re-imported by the Python importer | `providers-r1`; `freecad-multi-abi` |
-| `src/dawn_cad_agent/studio/design/{compiler,measure,mesh,drawing,importer}.py` + the OCP construction compiler and its STEP writer — the ADR-0009 geometry core | `dawn-cad` — the **phase-2 Rust→OCCT adapter**: one narrow C++ shim (`src/ffi/adapter.cpp`) over the real **OpenCascade 7.9.3** SDK. It **calls OCCT and never rewrites it**. | accepted, **on the product path** (§3.1) | 118 (75 after the core, +43 from the HLR drawing and the section) | a live OCP differential: **60 cases** (28 frozen fixture + 8 boundary + 24 deterministic random), 89 parts, 16 refusals, 0 mismatches; a live drawing differential: 13 shapes, 55 views, 55 sections, 15 refusals, **0 mismatches**, 0 mm sampled point movement | `cad-r1` (cancelled) → `cad-r2` → `cad-r3` |
+| `src/dawn_cad_agent/studio/design/{compiler,measure,mesh,drawing,importer}.py` + the OCP construction compiler and its STEP writer — the ADR-0009 geometry core | `dawn-cad` — the **phase-2 Rust→OCCT adapter**: one narrow C++ shim (`src/ffi/adapter.cpp`) over the real **OpenCascade 7.9.3** SDK (including `helix`, `coil`, and cooperative `Message_ProgressIndicator::UserBreak()` cancellation). It **calls OCCT and never rewrites it**. | accepted, **on the product path** (§3.1) | 121+ (core + HLR drawing/section + `helix`/`coil`/cancel) | a live OCP differential: **66 cases** (28 frozen fixture + 14 extra including `helix_bolt`/`coil_spring` + 24 deterministic random), 95 parts, 17 refusals, 0 mismatches; a live drawing differential: 13 shapes, 55 views, 55 sections, 15 refusals, **0 mismatches**, 0 mm sampled point movement | `cad-r1` (cancelled) → `cad-r2` → `cad-r3` |
 | `src/dawn_cad_agent/studio/session_journal.py` — the Studio session journal and the artifact store | `dawn-cad-studio-journal` | accepted, **on the product path** (§3.1) | 60 (2 unit, 37 semantics, 10 security, 6 live differential, 1 corpus differential, 3 append-shape, 1 doc) | 6 live interleaved differential tests + a 240-operation seeded corpus differential: the same file, the same rows, the same chain digests, the same tamper verdicts, **byte for byte** | `native-journal` |
 
 ### 2.3 Parked crates: none
@@ -372,22 +372,12 @@ Each item below is **open**. None of them is a claim that something is done.
 - **Not done.** There is no Windows host in this repository, so no Windows
   build, run or COM behaviour is claimed.
 
-### 5.2 `dawn-cad-agent serve` has not landed
+### 5.2 ~~`dawn-cad-agent serve` has not landed~~ (landed)
 
-The `cli-serve` cell has a brief but **no report and no landed change**. The
-`dawn-cad-cli` crate still refuses `serve` with `application_error` and
-`SERVE_ROUTE_LAYER_GAP_MESSAGE`: *"the serve command cannot start the native
-core API: dawn-cad-api publishes the route router and its Application port, but no
-accepted server entry point had landed when this port was built
-(api-routes-r1), so it refuses rather than launch an unaccepted server."*
-
-The pieces do exist: `dawn-cad-api` publishes `routes::{Application, Routes,
-Lifespan}` and the connection layer, and `backend/crates/dawn-cad-api/server` is a
-standalone workspace with `LocalApplication` and a `dawn-cad-api-server` binary
-that carries the launch contract. `build_serve_target` and `build_serve_plan`
-(the loopback validation and the token minting) are complete and tested in
-`dawn-cad-cli`. **Wiring the command is the one remaining step**, and it is not
-done.
+`dawn-cad-cli` now wires `dawn-cad-agent serve` directly to
+`dawn_cad_api_server::launch` (`backend/crates/dawn-cad-cli/src/lib.rs`),
+preserving the loopback validation, token minting, and launch contract from
+`build_serve_target` and `build_serve_plan`.
 
 ### 5.3 The Windows checks blocked on MinGW
 

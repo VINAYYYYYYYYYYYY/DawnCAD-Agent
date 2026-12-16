@@ -595,6 +595,192 @@ pub fn write_provider_settings(
     Ok(current)
 }
 
+/// Read stored settings using the configured credential store policy.
+///
+/// In [`CredentialStoreMode::Auto`] or [`CredentialStoreMode::Keychain`], when
+/// `vault` is available:
+/// * keys are read from `vault`, overlaid with any legacy keys still present in
+///   `studio-settings.json`;
+/// * legacy plaintext keys found on disk are migrated into `vault` and scrubbed
+///   from `studio-settings.json` (preserving `provider_options`).
+///
+/// # Errors
+///
+/// Propagates file decoding errors from [`read_stored_settings_checked`].
+pub fn read_stored_settings_with_vault(
+    data_dir: Option<&Path>,
+    mode: crate::keychain::CredentialStoreMode,
+    vault: Option<&dyn crate::keychain::CredentialVault>,
+) -> Result<(StoredSettings, crate::keychain::ActiveCredentialBackend), SettingsReadError> {
+    let mut file_settings = read_stored_settings_checked(data_dir)?;
+    let (Some(data_dir), Some(vault)) = (data_dir, vault) else {
+        return Ok((
+            file_settings,
+            crate::keychain::ActiveCredentialBackend::File,
+        ));
+    };
+    if mode == crate::keychain::CredentialStoreMode::File || !vault.is_available() {
+        return Ok((
+            file_settings,
+            crate::keychain::ActiveCredentialBackend::File,
+        ));
+    }
+    let scope = crate::keychain::scope_for_data_dir(data_dir);
+    let Ok(mut vault_keys) = crate::keychain::read_all_from_vault(vault, &scope) else {
+        return Ok((
+            file_settings,
+            crate::keychain::ActiveCredentialBackend::File,
+        ));
+    };
+    let mut migrated_any = false;
+    let mut all_migrated = true;
+    for (provider, value) in &file_settings.keys {
+        if let Ok(utf8) = value.to_utf8() {
+            if !vault_keys.contains_key(provider) {
+                if vault.set(&scope, provider, &utf8).is_ok() {
+                    vault_keys.insert(*provider, value.clone());
+                    migrated_any = true;
+                } else {
+                    all_migrated = false;
+                }
+            } else {
+                migrated_any = true;
+            }
+        } else {
+            all_migrated = false;
+        }
+    }
+    if migrated_any && all_migrated && !file_settings.keys.is_empty() {
+        // Scrub migrated plaintext keys from disk while preserving options.
+        let empty_keys = StoredKeys::new();
+        let text = render_settings(&empty_keys, &file_settings.options);
+        let _ = atomic_write_text(
+            &data_dir.join(STUDIO_SETTINGS_FILE_NAME),
+            &text,
+            TOKEN_FILE_MODE,
+        );
+    }
+    file_settings.keys = vault_keys;
+    Ok((file_settings, vault.backend()))
+}
+
+/// Write provider settings using the configured credential store policy.
+///
+/// In `Auto` / `Keychain` mode when `vault` is available, API keys are written
+/// exclusively to the OS keychain and never persisted in `studio-settings.json`,
+/// while non-secret `provider_options` remain in `studio-settings.json`.
+///
+/// # Errors
+///
+/// Returns validation errors or I/O failures (including vault unavailability
+/// when `CredentialStoreMode::Keychain` is explicitly required).
+pub fn write_provider_settings_with_vault(
+    data_dir: &Path,
+    provider: &str,
+    key: KeyUpdate<'_>,
+    options: Option<&BTreeMap<String, Option<String>>>,
+    mode: crate::keychain::CredentialStoreMode,
+    vault: Option<&dyn crate::keychain::CredentialVault>,
+) -> Result<(StoredSettings, crate::keychain::ActiveCredentialBackend), WriteKeyError> {
+    if mode == crate::keychain::CredentialStoreMode::File {
+        let written = write_provider_settings(data_dir, provider, key, options)?;
+        return Ok((written, crate::keychain::ActiveCredentialBackend::File));
+    }
+    let vault_ready = vault.filter(|v| v.is_available());
+    let Some(vault) = vault_ready else {
+        if mode == crate::keychain::CredentialStoreMode::Keychain {
+            return Err(WriteKeyError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the OS credential keychain is unavailable",
+            )));
+        }
+        let written = write_provider_settings(data_dir, provider, key, options)?;
+        return Ok((written, crate::keychain::ActiveCredentialBackend::File));
+    };
+
+    let Some(spec) = registry::spec(provider) else {
+        return Err(unsupported_provider(provider));
+    };
+    if spec.kind == ProviderKind::Builtin {
+        return Err(WriteKeyError::Validation(format!(
+            "provider '{provider}' has no API key or option settings"
+        )));
+    }
+    let cleaned = match key {
+        KeyUpdate::Absent => None,
+        KeyUpdate::Clear => Some(String::new()),
+        KeyUpdate::Set(value) => {
+            Some(validate_api_key(Some(value)).map_err(WriteKeyError::Validation)?)
+        }
+    };
+    if spec.kind == ProviderKind::Local && cleaned.as_deref().is_some_and(|value| !value.is_empty())
+    {
+        return Err(WriteKeyError::Validation(format!(
+            "provider '{provider}' does not use an API key"
+        )));
+    }
+    let (mut current, backend) = read_stored_settings_with_vault(Some(data_dir), mode, Some(vault))
+        .map_err(|error| WriteKeyError::Validation(error.python_message().to_owned()))?;
+    let scope = crate::keychain::scope_for_data_dir(data_dir);
+
+    if spec.kind == ProviderKind::ApiKey {
+        if let Some(cleaned) = cleaned {
+            if cleaned.is_empty() {
+                vault
+                    .delete(&scope, spec.id)
+                    .map_err(|err| WriteKeyError::Io(io::Error::other(err.to_string())))?;
+                current.keys.remove(spec.id);
+            } else {
+                vault
+                    .set(&scope, spec.id, &cleaned)
+                    .map_err(|err| WriteKeyError::Io(io::Error::other(err.to_string())))?;
+                current.keys.insert(spec.id, JsonText::new(&cleaned));
+            }
+        }
+    }
+    if let Some(options) = options {
+        for (name, value) in options {
+            let Some(option) = registry::option_spec(spec, name) else {
+                return Err(WriteKeyError::Validation(format!(
+                    "provider '{provider}' has no option '{name}'"
+                )));
+            };
+            let normalized = match value {
+                Some(raw) => validate_provider_option(spec, option, raw)
+                    .map_err(WriteKeyError::Validation)?,
+                None => None,
+            };
+            match normalized {
+                Some(value) => {
+                    current
+                        .options
+                        .entry(spec.id)
+                        .or_default()
+                        .insert(option.name, value);
+                }
+                None => {
+                    if let Some(values) = current.options.get_mut(spec.id) {
+                        values.remove(option.name);
+                        if values.is_empty() {
+                            current.options.remove(spec.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Keep only non-secret provider_options in studio-settings.json; keys stay in OS keychain.
+    let empty_keys = StoredKeys::new();
+    let text = render_settings(&empty_keys, &current.options);
+    atomic_write_text(
+        &data_dir.join(STUDIO_SETTINGS_FILE_NAME),
+        &text,
+        TOKEN_FILE_MODE,
+    )
+    .map_err(WriteKeyError::Io)?;
+    Ok((current, backend))
+}
+
 fn unsupported_provider(provider: &str) -> WriteKeyError {
     WriteKeyError::Validation(format!(
         "unsupported provider for API key settings: '{provider}'"

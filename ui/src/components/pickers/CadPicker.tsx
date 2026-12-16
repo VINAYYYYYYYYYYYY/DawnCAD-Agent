@@ -1,4 +1,4 @@
-import { Box, ChevronDown, RefreshCw } from 'lucide-react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
 import { useId } from 'react';
 
 import type { CadProviderRecord } from '../../api/types';
@@ -48,16 +48,21 @@ export function CadPicker({
   return (
     <PickerPopover
       buttonLabel={`CAD tool: ${label.replace(/^CAD: /, '')}`}
-      buttonClassName={cadProviderId === null ? 'chat-chip--attention' : undefined}
+      buttonClassName={
+        cadProviderId === null
+          ? 'chat-chip--attention'
+          : 'chat-chip--cad-ready'
+      }
       buttonContent={
         <>
-          <Box size={14} strokeWidth={1.5} aria-hidden="true" />
-          <span className="chat-chip__label">{label}</span>
           {cadProviderId === null ? (
-            <span className="chat-chip__attention" aria-hidden="true">
-              !
+            <span className="chat-cad-dot chat-cad-dot--none" aria-hidden="true">
+              <span className="chat-cad-dot__halo" />
             </span>
-          ) : null}
+          ) : (
+            <span className="chat-cad-dot chat-cad-dot--ready" aria-hidden="true" />
+          )}
+          <span className="chat-chip__label">{label}</span>
           <ChevronDown size={12} strokeWidth={1.5} aria-hidden="true" />
         </>
       }

@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "dawn-cad-solidedge-bridge"
 version = "0.1.0"
 description = "Strict wire contract and Windows worker bridge for Solid Edge"
+license = "MIT OR Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.10,<3",

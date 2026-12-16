@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DesignCheck } from '../../api/types';
+import { useChatTurns } from '../../state/chatTurns';
 import { ConversationView } from './ConversationView';
 import {
   CONVERSATION_PROPS,
@@ -288,5 +289,39 @@ describe('ConversationView', () => {
     await user.keyboard('{Enter}');
     expect(onRename).toHaveBeenCalledWith('   ');
     expect(screen.getByRole('textbox', { name: 'Conversation title' })).toBe(input);
+  });
+
+  it('shows live streaming text for the active turn and clears it when idle', () => {
+    const conversation = makeConversation({ messages: [] });
+    act(() => {
+      useChatTurns.setState({
+        activeConversationId: conversation.id,
+        activeStartedAt: Date.now(),
+        streamingText: 'The bracket flange is arriving…',
+        streamingStages: ['plan: base'],
+      });
+    });
+    try {
+      const { rerender } = render(
+        <ConversationView
+          {...CONVERSATION_PROPS}
+          conversation={conversation}
+          sending
+        />,
+      );
+      expect(screen.getByText('The bracket flange is arriving…')).toBeInTheDocument();
+      expect(document.querySelector('.chat-working__stream')).not.toBeNull();
+
+      rerender(
+        <ConversationView
+          {...CONVERSATION_PROPS}
+          conversation={conversation}
+          sending={false}
+        />,
+      );
+      expect(screen.queryByText('The bracket flange is arriving…')).toBeNull();
+    } finally {
+      act(() => useChatTurns.getState().reset());
+    }
   });
 });

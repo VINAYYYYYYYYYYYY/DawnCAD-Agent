@@ -91,11 +91,42 @@ impl CadProvider for NativeOpenCascadeProvider {
     }
 
     fn build(&mut self, script: &ConstructionScript) -> Result<ProviderBuild, CadProviderError> {
-        let compiled = dawn_cad::compile_script(script).map_err(|error| {
-            CadProviderError::Build(CadProviderBuildError::new(format!(
-                "opencascade refused the script: {error}"
-            )))
-        })?;
+        self.build_cancellable(script, &dawn_cad_process::CancelToken::new())
+    }
+
+    fn build_cancellable(
+        &mut self,
+        script: &ConstructionScript,
+        cancel: &dawn_cad_process::CancelToken,
+    ) -> Result<ProviderBuild, CadProviderError> {
+        struct TokenCancel<'a>(&'a dawn_cad_process::CancelToken);
+        impl dawn_cad::CancelCheck for TokenCancel<'_> {
+            fn is_cancelled(&self) -> bool {
+                self.0.is_cancelled()
+            }
+        }
+        let check = TokenCancel(cancel);
+        let options = dawn_cad::CompileOptions {
+            cancel: Some(&check),
+            ..dawn_cad::CompileOptions::default()
+        };
+        let compiled =
+            dawn_cad::compile_script_with_options(script, &options).map_err(|error| {
+                if error.kind() == dawn_cad::CompileErrorKind::Cancelled {
+                    return CadProviderError::Cancelled(
+                        "the OpenCascade build stopped because the request was cancelled"
+                            .to_owned(),
+                    );
+                }
+                CadProviderError::Build(CadProviderBuildError::new(format!(
+                    "opencascade refused the script: {error}"
+                )))
+            })?;
+        if cancel.is_cancelled() {
+            return Err(CadProviderError::Cancelled(
+                "the OpenCascade build stopped because the request was cancelled".to_owned(),
+            ));
+        }
         let measurement = dawn_cad::measure_shape(&compiled.assembly_shape).map_err(|error| {
             CadProviderError::Build(CadProviderBuildError::new(format!(
                 "OpenCascade could not measure the compiled shape: {}",

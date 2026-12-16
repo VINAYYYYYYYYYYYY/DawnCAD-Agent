@@ -3,6 +3,7 @@ import { Box, CornerDownLeft, MessageSquare, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
+import { SunMark } from '../shared/BrandMarks';
 import { KeyHint } from '../shared/KeyHint';
 import { Dialog } from '../shared/Dialog';
 import { relativeTime } from '../../lib/time';
@@ -405,6 +406,10 @@ export function CommandPalette({
           </span>
           <span>
             {keyHint('escape')} close
+          </span>
+          <span className="palette__brand" aria-hidden="true">
+            <SunMark size={16} />
+            Dawn CAD
           </span>
         </div>
       </Command>

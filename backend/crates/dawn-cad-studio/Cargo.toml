@@ -67,6 +67,7 @@ dawn-cad-studio-journal = { path = "../dawn-cad-studio-journal", optional = true
 dawn-cad-step = { path = "../dawn-cad-step", optional = true }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+rusqlite = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-pemfile = "1"
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }

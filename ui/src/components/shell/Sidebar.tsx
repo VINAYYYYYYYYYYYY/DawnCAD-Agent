@@ -24,7 +24,6 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 
 import type { ConversationRecord } from '../../state/conversations';
 import { groupConversations, searchConversations } from '../../state/conversations';
-import { providerDisplayName } from '../../lib/providerNames';
 import { relativeTime } from '../../lib/time';
 import type { SettingsSection } from '../settings/SettingsDialog';
 import { Button } from '../shared/Button';
@@ -39,8 +38,8 @@ export type ShellRoute = 'chat' | 'builds' | 'logs' | 'playground';
 
 const THEME_LABELS: Record<ThemePreference, string> = {
   system: 'System',
-  light: 'First Light',
-  dark: 'Last Light',
+  light: 'Light',
+  dark: 'Dark',
 };
 
 export interface SidebarProps {
@@ -115,13 +114,8 @@ function ConversationRow({
   onOpenMenu(point: { x: number; y: number }): void;
 }) {
   const title = item.title.trim() || 'New chat';
-  // The provider and time only; the model is in the conversation header.
-  const meta = [
-    item.provider ? providerDisplayName(item.provider) : null,
-    relativeTime(item.updatedAt, now),
-  ]
-    .filter((value): value is string => Boolean(value))
-    .join(' · ');
+  // The provider and model live in the conversation header; this row stays one line.
+  const meta = relativeTime(item.updatedAt, now);
   const openAtButton = (event: MouseEvent<HTMLButtonElement>): void => {
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
@@ -168,6 +162,7 @@ function ConversationRow({
               }
             }}
           >
+            <span className="conversation-row__dot" aria-hidden="true" />
             <span className="conversation-row__initial" aria-hidden="true">
               {(title[0] ?? '?').toUpperCase()}
             </span>
@@ -471,9 +466,8 @@ export function Sidebar(props: SidebarProps) {
               strokeWidth={1.5}
               aria-hidden="true"
             />
-            <span className="sidebar__nav-label sidebar__theme-label">
-              Theme: {THEME_LABELS[theme]}
-            </span>
+            <span className="sidebar__nav-label">Theme</span>
+            <span className="sidebar__theme-label">{THEME_LABELS[theme]}</span>
           </button>
         </div>
       </div>

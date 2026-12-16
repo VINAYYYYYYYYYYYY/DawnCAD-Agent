@@ -25,6 +25,7 @@ const HEALTH_PATH = '/api/studio/health';
 const LAUNCH_NONCE_ENV = 'DAWN_CAD_STUDIO_LAUNCH_NONCE';
 const LAUNCH_NONCE_HEADER = 'x-dawn-cad-launch-nonce';
 const TOKEN_ENV = 'DAWN_CAD_STUDIO_TOKEN';
+const CREDENTIAL_STORE_ENV = 'DAWN_CAD_STUDIO_CREDENTIAL_STORE';
 const STATIC_DIST_FLAG = '--static-dist';
 const READINESS_TIMEOUT_MS = 15_000;
 const READINESS_POLL_MS = 250;
@@ -244,6 +245,9 @@ function packagedBackendEnvironment({
   if (isDirectory(adapterSrc)) {
     env.DAWN_CAD_FREECAD_SYS_PATH = adapterSrc;
   }
+  if (!String(env[CREDENTIAL_STORE_ENV] || '').trim()) {
+    env[CREDENTIAL_STORE_ENV] = 'auto';
+  }
   return augmentDesktopPath(env, {
     home: env.HOME || env.USERPROFILE || null,
     platform,
@@ -334,11 +338,16 @@ function resolveBackendCommand({
     ? explicitDist
     : path.join(uiRoot, 'dist');
 
+  const devEnv = { ...environ };
+  if (!String(devEnv[CREDENTIAL_STORE_ENV] || '').trim()) {
+    devEnv[CREDENTIAL_STORE_ENV] = 'auto';
+  }
+
   return {
     command,
     args: [],
     cwd: repoRoot,
-    env: augmentDesktopPath({ ...environ }, { home: environ.HOME || environ.USERPROFILE || null, platform }),
+    env: augmentDesktopPath(devEnv, { home: environ.HOME || environ.USERPROFILE || null, platform }),
     staticDist,
     exists: isExecutableFile(command, platform) && usableStaticDist(staticDist),
     mode,

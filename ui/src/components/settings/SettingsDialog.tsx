@@ -4,6 +4,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
 import type { Connection } from '../../api/connection';
+import type { StoragePruneResult, StorageSnapshot } from '../../api/state';
 import type { CredentialProvider } from '../../api/settings';
 import type { Density, ThemePreference } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
@@ -106,6 +107,14 @@ export interface SettingsDialogProps {
   providers?: readonly ProviderRecord[] | undefined;
   /** Open and scroll to one provider, e.g. from the composer's “Set up…” row. */
   focusProviderId?: string | null | undefined;
+  /** Additive storage usage and safe artifact pruning for Data & privacy. */
+  storage?: StorageSnapshot | null | undefined;
+  storageLoading?: boolean | undefined;
+  storageError?: string | null | undefined;
+  onRefreshStorage?: (() => void) | undefined;
+  onPruneStorage?:
+    | ((keepLatest: number, dryRun: boolean) => Promise<StoragePruneResult | null>)
+    | undefined;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -160,6 +169,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
     platform,
     providers: liveProviders,
     focusProviderId,
+    storage,
+    storageLoading,
+    storageError,
+    onRefreshStorage,
+    onPruneStorage,
   } = props;
 
   const navRefs = useRef(new Map<SettingsSection, HTMLButtonElement>());
@@ -214,7 +228,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
       description="Tune the workspace, providers and privacy on this device."
       footer={
         <div className="settings-footer">
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button variant="primary" onClick={() => onOpenChange(false)}>
             Done
           </Button>
           <span className="settings-footer__version">
@@ -372,6 +386,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 confirmClearHistory={confirmClearHistory}
                 onOpenDataFolder={onOpenDataFolder}
                 dataFolderPath={dataFolderPath}
+                storage={storage}
+                storageLoading={storageLoading}
+                storageError={storageError}
+                onRefreshStorage={onRefreshStorage}
+                onPruneStorage={onPruneStorage}
               />
             ) : null}
 

@@ -1,15 +1,19 @@
 name: studio
 
-# Build and validate the native Dawn CAD backend and the Python reference.
+# Build and validate the native Dawn CAD backend, the desktop UI and the
+# Python reference.
 #
-# The desktop UI was removed on 2026-11-03; its look and feel is recorded in
-# docs/ui-design-dna.md. The product target is now the native Rust HTTP
-# service: it answers the whole public API itself, with the Python geometry
-# worker opt-in for development.
+# The desktop UI (ui/) is part of the product: the Electron shell packages the
+# native Rust HTTP service as a desktop application. Its look and feel is
+# recorded in docs/ui-design-dna.md. The native service answers the whole
+# public API itself, with the Python geometry worker opt-in for development.
 #
 # Python remains available only as the reference/parity oracle and for the
 # Python reference tests. The native stage never contains a Python
 # interpreter, site-packages, OCP, or PyInstaller output.
+#
+# Hosted workflow definition only: this repository's development host ran the
+# check commands locally; remote runs are not claimed as executed.
 #
 # Nothing here signs, publishes, deploys, or installs on a clean host.
 
@@ -19,6 +23,7 @@ name: studio
     paths:
       - "adapters/freecad/**"
       - "backend/**"
+      - "ui/**"
       - "src/dawn_cad_agent/studio/**"
       - "tests/**"
       - "pyproject.toml"
@@ -28,6 +33,7 @@ name: studio
     paths:
       - "adapters/freecad/**"
       - "backend/**"
+      - "ui/**"
       - "src/dawn_cad_agent/studio/**"
       - "tests/**"
       - "pyproject.toml"
@@ -206,3 +212,60 @@ jobs:
           # A real FreeCAD installation is optional; marker-gated tests are
           # not executed here and are not counted as Windows/COM proof.
           python -m pytest -q --no-header --no-summary -m "not freecad"
+
+  ui-checks-linux:
+    name: desktop UI checks (ubuntu)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        shell: bash
+        run: npm ci
+
+      - name: Type-check UI
+        shell: bash
+        run: npm run typecheck
+
+      - name: Run UI unit tests
+        shell: bash
+        run: npm test
+
+      - name: Run Electron shell tests
+        shell: bash
+        run: npm run test:shell
+
+      - name: Build UI bundle
+        shell: bash
+        run: npm run build
+
+  windows-check:
+    name: Windows native checks (windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check the process crate on Windows
+        working-directory: backend/crates/dawn-cad-process
+        shell: bash
+        run: cargo check --locked -p dawn-cad-process
+
+      - name: Test studio portable mode on Windows
+        working-directory: backend
+        shell: bash
+        run: cargo test --locked --no-default-features -p dawn-cad-studio

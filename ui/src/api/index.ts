@@ -5,8 +5,8 @@
  * No other module calls `fetch`.
  */
 
-export { API_PREFIX, BUDGETS, apiRequest, apiRequestBytes, apiUploadBytes, chatBudgetMs, errorKind, onUnauthorized, publicRequest, queryString } from './client';
-export type { BinaryResponse, HttpMethod, JsonRequestOptions } from './client';
+export { API_PREFIX, BUDGETS, apiRequest, apiRequestBytes, apiRequestStream, apiUploadBytes, chatBudgetMs, errorKind, notifyUnauthorized, onUnauthorized, publicRequest, queryString } from './client';
+export type { BinaryResponse, HttpMethod, JsonRequestOptions, StreamBodyConsumer, StreamRequestOptions } from './client';
 export { ApiError, formatApiError, isApiError, isUnauthorized } from './errors';
 export type { ApiErrorInit, ApiErrorKind } from './errors';
 export {
@@ -38,7 +38,28 @@ export {
 } from './settings';
 export type { CredentialProvider, ProviderOptionValues } from './settings';
 export { CHAT_TIMEOUT_FALLBACK_MS, sendChat } from './chat';
-export type { ChatOptions } from './chat';
+export type { ChatOptions, ChatStageEvent } from './chat';
+export {
+  clearBackendConversations,
+  deleteBackendConversation,
+  getBackendPreferences,
+  getStorageSnapshot,
+  listBackendConversations,
+  pruneStorageArtifacts,
+  saveBackendConversation,
+  saveBackendPreferences,
+} from './state';
+export type {
+  ConversationsListResponse,
+  CredentialStoreStatus,
+  PreferencesEnvelope,
+  SaveBackendPreferencesOptions,
+  StorageCategories,
+  StorageDesigns,
+  StoragePruneRequest,
+  StoragePruneResult,
+  StorageSnapshot,
+} from './state';
 export { getArtifact, getDrawing, getSection } from './design';
 export { getJournalPage, verifyJournal } from './journal';
 export { exportDesign, exportPrimitive, handoff } from './export';

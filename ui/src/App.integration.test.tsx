@@ -8,7 +8,7 @@ import { newConversationRecord, useConversations } from './state/conversations';
 import { useChatTurns } from './state/chatTurns';
 import { useDesigns } from './state/designs';
 import { useJournal } from './state/journal';
-import { usePreferences } from './state/preferences';
+import { usePreferences, CURRENT_SAFETY_DISCLAIMER_VERSION } from './state/preferences';
 import { useRouting } from './state/routing';
 import { useSession } from './state/session';
 import { useToasts } from './components/shared/Toast';
@@ -228,7 +228,12 @@ beforeEach(() => {
   useChatTurns.getState().reset();
   useDesigns.getState().clear();
   useRouting.getState().reset();
-  usePreferences.setState({ startup: 'restore', localHistory: false });
+  usePreferences.setState({
+    startup: 'restore',
+    localHistory: false,
+    safetyDisclaimerVersion: CURRENT_SAFETY_DISCLAIMER_VERSION,
+    safetyDisclaimerAcceptedAt: '2026-04-01T00:00:00.000Z',
+  });
   useToasts.getState().clear();
   useConversations.setState({
     items: [],
@@ -375,7 +380,12 @@ describe('App integration', () => {
   it('keeps the stored conversation when the start-up preference is restore', async () => {
     const record = seedConversation();
     useConversations.getState().addMessage(record.id, { role: 'user', text: 'Earlier work' });
-    usePreferences.setState({ startup: 'restore', localHistory: false });
+    usePreferences.setState({
+    startup: 'restore',
+    localHistory: false,
+    safetyDisclaimerVersion: CURRENT_SAFETY_DISCLAIMER_VERSION,
+    safetyDisclaimerAcceptedAt: '2026-04-01T00:00:00.000Z',
+  });
     render(<App />);
 
     await waitFor(() => expect(screen.getByText('Earlier work')).toBeInTheDocument());
@@ -519,5 +529,88 @@ describe('persistent banners', () => {
         'CAD pipeline unavailable — chat still works; builds, drawings and exports do not.',
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe('engineering safety gate', () => {
+  it('requires the one-time acknowledgement before a CAD build and then resumes the pending turn', async () => {
+    seedConversation();
+    usePreferences.setState({
+      safetyDisclaimerVersion: null,
+      safetyDisclaimerAcceptedAt: null,
+    });
+    useRouting.getState().setProvider('local');
+    useRouting.getState().setCadProvider('freecad');
+    chatApi.sendChat.mockResolvedValue(response());
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByPlaceholderText(/Ask Dawn CAD/), 'Build an L-bracket');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Engineering safety notice' }),
+    ).toBeInTheDocument();
+    expect(chatApi.sendChat).not.toHaveBeenCalled();
+
+    const proceed = screen.getByRole('button', { name: 'Continue to build' });
+    expect(proceed).toBeDisabled();
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: /I understand that Dawn CAD outputs require independent engineering verification before fabrication or use\./,
+      }),
+    );
+    expect(proceed).toBeEnabled();
+    await user.click(proceed);
+
+    await waitFor(() => expect(chatApi.sendChat).toHaveBeenCalledTimes(1));
+    expect(chatApi.sendChat.mock.calls[0]?.[0]).toMatchObject({
+      provider: 'local',
+      prompt: 'Build an L-bracket',
+      cad_provider: 'freecad',
+    });
+    expect(usePreferences.getState().safetyDisclaimerVersion).toBe(
+      CURRENT_SAFETY_DISCLAIMER_VERSION,
+    );
+    expect(usePreferences.getState().safetyDisclaimerAcceptedAt).toEqual(expect.any(String));
+    expect(localStorage.getItem('dawn-cad-studio.preferences.v1')).toContain(
+      `"safetyDisclaimerVersion":"${CURRENT_SAFETY_DISCLAIMER_VERSION}"`,
+    );
+    expect(
+      await screen.findByText('A fillet rounds an edge; a chamfer cuts a flat face.'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not gate plain chat without a CAD provider', async () => {
+    seedConversation();
+    usePreferences.setState({
+      safetyDisclaimerVersion: null,
+      safetyDisclaimerAcceptedAt: null,
+    });
+    chatApi.sendChat.mockResolvedValue(response());
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByPlaceholderText(/Ask Dawn CAD/), 'Explain fillets');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    await waitFor(() => expect(chatApi.sendChat).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog', { name: 'Engineering safety notice' })).toBeNull();
+    expect(usePreferences.getState().safetyDisclaimerVersion).toBeNull();
+  });
+
+  it('does not prompt again once the current disclaimer version is accepted', async () => {
+    seedConversation();
+    useRouting.getState().setProvider('local');
+    useRouting.getState().setCadProvider('freecad');
+    chatApi.sendChat.mockResolvedValue(response());
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByPlaceholderText(/Ask Dawn CAD/), 'Build an L-bracket');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+
+    await waitFor(() => expect(chatApi.sendChat).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog', { name: 'Engineering safety notice' })).toBeNull();
   });
 });

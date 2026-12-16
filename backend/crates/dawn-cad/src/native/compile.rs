@@ -49,7 +49,7 @@ const ZERO_VOLUME_MM3: f64 = 1e-9;
 /// Optional inputs whose only v1 behaviour is an explicit refusal, plus the
 /// wall-clock budget. These exist so a caller can prove `analysis`, `edits` and
 /// `fillets` are refused rather than silently dropped.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct CompileOptions<'a> {
     /// An analysis script; any step is refused by name.
     pub analysis: Option<&'a AnalysisScript>,
@@ -59,6 +59,21 @@ pub struct CompileOptions<'a> {
     pub fillets: Option<&'a BTreeMap<String, f64>>,
     /// Wall-clock compile budget in seconds.
     pub timeout_seconds: f64,
+    /// Optional cooperative cancellation hook wired into OCCT's `UserBreak()`.
+    pub cancel: Option<&'a dyn crate::CancelCheck>,
+}
+
+impl std::fmt::Debug for CompileOptions<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompileOptions")
+            .field("analysis", &self.analysis)
+            .field("edits", &self.edits)
+            .field("fillets", &self.fillets)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .field("cancel", &self.cancel.is_some())
+            .finish()
+    }
 }
 
 impl Default for CompileOptions<'_> {
@@ -68,6 +83,7 @@ impl Default for CompileOptions<'_> {
             edits: &[],
             fillets: None,
             timeout_seconds: DEFAULT_COMPILE_TIMEOUT_SECONDS,
+            cancel: None,
         }
     }
 }
@@ -130,17 +146,24 @@ pub fn compile_script_with_options(
             "the compile budget must be a non-negative finite number",
         ));
     }
+    ffi::with_cancel_check(options.cancel, || compile_script_inner(script, options))
+}
+
+fn compile_script_inner(
+    script: &ConstructionScript,
+    options: &CompileOptions<'_>,
+) -> Result<CompilationResult, CompileError> {
     let started = Instant::now();
-    check_budget(started, options.timeout_seconds)?;
+    check_budget(started, options.timeout_seconds, options.cancel)?;
     refuse_unsupported(script, options)?;
 
     let placements = placements(script.assembly())?;
     let mut compiled = Vec::with_capacity(script.components().len());
     let mut warnings = Vec::new();
     for component in script.components() {
-        check_budget(started, options.timeout_seconds)?;
+        check_budget(started, options.timeout_seconds, options.cancel)?;
         let (local_shape, component_warnings) =
-            build_component(component, started, options.timeout_seconds)?;
+            build_component(component, started, options.timeout_seconds, options.cancel)?;
         require_publishable(&local_shape, &format!("component '{}'", component.name()))?;
         let (placement, rotation) = placements
             .get(component.name())
@@ -168,7 +191,7 @@ pub fn compile_script_with_options(
         warnings.extend(component_warnings);
     }
 
-    check_budget(started, options.timeout_seconds)?;
+    check_budget(started, options.timeout_seconds, options.cancel)?;
     let (assembly_shape, fused_part) = assemble(script, &compiled)?;
     let fused = fused_part.is_some();
     let groups: Vec<_> = script
@@ -193,6 +216,7 @@ pub fn compile_script_with_options(
                 .try_clone_shape()
                 .map_err(|error| CompileError::kernel(error.class_name()))?;
             for component in components.iter().skip(1) {
+                check_budget(started, options.timeout_seconds, options.cancel)?;
                 shape = fuse(&shape, &component.placed_shape, "assembly")?;
             }
             parts.push((
@@ -207,7 +231,7 @@ pub fn compile_script_with_options(
         parts
     };
     require_publishable(&assembly_shape, "assembly")?;
-    check_budget(started, options.timeout_seconds)?;
+    check_budget(started, options.timeout_seconds, options.cancel)?;
 
     Ok(CompilationResult {
         components: compiled,
@@ -427,6 +451,7 @@ fn build_component(
     component: &ComponentScript,
     started: Instant,
     timeout_seconds: f64,
+    cancel: Option<&dyn crate::CancelCheck>,
 ) -> Result<(Shape, Vec<String>), CompileError> {
     let mut shape: Option<Shape> = None;
     let mut pending: Option<&ComponentStep> = None;
@@ -434,7 +459,7 @@ fn build_component(
     let mut warnings = Vec::new();
 
     for (index, step) in component.steps().iter().enumerate() {
-        check_budget(started, timeout_seconds)?;
+        check_budget(started, timeout_seconds, cancel)?;
         match step.op() {
             "sketch" => {
                 pending = Some(step);
@@ -454,6 +479,50 @@ fn build_component(
                 });
                 last_solid_plane = Some(sketch.plane());
                 pending = None;
+            }
+            "helix" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "helix in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let (Some(diameter), Some(pitch), Some(length)) =
+                    (step.diameter(), step.pitch(), step.length())
+                else {
+                    return Err(CompileError::invariant(format!(
+                        "helix in component '{}' requires diameter, pitch and length",
+                        component.name()
+                    )));
+                };
+                let solid = helix_thread(diameter, pitch, length, component.name())?;
+                shape = Some(match shape {
+                    None => solid,
+                    Some(current) => fuse(&current, &solid, component.name())?,
+                });
+                last_solid_plane.get_or_insert("XY");
+            }
+            "coil" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "coil in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let (Some(diameter), Some(width), Some(pitch), Some(length)) =
+                    (step.diameter(), step.width(), step.pitch(), step.length())
+                else {
+                    return Err(CompileError::invariant(format!(
+                        "coil in component '{}' requires diameter, width, pitch and length",
+                        component.name()
+                    )));
+                };
+                let solid = coil_spring(diameter, width, pitch, length, component.name())?;
+                shape = Some(match shape {
+                    None => solid,
+                    Some(current) => fuse(&current, &solid, component.name())?,
+                });
+                last_solid_plane.get_or_insert("XY");
             }
             "pocket" => {
                 let Some(sketch) = pending else {
@@ -832,7 +901,61 @@ fn wrap_kernel(error: KernelError) -> CompileError {
 }
 
 fn status_error(status: i32, error: &FfiError) -> CompileError {
+    if status == ffi::CANCELLED {
+        return CompileError::cancelled();
+    }
     CompileError::kernel(&ffi::exception_class(status, error))
+}
+
+fn helix_thread(
+    diameter: f64,
+    pitch: f64,
+    length: f64,
+    component_name: &str,
+) -> Result<Shape, CompileError> {
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: parameters are validated finite numbers; out-pointers are valid.
+    let status =
+        unsafe { ffi::dawn_cad_helix_thread(diameter, pitch, length, &mut raw, &mut error) };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::CANCELLED => Err(CompileError::cancelled()),
+        ffi::INVALID_ARGUMENT => Err(CompileError::invariant(format!(
+            "the helix parameters in component '{component_name}' are invalid: {}",
+            error.text()
+        ))),
+        ffi::NOT_DONE | ffi::NULL_RESULT => Err(CompileError::invariant(format!(
+            "the geometry kernel could not build the helix in component '{component_name}'"
+        ))),
+        status => Err(status_error(status, &error)),
+    }
+}
+
+fn coil_spring(
+    diameter: f64,
+    width: f64,
+    pitch: f64,
+    length: f64,
+    component_name: &str,
+) -> Result<Shape, CompileError> {
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: parameters are validated finite numbers; out-pointers are valid.
+    let status =
+        unsafe { ffi::dawn_cad_coil_spring(diameter, width, pitch, length, &mut raw, &mut error) };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::CANCELLED => Err(CompileError::cancelled()),
+        ffi::INVALID_ARGUMENT => Err(CompileError::invariant(format!(
+            "the coil parameters in component '{component_name}' are invalid: {}",
+            error.text()
+        ))),
+        ffi::NOT_DONE | ffi::NULL_RESULT => Err(CompileError::invariant(format!(
+            "the geometry kernel could not build the coil spring in component '{component_name}'"
+        ))),
+        status => Err(status_error(status, &error)),
+    }
 }
 
 fn owned_shape(
@@ -1102,7 +1225,14 @@ fn require_publishable(shape: &Shape, label: &str) -> Result<(), CompileError> {
     Ok(())
 }
 
-fn check_budget(started: Instant, timeout_seconds: f64) -> Result<(), CompileError> {
+fn check_budget(
+    started: Instant,
+    timeout_seconds: f64,
+    cancel: Option<&dyn crate::CancelCheck>,
+) -> Result<(), CompileError> {
+    if cancel.is_some_and(crate::CancelCheck::is_cancelled) {
+        return Err(CompileError::cancelled());
+    }
     if started.elapsed().as_secs_f64() > timeout_seconds {
         return Err(CompileError::budget(timeout_seconds));
     }
@@ -1258,5 +1388,81 @@ mod tests {
                 "expected 124 mm on {plane}, got {depth}"
             );
         }
+    }
+
+    #[test]
+    fn native_occt_compiles_helix_thread_and_coil_spring_and_honors_cancel() {
+        let helix_script = r#"{
+            "summary": "threaded stud",
+            "components": [{
+                "name": "stud",
+                "steps": [
+                    {"op": "sketch", "plane": "XY", "profile": "circle", "diameter": 12.0},
+                    {"op": "extrude", "length": 20.0},
+                    {"op": "helix", "diameter": 12.0, "pitch": 3.0, "length": 12.0}
+                ]
+            }],
+            "assembly": []
+        }"#;
+        let compiled = compile_json_str(helix_script, &CompileOptions::default())
+            .expect("helix thread should compile in native OCCT");
+        let measured = measure::measure_shape(compiled.shape()).expect("measure helix");
+        assert!(measured.valid, "helix shape must be B-Rep valid");
+        let bare_cylinder = std::f64::consts::PI * 6.0_f64.powi(2) * 20.0;
+        assert!(
+            measured.volume_mm3 > bare_cylinder,
+            "thread must add material above bare cylinder ({} > {})",
+            measured.volume_mm3,
+            bare_cylinder
+        );
+        // Outer radius = 6.0 + max(1.0, 12.0 * 0.08) = 7.0 mm.
+        assert!(
+            (measured.bounds.max_mm[0] - 7.0).abs() < 0.05,
+            "{:?}",
+            measured.bounds
+        );
+
+        let coil_script = r#"{
+            "summary": "compression spring",
+            "components": [{
+                "name": "spring",
+                "steps": [
+                    {"op": "coil", "diameter": 40.0, "width": 6.0, "pitch": 14.0, "length": 60.0}
+                ]
+            }],
+            "assembly": []
+        }"#;
+        let compiled = compile_json_str(coil_script, &CompileOptions::default())
+            .expect("coil spring should compile in native OCCT");
+        let measured = measure::measure_shape(compiled.shape()).expect("measure coil");
+        assert!(measured.valid, "coil spring must be B-Rep valid");
+        assert_eq!(measured.solid_count, 1);
+        assert!(
+            measured.bounds.min_mm[2].abs() < 0.05,
+            "{:?}",
+            measured.bounds
+        );
+        assert!(
+            (measured.bounds.max_mm[2] - 60.0).abs() < 0.05,
+            "{:?}",
+            measured.bounds
+        );
+        assert!(
+            (measured.bounds.max_mm[0] - 23.0).abs() < 0.05,
+            "{:?}",
+            measured.bounds
+        );
+
+        // Cooperative cancellation aborts immediately.
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let err = compile_json_str(
+            coil_script,
+            &CompileOptions {
+                cancel: Some(&cancelled),
+                ..CompileOptions::default()
+            },
+        )
+        .expect_err("cancelled compile must abort");
+        assert_eq!(err.kind(), crate::CompileErrorKind::Cancelled);
     }
 }

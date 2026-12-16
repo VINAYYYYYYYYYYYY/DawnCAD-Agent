@@ -48,6 +48,7 @@ const DEFAULT_LIBS: &[&str] = &[
     "TKPrim",
     "TKBO",
     "TKBool",
+    "TKOffset",
     "TKMesh",
     "TKShHealing",
     "TKHLR",

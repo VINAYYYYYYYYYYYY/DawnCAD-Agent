@@ -32,13 +32,15 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
-use hyper::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HOST, ORIGIN};
+use hyper::body::{Body, Frame, Incoming};
+use hyper::header::{ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -75,7 +77,7 @@ use crate::schemas::{
 use crate::settings::{
     CredentialStatus, KeyUpdate, StoredKeys, StoredOptions, WriteKeyError,
     describe_provider_credentials, effective_environ, fallback_settings_dir,
-    read_stored_settings_checked, write_provider_settings,
+    read_stored_settings_with_vault, write_provider_settings_with_vault,
 };
 use crate::static_files::{
     STATIC_HTML_CSP, StaticLookup, StaticRoot, cache_control_for, is_html_asset,
@@ -222,6 +224,11 @@ enum RouteKind {
     Workspace,
     StoredDesign,
     OpenDesign,
+    Conversations,
+    ConversationItem,
+    Preferences,
+    Storage,
+    StoragePrune,
 }
 
 impl RouteKind {
@@ -243,6 +250,11 @@ impl RouteKind {
                 | Self::Workspace
                 | Self::StoredDesign
                 | Self::OpenDesign
+                | Self::Conversations
+                | Self::ConversationItem
+                | Self::Preferences
+                | Self::Storage
+                | Self::StoragePrune
         )
     }
 }
@@ -263,7 +275,16 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/import" => RouteKind::Import,
         "/api/studio/journal" => RouteKind::Journal,
         "/api/studio/journal/verify" => RouteKind::JournalVerify,
+        "/api/studio/conversations" => RouteKind::Conversations,
+        "/api/studio/preferences" => RouteKind::Preferences,
+        "/api/studio/storage" => RouteKind::Storage,
+        "/api/studio/storage/prune" => RouteKind::StoragePrune,
         other => {
+            if let Some(id) = other.strip_prefix("/api/studio/conversations/") {
+                if !id.is_empty() && !id.contains('/') {
+                    return Some((RouteKind::ConversationItem, Some(id.to_owned())));
+                }
+            }
             if let Some(id) = other.strip_prefix("/api/studio/workspaces/") {
                 if !id.is_empty() && !id.contains('/') {
                     return Some((RouteKind::Workspace, Some(id.to_owned())));
@@ -345,16 +366,21 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Feature
         | RouteKind::Manufacturing
         | RouteKind::Artifact
-        | RouteKind::StoredDesign => &[Method::GET],
+        | RouteKind::StoredDesign
+        | RouteKind::Storage => &[Method::GET],
         RouteKind::Settings | RouteKind::Workspace | RouteKind::OpenDesign => {
             &[Method::GET, Method::POST]
         }
+        RouteKind::Conversations => &[Method::GET, Method::DELETE],
+        RouteKind::ConversationItem => &[Method::GET, Method::PUT, Method::DELETE],
+        RouteKind::Preferences => &[Method::GET, Method::PUT],
         RouteKind::Preview
         | RouteKind::Export
         | RouteKind::Handoff
         | RouteKind::Chat
         | RouteKind::Design
-        | RouteKind::Import => &[Method::POST],
+        | RouteKind::Import
+        | RouteKind::StoragePrune => &[Method::POST],
     }
 }
 
@@ -366,6 +392,9 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
 fn body_limit(kind: Option<RouteKind>, shared: usize, import_limit: usize) -> usize {
     match kind {
         Some(RouteKind::Import) => import_limit,
+        Some(RouteKind::ConversationItem) => {
+            shared.max(crate::client_state::MAX_CONVERSATION_BYTES)
+        }
         _ => shared,
     }
 }
@@ -383,6 +412,10 @@ struct State {
     catalog: crate::providers::catalog::ModelCatalog,
     backend: Option<Arc<dyn GeometryBackend>>,
     workspaces: crate::workspace::WorkspaceStore,
+    client_state: crate::client_state::ClientStateStore,
+    credential_store_mode: crate::keychain::CredentialStoreMode,
+    credential_vault: Arc<dyn crate::keychain::CredentialVault>,
+    storage_quota_bytes: Option<u64>,
 }
 
 impl State {
@@ -401,12 +434,26 @@ impl State {
         (BTreeMap<String, String>, StoredKeys, StoredOptions),
         crate::settings::SettingsReadError,
     > {
-        let settings = read_stored_settings_checked(Some(&self.data_dir))?;
+        let (settings, _) = read_stored_settings_with_vault(
+            Some(&self.data_dir),
+            self.credential_store_mode,
+            Some(self.credential_vault.as_ref()),
+        )?;
         Ok((
             effective_environ(&self.base_environ(), &settings.keys),
             settings.keys,
             settings.options,
         ))
+    }
+
+    fn active_credential_backend(&self) -> crate::keychain::ActiveCredentialBackend {
+        if self.credential_store_mode != crate::keychain::CredentialStoreMode::File
+            && self.credential_vault.is_available()
+        {
+            self.credential_vault.backend()
+        } else {
+            crate::keychain::ActiveCredentialBackend::File
+        }
     }
 }
 
@@ -468,9 +515,14 @@ impl StudioService {
             Some(transport) => transport,
             None => Arc::new(ReqwestTransport::new().map_err(StartupError)?),
         };
+        let credential_store_mode = crate::keychain::CredentialStoreMode::from_environ(&state_env);
+        let credential_vault: Arc<dyn crate::keychain::CredentialVault> =
+            Arc::new(crate::keychain::SystemVault::new(&data_dir));
+        let storage_quota_bytes = crate::storage::quota_bytes_from_environ(&state_env);
         Ok(Self {
             state: Arc::new(State {
                 workspaces: crate::workspace::WorkspaceStore::new(&data_dir),
+                client_state: crate::client_state::ClientStateStore::new(&data_dir),
                 data_dir,
                 token,
                 max_body_bytes: limit,
@@ -482,6 +534,9 @@ impl StudioService {
                 transport,
                 catalog: crate::providers::catalog::ModelCatalog::new(),
                 backend: config.geometry_backend,
+                credential_store_mode,
+                credential_vault,
+                storage_quota_bytes,
             }),
         })
     }
@@ -688,7 +743,78 @@ fn internal_error() -> OutResponse {
     OutResponse::json(StatusCode::INTERNAL_SERVER_ERROR, body)
 }
 
-async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Response<Full<Bytes>> {
+/// Response body supporting both buffered API answers and live SSE streams.
+enum StudioBody {
+    Full(Full<Bytes>),
+    Stream(SseStreamBody),
+}
+
+struct SseStreamBody {
+    rx: tokio::sync::mpsc::Receiver<Bytes>,
+    abort_on_drop: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for SseStreamBody {
+    fn drop(&mut self) {
+        if let Some(handle) = self.abort_on_drop.take() {
+            handle.abort();
+        }
+    }
+}
+
+impl Body for StudioBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        match &mut *self {
+            Self::Full(inner) => Pin::new(inner).poll_frame(cx),
+            Self::Stream(stream) => match stream.rx.poll_recv(cx) {
+                Poll::Ready(Some(chunk)) => Poll::Ready(Some(Ok(Frame::data(chunk)))),
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Self::Full(inner) => inner.is_end_stream(),
+            Self::Stream(_) => false,
+        }
+    }
+}
+
+fn wants_event_stream(headers: &SavedHeaders, query: Option<&str>) -> bool {
+    let accept_sse = headers
+        .values(ACCEPT)
+        .iter()
+        .any(|value| value.to_ascii_lowercase().contains("text/event-stream"));
+    let query_sse = query.is_some_and(|raw| {
+        raw.split('&')
+            .any(|pair| matches!(pair, "stream=1" | "stream=true" | "stream=yes"))
+    });
+    accept_sse || query_sse
+}
+
+fn format_sse_frame(event: &str, data: &str) -> Bytes {
+    let mut out = String::with_capacity(event.len() + data.len() + 16);
+    out.push_str("event: ");
+    out.push_str(event);
+    out.push('\n');
+    for line in data.split('\n') {
+        out.push_str("data: ");
+        out.push_str(line.trim_end_matches('\r'));
+        out.push('\n');
+    }
+    out.push('\n');
+    Bytes::from(out)
+}
+
+async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Response<StudioBody> {
     let method = request.method().clone();
     let raw_path = request.uri().path().to_owned();
     let raw_query = request.uri().query().map(str::to_owned);
@@ -846,6 +972,12 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
     }
 
     let content_type = headers.values(CONTENT_TYPE).into_iter().next();
+    if kind == RouteKind::Chat
+        && method == Method::POST
+        && wants_event_stream(&headers, raw_query.as_deref())
+    {
+        return chat_sse_response(Arc::clone(&state), &body, content_type.as_deref()).await;
+    }
     let response = route(
         Arc::clone(&state),
         kind,
@@ -857,6 +989,141 @@ async fn handle_request(state: Arc<State>, request: Request<Incoming>) -> Respon
     )
     .await;
     finish(response, method == Method::HEAD)
+}
+
+async fn chat_sse_response(
+    state: Arc<State>,
+    body: &[u8],
+    content_type: Option<&str>,
+) -> Response<StudioBody> {
+    let map = match parse_json_body(body, content_type) {
+        Ok(map) => map,
+        Err(RequestParseError::Missing) => {
+            return finish(
+                ordered(FlatError::new(
+                    422,
+                    "invalid_request",
+                    VALIDATION_MESSAGE,
+                    vec!["body: missing: Field required".to_owned()],
+                )),
+                false,
+            );
+        }
+        Err(RequestParseError::ModelAttributes) => {
+            return finish(
+                ordered(FlatError::new(
+                    422,
+                    "invalid_request",
+                    VALIDATION_MESSAGE,
+                    vec![
+                        "body: model_attributes_type: Input should be a valid dictionary or object to extract fields from"
+                            .to_owned(),
+                    ],
+                )),
+                false,
+            );
+        }
+        Err(RequestParseError::InvalidJson(offset)) => {
+            return finish(
+                ordered(FlatError::new(
+                    422,
+                    "invalid_request",
+                    VALIDATION_MESSAGE,
+                    vec![format!("body.{offset}: json_invalid: JSON decode error")],
+                )),
+                false,
+            );
+        }
+        Err(RequestParseError::Rejected) => {
+            return finish(
+                ordered(FlatError::new(
+                    400,
+                    "request_rejected",
+                    REQUEST_REJECTED_MESSAGE,
+                    vec!["There was an error parsing the body".to_owned()],
+                )),
+                false,
+            );
+        }
+    };
+    let chat_request = match validate_chat(&map) {
+        Ok(request) => request,
+        Err(error) => return finish(ordered(error), false),
+    };
+    let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<Bytes>(64);
+    let (event_tx, mut event_rx) =
+        tokio::sync::mpsc::unbounded_channel::<crate::providers::remote::LiveChatEvent>();
+    let worker = tokio::spawn(async move {
+        let forward_tx = chunk_tx.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(event) = event_rx.recv().await {
+                let frame = match event {
+                    crate::providers::remote::LiveChatEvent::Delta(text) => {
+                        format_sse_frame("delta", &serde_json::json!({ "text": text }).to_string())
+                    }
+                    crate::providers::remote::LiveChatEvent::Reasoning(text) => format_sse_frame(
+                        "reasoning",
+                        &serde_json::json!({ "text": text }).to_string(),
+                    ),
+                    crate::providers::remote::LiveChatEvent::Stage {
+                        stage,
+                        done,
+                        total,
+                        part,
+                        note,
+                    } => format_sse_frame(
+                        "stage",
+                        &serde_json::json!({
+                            "stage": stage,
+                            "done": done,
+                            "total": total,
+                            "part": part,
+                            "note": note,
+                        })
+                        .to_string(),
+                    ),
+                };
+                if forward_tx.send(frame).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let outcome = crate::providers::remote::LIVE_CHAT_EVENTS
+            .scope(event_tx, chat_route(state, chat_request))
+            .await;
+        // `event_tx` dropped when scope finishes; let buffered events flush.
+        let _ = forwarder.await;
+        let payload = String::from_utf8_lossy(&outcome.body);
+        let terminal = if outcome.status.is_success() {
+            format_sse_frame("done", &payload)
+        } else {
+            let error_value: Value = serde_json::from_slice(&outcome.body)
+                .unwrap_or_else(|_| serde_json::json!({ "message": payload }));
+            format_sse_frame(
+                "error",
+                &serde_json::json!({
+                    "status": outcome.status.as_u16(),
+                    "error": error_value,
+                })
+                .to_string(),
+            )
+        };
+        let _ = chunk_tx.send(terminal).await;
+    });
+
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream; charset=utf-8")
+        .header("x-accel-buffering", "no");
+    for (name, value) in security_headers(HeaderProfile::Api) {
+        builder = builder.header(name, value);
+    }
+    builder
+        .body(StudioBody::Stream(SseStreamBody {
+            rx: chunk_rx,
+            abort_on_drop: Some(worker.abort_handle()),
+        }))
+        .unwrap_or_else(|_| finish(internal_error(), false))
 }
 
 fn too_large(limit: usize) -> OutResponse {
@@ -877,7 +1144,7 @@ fn cross_origin() -> OutResponse {
     ))
 }
 
-fn finish(response: OutResponse, head_request: bool) -> Response<Full<Bytes>> {
+fn finish(response: OutResponse, head_request: bool) -> Response<StudioBody> {
     let mut builder = Response::builder().status(response.status);
     let mut headers = response.headers;
     if let Some(challenge) = &response.challenge {
@@ -905,14 +1172,14 @@ fn finish(response: OutResponse, head_request: bool) -> Response<Full<Bytes>> {
         builder = builder.header(name, value);
     }
     let body = if head_request {
-        Full::new(Bytes::new())
+        StudioBody::Full(Full::new(Bytes::new()))
     } else {
-        Full::new(Bytes::from(response.body))
+        StudioBody::Full(Full::new(Bytes::from(response.body)))
     };
     builder.body(body).unwrap_or_else(|_| {
-        Response::new(Full::new(Bytes::from_static(
+        Response::new(StudioBody::Full(Full::new(Bytes::from_static(
             b"{\"code\":\"internal_error\",\"message\":\"the studio request could not be completed\",\"details\":[]}",
-        )))
+        ))))
     })
 }
 
@@ -1225,6 +1492,117 @@ async fn route(
                 )
                 .await
             }
+        }
+        RouteKind::Conversations => {
+            if *method == Method::GET {
+                return match state.client_state.list_conversations().await {
+                    Ok(conversations) => value_response(serde_json::json!({
+                        "conversations": conversations,
+                    })),
+                    Err(error) => sorted(error),
+                };
+            }
+            match state.client_state.clear_conversations().await {
+                Ok(deleted) => value_response(serde_json::json!({ "deleted": deleted })),
+                Err(error) => sorted(error),
+            }
+        }
+        RouteKind::ConversationItem => {
+            let id = design_id.unwrap_or_default();
+            if *method == Method::GET {
+                return match state.client_state.get_conversation(id).await {
+                    Ok(item) => value_response(item),
+                    Err(error) => sorted(error),
+                };
+            }
+            if *method == Method::DELETE {
+                return match state.client_state.delete_conversation(id).await {
+                    Ok(deleted) => value_response(serde_json::json!({ "deleted": deleted })),
+                    Err(error) => sorted(error),
+                };
+            }
+            with_request(
+                body,
+                content_type,
+                |map| Ok(map.clone()),
+                |map| async move {
+                    match state.client_state.put_conversation(id, map).await {
+                        Ok(saved) => value_response(saved),
+                        Err(error) => sorted(error),
+                    }
+                },
+            )
+            .await
+        }
+        RouteKind::Preferences => {
+            if *method == Method::GET {
+                return match state.client_state.get_preferences().await {
+                    Ok(value) => value_response(value),
+                    Err(error) => sorted(error),
+                };
+            }
+            let replace = query.is_some_and(|raw| {
+                raw.split('&')
+                    .any(|pair| matches!(pair, "replace=1" | "replace=true"))
+            });
+            with_request(
+                body,
+                content_type,
+                |map| Ok(map.clone()),
+                |map| async move {
+                    match state.client_state.put_preferences(map, !replace).await {
+                        Ok(saved) => value_response(saved),
+                        Err(error) => sorted(error),
+                    }
+                },
+            )
+            .await
+        }
+        RouteKind::Storage => {
+            let data_dir = state.data_dir.clone();
+            let quota = state.storage_quota_bytes;
+            let mode = state.credential_store_mode;
+            let backend = state.active_credential_backend();
+            let snapshot = tokio::task::spawn_blocking(move || {
+                crate::storage::inspect_storage(
+                    &data_dir,
+                    quota,
+                    mode,
+                    backend,
+                    crate::storage::DEFAULT_KEEP_LATEST_DESIGNS,
+                )
+            })
+            .await;
+            match snapshot {
+                Ok(value) => value_response(value),
+                Err(_) => internal_error(),
+            }
+        }
+        RouteKind::StoragePrune => {
+            with_request(
+                body,
+                content_type,
+                crate::storage::parse_prune_request,
+                |request| async move {
+                    let data_dir = state.data_dir.clone();
+                    let quota = state.storage_quota_bytes;
+                    let mode = state.credential_store_mode;
+                    let backend = state.active_credential_backend();
+                    let dry_run = request.dry_run;
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        crate::storage::prune_storage(&data_dir, &request, quota, mode, backend)
+                    })
+                    .await;
+                    if !dry_run {
+                        state.client_state.checkpoint().await;
+                    }
+                    match outcome {
+                        Ok(value) => value_response(value),
+                        Err(_) => internal_error(),
+                    }
+                },
+            )
+            .await
         }
         RouteKind::Chat => {
             with_request(body, content_type, validate_chat, |request| async move {
@@ -1828,11 +2206,13 @@ async fn settings_post(state: Arc<State>, request: UpdateSettingsRequest) -> Out
         ApiKeyField::Clear => KeyUpdate::Clear,
         ApiKeyField::Set(value) => KeyUpdate::Set(value),
     };
-    match write_provider_settings(
+    match write_provider_settings_with_vault(
         &data_dir,
         request.provider.as_str(),
         key,
         request.options.as_ref(),
+        state.credential_store_mode,
+        Some(state.credential_vault.as_ref()),
     ) {
         Ok(_) => {}
         Err(WriteKeyError::Validation(message)) => {
@@ -1849,7 +2229,11 @@ async fn settings_post(state: Arc<State>, request: UpdateSettingsRequest) -> Out
 }
 
 async fn settings_body(state: &State, base: &BTreeMap<String, String>) -> OutResponse {
-    let settings = match read_stored_settings_checked(Some(&state.data_dir)) {
+    let (settings, _) = match read_stored_settings_with_vault(
+        Some(&state.data_dir),
+        state.credential_store_mode,
+        Some(state.credential_vault.as_ref()),
+    ) {
         Ok(settings) => settings,
         Err(error) => {
             eprintln!(

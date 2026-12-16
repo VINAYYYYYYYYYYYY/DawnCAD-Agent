@@ -479,6 +479,7 @@ dependencies = [
  "hyper-util",
  "regex",
  "reqwest",
+ "rusqlite",
  "rustls",
  "rustls-pemfile",
  "schannel",

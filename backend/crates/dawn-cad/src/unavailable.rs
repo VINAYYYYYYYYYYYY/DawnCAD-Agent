@@ -43,7 +43,7 @@ impl Shape {
 }
 
 /// See the native type; the unavailable mode never lowers geometry.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct CompileOptions<'a> {
     /// An analysis script; refused.
     pub analysis: Option<&'a AnalysisScript>,
@@ -53,6 +53,21 @@ pub struct CompileOptions<'a> {
     pub fillets: Option<&'a BTreeMap<String, f64>>,
     /// Wall-clock compile budget.
     pub timeout_seconds: f64,
+    /// Optional cooperative cancellation check.
+    pub cancel: Option<&'a dyn crate::CancelCheck>,
+}
+
+impl std::fmt::Debug for CompileOptions<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompileOptions")
+            .field("analysis", &self.analysis)
+            .field("edits", &self.edits)
+            .field("fillets", &self.fillets)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .field("cancel", &self.cancel.is_some())
+            .finish()
+    }
 }
 
 impl Default for CompileOptions<'_> {
@@ -62,6 +77,7 @@ impl Default for CompileOptions<'_> {
             edits: &[],
             fillets: None,
             timeout_seconds: crate::DEFAULT_COMPILE_TIMEOUT_SECONDS,
+            cancel: None,
         }
     }
 }

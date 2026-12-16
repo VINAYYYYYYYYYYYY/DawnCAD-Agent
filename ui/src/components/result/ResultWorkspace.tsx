@@ -1,5 +1,5 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
-import { Box, FileX2, X } from 'lucide-react';
+import { Box, Compass, FileX2, X } from 'lucide-react';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { getDesign } from '../../api/design';
@@ -65,6 +65,53 @@ const TABS: readonly { value: ResultTab; label: string }[] = [
   { value: 'files', label: 'Files' },
   { value: 'revisions', label: 'Revisions' },
 ];
+
+/**
+ * Standby viewport: a quiet drafting surface with an honest telemetry strip.
+ * No mesh, no invented counts — every readout is an em dash until a design
+ * actually exists.
+ */
+function ResultStandby({ onOpenPlayground }: { onOpenPlayground?: (() => void) | undefined }) {
+  return (
+    <div className="result-standby">
+      <div className="result-standby__grid" aria-hidden="true" />
+      <div className="result-standby__gizmo" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none" role="presentation">
+          <path d="M20 20L34 12" stroke="var(--danger)" strokeLinecap="round" strokeWidth="1.75" />
+          <text x="35" y="11" fill="var(--danger)" fontSize="8" fontWeight="600">X</text>
+          <path d="M20 20L20 5" stroke="var(--success)" strokeLinecap="round" strokeWidth="1.75" />
+          <text x="18" y="4" fill="var(--success)" fontSize="8" fontWeight="600">Z</text>
+          <path d="M20 20L8 27" stroke="var(--info)" strokeLinecap="round" strokeWidth="1.75" />
+          <text x="3" y="32" fill="var(--info)" fontSize="8" fontWeight="600">Y</text>
+          <circle cx="20" cy="20" r="2.5" fill="var(--accent)" />
+        </svg>
+        <span className="result-standby__gizmo-label">ISO · TOP</span>
+      </div>
+      <div className="result-standby__hero">
+        <div className="result-standby__compass">
+          <Compass size={20} strokeWidth={1.5} aria-hidden="true" />
+        </div>
+        <div className="result-standby__title">Awaiting CAD Instruction</div>
+        <p className="result-standby__subtext">Prompt the studio to build or inspect geometry.</p>
+        <p className="result-standby__note">No design in this conversation</p>
+        {onOpenPlayground ? (
+          <Button size="sm" onClick={onOpenPlayground}>
+            Open playground
+          </Button>
+        ) : null}
+      </div>
+      <div className="result-standby__telemetry" role="status" aria-label="Viewport telemetry">
+        <span className="result-standby__telemetry-left">
+          <span className="result-standby__dot" aria-hidden="true" />
+          Mesh: —
+        </span>
+        <span className="result-standby__telemetry-right">
+          Faces: — <span aria-hidden="true">·</span> Edges: —
+        </span>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The real right result panel. The integration entrypoint (`ResultPanel`)
@@ -233,18 +280,7 @@ export function ResultWorkspace({
                 />
               )
             ) : (
-              <EmptyState
-                icon={Box}
-                title="No design in this conversation"
-                description="Ask for a part; when a build succeeds, its measured design opens here."
-                action={
-                  onOpenPlayground ? (
-                    <Button size="sm" onClick={onOpenPlayground}>
-                      Open playground
-                    </Button>
-                  ) : undefined
-                }
-              />
+              <ResultStandby onOpenPlayground={onOpenPlayground} />
             )
           ) : (
             <>

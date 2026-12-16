@@ -65,7 +65,7 @@ export function onUnauthorized(listener: () => void): () => void {
   };
 }
 
-function notifyUnauthorized(): void {
+export function notifyUnauthorized(): void {
   for (const listener of unauthorizedListeners) listener();
 }
 
@@ -96,6 +96,7 @@ interface RawOptions {
   method?: HttpMethod;
   body?: BodyInit | undefined;
   contentType?: string | undefined;
+  accept?: string | undefined;
   signal?: AbortSignal | undefined;
   timeoutMs: number;
   auth: boolean;
@@ -169,7 +170,7 @@ async function requestWithBody<T>(
     controller.abort();
   }, options.timeoutMs);
 
-  const headers = new Headers({ accept: 'application/json' });
+  const headers = new Headers({ accept: options.accept ?? 'application/json' });
   if (options.auth && token) headers.set('authorization', `Bearer ${token}`);
   if (options.contentType) headers.set('content-type', options.contentType);
 
@@ -346,6 +347,68 @@ export async function apiRequest<T>(
     });
   }
   return (await sendJson(connection.baseUrl, connection.token, path, options)) as T;
+}
+
+export interface StreamRequestOptions {
+  method?: HttpMethod;
+  body?: unknown;
+  signal?: AbortSignal | undefined;
+  timeoutMs: number;
+  accept?: string | undefined;
+  auth?: boolean | undefined;
+}
+
+export type StreamBodyConsumer<T> = (response: Response, signal: AbortSignal) => Promise<T>;
+
+/**
+ * Send one request with an explicit Accept type and let the caller consume the
+ * streaming body inside the same deadline/cancellation scope. Used by live SSE
+ * chat streaming; non-OK responses still use the shared error envelope reader.
+ */
+export async function apiRequestStream<T>(
+  path: string,
+  options: StreamRequestOptions,
+  consume: StreamBodyConsumer<T>,
+): Promise<T> {
+  const connection = getConnection();
+  if (!connection) {
+    throw new ApiError({
+      kind: 'not_connected',
+      code: 'not_connected',
+      message: 'the backend connection is not set',
+      path,
+    });
+  }
+  const body =
+    options.body === undefined
+      ? undefined
+      : typeof options.body === 'string'
+        ? options.body
+        : JSON.stringify(options.body);
+  const contentType =
+    options.body === undefined
+      ? undefined
+      : typeof options.body === 'string'
+        ? 'text/plain;charset=utf-8'
+        : 'application/json';
+  return requestWithBody(
+    connection.baseUrl,
+    connection.token,
+    path,
+    {
+      method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
+      body,
+      contentType,
+      accept: options.accept ?? 'text/event-stream, application/json',
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
+      auth: options.auth ?? true,
+    },
+    async (response, signal) => {
+      if (!response.ok) throw await readError(response, path, signal);
+      return consume(response, signal);
+    },
+  );
 }
 
 /** A JSON request against an explicit base URL, without a token (boot probe). */

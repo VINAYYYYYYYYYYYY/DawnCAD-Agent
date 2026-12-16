@@ -19,6 +19,9 @@ pub(crate) const OVER_TRIANGLE: i32 = 6;
 pub(crate) const NO_TRIANGLES: i32 = 7;
 pub(crate) const VOID_BOX: i32 = 8;
 pub(crate) const NORMALS_FAILED: i32 = 9;
+pub(crate) const CANCELLED: i32 = 10;
+
+pub(crate) type CancelCallback = unsafe extern "C" fn(*mut c_void) -> i32;
 
 pub(crate) const ERROR_MESSAGE_SIZE: usize = 1024;
 
@@ -126,6 +129,25 @@ pub(crate) struct FfiSectionLoopInfo {
 #[link(name = "TKFillet", kind = "dylib")]
 unsafe extern "C" {
     pub(crate) fn dawn_cad_occt_version() -> *const c_char;
+    pub(crate) fn dawn_cad_set_cancel_callback(
+        callback: Option<CancelCallback>,
+        context: *mut c_void,
+    );
+    pub(crate) fn dawn_cad_helix_thread(
+        diameter: f64,
+        pitch: f64,
+        length: f64,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_coil_spring(
+        diameter: f64,
+        width: f64,
+        pitch: f64,
+        length: f64,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
 
     pub(crate) fn dawn_cad_shape_new_null(error: *mut FfiError) -> *mut c_void;
     pub(crate) fn dawn_cad_shape_copy(handle: *const c_void, error: *mut FfiError) -> *mut c_void;
@@ -406,6 +428,51 @@ pub(crate) fn occt_version() -> String {
     unsafe { std::ffi::CStr::from_ptr(pointer) }
         .to_string_lossy()
         .into_owned()
+}
+
+/// RAII guard wiring a cooperative [`crate::CancelCheck`] callback into OCCT's
+/// `Message_ProgressIndicator::UserBreak()` for the current thread.
+pub(crate) struct CancelGuard {
+    _private: (),
+}
+
+unsafe extern "C" fn cancel_trampoline(context: *mut c_void) -> i32 {
+    if context.is_null() {
+        return 0;
+    }
+    // SAFETY: `context` points to a live `&dyn CancelCheck` fat-pointer box
+    // for the lifetime of `CancelGuard`, which clears the callback on drop.
+    let check = unsafe { &*(context as *const &dyn crate::CancelCheck) };
+    if check.is_cancelled() { 1 } else { 0 }
+}
+
+/// Run `action` with `cancel` installed as the active OCCT `UserBreak()` hook.
+pub(crate) fn with_cancel_check<R>(
+    cancel: Option<&dyn crate::CancelCheck>,
+    action: impl FnOnce() -> R,
+) -> R {
+    let Some(check) = cancel else {
+        return action();
+    };
+    let boxed: Box<&dyn crate::CancelCheck> = Box::new(check);
+    let raw = Box::into_raw(boxed) as *mut c_void;
+    struct Reset(*mut c_void);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            // SAFETY: clears thread-local hook before freeing the context box.
+            unsafe {
+                dawn_cad_set_cancel_callback(None, std::ptr::null_mut());
+                let _ = Box::from_raw(self.0 as *mut &dyn crate::CancelCheck);
+            }
+        }
+    }
+    let _reset = Reset(raw);
+    // SAFETY: `raw` remains valid until `_reset` drops after `action()` returns.
+    unsafe {
+        dawn_cad_set_cancel_callback(Some(cancel_trampoline), raw);
+    }
+    let _guard = CancelGuard { _private: () };
+    action()
 }
 
 /// Map a status to an exception class name, for the `EXCEPTION` status only.

@@ -90,6 +90,34 @@ pub enum Reasoning {
     Off,
 }
 
+/// Live progress or token event emitted while a streamed `/api/studio/chat`
+/// turn is in flight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveChatEvent {
+    Delta(String),
+    Reasoning(String),
+    Stage {
+        stage: String,
+        done: usize,
+        total: usize,
+        part: Option<String>,
+        note: Option<String>,
+    },
+}
+
+tokio::task_local! {
+    /// Optional per-request channel receiving live token and stage events when
+    /// the caller requested SSE (`Accept: text/event-stream`).
+    pub static LIVE_CHAT_EVENTS: tokio::sync::mpsc::UnboundedSender<LiveChatEvent>;
+}
+
+/// Emit a live chat event when an SSE listener is attached to the current task.
+pub fn emit_live_chat_event(event: LiveChatEvent) {
+    let _ = LIVE_CHAT_EVENTS.try_with(|tx| {
+        let _ = tx.send(event);
+    });
+}
+
 /// One outbound HTTP request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteRequest {
@@ -553,12 +581,18 @@ impl StreamAssembler {
         if let Some(Value::String(text)) = delta.get("content") {
             if self.content.len() + text.len() <= MAX_HTTP_RESPONSE_BYTES {
                 self.content.push_str(text);
+                if !text.is_empty() {
+                    emit_live_chat_event(LiveChatEvent::Delta(text.clone()));
+                }
             }
         }
         for key in ["reasoning_content", "reasoning"] {
             if let Some(Value::String(text)) = delta.get(key) {
                 if self.reasoning.len() + text.len() <= MAX_STREAM_REASONING_BYTES {
                     self.reasoning.push_str(text);
+                    if !text.is_empty() {
+                        emit_live_chat_event(LiveChatEvent::Reasoning(text.clone()));
+                    }
                 }
             }
         }

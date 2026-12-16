@@ -1,0 +1,39 @@
+Dawn CAD Agent / Dawn CAD Studio
+Copyright (c) 2026 Dawn CAD Contributors
+
+This product is dual-licensed under the MIT License (LICENSE-MIT) and the
+Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+-------------------------------------------------------------------------------
+Open CASCADE Technology Notice
+-------------------------------------------------------------------------------
+This software makes use of and links dynamically against Open CASCADE
+Technology (OCCT 7.9.3), licensed under the GNU Lesser General Public License
+version 2.1 with the Open CASCADE Exception (version 1.0). See
+THIRD_PARTY_NOTICES.md and licenses/LGPL-2.1-OCCT.txt for full license text,
+upstream source code links, and library relinking information.
+
+-------------------------------------------------------------------------------
+Trademarks and No Affiliation
+-------------------------------------------------------------------------------
+The MIT and Apache-2.0 licenses cover the source code of Dawn CAD but do not
+grant permission to use the names "Dawn CAD", "Dawn CAD Agent", "Dawn CAD
+Studio", or project logos in a manner that implies official endorsement or
+origin, except as required for reasonable and customary use in describing the
+origin of the software and reproducing this NOTICE file (Apache-2.0 §6).
+
+Third-party product and company names referenced in this software or its
+documentation — including Open CASCADE, FreeCAD, Solid Edge, Siemens,
+SOLIDWORKS, AutoCAD, Fusion 360, OpenSCAD, Electron, Chromium, OpenAI,
+Anthropic, Google, DeepSeek, Amazon Web Services, Microsoft, Apple, Windows,
+macOS, and Linux — are trademarks or registered trademarks of their respective
+owners. Their mention is solely for interoperability and attribution; no
+affiliation, sponsorship, or endorsement is implied.
+
+-------------------------------------------------------------------------------
+Engineering Safety Notice
+-------------------------------------------------------------------------------
+Dawn CAD is an AI-assisted mechanical design aid provided "AS IS", without
+warranty of any kind. Outputs are not certified for safety-critical,
+structural, medical, aerospace, automotive, pressurized, or regulated
+applications. See DISCLAIMER.md.

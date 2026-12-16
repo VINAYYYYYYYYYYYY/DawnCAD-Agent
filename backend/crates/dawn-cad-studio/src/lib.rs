@@ -28,6 +28,7 @@ pub mod assembly;
 pub mod boundary;
 pub mod chat_design;
 pub mod cli;
+pub mod client_state;
 pub mod context;
 pub mod errors;
 pub mod geometry;
@@ -36,6 +37,7 @@ pub mod integrations;
 pub mod json;
 pub mod json_diagnostics;
 pub mod json_input;
+pub mod keychain;
 #[cfg(feature = "native-primitives")]
 pub mod native_backend;
 #[cfg(feature = "native-geometry")]
@@ -49,6 +51,7 @@ pub mod settings;
 pub mod settings_json;
 pub mod static_files;
 pub mod step_limit;
+pub mod storage;
 pub mod tls;
 pub mod worker;
 pub mod workspace;

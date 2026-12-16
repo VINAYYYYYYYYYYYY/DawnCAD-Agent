@@ -60,3 +60,16 @@ it('keeps authored counts across call and build events and shows planning', () =
   expect(deriveAssemblyProgress([event(1,'call_started',0,0,'design call · reasoning default')], 'chat', start)?.summary).toBe('Planning');
   expect(deriveAssemblyProgress([event(1,'plan',0,20),event(2,'part_done',12,20),event(3,'call_started',0,0),event(4,'build_started',0,0)],'chat',start)?.done).toBe(12);
 });
+
+it('shows live arriving prose in a stream preview while still working', () => {
+  render(
+    <WorkingRow
+      elapsedMs={1000}
+      stageLines={[]}
+      streamingText="The bracket flange is 60 mm wide"
+    />,
+  );
+  expect(screen.getByText('The bracket flange is 60 mm wide')).toBeInTheDocument();
+  expect(document.querySelector('.chat-working__stream')).not.toBeNull();
+  expect(screen.getByText('Working…')).toBeInTheDocument();
+});

@@ -3,7 +3,6 @@ import { Separator } from '@base-ui/react/separator';
 import {
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -115,8 +114,37 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
   const summary = formatDesignChecksSummary(checks);
   const mark = designCardMark(design);
 
+  // Collapsed strip: a compact one-line readout built only from real measured
+  // values. Null fields are omitted; an entirely empty measurement says "—".
+  const measuredParts: string[] = [];
+  if (design.measured.volume_mm3 !== null) {
+    measuredParts.push(`Volume ${measuredNumber(design.measured.volume_mm3)} mm³`);
+  }
+  if (design.measured.surface_area_mm2 !== null) {
+    measuredParts.push(`Surface area ${measuredNumber(design.measured.surface_area_mm2)} mm²`);
+  }
+  if (envelope) {
+    measuredParts.push(
+      `Envelope ${envelope.map((value) => formatNumber(value, 0)).join(' × ')} mm`,
+    );
+  }
+  if (design.measured.mass_g !== null) {
+    measuredParts.push(`Mass ${measuredNumber(design.measured.mass_g)} g`);
+  }
+  const measuredSummary = measuredParts.length > 0 ? measuredParts.join(' · ') : EM_DASH;
+
   return (
-    <Collapsible.Root open={expanded} onOpenChange={setExpanded} render={<section className="chat-design" aria-label={`Design ${design.label}`} />}>
+    <Collapsible.Root
+      open={expanded}
+      onOpenChange={setExpanded}
+      render={
+        <section
+          className="chat-design"
+          data-open={expanded ? 'true' : 'false'}
+          aria-label={`Design ${design.label}`}
+        />
+      }
+    >
       <div className="chat-design__head">
         <Collapsible.Trigger
           type="button"
@@ -140,17 +168,18 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
           <span className="chat-design__measured">
             {formatMeasuredBy(design.measured_by, design.provider_version)}
           </span>
-          {expanded ? (
-            <ChevronUp size={16} strokeWidth={1.5} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
-          )}
+          <ChevronDown
+            className="chat-design__chevron"
+            size={15}
+            strokeWidth={1.6}
+            aria-hidden="true"
+          />
         </Collapsible.Trigger>
         <div className="chat-design__actions">
           <Button
             size="sm"
-            variant="secondary"
-            leadingIcon={<ExternalLink size={14} strokeWidth={1.5} />}
+            variant="ghost"
+            leadingIcon={<ExternalLink size={13} strokeWidth={1.6} />}
             onClick={() => onOpen(design.design_id)}
           >
             Open panel
@@ -158,24 +187,29 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
           {onRevise ? (
             <Button
               size="sm"
-              variant="secondary"
-              leadingIcon={<Pencil size={14} strokeWidth={1.5} />}
+              variant="ghost"
+              leadingIcon={<Pencil size={13} strokeWidth={1.6} />}
               onClick={() => onRevise(design.design_id)}
             >
               Revise
             </Button>
           ) : null}
-          <OpenFreecadButton design={design} />
           <Button
             size="sm"
-            variant="secondary"
-            leadingIcon={<Download size={14} strokeWidth={1.5} />}
+            variant="ghost"
+            leadingIcon={<Download size={13} strokeWidth={1.6} />}
             onClick={() => onExport(design.design_id)}
           >
             Export
           </Button>
         </div>
       </div>
+
+      {!expanded ? (
+        <div className="chat-design__summary-bar" title="Measured values reported by the backend">
+          {measuredSummary}
+        </div>
+      ) : null}
 
       {missingParts && missingParts.length > 0 ? (
         <section className="chat-missing-parts" aria-label="Missing parts">
@@ -311,8 +345,11 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
             </div>
           </div>
 
-          {onOpenSection ? (
-            <div className="chat-design__footer">
+          <div className="chat-design__footer">
+            <div className="chat-design__freecad">
+              <OpenFreecadButton design={design} />
+            </div>
+            {onOpenSection ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -321,8 +358,8 @@ export function DesignCard({ design, missingParts, conversationId, onOpen, onExp
               >
                 Section A–A
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </Collapsible.Panel>
     </Collapsible.Root>

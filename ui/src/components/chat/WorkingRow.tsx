@@ -10,6 +10,8 @@ export interface WorkingRowProps {
   progress?: AssemblyProgress | null;
   onDetails?: (() => void) | undefined;
   compact?: boolean | undefined;
+  /** Live prose arriving from a streaming chat response. */
+  streamingText?: string | undefined;
 }
 
 /**
@@ -17,7 +19,7 @@ export interface WorkingRowProps {
  * three real journal lines. There is no percentage, no fake progress and no
  * streamed text (SPEC §1 rule 8, §5.3 CV-23–24).
  */
-export function WorkingRow({ elapsedMs, stageLines, progress, onDetails, compact = false, stopping = false }: WorkingRowProps) {
+export function WorkingRow({ elapsedMs, stageLines, progress, onDetails, compact = false, stopping = false, streamingText }: WorkingRowProps) {
   const showStageLines = usePreferences((state) => state.showStageLines);
   return (
     <div className="chat-working">
@@ -45,6 +47,11 @@ export function WorkingRow({ elapsedMs, stageLines, progress, onDetails, compact
         <p className="chat-working__note">
           Waiting for the backend. A build that already started may still finish.
         </p>
+      ) : null}
+      {streamingText && streamingText.trim().length > 0 ? (
+        <div className="chat-working__stream" aria-label="Arriving reply">
+          <p className="chat-working__stream-text">{streamingText}</p>
+        </div>
       ) : null}
       {compact || !showStageLines ? null : stageLines.length > 0 ? (
         <ul className="chat-stages" aria-live="polite">

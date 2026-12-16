@@ -41,6 +41,10 @@ const NOTICES: readonly Notice[] = [
   { name: 'Zustand', licence: 'MIT' },
   { name: 'Three.js', licence: 'MIT' },
   { name: 'Electron', licence: 'MIT' },
+  { name: 'Open CASCADE Technology (OCCT 7.9.3)', licence: 'LGPL-2.1-only WITH OCCT-exception-1.0' },
+  { name: 'FreeCAD adapter integration (optional host FreeCAD)', licence: 'LGPL-2.0-or-later' },
+  { name: 'Chromium / FFmpeg (via Electron)', licence: 'BSD-3-Clause / LGPL-2.1-or-later' },
+  { name: 'SQLite (via rusqlite)', licence: 'Public Domain / MIT' },
 ];
 
 function providerStatus(provider: ProviderRecord): string {
@@ -67,6 +71,7 @@ export function AboutSection({
     },
     ...(buildDate ? [{ label: 'Build date', value: buildDate }] : []),
     { label: 'Licence', value: 'MIT OR Apache-2.0', mono: false },
+    { label: 'Copyright', value: 'Copyright (c) 2026 Dawn CAD Contributors', mono: false },
   ];
 
   const diagnostics = [
@@ -116,6 +121,23 @@ export function AboutSection({
       </SettingsGroup>
 
       </details>
+
+      <SettingsGroup title="Engineering safety & trademarks">
+        <p className="settings-section__hint">
+          Dawn CAD is provided “AS IS”, without warranty of any kind. AI-generated mechanical
+          designs and build outputs are not certified for safety-critical, load-bearing structural,
+          medical, aerospace, automotive, pressurized, or regulatory-compliance applications. You
+          must independently verify dimensions, tolerances, fits, materials, manufacturability, and
+          structural integrity before fabrication or use.
+        </p>
+        <p className="settings-section__hint">
+          FreeCAD, Open CASCADE Technology (OCCT), Solid Edge, and all third-party AI providers and
+          products named in this application are trademarks or registered trademarks of their
+          respective owners. Dawn CAD is not affiliated with, sponsored by, or endorsed by any of
+          them, and no affiliation or endorsement is implied.
+        </p>
+      </SettingsGroup>
+
       <SettingsGroup
         title="Diagnostics"
         actions={<CopyButton value={diagnostics} label="diagnostics" toastMessage="Copied diagnostics" />}

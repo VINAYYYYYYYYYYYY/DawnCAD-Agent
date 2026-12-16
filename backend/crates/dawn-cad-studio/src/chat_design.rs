@@ -3575,6 +3575,15 @@ pub async fn report_progress(
     part: Option<&str>,
     note: Option<&str>,
 ) {
+    crate::providers::remote::emit_live_chat_event(
+        crate::providers::remote::LiveChatEvent::Stage {
+            stage: stage.to_owned(),
+            done,
+            total,
+            part: part.map(str::to_owned),
+            note: note.map(|text| text.chars().take(200).collect()),
+        },
+    );
     let Ok(context) = PROGRESS.try_with(Clone::clone) else {
         return;
     };

@@ -32,20 +32,25 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
+#include <BRepLib.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
+#include <GCE2d_MakeSegment.hxx>
 #include <GProp_GProps.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <HLRAlgo_Projector.hxx>
 #include <HLRBRep_Algo.hxx>
 #include <HLRBRep_HLRToShape.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <Interface_Static.hxx>
+#include <Message_ProgressIndicator.hxx>
 #include <Poly_Triangulation.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
 #include <Standard_Failure.hxx>
@@ -73,10 +78,13 @@
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Dir2d.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Pnt2d.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 
@@ -107,6 +115,30 @@ constexpr int32_t kOverTriangleBudget = 6;
 constexpr int32_t kNoTriangles = 7;
 constexpr int32_t kVoidBox = 8;
 constexpr int32_t kNormalsFailed = 9;
+constexpr int32_t kCancelled = 10;
+
+using DawnCadCancelCallback = int32_t (*)(void*);
+
+thread_local DawnCadCancelCallback g_cancel_callback = nullptr;
+thread_local void* g_cancel_context = nullptr;
+
+bool check_cancelled() noexcept {
+    return g_cancel_callback != nullptr && g_cancel_callback(g_cancel_context) != 0;
+}
+
+class DawnCadProgressIndicator : public Message_ProgressIndicator {
+public:
+    Standard_Boolean UserBreak() override {
+        return check_cancelled() ? Standard_True : Standard_False;
+    }
+
+    void Show(const Message_ProgressScope&, const Standard_Boolean) override {}
+};
+
+void impl_dawn_cad_set_cancel_callback(DawnCadCancelCallback callback, void* context) noexcept {
+    g_cancel_callback = callback;
+    g_cancel_context = context;
+}
 
 constexpr std::size_t kErrorMessageSize = 1024;
 
@@ -842,8 +874,17 @@ int32_t impl_dawn_cad_boolean_cut(const void* left, const void* right, void** ou
         set_error(error, kInvalidArgument, "arguments");
         return kInvalidArgument;
     }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
     try {
-        BRepAlgoAPI_Cut operation(*as_shape(left), *as_shape(right));
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        BRepAlgoAPI_Cut operation(*as_shape(left), *as_shape(right), indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
         if (!operation.IsDone()) {
             return kNotDone;
         }
@@ -872,8 +913,17 @@ int32_t impl_dawn_cad_boolean_fuse(const void* left, const void* right, void** o
         set_error(error, kInvalidArgument, "arguments");
         return kInvalidArgument;
     }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
     try {
-        BRepAlgoAPI_Fuse operation(*as_shape(left), *as_shape(right));
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        BRepAlgoAPI_Fuse operation(*as_shape(left), *as_shape(right), indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
         if (!operation.IsDone()) {
             return kNotDone;
         }
@@ -902,8 +952,17 @@ int32_t impl_dawn_cad_boolean_common(const void* left, const void* right, void**
         set_error(error, kInvalidArgument, "arguments");
         return kInvalidArgument;
     }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
     try {
-        BRepAlgoAPI_Common operation(*as_shape(left), *as_shape(right));
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        BRepAlgoAPI_Common operation(*as_shape(left), *as_shape(right), indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
         if (!operation.IsDone()) {
             return kNotDone;
         }
@@ -913,6 +972,169 @@ int32_t impl_dawn_cad_boolean_common(const void* left, const void* right, void**
         }
         *out = new_shape(shape);
         return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
+// Build a helical spine wire on a Z-axis cylinder starting at (radius, 0, z0)
+// and rising by `height` with pitch `pitch` (right-handed).
+bool build_helix_spine(double radius, double z0, double pitch, double height,
+                       TopoDS_Wire& out_wire) {
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double turns = height / pitch;
+    if (!std::isfinite(turns) || turns <= 0.0) {
+        return false;
+    }
+    const gp_Ax3 axis(gp_Pnt(0.0, 0.0, z0), gp_Dir(0.0, 0.0, 1.0), gp_Dir(1.0, 0.0, 0.0));
+    Handle(Geom_CylindricalSurface) cylinder = new Geom_CylindricalSurface(axis, radius);
+    const gp_Pnt2d p_start(0.0, 0.0);
+    const gp_Pnt2d p_end(kTwoPi * turns, height);
+    Handle(Geom2d_TrimmedCurve) segment = GCE2d_MakeSegment(p_start, p_end).Value();
+    BRepBuilderAPI_MakeEdge edge_builder(segment, cylinder);
+    if (!edge_builder.IsDone()) {
+        return false;
+    }
+    TopoDS_Edge edge = edge_builder.Edge();
+    if (!BRepLib::BuildCurve3d(edge)) {
+        return false;
+    }
+    BRepBuilderAPI_MakeWire wire_builder(edge);
+    if (!wire_builder.IsDone()) {
+        return false;
+    }
+    out_wire = wire_builder.Wire();
+    return true;
+}
+
+int32_t sweep_helix_solid(const TopoDS_Wire& spine, const TopoDS_Wire& profile,
+                          void** out, DawnCadError* error) noexcept {
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
+    Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+    BRepOffsetAPI_MakePipeShell pipe(spine);
+    // Keep the profile upright relative to +Z (matching FreeCAD PartDesign::AdditiveHelix).
+    pipe.SetMode(gp_Dir(0.0, 0.0, 1.0));
+    pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    pipe.Add(profile, Standard_False, Standard_False);
+    if (!pipe.IsReady()) {
+        return kNotDone;
+    }
+    pipe.Build(indicator->Start());
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
+    if (!pipe.IsDone()) {
+        return kNotDone;
+    }
+    if (!pipe.MakeSolid()) {
+        return kNotDone;
+    }
+    const TopoDS_Shape result = pipe.Shape();
+    if (result.IsNull()) {
+        return kNullResult;
+    }
+    *out = new_shape(result);
+    return kOk;
+}
+
+// External rectangular thread helix matching adapters/freecad `_helix`:
+//   radius = diameter / 2
+//   depth  = max(1.0, diameter * 0.08)
+//   tooth  = max(0.5, min(pitch * 0.45, length * 0.25))
+//   profile on XZ from z = 0.5 to 0.5 + tooth, radially from radius to radius + depth
+//   swept up Z by `length` with pitch `pitch`.
+int32_t impl_dawn_cad_helix_thread(double diameter, double pitch, double length,
+                                   void** out, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (out == nullptr || !std::isfinite(diameter) || !std::isfinite(pitch) ||
+        !std::isfinite(length) || diameter <= 0.0 || pitch <= 0.0 || length <= 0.0) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
+    try {
+        const double radius = diameter / 2.0;
+        const double depth = std::max(1.0, diameter * 0.08);
+        const double tooth = std::max(0.5, std::min(pitch * 0.45, length * 0.25));
+        if (tooth >= pitch - 1e-4) {
+            set_error(error, kInvalidArgument, "helix pitch must exceed tooth height");
+            return kInvalidArgument;
+        }
+        TopoDS_Wire spine;
+        if (!build_helix_spine(radius, 0.5, pitch, length, spine)) {
+            return kNotDone;
+        }
+        BRepBuilderAPI_MakePolygon poly;
+        poly.Add(gp_Pnt(radius, 0.0, 0.5));
+        poly.Add(gp_Pnt(radius + depth, 0.0, 0.5));
+        poly.Add(gp_Pnt(radius + depth, 0.0, 0.5 + tooth));
+        poly.Add(gp_Pnt(radius, 0.0, 0.5 + tooth));
+        poly.Close();
+        if (!poly.IsDone()) {
+            return kNotDone;
+        }
+        return sweep_helix_solid(spine, poly.Wire(), out, error);
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
+// Round-wire helical coil spring matching adapters/freecad `_coil`:
+//   wire circle of diameter `width` on XZ centred at (diameter/2, 0, width/2)
+//   swept up Z by `length - width` with pitch `pitch`, spanning z = 0..length.
+int32_t impl_dawn_cad_coil_spring(double diameter, double width, double pitch, double length,
+                                  void** out, DawnCadError* error) noexcept {
+    clear_error(error);
+    if (out == nullptr || !std::isfinite(diameter) || !std::isfinite(width) ||
+        !std::isfinite(pitch) || !std::isfinite(length) || diameter <= width ||
+        width <= 0.0 || pitch <= width || length <= width) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
+    try {
+        const double coil_radius = diameter / 2.0;
+        const double wire_radius = width / 2.0;
+        const double sweep_height = length - width;
+        TopoDS_Wire spine;
+        if (!build_helix_spine(coil_radius, wire_radius, pitch, sweep_height, spine)) {
+            return kNotDone;
+        }
+        const gp_Ax2 circle_axis(gp_Pnt(coil_radius, 0.0, wire_radius), gp_Dir(0.0, 1.0, 0.0));
+        const gp_Circ wire_circle(circle_axis, wire_radius);
+        BRepBuilderAPI_MakeEdge circle_edge(wire_circle);
+        if (!circle_edge.IsDone()) {
+            return kNotDone;
+        }
+        BRepBuilderAPI_MakeWire profile_wire(circle_edge.Edge());
+        if (!profile_wire.IsDone()) {
+            return kNotDone;
+        }
+        return sweep_helix_solid(spine, profile_wire.Wire(), out, error);
     } catch (const Standard_Failure& failure) {
         set_error(error, kException, exception_class(failure));
         return kException;
@@ -1132,9 +1354,22 @@ DawnCadMesh* impl_dawn_cad_mesh_create(const void* handle, double deflection,
         return nullptr;
     }
     try {
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return nullptr;
+        }
         const TopoDS_Shape& shape = *as_shape(handle);
-        BRepMesh_IncrementalMesh mesher(shape, deflection, Standard_False,
-                                        angular_deflection, parallel != 0);
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        IMeshTools_Parameters mesh_params;
+        mesh_params.Deflection = deflection;
+        mesh_params.Angle = angular_deflection;
+        mesh_params.Relative = Standard_False;
+        mesh_params.InParallel = (parallel != 0) ? Standard_True : Standard_False;
+        BRepMesh_IncrementalMesh mesher(shape, mesh_params, indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return nullptr;
+        }
         if (!mesher.IsDone()) {
             set_error(error, kNotDone, "not done");
             return nullptr;
@@ -1962,6 +2197,20 @@ int32_t impl_dawn_cad_section_net_area(const void* section, int64_t outer,
 extern "C" {
 
 const char* dawn_cad_occt_version(void) noexcept { return impl_dawn_cad_occt_version(); }
+
+void dawn_cad_set_cancel_callback(DawnCadCancelCallback callback, void* context) noexcept {
+    impl_dawn_cad_set_cancel_callback(callback, context);
+}
+
+int32_t dawn_cad_helix_thread(double diameter, double pitch, double length, void** out,
+                              DawnCadError* error) noexcept {
+    return impl_dawn_cad_helix_thread(diameter, pitch, length, out, error);
+}
+
+int32_t dawn_cad_coil_spring(double diameter, double width, double pitch, double length,
+                             void** out, DawnCadError* error) noexcept {
+    return impl_dawn_cad_coil_spring(diameter, width, pitch, length, out, error);
+}
 
 void* dawn_cad_shape_new_null(DawnCadError* error) noexcept {
     return impl_dawn_cad_shape_new_null(error);

@@ -46,20 +46,28 @@ from OCP.BRepBuilderAPI import (  # type: ignore[import-untyped]
     BRepBuilderAPI_MakePolygon,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
+    BRepBuilderAPI_TransitionMode,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer  # type: ignore[import-untyped]
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # type: ignore[import-untyped]
 from OCP.BRepGProp import BRepGProp  # type: ignore[import-untyped]
+from OCP.BRepLib import BRepLib  # type: ignore[import-untyped]
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell  # type: ignore[import-untyped]
 from OCP.BRepPrimAPI import (  # type: ignore[import-untyped]
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeRevol,
 )
+from OCP.Geom import Geom_CylindricalSurface  # type: ignore[import-untyped]
+from OCP.Geom2d import Geom2d_Line  # type: ignore[import-untyped]
 from OCP.gp import (  # type: ignore[import-untyped]
     gp_Ax1,
     gp_Ax2,
+    gp_Ax3,
     gp_Circ,
     gp_Dir,
+    gp_Dir2d,
     gp_Pnt,
+    gp_Pnt2d,
     gp_Trsf,
     gp_Vec,
 )
@@ -90,7 +98,7 @@ from dawn_cad_agent.contracts.construction import (
 #: still refusing a runaway compile.
 DEFAULT_COMPILE_TIMEOUT_SECONDS: Final[float] = 60.0
 SUPPORTED_COMPONENT_OPS: Final[frozenset[str]] = frozenset(
-    {"sketch", "extrude", "revolve", "pocket"}
+    {"sketch", "extrude", "revolve", "pocket", "helix", "coil"}
 )
 SUPPORTED_ASSEMBLY_OPS: Final[frozenset[str]] = frozenset({"place", "fuse"})
 UNSUPPORTED_PREFIX: Final[str] = "unsupported by the Studio OCP compiler v1: "
@@ -276,6 +284,26 @@ def _build_component(
             last_solid_plane = pending.plane
             pending = None
             continue
+        if step.op == "helix":
+            if pending is not None:
+                raise ConstructionError(
+                    f"helix in component {component.name!r} follows an unused sketch"
+                )
+            solid = _helix_solid(step, component.name)
+            shape = solid if shape is None else _fuse(shape, solid, component.name)
+            if last_solid_plane is None:
+                last_solid_plane = "XY"
+            continue
+        if step.op == "coil":
+            if pending is not None:
+                raise ConstructionError(
+                    f"coil in component {component.name!r} follows an unused sketch"
+                )
+            solid = _coil_solid(step, component.name)
+            shape = solid if shape is None else _fuse(shape, solid, component.name)
+            if last_solid_plane is None:
+                last_solid_plane = "XY"
+            continue
         if step.op == "pocket":
             if pending is None or shape is None:
                 raise ConstructionError(
@@ -351,6 +379,92 @@ def _additive_solid(
         )
     shape: TopoDS_Shape = builder.Shape()
     return shape
+
+
+def _build_helix_spine(radius: float, z0: float, pitch: float, height: float) -> TopoDS_Shape:
+    turns = height / pitch
+    if not math.isfinite(turns) or turns <= 0.0:
+        raise ConstructionError("invalid helix turns")
+    axis = gp_Ax3(gp_Pnt(0.0, 0.0, z0), gp_Dir(0.0, 0.0, 1.0), gp_Dir(1.0, 0.0, 0.0))
+    cylinder = Geom_CylindricalSurface(axis, radius)
+    du = 2.0 * math.pi * turns
+    dv = height
+    line2d = Geom2d_Line(gp_Pnt2d(0.0, 0.0), gp_Dir2d(du, dv))
+    edge_builder = BRepBuilderAPI_MakeEdge(line2d, cylinder, 0.0, math.hypot(du, dv))
+    if not edge_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the helix spine")
+    edge = edge_builder.Edge()
+    BRepLib.BuildCurve3d_s(edge)
+    wire_builder = BRepBuilderAPI_MakeWire(edge)
+    if not wire_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the helix spine wire")
+    wire: TopoDS_Shape = wire_builder.Wire()
+    return wire
+
+
+def _sweep_helix(spine: TopoDS_Shape, profile: TopoDS_Shape, label: str) -> TopoDS_Shape:
+    pipe = BRepOffsetAPI_MakePipeShell(TopoDS.Wire(spine))
+    pipe.SetMode(gp_Dir(0.0, 0.0, 1.0))
+    pipe.SetTransitionMode(BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner)
+    pipe.Add(TopoDS.Wire(profile), False, False)
+    if not pipe.IsReady():
+        raise ConstructionError(f"the geometry kernel could not prepare {label}")
+    pipe.Build()
+    if not pipe.IsDone() or not pipe.MakeSolid():
+        raise ConstructionError(f"the geometry kernel could not sweep {label}")
+    swept: TopoDS_Shape = pipe.Shape()
+    return swept
+
+
+def _helix_solid(step: ComponentStep, component_name: str) -> TopoDS_Shape:
+    if step.diameter is None or step.pitch is None or step.length is None:
+        raise ConstructionError(
+            f"helix in component {component_name!r} requires diameter, pitch and length"
+        )
+    radius = step.diameter / 2.0
+    depth = max(1.0, step.diameter * 0.08)
+    tooth = max(0.5, min(step.pitch * 0.45, step.length * 0.25))
+    if tooth >= step.pitch - 1e-4:
+        raise ConstructionError(
+            f"the helix parameters in component {component_name!r} are invalid: "
+            "helix pitch must exceed tooth height"
+        )
+    spine = _build_helix_spine(radius, 0.5, step.pitch, step.length)
+    poly = BRepBuilderAPI_MakePolygon()
+    poly.Add(gp_Pnt(radius, 0.0, 0.5))
+    poly.Add(gp_Pnt(radius + depth, 0.0, 0.5))
+    poly.Add(gp_Pnt(radius + depth, 0.0, 0.5 + tooth))
+    poly.Add(gp_Pnt(radius, 0.0, 0.5 + tooth))
+    poly.Close()
+    if not poly.IsDone():
+        raise ConstructionError(f"could not build helix tooth profile for {component_name!r}")
+    return _sweep_helix(spine, poly.Wire(), f"helix in component {component_name!r}")
+
+
+def _coil_solid(step: ComponentStep, component_name: str) -> TopoDS_Shape:
+    if (
+        step.diameter is None
+        or step.width is None
+        or step.pitch is None
+        or step.length is None
+    ):
+        raise ConstructionError(
+            f"coil in component {component_name!r} requires diameter, width, pitch and length"
+        )
+    coil_radius = step.diameter / 2.0
+    wire_radius = step.width / 2.0
+    sweep_height = step.length - step.width
+    spine = _build_helix_spine(coil_radius, wire_radius, step.pitch, sweep_height)
+    circle = gp_Circ(
+        gp_Ax2(gp_Pnt(coil_radius, 0.0, wire_radius), gp_Dir(0.0, 1.0, 0.0)), wire_radius
+    )
+    edge = BRepBuilderAPI_MakeEdge(circle)
+    if not edge.IsDone():
+        raise ConstructionError(f"could not build coil wire profile for {component_name!r}")
+    wire = BRepBuilderAPI_MakeWire(edge.Edge())
+    if not wire.IsDone():
+        raise ConstructionError(f"could not build coil wire loop for {component_name!r}")
+    return _sweep_helix(spine, wire.Wire(), f"coil spring in component {component_name!r}")
 
 
 def _cut(

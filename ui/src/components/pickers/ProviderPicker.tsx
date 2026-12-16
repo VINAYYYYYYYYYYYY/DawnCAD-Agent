@@ -1,4 +1,4 @@
-import { ChevronDown, Cpu } from 'lucide-react';
+import { Check, ChevronDown, Cpu } from 'lucide-react';
 import { useId } from 'react';
 
 import type { ModelRow, ProviderRecord } from '../../api/types';
@@ -121,6 +121,9 @@ export function ProviderPicker({
             </span>
           ) : null}
         </span>
+        {providerId === provider.id ? (
+          <Check size={14} strokeWidth={2} className="chat-option__check" aria-hidden="true" />
+        ) : null}
       </label>
     );
   };

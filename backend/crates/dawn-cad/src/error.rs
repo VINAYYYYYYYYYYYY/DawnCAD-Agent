@@ -18,6 +18,8 @@ pub enum CompileErrorKind {
     Unsupported,
     /// The wall-clock compile budget was exceeded.
     Budget,
+    /// The caller cancelled the build while it was executing.
+    Cancelled,
     /// A compiler invariant or a validated-script sequencing rule failed.
     Invariant,
     /// The native kernel failed or raised an exception.
@@ -71,6 +73,14 @@ impl CompileError {
                 "the construction script exceeded the {} s compile budget",
                 format_general(seconds)
             ),
+        )
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn cancelled() -> Self {
+        Self::new(
+            CompileErrorKind::Cancelled,
+            "the OpenCascade build was cancelled",
         )
     }
 

@@ -8,11 +8,15 @@
 > This document is the source of truth for honesty claims. The README
 > links to it; the studio backend must continue to honour every claim here.
 >
-> **Current state (2026-11-03).** The desktop UI was removed. The studio is
-> the **Rust-only** `dawn-cad-studio` HTTP service (ADR-0010 phase 2) plus its
-> Python reference. **Solid Edge needs a Windows host** and has never built
-> a part; **FreeCAD is detected on the system, never bundled**. The Python
-> geometry worker is a **development-only opt-in**, not a product layer.
+> **Current state (2026-12-16).** Dawn CAD Studio ships as the native Rust
+> `dawn-cad-studio` HTTP service (ADR-0010 phase 2) paired with the React 19 +
+> Electron desktop client (`ui/`), plus the Python reference/parity oracle.
+> Conversations and UI preferences persist in backend SQLite
+> (`studio-state.sqlite3`); API keys default to the OS Keychain in desktop
+> launches (`DAWN_CAD_STUDIO_CREDENTIAL_STORE=auto`) with `0600` file fallback.
+> **Solid Edge needs a Windows host** and has never built a part; **FreeCAD is
+> detected on the system, never bundled**. The Python geometry worker is a
+> **development-only opt-in**, not a product layer.
 
 ## Roadmap of limitations
 
@@ -162,23 +166,25 @@ measured or configured, not estimated.
   this repository**: the Windows-only fragments are type-checked against
   the `x86_64-pc-windows-msvc` target, and that is the honest limit of
   the proof.
-- **The journal and the artifact store grow without bound.** Every design
-  stores its script, its STEP and its native artefact (for FreeCAD, the
-  `.FCStd`) in the content-addressed store, and the journal appends the
-  turn's events. The files live under the studio data directory:
+- **The journal is append-only; binary artifacts now support safe pruning.**
+  Every design stores its script, its STEP and its native artefact (for
+  FreeCAD, the `.FCStd`) in the content-addressed store, and the journal appends
+  the turn's events. The files live under the studio data directory:
 
   ```
-  <studio data dir>/studio-journal.sqlite3     the hash-chained journal
+  <studio data dir>/studio-journal.sqlite3     the hash-chained journal (append-only)
+  <studio data dir>/studio-state.sqlite3       conversations and UI preferences
   <studio data dir>/artifacts/objects/<xx>/<digest>   the artefacts
   ```
 
-  There is **no retention policy, no prune route and no size budget
-  today**: nothing in the journal or the artifact store deletes anything,
-  so the directory grows with every design. The in-memory design cache is
-  only 32 entries. Reclaiming the space is a manual operation today
-  (delete the files under the studio data directory). A retention policy
-  (last N designs or a size budget) and a safe prune path are **not**
-  implemented.
+  To preserve the SHA-256 hash chain, journal rows and small `script` JSON
+  artefacts are **never** deleted automatically. Large binary build blobs
+  (`step`, `fcstd`, `stl`) and unreferenced orphan files can be inspected via
+  `GET /api/studio/storage` and safely reclaimed via
+  `POST /api/studio/storage/prune` (with `dry_run` preview, `keep_latest`, and
+  `pinned_design_ids` protection, plus Settings -> Data & privacy in the UI),
+  while always protecting active workspace designs. Operators may also set a
+  soft quota warning via `DAWN_CAD_STUDIO_STORAGE_QUOTA_BYTES`.
 - **The live model name of a subscription CLI is unknown.** The CLIs do
   not report which model they picked, so the studio says
   `Codex CLI default model (chosen by Codex)` and points at the model
@@ -191,16 +197,18 @@ measured or configured, not estimated.
   host that raises `DAWN_CAD_STEP_IMPORT_MAX_BYTES` above 64 MiB can *store*
   a bigger STEP and still cannot *download* it. The cap is the download
   contract, not an accident.
-- **A cancel cannot interrupt the in-process OpenCascade build.** The
-  out-of-process FreeCAD build has its **whole process group** killed when
-  the client closes the request, promptly. The in-process OCCT build
-  cannot be interrupted inside a single compile, so the cancellation token
-  is honoured at the **next phase boundary** — the worst case is one
-  **60 s** compile that finishes first. And the **Python reference**
-  cannot cancel a running synchronous build at all: its `/design` route
-  runs inside the FastAPI thread pool, and a thread cannot be dropped by
-  the event loop. The cancellation is **native-only**, and the native
-  service is the shipped path. See
+- **In-process OpenCascade builds honour cancellation cooperatively via
+  `Message_ProgressIndicator::UserBreak()`.** The out-of-process FreeCAD build
+  has its **whole process group** killed promptly when the client disconnects.
+  The native in-process OCCT build wires the cancellation token into OCCT's
+  `Message_ProgressIndicator` across booleans (`BRepAlgoAPI_Cut`,
+  `BRepAlgoAPI_Fuse`, `BRepAlgoAPI_Common`), meshing
+  (`BRepMesh_IncrementalMesh`), and helical sweeps (`BRepOffsetAPI_MakePipeShell`)
+  in addition to step/phase boundaries. Operations inside OCCT that do not poll
+  progress may still run until the next OCCT checkpoint. The **Python
+  reference** cannot cancel a running synchronous build at all: its `/design`
+  route runs inside the FastAPI thread pool. Cancellation is **native-only**,
+  and the native service is the shipped path. See
   [studio.md](studio.md#cancelling-a-turn).
 
 ### Geometry limits
@@ -724,11 +732,10 @@ not turn the record into a portable expectation. The analysis is in
 
 ### What this wave did not test
 
-- The wave did **not** cut over the whole product. The agent runtime is
-  ported and accepted in its own right, but it is not composed into the
-  Studio service, and `dawn-cad-agent serve` still refuses with the gap
-  message. The full per-module status is in
-  [rust-migration-status.md](rust-migration-status.md).
+- The core agent runtime is ported and accepted in its own right, and
+  `dawn-cad-agent serve` in `dawn-cad-cli` launches `dawn-cad-api-server`, but
+  the core agent runtime is not composed into the Studio service. The full
+  per-module status is in [rust-migration-status.md](rust-migration-status.md).
 - The wave did **not** build with Solid Edge on any host. The bridge,
   the protocol client and the lowering are fixture-tested only, and the
   bridge needs a **Windows host**.

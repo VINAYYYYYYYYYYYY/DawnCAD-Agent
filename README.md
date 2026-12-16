@@ -16,7 +16,7 @@ result is measured by that engine and exported as STEP.
   - extrude, pocket (through-all or to a depth);
   - revolve: on XY or YZ about the Y axis, on XZ about the Z axis;
   - cross holes: a pocket on another plane cuts straight through;
-  - helix, for an external thread;
+  - helix, for an external thread, and coil, for a helical spring;
   - place and fuse, for assemblies.
 
   There are also three templates: `l_bracket`, `stepped_shaft` and
@@ -64,13 +64,13 @@ profiles, knurling, slots, and rotating a part when it is placed.
 | Path | Contents |
 |---|---|
 | `backend/crates/` | The Rust runtime (24 crates). The main ones are listed below. |
-| `ui/` | The desktop client (React 19, TypeScript, Vite), its Electron shell in `ui/shell/`, and Linux AppImage packaging in `ui/packaging/linux/` |
+| `ui/` | The desktop client (React 19, TypeScript, Vite), its Electron shell in `ui/shell/`, and cross-platform packaging in `ui/packaging/` |
 | `adapters/freecad/` | The FreeCAD adapter run by the `freecad` engine |
 | `adapters/solidedge/`, `adapters/solidedge-bridge/` | The Solid Edge compiler and the Windows bridge |
 | `src/dawn_cad_agent/` | The Python reference: the shared contracts, the FreeCAD-side script contract, and a Python Studio server that the Rust backend is tested against |
 | `tests/` | Python tests |
 | `docs/` | Documentation and the architecture decision records in `docs/adr/` |
-| `.github/workflows/` | CI: `studio.yml` (Rust, Python and FreeCAD adapter tests) and `solidedge.yml` (bridge tests) |
+| `.github/workflows/` | CI and release workflows: `studio.yml` (Rust, UI, Windows, Python and FreeCAD adapter checks), `release.yml` (Linux/Windows/macOS draft releases), and `solidedge.yml` (bridge tests) |
 
 The main Rust crates:
 - `dawn-cad-studio`: the HTTP service, settings, chat providers, design turns and assemblies;
@@ -131,7 +131,16 @@ python -m pytest -q
 - [docs/threat-model.md](docs/threat-model.md): security model
 - [docs/adr/](docs/adr/): architecture decision records
 
-## Licence
+## Licence, Safety & Policies
 
-There is no licence file in this repository. The FreeCAD adapter runs
-FreeCAD, which is distributed under its own LGPL licence.
+Dawn CAD Agent and Dawn CAD Studio are dual-licensed under **MIT OR Apache-2.0**
+(`Copyright (c) 2026 Dawn CAD Contributors`):
+
+- [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE)
+- [NOTICE](NOTICE) — attribution, Open CASCADE notice, and trademark/no-affiliation policy
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/LGPL-2.1-OCCT.txt](licenses/LGPL-2.1-OCCT.txt) — Open CASCADE Technology (`LGPL-2.1-only WITH OCCT-exception-1.0`), FreeCAD (`LGPL-2.0-or-later`), Electron/Chromium, fonts, and dependency notices
+- [DISCLAIMER.md](DISCLAIMER.md) — engineering safety & no-warranty notice
+- [PRIVACY.md](PRIVACY.md) — local-first zero-telemetry policy, remote LLM egress, and confidential/ITAR CAD data guidance
+- [SECURITY.md](SECURITY.md) — private vulnerability reporting via GitHub Security Advisories
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contribution licensing (`MIT OR Apache-2.0`) and DCO sign-off
+- [CHANGELOG.md](CHANGELOG.md) — release history

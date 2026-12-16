@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "dawn-cad-agent-freecad"
 version = "0.1.0"
 description = "FreeCAD tool-calling plugin for Dawn CAD Agent"
+license = "MIT OR Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "dawn-cad-agent>=0.1",

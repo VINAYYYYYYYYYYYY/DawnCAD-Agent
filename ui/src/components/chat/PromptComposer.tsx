@@ -1,4 +1,4 @@
-import { ArrowUp, Check, Square, X } from 'lucide-react';
+import { ArrowUp, Check, Info, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
@@ -447,7 +447,11 @@ export function PromptComposer({
 
         {cadProviderId === null && providerId !== null && providerId !== 'local' && !sending ? (
           <p className="chat-no-cad" role="status">
-            No CAD tool selected: Dawn will only chat and nothing is built. Choose one with the CAD button to build.
+            <Info size={13} strokeWidth={1.5} className="chat-no-cad__icon" aria-hidden="true" />
+            <span>
+              No CAD tool selected: Dawn will only chat and nothing is built. Choose one with the CAD
+              button to build.
+            </span>
           </p>
         ) : null}
 

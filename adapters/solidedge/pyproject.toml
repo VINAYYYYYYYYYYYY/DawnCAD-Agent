@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "dawn-cad-agent-solidedge"
 version = "0.1.0"
 description = "Windows-local Solid Edge client: compiles Dawn CAD construction scripts and drives the local bridge"
+license = "MIT OR Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "dawn-cad-agent>=0.1",

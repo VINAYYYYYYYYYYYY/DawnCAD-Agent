@@ -1,0 +1,318 @@
+name: release
+
+# Build desktop installers for Linux, Windows and macOS from a version tag.
+#
+# Trigger:
+#   * push a tag matching v* (for example v0.2.0);
+#   * workflow_dispatch, optionally with publish_draft=true to create the draft
+#     release from a manual run.
+#
+# Every build job has read-only repository permission. The single publish job
+# has contents: write and only creates a DRAFT GitHub Release: a maintainer
+# still reviews the artifacts and publishes it by hand. Packaging never
+# uploads from electron-builder itself; the release job attaches the files.
+#
+# Code signing and notarization are optional. Signing secrets are passed only
+# when configured, and electron-builder skips signing when they are absent.
+#
+# Hosted workflow definition only: this repository's development host did not
+# execute the hosted release jobs.
+
+"on":
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_draft:
+        description: "Create a draft GitHub Release from this manual run"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  release-linux:
+    name: Linux AppImage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y patchelf
+
+      - name: Build OpenCascade SDK (V7_9_3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch V7_9_3 \
+            https://github.com/Open-Cascade-SAS/OCCT.git "$RUNNER_TEMP/occt-src"
+          cmake -S "$RUNNER_TEMP/occt-src" -B "$RUNNER_TEMP/occt-build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/occt" \
+            -DBUILD_MODULE_Draw=OFF -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_DETools=OFF \
+            -DUSE_FREETYPE=OFF -DUSE_TCL=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
+          cmake --build "$RUNNER_TEMP/occt-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/occt-build"
+          echo "OCCT_ROOT=$RUNNER_TEMP/occt" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/occt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - name: Build native backend
+        working-directory: backend
+        shell: bash
+        run: cargo build --release --locked -p dawn-cad-studio
+
+      - name: Build UI bundle
+        working-directory: ui
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Stage native backend
+        shell: bash
+        run: node ui/packaging/stage-backend.mjs --skip-build
+
+      - name: Package Linux AppImage (electron-builder)
+        shell: bash
+        run: node ui/packaging/linux/pack.mjs --linux AppImage --x64
+
+      - name: Smoke-test the AppImage
+        shell: bash
+        run: node ui/packaging/linux/smoke-appimage.mjs --allow-missing-freecad
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui/packaging/release
+          sha256sum ./*.AppImage > SHA256SUMS.txt
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            ui/packaging/release/*.AppImage
+            ui/packaging/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release-windows:
+    name: Windows NSIS + MSI
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and install OpenCascade SDK (V7_9_3, MSVC)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch V7_9_3 \
+            https://github.com/Open-Cascade-SAS/OCCT.git "$RUNNER_TEMP/occt-src"
+          cmake -S "$RUNNER_TEMP/occt-src" -B "$RUNNER_TEMP/occt-build" \
+            -G "Visual Studio 17 2022" -A x64 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/occt" \
+            -DBUILD_MODULE_Draw=OFF -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_DETools=OFF \
+            -DUSE_FREETYPE=OFF -DUSE_TCL=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
+          cmake --build "$RUNNER_TEMP/occt-build" --config Release --parallel 2
+          cmake --install "$RUNNER_TEMP/occt-build" --config Release
+          OCCT_ROOT_WIN="$(cygpath -w "$RUNNER_TEMP/occt" 2>/dev/null || echo "$RUNNER_TEMP/occt")"
+          echo "OCCT_ROOT=$OCCT_ROOT_WIN" >> "$GITHUB_ENV"
+
+      - name: Build native backend
+        working-directory: backend
+        shell: bash
+        run: cargo build --release --locked -p dawn-cad-studio
+
+      - name: Build UI bundle
+        working-directory: ui
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Stage native backend
+        shell: bash
+        run: node ui/packaging/stage-backend.mjs --platform win32 --skip-build
+
+      - name: Package Windows NSIS and MSI (electron-builder)
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node ui/packaging/linux/pack.mjs --win nsis msi --x64
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui/packaging/release
+          sha256sum ./*.exe ./*.msi > SHA256SUMS.txt
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            ui/packaging/release/*.exe
+            ui/packaging/release/*.msi
+            ui/packaging/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release-macos:
+    name: macOS DMG + ZIP
+    runs-on: macos-14
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build OpenCascade SDK (V7_9_3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch V7_9_3 \
+            https://github.com/Open-Cascade-SAS/OCCT.git "$RUNNER_TEMP/occt-src"
+          cmake -S "$RUNNER_TEMP/occt-src" -B "$RUNNER_TEMP/occt-build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/occt" \
+            -DBUILD_MODULE_Draw=OFF -DBUILD_MODULE_Visualization=OFF -DBUILD_MODULE_DETools=OFF \
+            -DUSE_FREETYPE=OFF -DUSE_TCL=OFF -DUSE_OPENGL=OFF -DUSE_XLIB=OFF
+          cmake --build "$RUNNER_TEMP/occt-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/occt-build"
+          echo "OCCT_ROOT=$RUNNER_TEMP/occt" >> "$GITHUB_ENV"
+
+      - name: Build native backend
+        working-directory: backend
+        shell: bash
+        run: cargo build --release --locked -p dawn-cad-studio
+
+      - name: Build UI bundle
+        working-directory: ui
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Stage native backend
+        shell: bash
+        run: node ui/packaging/stage-backend.mjs --platform darwin --skip-build
+
+      - name: Package macOS DMG and ZIP (electron-builder)
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: node ui/packaging/linux/pack.mjs --mac dmg zip
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui/packaging/release
+          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            ui/packaging/release/*.dmg
+            ui/packaging/release/*.zip
+            ui/packaging/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-release:
+    name: Draft GitHub Release
+    needs: [release-linux, release-windows, release-macos]
+    if: github.event_name == 'push' || inputs.publish_draft == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: release-*
+
+      - name: Combine checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find artifacts -type f ! -name 'SHA256SUMS*.txt' -exec cp {} dist/ \;
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Dawn CAD ${{ github.ref_name }}
+          draft: true
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
