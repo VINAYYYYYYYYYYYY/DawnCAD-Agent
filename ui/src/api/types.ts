@@ -253,6 +253,115 @@ export interface Suggestion { part: string; change: string; reason: string; sour
 
 export interface MissingPart { name: string; reason: string }
 
+export interface ShaftSection {
+  id: string;
+  label: string;
+  diameter_mm: number;
+  length_mm?: number | undefined;
+  suggested_mm?: number | undefined;
+}
+
+export interface ShaftShoulder {
+  id: string;
+  between: [string, string];
+  label: string;
+}
+
+export interface DiagramCallout {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export type ClarificationDiagram =
+  | {
+      kind: 'stepped_shaft';
+      total_length_mm?: number | undefined;
+      sections: ShaftSection[];
+      shoulders: ShaftShoulder[];
+    }
+  | {
+      kind: 'plate_bracket';
+      width_mm?: number | undefined;
+      height_mm?: number | undefined;
+      depth_mm?: number | undefined;
+      thickness_mm?: number | undefined;
+      callouts: DiagramCallout[];
+    }
+  | {
+      kind: 'profile_2d';
+      plane: string;
+      points: [number, number][];
+      callouts: DiagramCallout[];
+    }
+  | { kind: 'options_only' };
+
+export interface LengthField {
+  key: string;
+  label: string;
+  diameter_mm?: number | undefined;
+  value?: number | undefined;
+  suggested?: number | undefined;
+}
+
+export interface NumericParam {
+  key: string;
+  label: string;
+  unit: string;
+  default_value: number;
+  min?: number | undefined;
+  max?: number | undefined;
+  step?: number | undefined;
+}
+
+export interface ChoiceOption {
+  id: string;
+  label: string;
+  detail?: string | undefined;
+  visual?: string | undefined;
+  recommended?: boolean | undefined;
+  params?: NumericParam[] | undefined;
+}
+
+export type ClarificationQuestion =
+  | {
+      kind: 'split_length';
+      id: string;
+      label: string;
+      total_mm: number;
+      fields: LengthField[];
+    }
+  | {
+      kind: 'single_choice';
+      id: string;
+      label: string;
+      options: ChoiceOption[];
+    }
+  | {
+      kind: 'multi_choice';
+      id: string;
+      label: string;
+      options: ChoiceOption[];
+    }
+  | {
+      kind: 'number_field';
+      id: string;
+      label: string;
+      unit: string;
+      suggested?: number | undefined;
+      min?: number | undefined;
+      max?: number | undefined;
+      callout_id?: string | undefined;
+    };
+
+export interface ClarificationSpec {
+  title: string;
+  summary?: string | undefined;
+  diagram: ClarificationDiagram;
+  questions: ClarificationQuestion[];
+}
+
 export interface ChatResponse {
   text: string;
   provider: string;
@@ -260,6 +369,7 @@ export interface ChatResponse {
   offline: boolean;
   suggestions?: Suggestion[];
   missing_parts?: MissingPart[];
+  clarification?: ClarificationSpec;
   design: DesignResult | null;
   usage: ChatUsage | null;
 }

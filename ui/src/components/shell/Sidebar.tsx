@@ -286,7 +286,9 @@ export function Sidebar(props: SidebarProps) {
         <span className="app-mark" aria-hidden="true">
           <AppMark size={24} />
         </span>
-        <span className="sidebar__wordmark">Dawn CAD</span>
+        <span className="sidebar__wordmark">
+          {import.meta.env.VITE_APP_CHANNEL === 'dev' ? 'Dawn CAD (dev)' : 'Dawn CAD'}
+        </span>
         <button
           type="button"
           className="sidebar__palette-hint"

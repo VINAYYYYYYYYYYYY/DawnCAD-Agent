@@ -3029,6 +3029,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 backend.as_ref(),
                 &parsed,
                 request.cad_provider.as_deref(),
+                &request.prompt,
             )
             .await;
             let outcome =
@@ -3111,6 +3112,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         usage,
         &turn.suggestions,
         &turn.missing_parts,
+        turn.clarification.as_ref(),
     )
 }
 
@@ -3142,6 +3144,7 @@ fn chat_success(
     usage: crate::providers::ChatUsage,
     suggestions: &[crate::assembly::Suggestion],
     missing_parts: &[chat_design::MissingPart],
+    clarification: Option<&crate::clarification::ClarificationSpec>,
 ) -> OutResponse {
     // `ChatResponse.model` is bounded to 256 characters. The Python route
     // constructs the response model, so a provider that names a longer model
@@ -3184,6 +3187,11 @@ fn chat_success(
             "missing_parts",
             Json::Raw(serde_json::to_string(missing_parts).unwrap_or_else(|_| "[]".to_owned())),
         ));
+    }
+    if let Some(clarification) = clarification {
+        if let Ok(encoded) = serde_json::to_string(clarification) {
+            fields.push(("clarification", Json::Raw(encoded)));
+        }
     }
     let body = Json::object(fields);
     json_response(StatusCode::OK, &body)

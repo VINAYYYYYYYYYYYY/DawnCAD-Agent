@@ -27,6 +27,7 @@ pub mod artifacts;
 pub mod assembly;
 pub mod boundary;
 pub mod chat_design;
+pub mod clarification;
 pub mod cli;
 pub mod client_state;
 pub mod context;

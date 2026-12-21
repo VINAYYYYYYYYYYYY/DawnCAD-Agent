@@ -212,6 +212,48 @@ describe('chat response', () => {
     expect(() => assertChatRequest({ ...request, retry_parts: [] })).toThrow();
     expect(() => assertChatRequest({ ...request, retry_parts: [' '] })).toThrow();
   });
+  it('validates a visual-key clarification payload on a chat response', () => {
+    const parsed = parseChatResponse({
+      text: 'Choose segment lengths and relief.',
+      provider: 'local',
+      model: 'local',
+      offline: true,
+      design: null,
+      usage: null,
+      clarification: {
+        title: 'Stepped shaft — open dimensions',
+        diagram: {
+          kind: 'stepped_shaft',
+          total_length_mm: 120,
+          sections: [
+            { id: 'L1', label: 'Input', diameter_mm: 12, suggested_mm: 30 },
+            { id: 'L2', label: 'Bearing seat', diameter_mm: 20, suggested_mm: 50 },
+            { id: 'L3', label: 'Output', diameter_mm: 10, suggested_mm: 40 },
+          ],
+          shoulders: [
+            { id: 'S1', between: ['L1', 'L2'], label: 'Ø12 → Ø20' },
+            { id: 'S2', between: ['L2', 'L3'], label: 'Ø20 → Ø10' },
+          ],
+        },
+        questions: [
+          {
+            kind: 'split_length',
+            id: 'lengths',
+            label: 'Segment lengths',
+            total_mm: 120,
+            fields: [
+              { key: 'L1', label: 'Ø12 Input', diameter_mm: 12, suggested: 30 },
+              { key: 'L2', label: 'Ø20 Bearing seat', diameter_mm: 20, suggested: 50 },
+              { key: 'L3', label: 'Ø10 Output', diameter_mm: 10, suggested: 40 },
+            ],
+          },
+        ],
+      },
+    });
+    expect(parsed.clarification?.diagram.kind).toBe('stepped_shaft');
+    expect(parsed.clarification?.questions).toHaveLength(1);
+  });
+
   it('parses usage, a null design and a one-sided count', () => {
     const parsed = parseChatResponse({
       text: 'hello',

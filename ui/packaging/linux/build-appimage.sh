@@ -31,9 +31,11 @@ RUN_SMOKE=1
 BUILD_UI=1
 BUILD_BACKEND=1
 KEEP=0
+DEV_CHANNEL=0
 
 for argument in "$@"; do
   case "$argument" in
+    --dev) DEV_CHANNEL=1 ;;
     --no-smoke) RUN_SMOKE=0 ;;
     --skip-ui-build) BUILD_UI=0 ;;
     --skip-backend-build) BUILD_BACKEND=0 ;;
@@ -72,6 +74,12 @@ if [[ -z "${AVAILABLE_KB}" || "${AVAILABLE_KB}" -lt $((3 * 1024 * 1024)) ]]; the
 fi
 
 cd "$UI_ROOT"
+
+if [[ "$DEV_CHANNEL" == "1" ]]; then
+  export DAWN_CAD_CHANNEL=dev
+  export VITE_APP_CHANNEL=dev
+  echo "[build-appimage] channel: dev (Dawn CAD (dev))"
+fi
 
 if [[ "$BUILD_UI" == "1" ]]; then
   echo "[build-appimage] Vite UI"

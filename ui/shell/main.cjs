@@ -46,7 +46,26 @@ const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 const CHANNEL_CONNECTION = 'dawncad:get-connection';
 const CHANNEL_BACKEND_LOG = 'dawncad:get-backend-log';
 const APP_ID = 'dev.dawncad.studio';
+const DEV_APP_ID = 'dev.dawncad.studio.dev';
 const WINDOW_WIDTH = 1280;
+
+function isDevBuild(appLike = app) {
+  if (process.env.DAWN_CAD_CHANNEL === 'dev') return true;
+  try {
+    const name = appLike && typeof appLike.getName === 'function' ? String(appLike.getName() || '') : '';
+    return /\(dev\)|-dev$/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
+function appDisplayTitle(appLike = app) {
+  return isDevBuild(appLike) ? 'Dawn CAD (dev)' : 'Dawn CAD';
+}
+
+function resolveAppId(appLike = app) {
+  return isDevBuild(appLike) ? DEV_APP_ID : APP_ID;
+}
 const WINDOW_HEIGHT = 820;
 const MIN_WINDOW_WIDTH = 640;
 const MIN_WINDOW_HEIGHT = 480;
@@ -150,7 +169,7 @@ function createWindow(origin, token) {
     minHeight: MIN_WINDOW_HEIGHT,
     frame: true,
     show: false,
-    title: 'Dawn CAD',
+    title: appDisplayTitle(),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#FAF7F1',
     autoHideMenuBar: true,
     webPreferences: {
@@ -223,11 +242,23 @@ async function main() {
     return;
   }
 
+  const backendEnv = { ...resolved.env };
+  if (isDevBuild() && !String(backendEnv.DAWN_CAD_STUDIO_DATA_DIR || '').trim()) {
+    try {
+      const userData = typeof app.getPath === 'function' ? app.getPath('userData') : null;
+      if (userData) {
+        backendEnv.DAWN_CAD_STUDIO_DATA_DIR = path.join(path.resolve(userData), 'studio-data');
+      }
+    } catch {
+      // keep default data dir when userData is unavailable
+    }
+  }
+
   const invocation = buildBackendInvocation({
     command: resolved.command,
     args: resolved.args,
     cwd: resolved.cwd,
-    env: resolved.env,
+    env: backendEnv,
     port,
     token,
     nonce,
@@ -281,7 +312,7 @@ function bootstrap() {
     app.quit();
     return Promise.resolve(null);
   }
-  app.setAppUserModelId(APP_ID);
+  app.setAppUserModelId(resolveAppId());
   app.enableSandbox();
   installGlobalWebContentsPolicy();
 

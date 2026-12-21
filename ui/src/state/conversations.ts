@@ -19,7 +19,7 @@ import { formatTimestamp, formatUsage, truncate } from '../lib/format';
 import { newId } from '../lib/ids';
 import { nowIso, dayBucket, relativeTime } from '../lib/time';
 import type { DayBucket } from '../lib/time';
-import type { ChatUsage, DesignResult, Suggestion, MissingPart } from '../api/types';
+import type { ChatUsage, ClarificationSpec, DesignResult, Suggestion, MissingPart } from '../api/types';
 import {
   clearConversations as clearStored,
   deleteConversation as deleteStored,
@@ -48,6 +48,8 @@ export interface ChatMessage {
   suggestions?: Suggestion[];
   missingParts?: MissingPart[];
   dismissedSuggestions?: number[];
+  clarification?: ClarificationSpec;
+  clarificationResolved?: boolean;
   replyToMessageId?: string;
 }
 
@@ -88,6 +90,8 @@ export interface NewMessageInput {
   suggestions?: Suggestion[];
   missingParts?: MissingPart[];
   dismissedSuggestions?: number[];
+  clarification?: ClarificationSpec;
+  clarificationResolved?: boolean;
   replyToMessageId?: string;
 }
 
@@ -109,6 +113,8 @@ function newMessage(input: NewMessageInput): ChatMessage {
     offline: input.offline ?? null,
     ...(input.suggestions ? { suggestions: input.suggestions } : {}),
     ...(input.missingParts ? { missingParts: input.missingParts } : {}),
+    ...(input.clarification ? { clarification: input.clarification } : {}),
+    ...(input.clarificationResolved ? { clarificationResolved: input.clarificationResolved } : {}),
     ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
   };
 }
@@ -148,6 +154,7 @@ export interface ConversationsState {
   setActive(id: string | null): void;
   addMessage(id: string, input: NewMessageInput): ChatMessage | null;
   dismissSuggestion(id: string, messageId: string, index: number): void;
+  markClarificationResolved(id: string, messageId: string): void;
   setDraft(id: string, draft: string): void;
   setProviderModel(id: string, provider: string | null, model: string | null): void;
   setCadProvider(id: string, cadProvider: string | null): void;
@@ -387,6 +394,15 @@ export const useConversations = create<ConversationsState>()((set, get) => ({
     let changed: ConversationRecord | null = null;
     set((state) => ({ items: replace(state.items, id, (record) => {
       changed = { ...record, messages: record.messages.map((message) => message.id === messageId ? { ...message, dismissedSuggestions: [...(message.dismissedSuggestions ?? []), index] } : message) };
+      return changed;
+    }) }));
+    if (changed) persist(changed);
+  },
+
+  markClarificationResolved: (id, messageId) => {
+    let changed: ConversationRecord | null = null;
+    set((state) => ({ items: replace(state.items, id, (record) => {
+      changed = { ...record, messages: record.messages.map((message) => message.id === messageId ? { ...message, clarificationResolved: true } : message) };
       return changed;
     }) }));
     if (changed) persist(changed);

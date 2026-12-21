@@ -143,6 +143,8 @@ pub struct DesignTurn {
     pub usage: ChatUsage,
     /// Suggestions for other parts after a revision.
     pub suggestions: Vec<assembly::Suggestion>,
+    /// Optional interactive Visual Key for open dimensions (never compiled).
+    pub clarification: Option<crate::clarification::ClarificationSpec>,
 }
 
 /// A part excluded from a partial build.
@@ -1801,7 +1803,9 @@ pub async fn local_design_turn(
     backend: &dyn GeometryBackend,
     parsed: &ParsedIntent,
     cad_provider: Option<&str>,
+    prompt: &str,
 ) -> DesignTurn {
+    let clarification = crate::clarification::clarification_for_local_parsed(parsed, prompt);
     let mut turn = DesignTurn {
         text: design_reply_text(parsed),
         design: None,
@@ -1813,6 +1817,7 @@ pub async fn local_design_turn(
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification,
     };
     if let Some(intent) = parsed.intent.clone() {
         let _ = finish_design(backend, &intent, cad_provider, &mut turn).await;
@@ -1990,10 +1995,36 @@ where
     if let Some(reference) = assembly::mechanism_reference(&texts) {
         first_prompt = format!("{first_prompt}\n\n{reference}");
     }
+    first_prompt = format!(
+        "{first_prompt}\n\n{}",
+        crate::clarification::VISUAL_KEY_INSTRUCTION
+    );
     let first = call(first_prompt.clone(), CallPurpose::Design)
         .await
         .map_err(DesignTurnError::Provider)?;
     let mut usage = first.usage;
+    if let Some(clarification) = crate::clarification::extract_clarification(&first.reply) {
+        let stripped = strip_blocks(&first.reply);
+        let prose = stripped.trim();
+        let text = if prose.is_empty() {
+            clarification.title.clone()
+        } else {
+            prose.to_owned()
+        };
+        return Ok(DesignTurn {
+            text,
+            design: None,
+            design_id: None,
+            design_requested: false,
+            missing: Vec::new(),
+            model: Some(first.model.clone()),
+            usage,
+            suggestions: Vec::new(),
+            missing_parts: Vec::new(),
+            plan: None,
+            clarification: Some(clarification),
+        });
+    }
     if !has_design_candidate(&first.reply) {
         // The model decided this message is conversation, or that the
         // dimensions are still being worked out with the user: the reply is
@@ -2010,6 +2041,7 @@ where
             suggestions: Vec::new(),
             missing_parts: Vec::new(),
             plan: None,
+            clarification: None,
         });
     }
     if base.is_none() {
@@ -2057,6 +2089,29 @@ where
             .map_err(DesignTurnError::Provider)?;
             usage = usage.merge(repair.usage);
             reply_text = strip_design_json_block(&repair.reply);
+            if let Some(clarification) = crate::clarification::extract_clarification(&repair.reply)
+            {
+                let stripped = strip_blocks(&repair.reply);
+                let prose = stripped.trim();
+                let text = if prose.is_empty() {
+                    clarification.title.clone()
+                } else {
+                    prose.to_owned()
+                };
+                return Ok(DesignTurn {
+                    text,
+                    design: None,
+                    design_id: None,
+                    design_requested: true,
+                    missing: Vec::new(),
+                    model: Some(repair.model.clone()),
+                    usage,
+                    suggestions: Vec::new(),
+                    missing_parts: Vec::new(),
+                    plan: None,
+                    clarification: Some(clarification),
+                });
+            }
             if !has_design_candidate(&repair.reply) {
                 // The repair turned into a question back to the user: that is
                 // the conversation continuing, shown as plain prose.
@@ -2071,6 +2126,7 @@ where
                     suggestions: Vec::new(),
                     missing_parts: Vec::new(),
                     plan: None,
+                    clarification: None,
                 });
             }
             intent_reply = repair.reply.clone();
@@ -2089,6 +2145,7 @@ where
                         suggestions: Vec::new(),
                         missing_parts: Vec::new(),
                         plan: None,
+                        clarification: None,
                     });
                 }
             }
@@ -2105,6 +2162,7 @@ where
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification: None,
     };
     if let Some(intent) = &intent {
         let count = assembly::script_component_count(intent);
@@ -2242,6 +2300,7 @@ where
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification: None,
     };
     if !has_design_candidate(&repair.reply) {
         // The repaired reply asks for values instead of a design: the honest
@@ -2831,6 +2890,7 @@ where
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification: None,
     };
     let plan = match plan {
         Ok(plan) => plan,
@@ -3142,6 +3202,7 @@ where
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification: None,
     };
     turn.missing_parts = missing_parts;
     turn.plan = Some(full_plan);
@@ -3394,6 +3455,7 @@ where
         suggestions: Vec::new(),
         missing_parts: Vec::new(),
         plan: None,
+        clarification: None,
     };
     match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
         BuildOutcome::Built(design) => {

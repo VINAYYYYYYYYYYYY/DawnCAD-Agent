@@ -42,6 +42,10 @@ import type {
   ChatResponse,
   ChatUsage,
   CheckValue,
+  ChoiceOption,
+  ClarificationDiagram,
+  ClarificationQuestion,
+  ClarificationSpec,
   CredentialSource,
   CredentialStatus,
   DesignArtifacts,
@@ -49,10 +53,15 @@ import type {
   DesignMeasured,
   DesignResult,
   DesignView,
+  DiagramCallout,
   DrawingPolyline,
   DrawingResponse,
   DrawingView,
   GeometryWorkerHealth,
+  LengthField,
+  NumericParam,
+  ShaftSection,
+  ShaftShoulder,
   HandoffRequest,
   HealthResponse,
   ImportResponse,
@@ -657,6 +666,185 @@ export function parseUsage(value: unknown, path: string): ChatUsage | null {
   };
 }
 
+function parseDiagramCallout(value: unknown, path: string): DiagramCallout {
+  const rec = asObject(value, path);
+  return {
+    id: requireString(rec, 'id', path),
+    label: requireString(rec, 'label', path),
+    x: requireNumber(rec, 'x', path),
+    y: requireNumber(rec, 'y', path),
+  };
+}
+
+function parseClarificationDiagram(value: unknown, path: string): ClarificationDiagram {
+  const rec = asObject(value, path);
+  const kind = requireString(rec, 'kind', path);
+  if (kind === 'stepped_shaft') {
+    const sections: ShaftSection[] = asArray(rec['sections'], `${path}.sections`).map((entry, idx) => {
+      const p = `${path}.sections[${idx}]`;
+      const row = asObject(entry, p);
+      return {
+        id: requireString(row, 'id', p),
+        label: requireString(row, 'label', p),
+        diameter_mm: requireNumber(row, 'diameter_mm', p),
+        length_mm: optionalNumber(row, 'length_mm', p) ?? undefined,
+        suggested_mm: optionalNumber(row, 'suggested_mm', p) ?? undefined,
+      };
+    });
+    const shoulders: ShaftShoulder[] =
+      rec['shoulders'] === undefined
+        ? []
+        : asArray(rec['shoulders'], `${path}.shoulders`).map((entry, idx) => {
+            const p = `${path}.shoulders[${idx}]`;
+            const row = asObject(entry, p);
+            const betweenArr = asArray(row['between'], `${p}.between`);
+            if (betweenArr.length !== 2 || typeof betweenArr[0] !== 'string' || typeof betweenArr[1] !== 'string') {
+              fail(`${p}.between`, 'expected a pair of section ids');
+            }
+            return {
+              id: requireString(row, 'id', p),
+              between: [betweenArr[0], betweenArr[1]],
+              label: requireString(row, 'label', p),
+            };
+          });
+    return {
+      kind: 'stepped_shaft',
+      total_length_mm: optionalNumber(rec, 'total_length_mm', path) ?? undefined,
+      sections,
+      shoulders,
+    };
+  }
+  if (kind === 'plate_bracket') {
+    const callouts =
+      rec['callouts'] === undefined
+        ? []
+        : asArray(rec['callouts'], `${path}.callouts`).map((entry, idx) =>
+            parseDiagramCallout(entry, `${path}.callouts[${idx}]`),
+          );
+    return {
+      kind: 'plate_bracket',
+      width_mm: optionalNumber(rec, 'width_mm', path) ?? undefined,
+      height_mm: optionalNumber(rec, 'height_mm', path) ?? undefined,
+      depth_mm: optionalNumber(rec, 'depth_mm', path) ?? undefined,
+      thickness_mm: optionalNumber(rec, 'thickness_mm', path) ?? undefined,
+      callouts,
+    };
+  }
+  if (kind === 'profile_2d') {
+    const points = asArray(rec['points'], `${path}.points`).map((entry, idx) =>
+      pair(entry, `${path}.points[${idx}]`),
+    );
+    const callouts =
+      rec['callouts'] === undefined
+        ? []
+        : asArray(rec['callouts'], `${path}.callouts`).map((entry, idx) =>
+            parseDiagramCallout(entry, `${path}.callouts[${idx}]`),
+          );
+    return {
+      kind: 'profile_2d',
+      plane: requireString(rec, 'plane', path),
+      points,
+      callouts,
+    };
+  }
+  if (kind === 'options_only') {
+    return { kind: 'options_only' };
+  }
+  return fail(`${path}.kind`, `unknown clarification diagram kind '${kind}'`);
+}
+
+function parseNumericParam(value: unknown, path: string): NumericParam {
+  const rec = asObject(value, path);
+  return {
+    key: requireString(rec, 'key', path),
+    label: requireString(rec, 'label', path),
+    unit: requireString(rec, 'unit', path),
+    default_value: requireNumber(rec, 'default_value', path),
+    min: optionalNumber(rec, 'min', path) ?? undefined,
+    max: optionalNumber(rec, 'max', path) ?? undefined,
+    step: optionalNumber(rec, 'step', path) ?? undefined,
+  };
+}
+
+function parseChoiceOption(value: unknown, path: string): ChoiceOption {
+  const rec = asObject(value, path);
+  return {
+    id: requireString(rec, 'id', path),
+    label: requireString(rec, 'label', path),
+    detail: optionalString(rec, 'detail', path) ?? undefined,
+    visual: optionalString(rec, 'visual', path) ?? undefined,
+    recommended: rec['recommended'] === undefined ? undefined : requireBoolean(rec, 'recommended', path),
+    params:
+      rec['params'] === undefined
+        ? undefined
+        : asArray(rec['params'], `${path}.params`).map((entry, idx) =>
+            parseNumericParam(entry, `${path}.params[${idx}]`),
+          ),
+  };
+}
+
+function parseClarificationQuestion(value: unknown, path: string): ClarificationQuestion {
+  const rec = asObject(value, path);
+  const kind = requireString(rec, 'kind', path);
+  const id = requireString(rec, 'id', path);
+  const label = requireString(rec, 'label', path);
+  if (kind === 'split_length') {
+    const fields: LengthField[] = asArray(rec['fields'], `${path}.fields`).map((entry, idx) => {
+      const p = `${path}.fields[${idx}]`;
+      const row = asObject(entry, p);
+      return {
+        key: requireString(row, 'key', p),
+        label: requireString(row, 'label', p),
+        diameter_mm: optionalNumber(row, 'diameter_mm', p) ?? undefined,
+        value: optionalNumber(row, 'value', p) ?? undefined,
+        suggested: optionalNumber(row, 'suggested', p) ?? undefined,
+      };
+    });
+    return {
+      kind: 'split_length',
+      id,
+      label,
+      total_mm: requireNumber(rec, 'total_mm', path),
+      fields,
+    };
+  }
+  if (kind === 'single_choice' || kind === 'multi_choice') {
+    return {
+      kind,
+      id,
+      label,
+      options: asArray(rec['options'], `${path}.options`).map((entry, idx) =>
+        parseChoiceOption(entry, `${path}.options[${idx}]`),
+      ),
+    };
+  }
+  if (kind === 'number_field') {
+    return {
+      kind: 'number_field',
+      id,
+      label,
+      unit: requireString(rec, 'unit', path),
+      suggested: optionalNumber(rec, 'suggested', path) ?? undefined,
+      min: optionalNumber(rec, 'min', path) ?? undefined,
+      max: optionalNumber(rec, 'max', path) ?? undefined,
+      callout_id: optionalString(rec, 'callout_id', path) ?? undefined,
+    };
+  }
+  return fail(`${path}.kind`, `unknown clarification question kind '${kind}'`);
+}
+
+function parseClarification(value: unknown, path: string): ClarificationSpec {
+  const rec = asObject(value, path);
+  return {
+    title: requireString(rec, 'title', path),
+    summary: optionalString(rec, 'summary', path) ?? undefined,
+    diagram: parseClarificationDiagram(field(rec, 'diagram', path), `${path}.diagram`),
+    questions: asArray(field(rec, 'questions', path), `${path}.questions`).map((entry, idx) =>
+      parseClarificationQuestion(entry, `${path}.questions[${idx}]`),
+    ),
+  };
+}
+
 export function parseChatResponse(value: unknown): ChatResponse {
   const path = 'chat';
   const record = asObject(value, path);
@@ -686,6 +874,9 @@ export function parseChatResponse(value: unknown): ChatResponse {
       if (source !== 'fit' && source !== 'model') return fail(`${rowPath}.source`, 'expected fit or model');
       return { part: requireString(row, 'part', rowPath), change: requireString(row, 'change', rowPath), reason: requireString(row, 'reason', rowPath), source };
     }) }),
+    ...(record.clarification === undefined || record.clarification === null
+      ? {}
+      : { clarification: parseClarification(record.clarification, `${path}.clarification`) }),
   };
 }
 

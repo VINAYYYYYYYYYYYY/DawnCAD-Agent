@@ -101,7 +101,9 @@ export function BootCard({
         <div className="boot-card__brand">
           <SunMark size={56} animation={phase === 'error' ? 'set' : 'cycle'} />
           <div>
-            <div className="boot-card__title">Dawn CAD</div>
+            <div className="boot-card__title">
+              {import.meta.env.VITE_APP_CHANNEL === 'dev' ? 'Dawn CAD (dev)' : 'Dawn CAD'}
+            </div>
             <div className="boot-card__status">
               {phase === 'error'
                 ? 'The local backend did not answer.'

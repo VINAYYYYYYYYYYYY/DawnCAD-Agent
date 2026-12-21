@@ -59,9 +59,24 @@ function existingLegalDocuments() {
     }));
 }
 
+const isDevChannel = process.env.DAWN_CAD_CHANNEL === 'dev';
+const PRODUCT_NAME = isDevChannel ? 'Dawn CAD (dev)' : 'Dawn CAD';
+const APP_ID = isDevChannel ? 'dev.dawncad.studio.dev' : 'dev.dawncad.studio';
+const EXECUTABLE_NAME = isDevChannel ? 'dawn-cad-dev' : 'dawn-cad-studio';
+const ARTIFACT_NAME = isDevChannel ? 'Dawn CAD (dev).${ext}' : 'Dawn CAD.${ext}';
+
 module.exports = {
-  appId: 'dev.dawncad.studio',
-  productName: 'Dawn CAD',
+  appId: APP_ID,
+  productName: PRODUCT_NAME,
+  ...(isDevChannel
+    ? {
+        extraMetadata: {
+          name: 'dawn-cad-studio-dev',
+          productName: PRODUCT_NAME,
+          desktopName: 'dawn-cad-dev.desktop',
+        },
+      }
+    : {}),
   copyright: 'Copyright (c) 2026 Dawn CAD Contributors',
   asar: true,
   directories: {
@@ -95,8 +110,8 @@ module.exports = {
     target: ['AppImage'],
     category: 'Engineering',
     icon: '512x512.png',
-    executableName: 'dawn-cad-studio',
-    artifactName: 'dawn-cad-studio-${version}-${arch}.${ext}',
+    executableName: EXECUTABLE_NAME,
+    artifactName: ARTIFACT_NAME,
     synopsis: 'Local-first mechanical design agent',
     description:
       'Dawn CAD is a local-first mechanical design agent: chat, a measured 3D ' +
@@ -104,19 +119,19 @@ module.exports = {
     syncDesktopName: true,
     desktop: {
       entry: {
-        Name: 'Dawn CAD',
+        Name: PRODUCT_NAME,
         Comment: 'Local-first mechanical design agent',
         Keywords: 'cad;mechanical;design;step;stl',
-        StartupWMClass: 'dawn-cad-studio',
+        StartupWMClass: EXECUTABLE_NAME,
       },
     },
   },
   appImage: {
-    artifactName: 'dawn-cad-studio-${version}-${arch}.${ext}',
+    artifactName: ARTIFACT_NAME,
   },
   win: {
     target: ['nsis', 'msi'],
-    artifactName: 'dawn-cad-studio-${version}-${arch}.${ext}',
+    artifactName: ARTIFACT_NAME,
   },
   nsis: {
     oneClick: false,
@@ -129,9 +144,9 @@ module.exports = {
     entitlements: 'packaging/mac/entitlements.mac.plist',
     entitlementsInherit: 'packaging/mac/entitlements.mac.plist',
     target: ['dmg', 'zip'],
-    artifactName: 'dawn-cad-studio-${version}-${arch}.${ext}',
+    artifactName: ARTIFACT_NAME,
   },
   dmg: {
-    artifactName: 'dawn-cad-studio-${version}-${arch}.${ext}',
+    artifactName: ARTIFACT_NAME,
   },
 };

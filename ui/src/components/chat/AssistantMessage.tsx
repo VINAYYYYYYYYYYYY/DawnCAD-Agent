@@ -12,6 +12,7 @@ import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import type { ChatMessage } from '../../state/conversations';
 import { useCopyFeedback } from './clipboard';
+import { ClarificationKey } from './ClarificationKey';
 import { DesignCard } from './DesignCard';
 import { SuggestionList } from './SuggestionList';
 import { CadMark } from '../shared/BrandMarks';
@@ -108,6 +109,15 @@ export function AssistantMessage({
         <p className="chat-assistant__text">
           {message.text.trim().length > 0 ? message.text : EM_DASH}
         </p>
+
+        {!design && conversationId && message.clarification ? (
+          <ClarificationKey
+            conversationId={conversationId}
+            messageId={message.id}
+            spec={message.clarification}
+            resolved={message.clarificationResolved}
+          />
+        ) : null}
 
         {design ? (
           <DesignCard

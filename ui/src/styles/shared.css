@@ -1484,6 +1484,11 @@
   fill: var(--mark-horizon);
 }
 
+.app-logo__horizon-low {
+  fill: var(--mark-horizon);
+  opacity: 0.45;
+}
+
 .cad-mark__body {
   stroke: var(--mark-horizon);
 }

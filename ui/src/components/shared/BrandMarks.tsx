@@ -8,7 +8,7 @@ import { useId } from 'react';
  *   At the exact moment the sun's top edge crosses the horizon ("first light",
  *   and again at "last light"), a gold glint runs along the horizon and a spark
  *   flashes at its centre.
- * - `AppMark` is the app logo: the sun with the cube under it.
+ * - `AppMark` is the app logo: the Dawn sun rising over the Water Blue horizon.
  * - `CadMark` is the Dawn CAD Agent product mark: an isometric cube in Water
  *   Blue with Ember top edges.
  *
@@ -86,8 +86,8 @@ export interface AppMarkProps {
 }
 
 /**
- * The Dawn CAD app logo: the Dawn sun rising over a Water Blue horizon, with
- * the CAD cube under the sun. Same drawing as the app icon (packaging/icons).
+ * The Dawn CAD app logo: the Dawn sun rising over a Water Blue horizon.
+ * Same drawing as the app icon (packaging/icons).
  */
 export function AppMark({ size = 24, title, className }: AppMarkProps) {
   const id = useId().replace(/:/g, '');
@@ -104,27 +104,15 @@ export function AppMark({ size = 24, title, className }: AppMarkProps) {
       focusable="false"
     >
       <defs>
-        <linearGradient id={gradient} x1="0" y1="7" x2="0" y2="21" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradient} x1="0" y1="12" x2="0" y2="30" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="var(--dawn-sun-gold)" />
           <stop offset="0.55" stopColor="var(--dawn-ember)" />
           <stop offset="1" stopColor="var(--dawn-sunset-red)" />
         </linearGradient>
       </defs>
-      <path d="M12 20.4a12 12 0 0 1 24 0Z" fill={`url(#${gradient})`} />
-      <rect className="app-logo__horizon" x="8" y="21.6" width="32" height="2" rx="1" />
-      <g
-        transform="translate(12 22.2)"
-        fill="none"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path
-          className="cad-mark__body"
-          d="M12 2.6 3.6 7.3v9.4l8.4 4.7 8.4-4.7V7.3M3.6 7.3 12 12l8.4-4.7M12 12v9.4"
-        />
-        <path className="cad-mark__edge" d="M12 2.6l8.4 4.7L12 12" />
-      </g>
+      <path d="M9 29.5a15 15 0 0 1 30 0Z" fill={`url(#${gradient})`} />
+      <rect className="app-logo__horizon" x="5" y="31.5" width="38" height="2.6" rx="1.3" />
+      <rect className="app-logo__horizon-low" x="14" y="36.6" width="20" height="1.6" rx="0.8" />
     </svg>
   );
 }
