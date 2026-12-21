@@ -53,16 +53,15 @@
 }
 
 .btn--secondary {
-  background: transparent;
+  background: var(--surface-card);
   color: var(--text-primary);
-  border-color: var(--border-strong);
-  box-shadow: none;
+  border-color: var(--border-quiet);
+  box-shadow: var(--shadow-control);
 }
 
 .btn--secondary:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-  background: var(--accent-tint);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface-card) 92%, var(--ink));
 }
 
 .btn--ghost {

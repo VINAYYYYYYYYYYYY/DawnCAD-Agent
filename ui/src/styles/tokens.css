@@ -19,158 +19,158 @@
  */
 :root {
   --dawn-sun-gold: #ffc15c;
-  --dawn-ember: #ff6b1a;
-  --dawn-sunset-red: #d9480f;
+  --dawn-ember: #f47b32;
+  --dawn-sunset-red: #c9402a;
   --dawn-water-blue: #68a9bc;
   --dawn-amoled: #000000;
-  --dawn-paper: #f8f8f7;
+  --dawn-paper: #fbfaf7;
   --dawn-sun-glint: #fff1cf;
 }
 
-/* First Light — monochrome architectural drafting paper with Signal Orange accent. */
+/* First Light — crisp architectural studio light theme. */
 :root,
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --sheet: #f8f8f7;
-  --margin: #f8f8f7;
-  --panel: #f2f2f0;
+  --sheet: #fbfaf7;
+  --margin: #f2f0e9;
+  --panel: #ece9e0;
   --card: #ffffff;
-  --ink: #111317;
-  --construction: #52565e;
-  --hairline: #c9cdd4;
-  --grid-major: #d5d8de;
-  --grid-minor: #e8eaee;
-  --redline: #d9480f;
-  --redline-ink: #c23e0a;
-  --prussian: #2b6980;
-  --sunrise: #e8560c;
-  --sunrise-strong: #cc4706;
-  --amber: #b46206;
-  --stamp: #15734b;
-  --boxwood: #f0f1f3;
-  --boxwood-border: #c9cdd4;
-  --error: #c82828;
-  --backdrop: rgba(17, 19, 23, 0.42);
+  --ink: #12171b;
+  --construction: #4e5a61;
+  --hairline: #dbd6ca;
+  --grid-major: #e1dcd0;
+  --grid-minor: #ede9df;
+  --redline: #c9402a;
+  --redline-ink: #b23622;
+  --prussian: #1f667a;
+  --sunrise: #c84718;
+  --sunrise-strong: #ab3910;
+  --amber: #9c5905;
+  --stamp: #1d734c;
+  --boxwood: #ece8de;
+  --boxwood-border: #d6d0c3;
+  --error: #c42828;
+  --backdrop: rgba(18, 23, 27, 0.36);
   --focus-ring: var(--sunrise);
 
-  /* Dedicated surface roles for crisp architectural monochrome hierarchy */
-  --surface-statusbar: #f2f2f0;
-  --surface-viewport: #f2f3f5;
+  /* Dedicated surface roles for clear panel-to-panel contrast */
+  --surface-statusbar: #e7e3d9;
+  --surface-viewport: #f5f4ef;
   --surface-composer: #ffffff;
   --surface-input: #ffffff;
-  --surface-input-recessed: #eceef0;
-  --surface-user-bubble: #ededeb;
+  --surface-input-recessed: #e4e0d6;
+  --surface-user-bubble: #f1eee6;
   --surface-sidebar-active: #ffffff;
-  --surface-result-header: #f8f8f7;
-  --surface-pill-track: #eceef0;
-  --border-composer: #b8bdc6;
+  --surface-result-header: #ece9e1;
+  --surface-pill-track: #e6e2d8;
+  --border-composer: #d1cbc0;
   --text-on-accent-solid: #ffffff;
 
-  --drafting-pencil-face: #eceef0;
-  --drafting-pencil-shade: #dcdfe4;
-  --drafting-clay-face: #ea6820;
-  --drafting-clay-shade: #c44c0c;
-  --drafting-hatch: #111317;
+  --drafting-pencil-face: #f2ede3;
+  --drafting-pencil-shade: #e4ddd0;
+  --drafting-clay-face: #e5844c;
+  --drafting-clay-shade: #c46235;
+  --drafting-hatch: #12171b;
 
   --mark-horizon: #2b7790;
   --mark-horizon-low: #6da6b8;
 
-  --row-hover: rgba(17, 19, 23, 0.045);
-  --row-selected: rgba(17, 19, 23, 0.075);
-  --accent-ring: rgba(232, 86, 12, 0.22);
-  --dot-grid: rgba(17, 19, 23, 0.09);
+  --row-hover: rgba(18, 23, 27, 0.045);
+  --row-selected: rgba(18, 23, 27, 0.075);
+  --accent-ring: rgba(200, 71, 24, 0.16);
+  --dot-grid: rgba(18, 23, 27, 0.09);
 
   /* Multi-layered shadows (shadcn / Emil Kowalski elevation ladder) */
-  --shadow-control: 0 1px 2px rgba(17, 19, 23, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  --shadow-card: 0 1px 2px rgba(17, 19, 23, 0.05), 0 0 0 1px rgba(17, 19, 23, 0.04);
+  --shadow-control: 0 1px 2px rgba(18, 23, 27, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --shadow-card: 0 1px 2px rgba(18, 23, 27, 0.05), 0 0 0 1px rgba(18, 23, 27, 0.03);
   --shadow-composer:
-    0 2px 6px rgba(17, 19, 23, 0.05),
-    0 12px 28px -8px rgba(17, 19, 23, 0.11);
+    0 2px 6px rgba(18, 23, 27, 0.05),
+    0 12px 28px -8px rgba(18, 23, 27, 0.11);
   --shadow-popover:
-    0 8px 24px -4px rgba(17, 19, 23, 0.14),
-    0 2px 6px -1px rgba(17, 19, 23, 0.06);
+    0 8px 24px -4px rgba(18, 23, 27, 0.13),
+    0 2px 6px -1px rgba(18, 23, 27, 0.06);
   --shadow-modal:
-    0 24px 64px -12px rgba(17, 19, 23, 0.26),
-    0 8px 24px -6px rgba(17, 19, 23, 0.12);
+    0 24px 64px -12px rgba(18, 23, 27, 0.24),
+    0 8px 24px -6px rgba(18, 23, 27, 0.12);
   --shadow-toast:
-    0 10px 28px -6px rgba(17, 19, 23, 0.16),
-    0 2px 6px rgba(17, 19, 23, 0.06);
+    0 10px 28px -6px rgba(18, 23, 27, 0.16),
+    0 2px 6px rgba(18, 23, 27, 0.06);
   --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-/* Last Light — monochrome carbon instrument dark theme with crisp wireframes & Signal Orange. */
+/* Last Light — precision obsidian dark studio theme. */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
   --sheet: #111317;
-  --margin: #111317;
-  --panel: #0e1013;
-  --card: #16181d;
+  --margin: #16191f;
+  --panel: #090a0d;
+  --card: #1b1f27;
   --ink: #f3f4f6;
-  --construction: #a6aab2;
-  --hairline: #343840;
-  --grid-major: #262a30;
-  --grid-minor: #191c21;
-  --redline: #ff6b1a;
-  --redline-ink: #ff843d;
-  --prussian: #7bb8cf;
-  --sunrise: #ff6b1a;
-  --sunrise-strong: #ff843d;
-  --amber: #f59e0b;
+  --construction: #9aa3b2;
+  --hairline: #232832;
+  --grid-major: #232833;
+  --grid-minor: #191d25;
+  --redline: #ea5b43;
+  --redline-ink: #f47b32;
+  --prussian: #65b4cf;
+  --sunrise: #f07c3e;
+  --sunrise-strong: #ff9458;
+  --amber: #eab348;
   --stamp: #2dd49a;
-  --boxwood: #17191f;
-  --boxwood-border: #383d46;
+  --boxwood: #1c212a;
+  --boxwood-border: #2e3542;
   --error: #f87171;
-  --backdrop: rgba(0, 0, 0, 0.78);
-  --focus-ring: #ff6b1a;
+  --backdrop: rgba(0, 0, 0, 0.72);
+  --focus-ring: #f07c3e;
 
-  /* Unified carbon instrument surfaces separated by crisp architectural wireframes */
-  --surface-statusbar: #0c0e11;
-  --surface-viewport: #0b0d10;
-  --surface-composer: #14161b;
-  --surface-input: #111317;
-  --surface-input-recessed: #0e1013;
-  --surface-user-bubble: #181b21;
-  --surface-sidebar-active: #1a1d23;
-  --surface-result-header: #111317;
-  --surface-pill-track: #0e1013;
-  --border-composer: #454a54;
-  --text-on-accent-solid: #0d0f12;
+  /* Dedicated surface roles for clear panel-to-panel contrast */
+  --surface-statusbar: #07080a;
+  --surface-viewport: #0c0e12;
+  --surface-composer: #161a22;
+  --surface-input: #14171d;
+  --surface-input-recessed: #12151b;
+  --surface-user-bubble: #1c212a;
+  --surface-sidebar-active: #161a22;
+  --surface-result-header: #13161c;
+  --surface-pill-track: #0e1015;
+  --border-composer: #2c3340;
+  --text-on-accent-solid: #090a0d;
 
-  --drafting-pencil-face: #22252b;
-  --drafting-pencil-shade: #2e323a;
-  --drafting-clay-face: #e86a24;
-  --drafting-clay-shade: #b04810;
+  --drafting-pencil-face: #232832;
+  --drafting-pencil-shade: #2e3542;
+  --drafting-clay-face: #c46134;
+  --drafting-clay-shade: #964420;
   --drafting-hatch: #f3f4f6;
 
-  --mark-horizon: #a6aab2;
-  --mark-horizon-low: #5a606b;
+  --mark-horizon: #65b4cf;
+  --mark-horizon-low: #336c80;
 
-  --row-hover: rgba(255, 255, 255, 0.055);
-  --row-selected: rgba(255, 107, 26, 0.14);
-  --accent-ring: rgba(255, 107, 26, 0.28);
-  --dot-grid: rgba(243, 244, 246, 0.08);
+  --row-hover: rgba(255, 255, 255, 0.045);
+  --row-selected: rgba(255, 255, 255, 0.08);
+  --accent-ring: rgba(240, 124, 62, 0.22);
+  --dot-grid: rgba(255, 255, 255, 0.07);
 
-  /* Crisp matte instrument elevation */
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  /* Dark-mode specular highlights + deep ambient elevation */
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-composer:
-    0 14px 36px -8px rgba(0, 0, 0, 0.65),
-    0 2px 8px rgba(0, 0, 0, 0.42),
+    0 14px 36px -8px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.4),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --shadow-popover:
-    0 12px 32px -4px rgba(0, 0, 0, 0.62),
-    0 4px 10px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --shadow-modal:
-    0 28px 72px -12px rgba(0, 0, 0, 0.78),
-    0 10px 28px -6px rgba(0, 0, 0, 0.54),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --shadow-toast:
-    0 12px 32px -6px rgba(0, 0, 0, 0.64),
+    0 12px 32px -4px rgba(0, 0, 0, 0.58),
+    0 4px 10px rgba(0, 0, 0, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-modal:
+    0 28px 72px -12px rgba(0, 0, 0, 0.74),
+    0 10px 28px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-toast:
+    0 12px 32px -6px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* Role map — every row of SPEC §2.5, composed cleanly from theme tokens. */
@@ -318,32 +318,25 @@
 }
 
 /*
- * Stitch Monochrome Carbon + Signal Orange parity.
- * Derived roles sit on one unified matte carbon / paper plane separated by
- * crisp 1px architectural wireframe rules, accented with Dawn Signal Orange.
+ * Stitch surface parity. Derived roles only — the tested core palette above
+ * stays untouched. The obsidian drafting stack uses the exact tonal steps from
+ * the reference studio (rail, canvas, inspector, composer, popover) so every
+ * panel reads as one continuous surface hierarchy.
  */
 :root[data-theme='dark'] {
-  --surface-sidebar: #111317;
-  --surface-content: #111317;
-  --surface-result: #111317;
-  --surface-popover: #15171c;
-  --divider: #3c414b;
-  --border-quiet: #343840;
-  --border-strong: #6b717d;
-  --text-muted: #7a808b;
-  --dot-grid: color-mix(in srgb, var(--hairline) 72%, transparent);
+  --surface-result: #14171d;
+  --surface-popover: #181c24;
+  --text-muted: #6b7485;
+  --dot-grid: color-mix(in srgb, var(--hairline) 78%, transparent);
 }
 
 :root[data-theme='light'] {
-  --surface-sidebar: #f4f4f2;
-  --surface-content: #f8f8f7;
-  --surface-result: #f8f8f7;
-  --surface-user-bubble: #ededeb;
-  --surface-statusbar: #f2f2f0;
+  --surface-sidebar: #efece4;
+  --surface-content: #faf9f5;
+  --surface-result: #f4f1ea;
+  --surface-user-bubble: #efece4;
+  --surface-statusbar: #eae6dd;
   --surface-composer: #ffffff;
-  --divider: #c9cdd4;
-  --border-quiet: #d2d6dc;
-  --border-strong: #6e737d;
 }
 
 :root[data-density='compact'] {
