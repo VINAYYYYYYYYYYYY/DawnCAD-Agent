@@ -19,7 +19,14 @@ import { formatTimestamp, formatUsage, truncate } from '../lib/format';
 import { newId } from '../lib/ids';
 import { nowIso, dayBucket, relativeTime } from '../lib/time';
 import type { DayBucket } from '../lib/time';
-import type { ChatUsage, ClarificationSpec, DesignResult, Suggestion, MissingPart } from '../api/types';
+import type {
+  CalcResult,
+  ChatUsage,
+  ClarificationSpec,
+  DesignResult,
+  Suggestion,
+  MissingPart,
+} from '../api/types';
 import {
   clearConversations as clearStored,
   deleteConversation as deleteStored,
@@ -51,6 +58,7 @@ export interface ChatMessage {
   clarification?: ClarificationSpec;
   clarificationResolved?: boolean;
   replyToMessageId?: string;
+  calculations?: CalcResult[];
 }
 
 export interface ConversationDesignRef {
@@ -93,6 +101,7 @@ export interface NewMessageInput {
   clarification?: ClarificationSpec;
   clarificationResolved?: boolean;
   replyToMessageId?: string;
+  calculations?: CalcResult[];
 }
 
 export const EMPTY_TITLE = 'New chat';
@@ -116,6 +125,7 @@ function newMessage(input: NewMessageInput): ChatMessage {
     ...(input.clarification ? { clarification: input.clarification } : {}),
     ...(input.clarificationResolved ? { clarificationResolved: input.clarificationResolved } : {}),
     ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
+    ...(input.calculations ? { calculations: input.calculations } : {}),
   };
 }
 

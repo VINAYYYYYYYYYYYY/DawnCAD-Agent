@@ -211,6 +211,7 @@ enum RouteKind {
     Export,
     Handoff,
     Chat,
+    Calc,
     Design,
     Import,
     Journal,
@@ -271,6 +272,7 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/export" => RouteKind::Export,
         "/api/studio/handoff" => RouteKind::Handoff,
         "/api/studio/chat" => RouteKind::Chat,
+        "/api/studio/calc" => RouteKind::Calc,
         "/api/studio/design" => RouteKind::Design,
         "/api/studio/import" => RouteKind::Import,
         "/api/studio/journal" => RouteKind::Journal,
@@ -378,6 +380,7 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Export
         | RouteKind::Handoff
         | RouteKind::Chat
+        | RouteKind::Calc
         | RouteKind::Design
         | RouteKind::Import
         | RouteKind::StoragePrune => &[Method::POST],
@@ -1607,6 +1610,23 @@ async fn route(
         RouteKind::Chat => {
             with_request(body, content_type, validate_chat, |request| async move {
                 chat_route(state.clone(), request).await
+            })
+            .await
+        }
+        RouteKind::Calc => {
+            with_request(body, content_type, validate_calc, |request| async move {
+                match crate::calc::evaluate(&request) {
+                    Ok(result) => match serde_json::to_vec(&result) {
+                        Ok(bytes) => OutResponse::json(StatusCode::OK, bytes),
+                        Err(_) => internal_error(),
+                    },
+                    Err(detail) => sorted(FlatError::new(
+                        422,
+                        "invalid_request",
+                        VALIDATION_MESSAGE,
+                        vec![detail],
+                    )),
+                }
             })
             .await
         }
@@ -3036,7 +3056,13 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                 ChatOutcome::new(turn.text.clone(), outcome.model.clone(), outcome.offline);
             (outcome, turn)
         } else {
-            (outcome, chat_design::DesignTurn::default())
+            let mut outcome = outcome;
+            let mut turn = chat_design::DesignTurn::default();
+            if let Some(result) = crate::calc::try_local_calc(&request.prompt) {
+                outcome.text.clone_from(&result.summary);
+                turn.calculations = vec![result];
+            }
+            (outcome, turn)
         }
     };
 
@@ -3113,7 +3139,22 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         &turn.suggestions,
         &turn.missing_parts,
         turn.clarification.as_ref(),
+        &turn.calculations,
     )
+}
+
+/// Validate the body of a deterministic calculation request.
+fn validate_calc(
+    map: &serde_json::Map<String, Value>,
+) -> Result<crate::calc::CalcRequest, FlatError> {
+    serde_json::from_value(Value::Object(map.clone())).map_err(|error| {
+        FlatError::new(
+            422,
+            "invalid_request",
+            VALIDATION_MESSAGE,
+            vec![error.to_string()],
+        )
+    })
 }
 
 /// The number of characters of the selected feature, when the turn named one.
@@ -3137,6 +3178,7 @@ fn design_not_found(design_id: &str) -> OutResponse {
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn chat_success(
     request: &ChatRequest,
     outcome: &ChatOutcome,
@@ -3145,6 +3187,7 @@ fn chat_success(
     suggestions: &[crate::assembly::Suggestion],
     missing_parts: &[chat_design::MissingPart],
     clarification: Option<&crate::clarification::ClarificationSpec>,
+    calculations: &[crate::calc::CalcResult],
 ) -> OutResponse {
     // `ChatResponse.model` is bounded to 256 characters. The Python route
     // constructs the response model, so a provider that names a longer model
@@ -3191,6 +3234,11 @@ fn chat_success(
     if let Some(clarification) = clarification {
         if let Ok(encoded) = serde_json::to_string(clarification) {
             fields.push(("clarification", Json::Raw(encoded)));
+        }
+    }
+    if !calculations.is_empty() {
+        if let Ok(encoded) = serde_json::to_string(calculations) {
+            fields.push(("calculations", Json::Raw(encoded)));
         }
     }
     let body = Json::object(fields);

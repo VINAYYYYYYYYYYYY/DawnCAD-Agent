@@ -145,6 +145,8 @@ pub struct DesignTurn {
     pub suggestions: Vec<assembly::Suggestion>,
     /// Optional interactive Visual Key for open dimensions (never compiled).
     pub clarification: Option<crate::clarification::ClarificationSpec>,
+    /// Verified deterministic engineering calculations returned by the turn.
+    pub calculations: Vec<crate::calc::CalcResult>,
 }
 
 /// A part excluded from a partial build.
@@ -320,7 +322,8 @@ pub fn design_reply_text(parsed: &ParsedIntent) -> String {
 #[must_use]
 pub fn design_prompt(prompt: &str, schema_text: &str) -> String {
     format!(
-        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\nUser request:\n{prompt}"
+        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\nUser request:\n{prompt}",
+        crate::calc::CALC_INSTRUCTION
     )
 }
 
@@ -377,8 +380,9 @@ pub fn design_prompt_with_base(
     match base {
         None => design_prompt(prompt, schema_text),
         Some(base) => format!(
-            "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\nUser request:\n{prompt}",
-            base.section()
+            "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\n{}\n\nUser request:\n{prompt}",
+            base.section(),
+            crate::calc::CALC_INSTRUCTION
         ),
     }
 }
@@ -456,7 +460,8 @@ pub fn repair_prompt_with_base(
     let base_section = base_section(base);
     let previous_section = previous_design_json_section(previous);
     format!(
-        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}{base_section}{previous_section}\n\nYour previous reply could not be validated as a DesignIntent: {error}{schema_section}\n\nReturn exactly one fenced ```json block containing a corrected DesignIntent for the same request. Keep every value the user stated and do not invent a value the user did not state. If a required value is missing, reply in prose with the missing values instead.\n\nUser request:\n{prompt}"
+        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\n{base_section}{previous_section}\n\nYour previous reply could not be validated as a DesignIntent: {error}{schema_section}\n\nReturn exactly one fenced ```json block containing a corrected DesignIntent for the same request. Keep every value the user stated and do not invent a value the user did not state. If a required value is missing, reply in prose with the missing values instead.\n\nUser request:\n{prompt}",
+        crate::calc::CALC_INSTRUCTION
     )
 }
 
@@ -1818,6 +1823,7 @@ pub async fn local_design_turn(
         missing_parts: Vec::new(),
         plan: None,
         clarification,
+        calculations: Vec::new(),
     };
     if let Some(intent) = parsed.intent.clone() {
         let _ = finish_design(backend, &intent, cad_provider, &mut turn).await;
@@ -2003,6 +2009,30 @@ where
         .await
         .map_err(DesignTurnError::Provider)?;
     let mut usage = first.usage;
+    if let Some(calc_request) = crate::calc::extract_calc_request(&first.reply) {
+        if let Ok(result) = crate::calc::evaluate(&calc_request) {
+            let prose = crate::calc::strip_calc_json_block(&first.reply);
+            let text = if prose.is_empty() {
+                result.summary.clone()
+            } else {
+                prose
+            };
+            return Ok(DesignTurn {
+                text,
+                design: None,
+                design_id: None,
+                design_requested: false,
+                missing: Vec::new(),
+                model: Some(first.model.clone()),
+                usage,
+                suggestions: Vec::new(),
+                missing_parts: Vec::new(),
+                plan: None,
+                clarification: None,
+                calculations: vec![result],
+            });
+        }
+    }
     if let Some(clarification) = crate::clarification::extract_clarification(&first.reply) {
         let stripped = strip_blocks(&first.reply);
         let prose = stripped.trim();
@@ -2023,6 +2053,7 @@ where
             missing_parts: Vec::new(),
             plan: None,
             clarification: Some(clarification),
+            calculations: Vec::new(),
         });
     }
     if !has_design_candidate(&first.reply) {
@@ -2042,6 +2073,7 @@ where
             missing_parts: Vec::new(),
             plan: None,
             clarification: None,
+            calculations: Vec::new(),
         });
     }
     if base.is_none() {
@@ -2110,6 +2142,7 @@ where
                     missing_parts: Vec::new(),
                     plan: None,
                     clarification: Some(clarification),
+                    calculations: Vec::new(),
                 });
             }
             if !has_design_candidate(&repair.reply) {
@@ -2127,6 +2160,7 @@ where
                     missing_parts: Vec::new(),
                     plan: None,
                     clarification: None,
+                    calculations: Vec::new(),
                 });
             }
             intent_reply = repair.reply.clone();
@@ -2146,6 +2180,7 @@ where
                         missing_parts: Vec::new(),
                         plan: None,
                         clarification: None,
+                        calculations: Vec::new(),
                     });
                 }
             }
@@ -2163,6 +2198,7 @@ where
         missing_parts: Vec::new(),
         plan: None,
         clarification: None,
+        calculations: Vec::new(),
     };
     if let Some(intent) = &intent {
         let count = assembly::script_component_count(intent);
@@ -2301,6 +2337,7 @@ where
         missing_parts: Vec::new(),
         plan: None,
         clarification: None,
+        calculations: Vec::new(),
     };
     if !has_design_candidate(&repair.reply) {
         // The repaired reply asks for values instead of a design: the honest
@@ -2891,6 +2928,7 @@ where
         missing_parts: Vec::new(),
         plan: None,
         clarification: None,
+        calculations: Vec::new(),
     };
     let plan = match plan {
         Ok(plan) => plan,
@@ -3203,6 +3241,7 @@ where
         missing_parts: Vec::new(),
         plan: None,
         clarification: None,
+        calculations: Vec::new(),
     };
     turn.missing_parts = missing_parts;
     turn.plan = Some(full_plan);
@@ -3456,6 +3495,7 @@ where
         missing_parts: Vec::new(),
         plan: None,
         clarification: None,
+        calculations: Vec::new(),
     };
     match finish_design(backend, &intent, context.cad_provider, &mut second).await? {
         BuildOutcome::Built(design) => {

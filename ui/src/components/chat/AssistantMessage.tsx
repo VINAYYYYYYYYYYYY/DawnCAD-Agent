@@ -12,6 +12,7 @@ import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import type { ChatMessage } from '../../state/conversations';
 import { useCopyFeedback } from './clipboard';
+import { CalcCard } from './CalcCard';
 import { ClarificationKey } from './ClarificationKey';
 import { DesignCard } from './DesignCard';
 import { SuggestionList } from './SuggestionList';
@@ -117,6 +118,14 @@ export function AssistantMessage({
             spec={message.clarification}
             resolved={message.clarificationResolved}
           />
+        ) : null}
+
+        {(message.calculations?.length ?? 0) > 0 ? (
+          <div className="chat-calculations">
+            {message.calculations?.map((result, index) => (
+              <CalcCard key={`${result.kind}-${index}`} result={result} />
+            ))}
+          </div>
         ) : null}
 
         {design ? (

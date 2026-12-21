@@ -362,6 +362,52 @@ export interface ClarificationSpec {
   questions: ClarificationQuestion[];
 }
 
+export type CalcStatus = 'pass' | 'caution' | 'fail' | 'info';
+
+export interface CalcField {
+  label: string;
+  value: string;
+}
+
+export interface CalcOutput {
+  label: string;
+  value: string;
+  unit?: string | undefined;
+}
+
+export interface CalcResult {
+  kind: string;
+  title: string;
+  standard: string;
+  status: CalcStatus;
+  summary: string;
+  inputs: CalcField[];
+  outputs: CalcOutput[];
+  assumptions: string[];
+  warnings: string[];
+}
+
+export type CalcRequest =
+  | { kind: 'iso_fit'; nominal_mm: number; hole_class: string; shaft_class: string }
+  | { kind: 'bolt_clearance'; metric_size: string; fit?: 'fine' | 'medium' | 'coarse' }
+  | {
+      kind: 'beam_bending';
+      support: 'cantilever' | 'simply_supported';
+      load_n: number;
+      length_mm: number;
+      width_mm: number;
+      thickness_mm: number;
+      material?: string;
+    }
+  | {
+      kind: 'shaft_torsion';
+      torque_nm: number;
+      diameter_mm: number;
+      length_mm?: number;
+      material?: string;
+    }
+  | { kind: 'material_lookup'; material: string };
+
 export interface ChatResponse {
   text: string;
   provider: string;
@@ -372,6 +418,7 @@ export interface ChatResponse {
   clarification?: ClarificationSpec;
   design: DesignResult | null;
   usage: ChatUsage | null;
+  calculations?: CalcResult[];
 }
 
 export interface DrawingPolyline {

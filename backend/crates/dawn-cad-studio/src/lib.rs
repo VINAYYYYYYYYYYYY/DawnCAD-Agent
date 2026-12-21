@@ -26,6 +26,7 @@
 pub mod artifacts;
 pub mod assembly;
 pub mod boundary;
+pub mod calc;
 pub mod chat_design;
 pub mod clarification;
 pub mod cli;

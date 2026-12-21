@@ -37,6 +37,9 @@ import type {
 import type {
   Bounds,
   CadProviderRecord,
+  CalcField,
+  CalcOutput,
+  CalcResult,
   ChatHistoryMessage,
   ChatRequest,
   ChatResponse,
@@ -309,6 +312,7 @@ const CREDENTIAL_SOURCES: readonly CredentialSource[] = [
 const PROVIDER_KINDS = ['builtin', 'api_key', 'local'] as const;
 
 const CHECK_STATUSES = ['passed', 'failed', 'not_reported'] as const;
+const CALC_STATUSES = ['pass', 'caution', 'fail', 'info'] as const;
 
 /* ------------------------------------------------------------------ health */
 
@@ -845,6 +849,43 @@ function parseClarification(value: unknown, path: string): ClarificationSpec {
   };
 }
 
+function parseCalcField(value: unknown, path: string): CalcField {
+  const record = asObject(value, path);
+  return {
+    label: requireString(record, 'label', path),
+    value: requireString(record, 'value', path),
+  };
+}
+
+function parseCalcOutput(value: unknown, path: string): CalcOutput {
+  const record = asObject(value, path);
+  const unit = optionalString(record, 'unit', path);
+  return {
+    label: requireString(record, 'label', path),
+    value: requireString(record, 'value', path),
+    ...(unit !== null ? { unit } : {}),
+  };
+}
+
+export function parseCalcResult(value: unknown, path = 'calc'): CalcResult {
+  const record = asObject(value, path);
+  return {
+    kind: requireString(record, 'kind', path),
+    title: requireString(record, 'title', path),
+    standard: requireString(record, 'standard', path),
+    status: enumString(field(record, 'status', path), CALC_STATUSES, `${path}.status`),
+    summary: requireString(record, 'summary', path),
+    inputs: asArray(field(record, 'inputs', path), `${path}.inputs`).map((entry, index) =>
+      parseCalcField(entry, `${path}.inputs[${index}]`),
+    ),
+    outputs: asArray(field(record, 'outputs', path), `${path}.outputs`).map((entry, index) =>
+      parseCalcOutput(entry, `${path}.outputs[${index}]`),
+    ),
+    assumptions: stringArray(field(record, 'assumptions', path), `${path}.assumptions`),
+    warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
+  };
+}
+
 export function parseChatResponse(value: unknown): ChatResponse {
   const path = 'chat';
   const record = asObject(value, path);
@@ -877,6 +918,13 @@ export function parseChatResponse(value: unknown): ChatResponse {
     ...(record.clarification === undefined || record.clarification === null
       ? {}
       : { clarification: parseClarification(record.clarification, `${path}.clarification`) }),
+    ...(record.calculations === undefined
+      ? {}
+      : {
+          calculations: asArray(record.calculations, `${path}.calculations`).map((entry, index) =>
+            parseCalcResult(entry, `${path}.calculations[${index}]`),
+          ),
+        }),
   };
 }
 

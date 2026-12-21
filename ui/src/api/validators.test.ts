@@ -10,6 +10,7 @@ import {
   assertPlane,
   assertPrompt,
   assertViews,
+  parseCalcResult,
   parseChatResponse,
   parseDesignResult,
   parseHealth,
@@ -108,6 +109,27 @@ function design(overrides: Record<string, unknown> = {}): Record<string, unknown
   };
 }
 
+function calc(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: 'iso_fit',
+    title: 'ISO 286 hole/shaft fit',
+    standard: 'ISO 286-2 · clearance = hole min − shaft max',
+    status: 'pass',
+    summary: 'H7/g6 at Ø25 mm gives a clearance fit.',
+    inputs: [
+      { label: 'Nominal diameter', value: '25 mm' },
+      { label: 'Hole class', value: 'H7' },
+    ],
+    outputs: [
+      { label: 'Minimum clearance', value: '0.007', unit: 'mm' },
+      { label: 'Maximum clearance', value: '0.041', unit: 'mm' },
+    ],
+    assumptions: ['Ambient temperature 20 °C', 'Rigid mating parts'],
+    warnings: ['Verify surface finish for sliding fit'],
+    ...overrides,
+  };
+}
+
 describe('health', () => {
   it('parses the full document', () => {
     const parsed = parseHealth(health());
@@ -200,6 +222,51 @@ describe('design result', () => {
   });
 });
 
+describe('calc result', () => {
+  it('parses a complete calc result with inputs, outputs and notes', () => {
+    const parsed = parseCalcResult(calc());
+    expect(parsed.kind).toBe('iso_fit');
+    expect(parsed.status).toBe('pass');
+    expect(parsed.inputs).toHaveLength(2);
+    expect(parsed.outputs[0]).toEqual({
+      label: 'Minimum clearance',
+      value: '0.007',
+      unit: 'mm',
+    });
+    expect(parsed.assumptions).toEqual(['Ambient temperature 20 °C', 'Rigid mating parts']);
+    expect(parsed.warnings).toEqual(['Verify surface finish for sliding fit']);
+  });
+
+  it('omits an absent output unit and accepts every calc status', () => {
+    const parsed = parseCalcResult(
+      calc({
+        status: 'info',
+        outputs: [{ label: 'Material', value: '6061-T6' }],
+      }),
+    );
+    expect(parsed.status).toBe('info');
+    expect(parsed.outputs[0]).toEqual({ label: 'Material', value: '6061-T6' });
+    expect(parsed.outputs[0]).not.toHaveProperty('unit');
+  });
+
+  it('refuses malformed calc payloads at the supplied path', () => {
+    expect(() => parseCalcResult(calc({ status: 'maybe' }), 'calc')).toThrow(
+      /calc\.status/,
+    );
+    expect(() => parseCalcResult(calc({ inputs: [{ label: 'Nominal' }] }))).toThrow(
+      ValidationError,
+    );
+    expect(() =>
+      parseCalcResult(calc({ outputs: [{ label: 'Clearance', value: 7 }] })),
+    ).toThrow(ValidationError);
+    expect(() =>
+      parseCalcResult(calc({ outputs: [{ label: 'Clearance', value: '0.007', unit: 2 }] })),
+    ).toThrow(ValidationError);
+    expect(() => parseCalcResult(calc({ assumptions: 'none' }))).toThrow(ValidationError);
+    expect(() => parseCalcResult(calc({ warnings: [1] }))).toThrow(ValidationError);
+  });
+});
+
 describe('chat response', () => {
   it('validates missing parts and retry names', () => {
     const body = { text: 'partial', provider: 'openai', model: null, offline: false, design: null, usage: null };
@@ -265,6 +332,28 @@ describe('chat response', () => {
     });
     expect(parsed.design).toBeNull();
     expect(parsed.usage).toEqual({ input_tokens: null, output_tokens: 4 });
+  });
+
+  it('parses optional calculations and refuses malformed ones', () => {
+    const body = {
+      text: 'Ø25 H7/g6 clearance',
+      provider: 'local',
+      model: null,
+      offline: true,
+      design: null,
+      usage: null,
+    };
+    expect(parseChatResponse(body).calculations).toBeUndefined();
+    const parsed = parseChatResponse({ ...body, calculations: [calc()] });
+    expect(parsed.calculations).toHaveLength(1);
+    expect(parsed.calculations?.[0]?.outputs[0]?.value).toBe('0.007');
+    expect(() => parseChatResponse({ ...body, calculations: [calc({ status: 'bogus' })] })).toThrow(
+      ValidationError,
+    );
+    expect(() => parseChatResponse({ ...body, calculations: 'iso_fit' })).toThrow(
+      ValidationError,
+    );
+    expect(() => parseChatResponse({ ...body, calculations: null })).toThrow(ValidationError);
   });
 
   it('accepts a chat body whose design was built', () => {

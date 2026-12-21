@@ -516,6 +516,7 @@ async function runTurn(
       ...(response.suggestions ? { suggestions: response.suggestions } : {}),
       ...(response.missing_parts ? { missingParts: response.missing_parts } : {}),
       ...(response.clarification ? { clarification: response.clarification } : {}),
+      ...(response.calculations ? { calculations: response.calculations } : {}),
       ...(replyToMessageId ? { replyToMessageId } : {}),
     });
     const routing = useRouting.getState();
