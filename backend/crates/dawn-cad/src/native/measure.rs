@@ -10,7 +10,9 @@
 use crate::bounds::{Bounds, Measurement, TopologyCounts};
 use crate::error::{KernelError, MeasurementError};
 use crate::native::ffi;
-use crate::native::ffi::{FfiError, FfiMeasurement, FfiPublishState, FfiTopology};
+use crate::native::ffi::{
+    FfiError, FfiMeasurement, FfiPublishState, FfiStepDatums, FfiTopology,
+};
 use crate::native::shape::Shape;
 
 /// Measurements of the closest exact face and edge to a supplied point.
@@ -136,6 +138,78 @@ pub fn cylinder_summary(
             None
         },
     ))
+}
+
+/// One exact cylindrical bore or boss measured from STEP B-Rep geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepCylinderDatum {
+    /// Point on the cylinder axis at the midpoint of the cylindrical face (mm).
+    pub origin_mm: [f64; 3],
+    /// Canonicalized unit axis direction (first non-zero component > 0).
+    pub axis: [f64; 3],
+    /// Exact diameter in millimetres (2 * radius).
+    pub diameter_mm: f64,
+    /// Axial span of the cylindrical surface in millimetres.
+    pub length_mm: f64,
+    /// True for internal bore/hole (`TopAbs_REVERSED`), false for external boss/shaft.
+    pub is_hole: bool,
+}
+
+/// One exact planar mounting face measured from STEP B-Rep geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepPlaneDatum {
+    /// Area centroid of the planar face(s) in millimetres.
+    pub origin_mm: [f64; 3],
+    /// Outward unit plane normal.
+    pub normal: [f64; 3],
+    /// Signed plane offset `dot(origin_mm, normal)` in millimetres.
+    pub offset_mm: f64,
+    /// Total planar area in mm^2.
+    pub area_mm2: f64,
+}
+
+/// Exact cylindrical and planar datums extracted from an imported STEP shape.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepDatums {
+    pub cylinders: Vec<StepCylinderDatum>,
+    pub planes: Vec<StepPlaneDatum>,
+}
+
+/// Extract deduplicated cylindrical bores/bosses and major planar mounting faces.
+pub fn extract_step_datums(shape: &Shape) -> Result<StepDatums, KernelError> {
+    if shape.is_null() {
+        return Err(KernelError::new("null shape"));
+    }
+    let mut out = FfiStepDatums::default();
+    let mut error = FfiError::default();
+    // SAFETY: shape is a live handle and both out-pointers are valid for the call.
+    let status =
+        unsafe { ffi::dawn_cad_extract_step_datums(shape.as_ptr(), &mut out, &mut error) };
+    if status != ffi::OK {
+        return Err(KernelError::new(ffi::exception_class(status, &error)));
+    }
+    let cylinder_count = (out.cylinder_count as usize).min(ffi::MAX_STEP_CYLINDER_DATUMS);
+    let plane_count = (out.plane_count as usize).min(ffi::MAX_STEP_PLANE_DATUMS);
+    let cylinders = out.cylinders[..cylinder_count]
+        .iter()
+        .map(|cylinder| StepCylinderDatum {
+            origin_mm: cylinder.origin,
+            axis: cylinder.axis,
+            diameter_mm: cylinder.diameter,
+            length_mm: cylinder.length,
+            is_hole: cylinder.is_hole != 0,
+        })
+        .collect();
+    let planes = out.planes[..plane_count]
+        .iter()
+        .map(|plane| StepPlaneDatum {
+            origin_mm: plane.origin,
+            normal: plane.normal,
+            offset_mm: plane.offset,
+            area_mm2: plane.area,
+        })
+        .collect();
+    Ok(StepDatums { cylinders, planes })
 }
 
 /// Measure a shape with the exact kernel property and bounds algorithms.
@@ -280,5 +354,163 @@ pub(crate) fn optimal_box_ex(
         )),
         ffi::VOID_BOX => Ok(None),
         status => Err(KernelError::new(ffi::exception_class(status, &error))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_step_datums;
+    use crate::{CompileOptions, compile_json_str, step_bytes, step_shape};
+    use serde_json::json;
+
+    fn plate_with_holes_and_boss() -> crate::Shape {
+        let script = json!({
+            "summary": "datum extraction unit test",
+            "components": [
+                {
+                    "name": "plate",
+                    "steps": [
+                        {"op": "sketch", "profile": "rectangle", "plane": "XY",
+                         "width": 80.0, "height": 50.0},
+                        {"op": "extrude", "length": 10.0},
+                        {"op": "sketch", "profile": "circle", "plane": "XY",
+                         "diameter": 6.6, "x": 10.0, "y": 10.0},
+                        {"op": "pocket"},
+                        {"op": "sketch", "profile": "circle", "plane": "XY",
+                         "diameter": 6.6, "x": 70.0, "y": 10.0},
+                        {"op": "pocket"},
+                        {"op": "sketch", "profile": "circle", "plane": "XY",
+                         "diameter": 6.6, "x": 10.0, "y": 40.0},
+                        {"op": "pocket"},
+                        {"op": "sketch", "profile": "circle", "plane": "XY",
+                         "diameter": 6.6, "x": 70.0, "y": 40.0},
+                        {"op": "pocket"}
+                    ]
+                },
+                {
+                    "name": "boss",
+                    "steps": [
+                        {"op": "sketch", "profile": "circle", "plane": "XY",
+                         "diameter": 22.0},
+                        {"op": "extrude", "length": 8.0}
+                    ]
+                }
+            ],
+            "assembly": [
+                {"op": "place", "component": "plate"},
+                {"op": "place", "component": "boss", "x": 40.0, "y": 25.0, "z": 10.0},
+                {"op": "fuse", "components": ["plate", "boss"]}
+            ]
+        })
+        .to_string();
+        let compiled = compile_json_str(&script, &CompileOptions::default())
+            .expect("the plate with holes and boss must compile");
+        let bytes = step_bytes(&compiled.assembly_shape).expect("the plate must export to STEP");
+        step_shape(&bytes).expect("the exported STEP must re-import")
+    }
+
+    #[test]
+    fn extracts_exact_bores_boss_and_mounting_planes_from_step() {
+        let shape = plate_with_holes_and_boss();
+        let datums = extract_step_datums(&shape).expect("the imported shape must yield datums");
+
+        let holes: Vec<_> = datums
+            .cylinders
+            .iter()
+            .filter(|cylinder| (cylinder.diameter_mm - 6.6).abs() <= 0.05)
+            .collect();
+        assert_eq!(
+            holes.len(),
+            4,
+            "the four bores must be deduplicated, not split seam halves: {:?}",
+            datums.cylinders
+        );
+        for hole in &holes {
+            assert!(hole.is_hole, "the internal bore must be flagged as a hole: {hole:?}");
+            assert!(
+                (hole.length_mm - 10.0).abs() <= 1e-3,
+                "a through hole spans the 10 mm plate: {hole:?}"
+            );
+            assert!(
+                hole.axis[0].abs() <= 1e-6
+                    && hole.axis[1].abs() <= 1e-6
+                    && (hole.axis[2] - 1.0).abs() <= 1e-6,
+                "the hole axis must be canonical +Z: {hole:?}"
+            );
+            assert!(
+                (hole.origin_mm[2] - 5.0).abs() <= 1e-3,
+                "the hole origin sits at the cylindrical face midpoint: {hole:?}"
+            );
+        }
+        for expected in [[10.0, 10.0], [70.0, 10.0], [10.0, 40.0], [70.0, 40.0]] {
+            let found = holes.iter().any(|hole| {
+                (hole.origin_mm[0] - expected[0]).abs() <= 1e-3
+                    && (hole.origin_mm[1] - expected[1]).abs() <= 1e-3
+            });
+            assert!(found, "missing hole at {expected:?}: {holes:?}");
+        }
+
+        let bosses: Vec<_> = datums
+            .cylinders
+            .iter()
+            .filter(|cylinder| (cylinder.diameter_mm - 22.0).abs() <= 0.05)
+            .collect();
+        assert_eq!(
+            bosses.len(),
+            1,
+            "the boss must be extracted once: {:?}",
+            datums.cylinders
+        );
+        let boss = bosses[0];
+        assert!(!boss.is_hole, "the external boss must not be flagged as a hole: {boss:?}");
+        assert!(
+            (boss.origin_mm[0] - 40.0).abs() <= 1e-3
+                && (boss.origin_mm[1] - 25.0).abs() <= 1e-3,
+            "the boss axis must pass through (40, 25): {boss:?}"
+        );
+        assert!(
+            (boss.origin_mm[2] - 14.0).abs() <= 1e-3,
+            "the boss spans z = 10..18 so its midpoint is z = 14: {boss:?}"
+        );
+        assert!(
+            (boss.length_mm - 8.0).abs() <= 1e-3,
+            "the boss is 8 mm tall: {boss:?}"
+        );
+        assert!(
+            boss.axis[0].abs() <= 1e-6
+                && boss.axis[1].abs() <= 1e-6
+                && (boss.axis[2] - 1.0).abs() <= 1e-6,
+            "the boss axis must be canonical +Z: {boss:?}"
+        );
+
+        let top = datums
+            .planes
+            .iter()
+            .find(|plane| {
+                plane.normal[0].abs() <= 1e-9
+                    && plane.normal[1].abs() <= 1e-9
+                    && (plane.normal[2] - 1.0).abs() <= 1e-9
+                    && (plane.offset_mm - 10.0).abs() <= 1e-3
+            })
+            .expect("the top mounting plane at z = 10 must be extracted");
+        assert!(
+            (top.origin_mm[2] - 10.0).abs() <= 1e-3 && top.area_mm2 > 1000.0,
+            "the top plane must have outward +Z normal and a real area: {top:?}"
+        );
+
+        let bottom = datums
+            .planes
+            .iter()
+            .find(|plane| {
+                plane.normal[0].abs() <= 1e-9
+                    && plane.normal[1].abs() <= 1e-9
+                    && (plane.normal[2] + 1.0).abs() <= 1e-9
+                    && plane.offset_mm.abs() <= 1e-3
+            })
+            .expect("the bottom mounting plane at z = 0 must be extracted");
+        assert!(
+            bottom.origin_mm[2].abs() <= 1e-3 && bottom.area_mm2 > 1000.0,
+            "the bottom plane must have outward -Z normal and a real area: {bottom:?}"
+        );
     }
 }

@@ -211,6 +211,34 @@ pub struct ChatHistoryMessage {
     pub content: String,
 }
 
+/// One OCCT-measured cylindrical bore or boss of a reference STEP part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceStepCylinder {
+    /// Point on the cylinder axis at the midpoint of the cylindrical face (mm).
+    pub origin_mm: [f64; 3],
+    /// Canonicalized unit axis direction.
+    pub axis: [f64; 3],
+    /// Exact diameter in millimetres.
+    pub diameter_mm: f64,
+    /// Axial span of the cylindrical surface in millimetres.
+    pub length_mm: f64,
+    /// True for an internal bore/hole, false for an external boss/shaft.
+    pub is_hole: bool,
+}
+
+/// One OCCT-measured planar mounting face of a reference STEP part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceStepPlane {
+    /// Area centroid of the planar face(s) in millimetres.
+    pub origin_mm: [f64; 3],
+    /// Outward unit plane normal.
+    pub normal: [f64; 3],
+    /// Signed plane offset `dot(origin_mm, normal)` in millimetres.
+    pub offset_mm: f64,
+    /// Total planar area in mm^2.
+    pub area_mm2: f64,
+}
+
 /// The OCCT-measured geometry of an imported reference STEP part.
 ///
 /// The measurements come from `/api/studio/import` and are untrusted
@@ -228,6 +256,8 @@ pub struct ReferenceStepContext {
     pub volume_mm3: Option<f64>,
     pub solids: u64,
     pub notes: Option<String>,
+    pub cylinders: Vec<ReferenceStepCylinder>,
+    pub planes: Vec<ReferenceStepPlane>,
 }
 
 /// The longest accepted reference STEP filename.
@@ -238,6 +268,12 @@ pub const MAX_REFERENCE_NOTES_LENGTH: usize = 512;
 pub const MAX_REFERENCE_COORDINATE_MM: f64 = 100_000.0;
 /// The largest accepted solid count of a reference STEP measurement.
 pub const MAX_REFERENCE_SOLIDS: u64 = 100_000;
+/// The largest accepted number of measured cylinders on a reference STEP.
+pub const MAX_REFERENCE_CYLINDERS: usize = 24;
+/// The largest accepted number of measured planes on a reference STEP.
+pub const MAX_REFERENCE_PLANES: usize = 12;
+/// The largest accepted cylinder diameter on a reference STEP.
+pub const MAX_REFERENCE_DIAMETER_MM: f64 = 10_000.0;
 
 /// The measured CalculiX + Gmsh FEA feedback attached to a chat turn.
 ///
@@ -1112,6 +1148,240 @@ fn reference_solids(object: &Map<String, Value>, errors: &mut Errors) -> Option<
     Some(number)
 }
 
+fn reference_datum_vec3(
+    object: &Map<String, Value>,
+    key: &str,
+    location: &str,
+    non_zero: bool,
+    errors: &mut Errors,
+) -> Option<[f64; 3]> {
+    let field = format!("{location}.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(field, "missing", "Field required");
+        return None;
+    };
+    let vector = parse_reference_vec3(value, &field, false, errors)?;
+    if non_zero && vector.iter().all(|component| *component == 0.0) {
+        errors.push(
+            field,
+            "value_error",
+            "Value error, vector must be non-zero",
+        );
+        return None;
+    }
+    Some(vector)
+}
+
+fn reference_datum_number(
+    object: &Map<String, Value>,
+    key: &str,
+    location: &str,
+    message: &'static str,
+    valid: impl Fn(f64) -> bool,
+    errors: &mut Errors,
+) -> Option<f64> {
+    let field = format!("{location}.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(field, "missing", "Field required");
+        return None;
+    };
+    let Some(number) = value.as_f64() else {
+        errors.push(field, "number_type", "Input should be a valid number");
+        return None;
+    };
+    if !number.is_finite() || !valid(number) {
+        errors.push(field, "value_error", message);
+        return None;
+    }
+    Some(number)
+}
+
+fn reference_datum_bool(
+    object: &Map<String, Value>,
+    key: &str,
+    location: &str,
+    errors: &mut Errors,
+) -> Option<bool> {
+    let field = format!("{location}.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(field, "missing", "Field required");
+        return None;
+    };
+    match value {
+        Value::Bool(value) => Some(*value),
+        _ => {
+            errors.push(field, "bool_type", "Input should be a valid boolean");
+            None
+        }
+    }
+}
+
+fn reference_step_cylinders(
+    object: &Map<String, Value>,
+    errors: &mut Errors,
+) -> Vec<ReferenceStepCylinder> {
+    let Some(value) = object.get("cylinders") else {
+        return Vec::new();
+    };
+    if value.is_null() {
+        return Vec::new();
+    }
+    let Value::Array(items) = value else {
+        errors.push(
+            "body.reference_step.cylinders".to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return Vec::new();
+    };
+    if items.len() > MAX_REFERENCE_CYLINDERS {
+        errors.push(
+            "body.reference_step.cylinders".to_owned(),
+            "too_long",
+            &format!(
+                "List should have at most {MAX_REFERENCE_CYLINDERS} items after validation, not {}",
+                items.len()
+            ),
+        );
+        return Vec::new();
+    }
+    let known = ["origin_mm", "axis", "diameter_mm", "length_mm", "is_hole"];
+    let mut cylinders = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let location = format!("body.reference_step.cylinders.{index}");
+        let Value::Object(entry) = item else {
+            errors.push(
+                location,
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from",
+            );
+            continue;
+        };
+        for key in entry.keys() {
+            if !known.contains(&key.as_str()) {
+                errors.push(
+                    format!("{location}.{key}"),
+                    "extra_forbidden",
+                    "Extra inputs are not permitted",
+                );
+            }
+        }
+        let origin_mm = reference_datum_vec3(entry, "origin_mm", &location, false, errors);
+        let axis = reference_datum_vec3(entry, "axis", &location, true, errors);
+        let diameter_mm = reference_datum_number(
+            entry,
+            "diameter_mm",
+            &location,
+            "Value error, diameter_mm must be greater than 0 and at most 10000",
+            |value| value > 0.0 && value <= MAX_REFERENCE_DIAMETER_MM,
+            errors,
+        );
+        let length_mm = reference_datum_number(
+            entry,
+            "length_mm",
+            &location,
+            "Value error, length_mm must be greater than 0 and at most 100000",
+            |value| value > 0.0 && value <= MAX_REFERENCE_COORDINATE_MM,
+            errors,
+        );
+        let is_hole = reference_datum_bool(entry, "is_hole", &location, errors);
+        if let (Some(origin_mm), Some(axis), Some(diameter_mm), Some(length_mm), Some(is_hole)) =
+            (origin_mm, axis, diameter_mm, length_mm, is_hole)
+        {
+            cylinders.push(ReferenceStepCylinder {
+                origin_mm,
+                axis,
+                diameter_mm,
+                length_mm,
+                is_hole,
+            });
+        }
+    }
+    cylinders
+}
+
+fn reference_step_planes(
+    object: &Map<String, Value>,
+    errors: &mut Errors,
+) -> Vec<ReferenceStepPlane> {
+    let Some(value) = object.get("planes") else {
+        return Vec::new();
+    };
+    if value.is_null() {
+        return Vec::new();
+    }
+    let Value::Array(items) = value else {
+        errors.push(
+            "body.reference_step.planes".to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return Vec::new();
+    };
+    if items.len() > MAX_REFERENCE_PLANES {
+        errors.push(
+            "body.reference_step.planes".to_owned(),
+            "too_long",
+            &format!(
+                "List should have at most {MAX_REFERENCE_PLANES} items after validation, not {}",
+                items.len()
+            ),
+        );
+        return Vec::new();
+    }
+    let known = ["origin_mm", "normal", "offset_mm", "area_mm2"];
+    let mut planes = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let location = format!("body.reference_step.planes.{index}");
+        let Value::Object(entry) = item else {
+            errors.push(
+                location,
+                "model_attributes_type",
+                "Input should be a valid dictionary or object to extract fields from",
+            );
+            continue;
+        };
+        for key in entry.keys() {
+            if !known.contains(&key.as_str()) {
+                errors.push(
+                    format!("{location}.{key}"),
+                    "extra_forbidden",
+                    "Extra inputs are not permitted",
+                );
+            }
+        }
+        let origin_mm = reference_datum_vec3(entry, "origin_mm", &location, false, errors);
+        let normal = reference_datum_vec3(entry, "normal", &location, true, errors);
+        let offset_mm = reference_datum_number(
+            entry,
+            "offset_mm",
+            &location,
+            "Value error, offset_mm must be a finite number within the coordinate bound",
+            |value| value.abs() <= MAX_REFERENCE_COORDINATE_MM,
+            errors,
+        );
+        let area_mm2 = reference_datum_number(
+            entry,
+            "area_mm2",
+            &location,
+            "Value error, area_mm2 must be a finite number greater than 0",
+            |value| value > 0.0,
+            errors,
+        );
+        if let (Some(origin_mm), Some(normal), Some(offset_mm), Some(area_mm2)) =
+            (origin_mm, normal, offset_mm, area_mm2)
+        {
+            planes.push(ReferenceStepPlane {
+                origin_mm,
+                normal,
+                offset_mm,
+                area_mm2,
+            });
+        }
+    }
+    planes
+}
+
 fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<ReferenceStepContext> {
     let value = map.get("reference_step")?;
     if value.is_null() {
@@ -1134,6 +1404,8 @@ fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option
         "volume_mm3",
         "solids",
         "notes",
+        "cylinders",
+        "planes",
     ];
     for key in object.keys() {
         if !known.contains(&key.as_str()) {
@@ -1152,6 +1424,8 @@ fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option
     let volume_mm3 = reference_volume(object, errors);
     let solids = reference_solids(object, errors);
     let notes = reference_notes(object, errors);
+    let cylinders = reference_step_cylinders(object, errors);
+    let planes = reference_step_planes(object, errors);
     Some(ReferenceStepContext {
         filename: filename?,
         min_mm: min_mm?,
@@ -1161,6 +1435,8 @@ fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option
         volume_mm3,
         solids: solids?,
         notes,
+        cylinders,
+        planes,
     })
 }
 
@@ -2561,6 +2837,8 @@ mod tests {
                 volume_mm3: Some(79840.5),
                 solids: 1,
                 notes: Some("mount with M3 screws\nkeep clear".to_owned()),
+                cylinders: Vec::new(),
+                planes: Vec::new(),
             }
         );
 
@@ -2672,6 +2950,205 @@ mod tests {
 
         let not_object = map(r#"{"provider":"local","prompt":"x","reference_step":"nope"}"#);
         assert!(validate_chat(&not_object).is_err());
+    }
+
+    fn valid_reference_cylinder() -> Value {
+        serde_json::json!({
+            "origin_mm": [10.0, 10.0, 5.0],
+            "axis": [0.0, 0.0, 1.0],
+            "diameter_mm": 6.6,
+            "length_mm": 10.0,
+            "is_hole": true
+        })
+    }
+
+    fn valid_reference_plane() -> Value {
+        serde_json::json!({
+            "origin_mm": [40.0, 25.0, 10.0],
+            "normal": [0.0, 0.0, 1.0],
+            "offset_mm": 10.0,
+            "area_mm2": 3480.0
+        })
+    }
+
+    fn reference_step_request_with(datums: Value) -> Value {
+        let mut body = serde_json::json!({
+            "provider": "local",
+            "prompt": "x",
+            "reference_step": {
+                "filename": "part.step",
+                "min_mm": [0, 0, 0],
+                "max_mm": [80, 50, 10],
+                "size_mm": [80, 50, 10],
+                "solids": 1
+            }
+        });
+        for (key, value) in datums.as_object().unwrap() {
+            body["reference_step"][key] = value.clone();
+        }
+        body
+    }
+
+    #[test]
+    fn reference_step_datums_are_optional_and_parsed_strictly() {
+        let request = validate_chat(
+            reference_step_request_with(serde_json::json!({}))
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+        let context = request.reference_step.unwrap();
+        assert!(context.cylinders.is_empty());
+        assert!(context.planes.is_empty());
+
+        let body = reference_step_request_with(serde_json::json!({
+            "cylinders": [valid_reference_cylinder(), {
+                "origin_mm": [40.0, 25.0, 14.0],
+                "axis": [0.0, 0.0, 1.0],
+                "diameter_mm": 22.0,
+                "length_mm": 8.0,
+                "is_hole": false
+            }],
+            "planes": [valid_reference_plane()]
+        }));
+        let context = validate_chat(body.as_object().unwrap())
+            .unwrap()
+            .reference_step
+            .unwrap();
+        assert_eq!(
+            context.cylinders,
+            vec![
+                ReferenceStepCylinder {
+                    origin_mm: [10.0, 10.0, 5.0],
+                    axis: [0.0, 0.0, 1.0],
+                    diameter_mm: 6.6,
+                    length_mm: 10.0,
+                    is_hole: true,
+                },
+                ReferenceStepCylinder {
+                    origin_mm: [40.0, 25.0, 14.0],
+                    axis: [0.0, 0.0, 1.0],
+                    diameter_mm: 22.0,
+                    length_mm: 8.0,
+                    is_hole: false,
+                },
+            ]
+        );
+        assert_eq!(
+            context.planes,
+            vec![ReferenceStepPlane {
+                origin_mm: [40.0, 25.0, 10.0],
+                normal: [0.0, 0.0, 1.0],
+                offset_mm: 10.0,
+                area_mm2: 3480.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn reference_step_datums_enforce_caps_and_field_bounds() {
+        let cycles_24 = vec![valid_reference_cylinder(); MAX_REFERENCE_CYLINDERS];
+        assert!(
+            validate_chat(
+                reference_step_request_with(serde_json::json!({ "cylinders": cycles_24 }))
+                    .as_object()
+                    .unwrap()
+            )
+            .is_ok()
+        );
+        let cycles_25 = vec![valid_reference_cylinder(); MAX_REFERENCE_CYLINDERS + 1];
+        let error = validate_chat(
+            reference_step_request_with(serde_json::json!({ "cylinders": cycles_25 }))
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.contains("body.reference_step.cylinders: too_long")),
+            "{:?}",
+            error.details
+        );
+
+        let planes_12 = vec![valid_reference_plane(); MAX_REFERENCE_PLANES];
+        assert!(
+            validate_chat(
+                reference_step_request_with(serde_json::json!({ "planes": planes_12 }))
+                    .as_object()
+                    .unwrap()
+            )
+            .is_ok()
+        );
+        let planes_13 = vec![valid_reference_plane(); MAX_REFERENCE_PLANES + 1];
+        let error = validate_chat(
+            reference_step_request_with(serde_json::json!({ "planes": planes_13 }))
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.contains("body.reference_step.planes: too_long")),
+            "{:?}",
+            error.details
+        );
+
+        let invalid_cylinders = [
+            serde_json::json!({"axis": [0.0, 0.0, 0.0]}),
+            serde_json::json!({"diameter_mm": 0.0}),
+            serde_json::json!({"diameter_mm": -1.0}),
+            serde_json::json!({"diameter_mm": 10_000.5}),
+            serde_json::json!({"length_mm": 0.0}),
+            serde_json::json!({"length_mm": -1.0}),
+            serde_json::json!({"origin_mm": [100_001.0, 0.0, 0.0]}),
+            serde_json::json!({"is_hole": "yes"}),
+            serde_json::json!({"unknown": true}),
+            serde_json::json!({"origin_mm": [0.0, 0.0]}),
+        ];
+        for patch in invalid_cylinders {
+            let mut cylinder = valid_reference_cylinder();
+            for (key, value) in patch.as_object().unwrap() {
+                cylinder[key] = value.clone();
+            }
+            assert!(
+                validate_chat(
+                    reference_step_request_with(serde_json::json!({ "cylinders": [cylinder] }))
+                        .as_object()
+                        .unwrap()
+                )
+                .is_err(),
+                "cylinder patch {patch}"
+            );
+        }
+
+        let invalid_planes = [
+            serde_json::json!({"normal": [0.0, 0.0, 0.0]}),
+            serde_json::json!({"area_mm2": 0.0}),
+            serde_json::json!({"area_mm2": -1.0}),
+            serde_json::json!({"offset_mm": 100_001.0}),
+            serde_json::json!({"offset_mm": -100_001.0}),
+            serde_json::json!({"origin_mm": [-100_001.0, 0.0, 0.0]}),
+            serde_json::json!({"unknown": true}),
+        ];
+        for patch in invalid_planes {
+            let mut plane = valid_reference_plane();
+            for (key, value) in patch.as_object().unwrap() {
+                plane[key] = value.clone();
+            }
+            assert!(
+                validate_chat(
+                    reference_step_request_with(serde_json::json!({ "planes": [plane] }))
+                        .as_object()
+                        .unwrap()
+                )
+                .is_err(),
+                "plane patch {patch}"
+            );
+        }
     }
 
     fn valid_analysis_context() -> Value {

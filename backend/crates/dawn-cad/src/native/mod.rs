@@ -17,8 +17,8 @@ pub use drawing::{
     default_section_offset, hlr_views, hlr_views_with_options, section, section_with_options,
 };
 pub use measure::{
-    FeatureMeasurement, cylinder_summary, feature_at_point, measure_and_check, measure_shape,
-    topology,
+    FeatureMeasurement, StepCylinderDatum, StepDatums, StepPlaneDatum, cylinder_summary,
+    extract_step_datums, feature_at_point, measure_and_check, measure_shape, topology,
 };
 pub use mesh::tessellate;
 pub use shape::Shape;

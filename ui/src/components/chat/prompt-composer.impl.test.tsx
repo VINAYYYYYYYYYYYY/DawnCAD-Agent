@@ -338,6 +338,45 @@ describe('PromptComposer', () => {
     expect(onClearReferenceStep).toHaveBeenCalledTimes(1);
   });
 
+  it('shows extracted bore, boss and face datum counts in the Reference STEP chip', () => {
+    const cylinder = {
+      origin_mm: [0, 0, 0] as [number, number, number],
+      axis: [0, 0, 1] as [number, number, number],
+      diameter_mm: 5,
+      length_mm: 20,
+      is_hole: true,
+    };
+    const plane = {
+      origin_mm: [0, 0, 0] as [number, number, number],
+      normal: [0, 0, 1] as [number, number, number],
+      offset_mm: 0,
+      area_mm2: 100,
+    };
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        referenceStep={{
+          filename: 'housing.step',
+          min_mm: [0, 0, 0],
+          max_mm: [50, 50, 20],
+          size_mm: [50, 50, 20],
+          solids: 1,
+          cylinders: [
+            { ...cylinder },
+            { ...cylinder, origin_mm: [10, 10, 0] },
+            { ...cylinder, origin_mm: [20, 20, 0] },
+            { ...cylinder, is_hole: false },
+          ],
+          planes: [{ ...plane }, { ...plane, offset_mm: 20, origin_mm: [0, 0, 20] }],
+        }}
+      />,
+    );
+
+    const chip = document.querySelector('.chat-ref-step');
+    expect(chip).not.toBeNull();
+    expect(chip).toHaveTextContent('· 3 bores, 1 boss, 2 faces');
+  });
+
   it('renders an inline alert for a reference STEP attach error', () => {
     render(
       <PromptComposer

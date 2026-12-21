@@ -12,7 +12,8 @@ use dawn_cad_contracts::{AnalysisScript, ConstructionScript, EditStep};
 use crate::bounds::{Bounds, CheckReport, Measurement, TopologyCounts};
 use crate::drawing::{Drawing, Section};
 use crate::error::{
-    CompileError, DrawingError, MeasurementError, MeshError, StepError, StepImportError,
+    CompileError, DrawingError, KernelError, MeasurementError, MeshError, StepError,
+    StepImportError,
 };
 use crate::mesh_data::{MeshData, MeshOptions};
 use crate::step_common::StepImportOptions;
@@ -159,6 +160,46 @@ pub fn compile_json_bytes(
     dawn_cad_contracts::load_construction_json_bytes(bytes)
         .map_err(|error| CompileError::contract(error.message()))?;
     Err(unavailable_compile())
+}
+
+/// One exact cylindrical bore or boss measured from STEP B-Rep geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepCylinderDatum {
+    /// Point on the cylinder axis at the midpoint of the cylindrical face (mm).
+    pub origin_mm: [f64; 3],
+    /// Canonicalized unit axis direction (first non-zero component > 0).
+    pub axis: [f64; 3],
+    /// Exact diameter in millimetres (2 * radius).
+    pub diameter_mm: f64,
+    /// Axial span of the cylindrical surface in millimetres.
+    pub length_mm: f64,
+    /// True for internal bore/hole (`TopAbs_REVERSED`), false for external boss/shaft.
+    pub is_hole: bool,
+}
+
+/// One exact planar mounting face measured from STEP B-Rep geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepPlaneDatum {
+    /// Area centroid of the planar face(s) in millimetres.
+    pub origin_mm: [f64; 3],
+    /// Outward unit plane normal.
+    pub normal: [f64; 3],
+    /// Signed plane offset `dot(origin_mm, normal)` in millimetres.
+    pub offset_mm: f64,
+    /// Total planar area in mm^2.
+    pub area_mm2: f64,
+}
+
+/// Exact cylindrical and planar datums extracted from an imported STEP shape.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepDatums {
+    pub cylinders: Vec<StepCylinderDatum>,
+    pub planes: Vec<StepPlaneDatum>,
+}
+
+/// Datum extraction is unavailable in this build.
+pub fn extract_step_datums(_shape: &Shape) -> Result<StepDatums, KernelError> {
+    Err(KernelError::unavailable())
 }
 
 /// Measurement is unavailable in this build.

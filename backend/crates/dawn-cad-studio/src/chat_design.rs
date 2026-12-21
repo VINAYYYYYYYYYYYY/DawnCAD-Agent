@@ -486,7 +486,40 @@ pub fn format_reference_step_section(ctx: &ReferenceStepContext) -> String {
             .unwrap_or_else(|_| "\"<invalid notes>\"".to_owned());
         lines.push(format!("notes: {notes}"));
     }
-    lines.push("END REFERENCE STEP GEOMETRY. Design mating geometry around these measured coordinates; ask if specific bolt patterns or mounting clearances are not yet stated.".to_owned());
+    if !ctx.cylinders.is_empty() {
+        lines.push("measured_cylinders:".to_owned());
+        for cylinder in &ctx.cylinders {
+            let kind = if cylinder.is_hole { "bore" } else { "boss" };
+            lines.push(format!(
+                "- {kind} Ø{:.2} mm (len {:.2} mm) at ({:.2}, {:.2}, {:.2}) mm, axis [{:.3}, {:.3}, {:.3}]",
+                cylinder.diameter_mm,
+                cylinder.length_mm,
+                cylinder.origin_mm[0],
+                cylinder.origin_mm[1],
+                cylinder.origin_mm[2],
+                cylinder.axis[0],
+                cylinder.axis[1],
+                cylinder.axis[2]
+            ));
+        }
+    }
+    if !ctx.planes.is_empty() {
+        lines.push("measured_planes:".to_owned());
+        for plane in &ctx.planes {
+            lines.push(format!(
+                "- plane normal [{:.3}, {:.3}, {:.3}], offset {:.2} mm, area {:.1} mm^2, center ({:.2}, {:.2}, {:.2}) mm",
+                plane.normal[0],
+                plane.normal[1],
+                plane.normal[2],
+                plane.offset_mm,
+                plane.area_mm2,
+                plane.origin_mm[0],
+                plane.origin_mm[1],
+                plane.origin_mm[2]
+            ));
+        }
+    }
+    lines.push("END REFERENCE STEP GEOMETRY. Align mounting holes, pilot bores, and mating faces directly to these OCCT-measured coordinates; ask if specific bolt patterns or mounting clearances are not yet stated.".to_owned());
     lines.join("\n")
 }
 
@@ -5077,6 +5110,8 @@ mod tests {
             volume_mm3: Some(79840.5),
             solids: 1,
             notes: Some("mount with M3 screws".to_owned()),
+            cylinders: Vec::new(),
+            planes: Vec::new(),
         }
     }
 
@@ -5106,7 +5141,7 @@ mod tests {
             "{section}"
         );
         assert!(section.ends_with(
-            "END REFERENCE STEP GEOMETRY. Design mating geometry around these measured coordinates; ask if specific bolt patterns or mounting clearances are not yet stated."
+            "END REFERENCE STEP GEOMETRY. Align mounting holes, pilot bores, and mating faces directly to these OCCT-measured coordinates; ask if specific bolt patterns or mounting clearances are not yet stated."
         ));
         assert_eq!(
             section
@@ -5125,6 +5160,60 @@ mod tests {
         assert!(!minimal.contains("centroid_mm:"), "{minimal}");
         assert!(!minimal.contains("volume_mm3:"), "{minimal}");
         assert!(!minimal.contains("notes:"), "{minimal}");
+        assert!(!minimal.contains("measured_cylinders:"), "{minimal}");
+        assert!(!minimal.contains("measured_planes:"), "{minimal}");
+    }
+
+    #[test]
+    fn reference_step_section_formats_measured_cylinder_and_plane_datums() {
+        let mut context = reference_step();
+        context.cylinders = vec![
+            crate::schemas::ReferenceStepCylinder {
+                origin_mm: [10.0, 10.0, 5.0],
+                axis: [0.0, 0.0, 1.0],
+                diameter_mm: 6.6,
+                length_mm: 10.0,
+                is_hole: true,
+            },
+            crate::schemas::ReferenceStepCylinder {
+                origin_mm: [40.0, 25.0, 14.0],
+                axis: [0.0, 0.0, 1.0],
+                diameter_mm: 22.0,
+                length_mm: 8.0,
+                is_hole: false,
+            },
+        ];
+        context.planes = vec![crate::schemas::ReferenceStepPlane {
+            origin_mm: [40.0, 25.0, 10.0],
+            normal: [0.0, 0.0, 1.0],
+            offset_mm: 10.0,
+            area_mm2: 3480.0,
+        }];
+        let section = format_reference_step_section(&context);
+        assert!(
+            section.contains(
+                "- bore Ø6.60 mm (len 10.00 mm) at (10.00, 10.00, 5.00) mm, axis [0.000, 0.000, 1.000]"
+            ),
+            "{section}"
+        );
+        assert!(
+            section.contains(
+                "- boss Ø22.00 mm (len 8.00 mm) at (40.00, 25.00, 14.00) mm, axis [0.000, 0.000, 1.000]"
+            ),
+            "{section}"
+        );
+        assert!(
+            section.contains(
+                "- plane normal [0.000, 0.000, 1.000], offset 10.00 mm, area 3480.0 mm^2, center (40.00, 25.00, 10.00) mm"
+            ),
+            "{section}"
+        );
+        assert!(
+            section.ends_with(
+                "END REFERENCE STEP GEOMETRY. Align mounting holes, pilot bores, and mating faces directly to these OCCT-measured coordinates; ask if specific bolt patterns or mounting clearances are not yet stated."
+            ),
+            "{section}"
+        );
     }
 
     #[test]
@@ -5150,11 +5239,25 @@ mod tests {
             script: r#"{"components":[],"summary":"plate"}"#.to_owned(),
             focus: Some("the top hole".to_owned()),
         };
+        let mut reference = reference_step();
+        reference.cylinders = vec![crate::schemas::ReferenceStepCylinder {
+            origin_mm: [10.0, 10.0, 5.0],
+            axis: [0.0, 0.0, 1.0],
+            diameter_mm: 6.6,
+            length_mm: 10.0,
+            is_hole: true,
+        }];
+        reference.planes = vec![crate::schemas::ReferenceStepPlane {
+            origin_mm: [40.0, 25.0, 10.0],
+            normal: [0.0, 0.0, 1.0],
+            offset_mm: 10.0,
+            area_mm2: 3480.0,
+        }];
         let mut prompt = design_prompt_with_base("mount around the motor", schema, Some(&base));
         prompt = insert_section_before_request(&prompt, NEUTRAL_OPS_V2_INSTRUCTION);
         prompt = insert_section_before_request(
             &prompt,
-            &format_reference_step_section(&reference_step()),
+            &format_reference_step_section(&reference),
         );
         assert!(
             prompt.ends_with("User request:\nmount around the motor"),
@@ -5168,13 +5271,17 @@ mod tests {
         let schema_at = prompt.find("DesignIntent JSON Schema:").unwrap();
         let neutral_at = prompt.find(NEUTRAL_OPS_V2_INSTRUCTION).unwrap();
         let reference_at = prompt.find("REFERENCE STEP GEOMETRY").unwrap();
+        let cylinder_at = prompt.find("- bore Ø6.60 mm").unwrap();
+        let plane_at = prompt.find("- plane normal [0.000, 0.000, 1.000]").unwrap();
         let base_at = prompt.find("CURRENT DESIGN:").unwrap();
         let feature_at = prompt.find(SELECTED_FEATURE_LABEL).unwrap();
         let request_at = prompt.find("User request:").unwrap();
         assert!(instruction < schema_at, "{prompt}");
         assert!(schema_at < neutral_at, "{prompt}");
         assert!(neutral_at < reference_at, "{prompt}");
-        assert!(reference_at < base_at, "{prompt}");
+        assert!(reference_at < cylinder_at, "{prompt}");
+        assert!(cylinder_at < plane_at, "{prompt}");
+        assert!(plane_at < base_at, "{prompt}");
         assert!(base_at < feature_at, "{prompt}");
         assert!(feature_at < request_at, "{prompt}");
     }

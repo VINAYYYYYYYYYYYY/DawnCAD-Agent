@@ -69,6 +69,7 @@ import type {
   HandoffRequest,
   HealthResponse,
   ImportResponse,
+  ImportStepDatums,
   IntegrationRecord,
   JournalEvent,
   JournalPage,
@@ -81,6 +82,8 @@ import type {
   ProviderOption,
   ProviderRecord,
   ReferenceStepContext,
+  ReferenceStepCylinder,
+  ReferenceStepPlane,
   SectionBounds2D,
   SectionLoop,
   SectionResponse,
@@ -1085,6 +1088,93 @@ export function parsePreviewResponse(value: unknown): PreviewResponse {
   };
 }
 
+const MAX_STEP_DATUM_CYLINDERS = 24;
+const MAX_STEP_DATUM_PLANES = 12;
+
+function nonZeroVector(value: unknown, path: string): [number, number, number] {
+  const vector = triple(value, path);
+  const normSq =
+    vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2];
+  if (!Number.isFinite(normSq) || normSq <= 0) {
+    fail(path, 'expected a non-zero finite vector');
+  }
+  return vector;
+}
+
+function parseReferenceStepCylinder(value: unknown, path: string): ReferenceStepCylinder {
+  const record = asObject(value, path);
+  const origin = triple(field(record, 'origin_mm', path), `${path}.origin_mm`);
+  const axis = nonZeroVector(field(record, 'axis', path), `${path}.axis`);
+  const diameter = requireNumber(record, 'diameter_mm', path);
+  if (diameter <= 0 || diameter > 10_000) {
+    fail(`${path}.diameter_mm`, 'expected a number greater than 0 and at most 10000');
+  }
+  const length = requireNumber(record, 'length_mm', path);
+  if (length <= 0 || length > 100_000) {
+    fail(`${path}.length_mm`, 'expected a number greater than 0 and at most 100000');
+  }
+  const isHole = requireBoolean(record, 'is_hole', path);
+  return {
+    origin_mm: origin,
+    axis,
+    diameter_mm: diameter,
+    length_mm: length,
+    is_hole: isHole,
+  };
+}
+
+function parseReferenceStepPlane(value: unknown, path: string): ReferenceStepPlane {
+  const record = asObject(value, path);
+  const origin = triple(field(record, 'origin_mm', path), `${path}.origin_mm`);
+  const normal = nonZeroVector(field(record, 'normal', path), `${path}.normal`);
+  const offset = requireNumber(record, 'offset_mm', path);
+  const area = requireNumber(record, 'area_mm2', path);
+  if (area <= 0) fail(`${path}.area_mm2`, 'expected a number greater than 0');
+  return {
+    origin_mm: origin,
+    normal,
+    offset_mm: offset,
+    area_mm2: area,
+  };
+}
+
+function parseReferenceStepCylinders(
+  value: unknown,
+  path: string,
+): ReferenceStepCylinder[] {
+  if (!Array.isArray(value)) fail(path, 'expected an array');
+  if (value.length > MAX_STEP_DATUM_CYLINDERS) {
+    fail(path, `expected at most ${MAX_STEP_DATUM_CYLINDERS} cylinders`);
+  }
+  return value.map((entry, index) =>
+    parseReferenceStepCylinder(entry, `${path}[${index}]`),
+  );
+}
+
+function parseReferenceStepPlanes(value: unknown, path: string): ReferenceStepPlane[] {
+  if (!Array.isArray(value)) fail(path, 'expected an array');
+  if (value.length > MAX_STEP_DATUM_PLANES) {
+    fail(path, `expected at most ${MAX_STEP_DATUM_PLANES} planes`);
+  }
+  return value.map((entry, index) => parseReferenceStepPlane(entry, `${path}[${index}]`));
+}
+
+function parseImportStepDatums(value: unknown, path: string): ImportStepDatums {
+  const record = asObject(value, path);
+  const cylindersRaw = field(record, 'cylinders', path);
+  const planesRaw = field(record, 'planes', path);
+  return {
+    cylinders:
+      cylindersRaw === undefined || cylindersRaw === null
+        ? []
+        : parseReferenceStepCylinders(cylindersRaw, `${path}.cylinders`),
+    planes:
+      planesRaw === undefined || planesRaw === null
+        ? []
+        : parseReferenceStepPlanes(planesRaw, `${path}.planes`),
+  };
+}
+
 export function parseImportResponse(value: unknown): ImportResponse {
   const path = 'import';
   const record = asObject(value, path);
@@ -1094,6 +1184,11 @@ export function parseImportResponse(value: unknown): ImportResponse {
   const minMm = optionalTriple(record, 'min_mm', path);
   const maxMm = optionalTriple(record, 'max_mm', path);
   const sizeMm = optionalTriple(record, 'size_mm', path);
+  const datumsRaw = field(record, 'datums', path);
+  const datums =
+    datumsRaw === undefined || datumsRaw === null
+      ? undefined
+      : parseImportStepDatums(datumsRaw, `${path}.datums`);
   return {
     view: {
       positions: numberArray(field(view, 'positions', `${path}.view`), `${path}.view.positions`),
@@ -1110,6 +1205,7 @@ export function parseImportResponse(value: unknown): ImportResponse {
     ...(minMm !== null ? { min_mm: minMm } : {}),
     ...(maxMm !== null ? { max_mm: maxMm } : {}),
     ...(sizeMm !== null ? { size_mm: sizeMm } : {}),
+    ...(datums !== undefined ? { datums } : {}),
     warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
   };
 }
@@ -1244,6 +1340,8 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
     'volume_mm3',
     'solids',
     'notes',
+    'cylinders',
+    'planes',
   ]);
   for (const key of Object.keys(record)) {
     if (!known.has(key)) fail(`${path}.${key}`, 'unknown field');
@@ -1310,6 +1408,14 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
       notes = raw;
     }
   }
+  let cylinders: ReferenceStepCylinder[] | undefined;
+  if (record['cylinders'] !== undefined) {
+    cylinders = parseReferenceStepCylinders(record['cylinders'], `${path}.cylinders`);
+  }
+  let planes: ReferenceStepPlane[] | undefined;
+  if (record['planes'] !== undefined) {
+    planes = parseReferenceStepPlanes(record['planes'], `${path}.planes`);
+  }
   return {
     filename,
     min_mm,
@@ -1319,6 +1425,8 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
     ...(centroid_mm !== undefined ? { centroid_mm } : {}),
     ...(volume_mm3 !== undefined ? { volume_mm3 } : {}),
     ...(notes !== undefined ? { notes } : {}),
+    ...(cylinders !== undefined ? { cylinders } : {}),
+    ...(planes !== undefined ? { planes } : {}),
   };
 }
 

@@ -99,6 +99,52 @@ pub(crate) struct FfiCylinderSummary {
     pub below_threshold: i32,
 }
 
+pub(crate) const MAX_STEP_CYLINDER_DATUMS: usize = 24;
+pub(crate) const MAX_STEP_PLANE_DATUMS: usize = 12;
+
+/// One cylindrical bore or boss measured from STEP B-Rep, matching C layout.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FfiCylinderDatum {
+    pub origin: [f64; 3],
+    pub axis: [f64; 3],
+    pub diameter: f64,
+    pub length: f64,
+    pub is_hole: i32,
+    pub reserved: i32,
+}
+
+/// One planar mounting face measured from STEP B-Rep, matching C layout.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FfiPlaneDatum {
+    pub origin: [f64; 3],
+    pub normal: [f64; 3],
+    pub offset: f64,
+    pub area: f64,
+}
+
+/// Fixed-size datum payload copied out of the adapter, matching C layout.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct FfiStepDatums {
+    pub cylinder_count: u32,
+    pub plane_count: u32,
+    pub cylinders: [FfiCylinderDatum; MAX_STEP_CYLINDER_DATUMS],
+    pub planes: [FfiPlaneDatum; MAX_STEP_PLANE_DATUMS],
+}
+
+impl Default for FfiStepDatums {
+    fn default() -> Self {
+        Self {
+            cylinder_count: 0,
+            plane_count: 0,
+            cylinders: [FfiCylinderDatum::default(); MAX_STEP_CYLINDER_DATUMS],
+            planes: [FfiPlaneDatum::default(); MAX_STEP_PLANE_DATUMS],
+        }
+    }
+}
+
 /// Publishability fields, matching the C struct layout.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -187,6 +233,11 @@ unsafe extern "C" {
         handle: *const c_void,
         threshold: f64,
         out: *mut FfiCylinderSummary,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_extract_step_datums(
+        handle: *const c_void,
+        out: *mut FfiStepDatums,
         error: *mut FfiError,
     ) -> i32;
     pub(crate) fn dawn_cad_shape_topology(

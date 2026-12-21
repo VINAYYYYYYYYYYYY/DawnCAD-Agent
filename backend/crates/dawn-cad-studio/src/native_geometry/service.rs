@@ -154,6 +154,9 @@ pub struct ImportedView {
     pub valid: Option<bool>,
     /// Exact solid properties, when available for a valid solid.
     pub measured: Option<dawn_cad::Measurement>,
+    /// OCCT-measured cylindrical bores/bosses and major planar mounting faces,
+    /// when the import was inspected.
+    pub datums: Option<dawn_cad::StepDatums>,
 }
 
 /// Every provider-reported fact about one design, plus the display view.
@@ -1923,9 +1926,15 @@ impl NativeDesignService {
         } else {
             None
         };
+        let datums = if inspect {
+            dawn_cad::extract_step_datums(&outcome.shape).ok()
+        } else {
+            None
+        };
         Ok(ImportedView {
             valid,
             measured,
+            datums,
             mesh: outcome.mesh,
             bounds: outcome.bounds,
             solids: outcome.solids,

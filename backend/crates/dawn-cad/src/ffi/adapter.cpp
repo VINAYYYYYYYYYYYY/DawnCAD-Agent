@@ -81,6 +81,7 @@
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Dir2d.hxx>
 #include <gp_Pln.hxx>
@@ -225,6 +226,32 @@ struct DawnCadFeatureMeasurement {
 struct DawnCadCylinderSummary {
     double minimum_diameter;
     int32_t total_faces, below_threshold;
+};
+
+constexpr size_t kMaxStepCylinderDatums = 24;
+constexpr size_t kMaxStepPlaneDatums = 12;
+
+struct DawnCadCylinderDatum {
+    double origin[3];
+    double axis[3];
+    double diameter;
+    double length;
+    int32_t is_hole;
+    int32_t reserved;
+};
+
+struct DawnCadPlaneDatum {
+    double origin[3];
+    double normal[3];
+    double offset;
+    double area;
+};
+
+struct DawnCadStepDatums {
+    uint32_t cylinder_count;
+    uint32_t plane_count;
+    DawnCadCylinderDatum cylinders[kMaxStepCylinderDatums];
+    DawnCadPlaneDatum planes[kMaxStepPlaneDatums];
 };
 
 constexpr double kGeometryEpsilon = 1e-9;
@@ -590,6 +617,294 @@ int32_t impl_dawn_cad_cylinders(const void* handle, double threshold, DawnCadCyl
         return kOk;
     } catch (const Standard_Failure& failure) { set_error(error, kException, exception_class(failure)); return kException;
     } catch (...) { set_exception(error); return kException; }
+}
+
+double project_along_axis(const gp_Pnt& point, const gp_Pnt& origin, const gp_Dir& axis) {
+    return (point.X() - origin.X()) * axis.X() +
+           (point.Y() - origin.Y()) * axis.Y() +
+           (point.Z() - origin.Z()) * axis.Z();
+}
+
+int32_t impl_dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums* out,
+                                          DawnCadError* error) noexcept {
+    clear_error(error);
+    if (handle == nullptr || out == nullptr) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    std::memset(out, 0, sizeof(*out));
+    try {
+        const TopoDS_Shape& shape = *as_shape(handle);
+        if (shape.IsNull()) {
+            set_error(error, kInvalidArgument, "null shape");
+            return kInvalidArgument;
+        }
+
+        struct CylinderCandidate {
+            gp_Pnt origin;
+            gp_Dir axis;
+            double diameter;
+            double length;
+            bool is_hole;
+        };
+        struct PlaneCandidate {
+            gp_Pnt origin;
+            gp_Dir normal;
+            double offset;
+            double area;
+        };
+
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        const int total_faces = faces.Extent();
+        const int inspect_limit = std::min(total_faces, 4000);
+        std::vector<CylinderCandidate> cylinders;
+        std::vector<PlaneCandidate> planes;
+
+        for (int index = 1; index <= inspect_limit; ++index) {
+            const TopoDS_Face face = TopoDS::Face(faces(index));
+            const BRepAdaptor_Surface surface(face, Standard_True);
+
+            if (surface.GetType() == GeomAbs_Cylinder) {
+                const gp_Cylinder cyl = surface.Cylinder();
+                const double dia = cyl.Radius() * 2.0;
+                if (!std::isfinite(dia) || dia <= 0.01 || dia > 10000.0) {
+                    continue;
+                }
+                const gp_Pnt loc = cyl.Location();
+                const gp_Dir raw_dir = cyl.Axis().Direction();
+                double ax = raw_dir.X();
+                double ay = raw_dir.Y();
+                double az = raw_dir.Z();
+                if (!finite3(ax, ay, az) || !finite3(loc.X(), loc.Y(), loc.Z())) {
+                    continue;
+                }
+                if (std::abs(ax) > 1e-6) {
+                    if (ax < 0.0) { ax = -ax; ay = -ay; az = -az; }
+                } else if (std::abs(ay) > 1e-6) {
+                    if (ay < 0.0) { ax = -ax; ay = -ay; az = -az; }
+                } else if (std::abs(az) > 1e-6) {
+                    if (az < 0.0) { ax = -ax; ay = -ay; az = -az; }
+                }
+                const gp_Dir axis(ax, ay, az);
+
+                const double v_first = surface.FirstVParameter();
+                const double v_last = surface.LastVParameter();
+                if (!std::isfinite(v_first) || !std::isfinite(v_last)) {
+                    continue;
+                }
+                const double u_first = surface.FirstUParameter();
+                if (!std::isfinite(u_first)) {
+                    continue;
+                }
+                const gp_Pnt p1 = surface.Value(u_first, v_first);
+                const gp_Pnt p2 = surface.Value(u_first, v_last);
+                if (!finite3(p1.X(), p1.Y(), p1.Z()) ||
+                    !finite3(p2.X(), p2.Y(), p2.Z())) {
+                    continue;
+                }
+                const double t1 = project_along_axis(p1, loc, axis);
+                const double t2 = project_along_axis(p2, loc, axis);
+                const double t_min = std::min(t1, t2);
+                const double t_max = std::max(t1, t2);
+                const double length = t_max - t_min;
+                if (!std::isfinite(length) || length <= 1e-4) {
+                    continue;
+                }
+                const double mid_t = 0.5 * (t_min + t_max);
+                const gp_Pnt origin(loc.X() + axis.X() * mid_t,
+                                    loc.Y() + axis.Y() * mid_t,
+                                    loc.Z() + axis.Z() * mid_t);
+                if (!finite3(origin.X(), origin.Y(), origin.Z())) {
+                    continue;
+                }
+                const bool is_hole = face.Orientation() == TopAbs_REVERSED;
+
+                bool merged = false;
+                for (CylinderCandidate& existing : cylinders) {
+                    if (existing.is_hole != is_hole) {
+                        continue;
+                    }
+                    if (std::abs(existing.diameter - dia) > 0.05) {
+                        continue;
+                    }
+                    const gp_Dir& ea = existing.axis;
+                    const double dot = ea.X() * axis.X() + ea.Y() * axis.Y() +
+                                       ea.Z() * axis.Z();
+                    if (std::abs(dot) < 0.9999) {
+                        continue;
+                    }
+                    const gp_Pnt& eo = existing.origin;
+                    const double vx = origin.X() - eo.X();
+                    const double vy = origin.Y() - eo.Y();
+                    const double vz = origin.Z() - eo.Z();
+                    const double along = vx * ea.X() + vy * ea.Y() + vz * ea.Z();
+                    const double px = vx - along * ea.X();
+                    const double py = vy - along * ea.Y();
+                    const double pz = vz - along * ea.Z();
+                    if (std::sqrt(px * px + py * py + pz * pz) > 0.05) {
+                        continue;
+                    }
+                    const double half = existing.length * 0.5;
+                    const double n1 = project_along_axis(p1, eo, ea);
+                    const double n2 = project_along_axis(p2, eo, ea);
+                    const double n_min = std::min(n1, n2);
+                    const double n_max = std::max(n1, n2);
+                    const double gap = std::max(n_min, -half) - std::min(n_max, half);
+                    if (gap > 0.1) {
+                        continue;
+                    }
+                    const double union_lo = std::min(n_min, -half);
+                    const double union_hi = std::max(n_max, half);
+                    const double new_length = union_hi - union_lo;
+                    const double new_mid = 0.5 * (union_lo + union_hi);
+                    existing.origin.SetCoord(eo.X() + ea.X() * new_mid,
+                                             eo.Y() + ea.Y() * new_mid,
+                                             eo.Z() + ea.Z() * new_mid);
+                    existing.length = new_length;
+                    merged = true;
+                    break;
+                }
+                if (!merged) {
+                    cylinders.push_back({origin, axis, dia, length, is_hole});
+                }
+            } else if (surface.GetType() == GeomAbs_Plane) {
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(face, props, Standard_False, Standard_False);
+                const double area = props.Mass();
+                if (!std::isfinite(area) || area < 1.0) {
+                    continue;
+                }
+                gp_Dir normal = surface.Plane().Axis().Direction();
+                if (face.Orientation() == TopAbs_REVERSED) {
+                    normal.Reverse();
+                }
+                if (!finite3(normal.X(), normal.Y(), normal.Z())) {
+                    continue;
+                }
+                const gp_Pnt centroid = props.CentreOfMass();
+                if (!finite3(centroid.X(), centroid.Y(), centroid.Z())) {
+                    continue;
+                }
+                const double offset = centroid.X() * normal.X() +
+                                      centroid.Y() * normal.Y() +
+                                      centroid.Z() * normal.Z();
+                if (!std::isfinite(offset)) {
+                    continue;
+                }
+
+                bool merged = false;
+                for (PlaneCandidate& existing : planes) {
+                    const gp_Dir& en = existing.normal;
+                    const double dot = en.X() * normal.X() + en.Y() * normal.Y() +
+                                       en.Z() * normal.Z();
+                    if (dot < 0.9999) {
+                        continue;
+                    }
+                    if (std::abs(existing.offset - offset) > 0.05) {
+                        continue;
+                    }
+                    const double total = existing.area + area;
+                    if (total <= 0.0 || !std::isfinite(total)) {
+                        continue;
+                    }
+                    const double cx = (existing.origin.X() * existing.area +
+                                       centroid.X() * area) / total;
+                    const double cy = (existing.origin.Y() * existing.area +
+                                       centroid.Y() * area) / total;
+                    const double cz = (existing.origin.Z() * existing.area +
+                                       centroid.Z() * area) / total;
+                    existing.origin.SetCoord(cx, cy, cz);
+                    existing.area = total;
+                    existing.offset = cx * en.X() + cy * en.Y() + cz * en.Z();
+                    merged = true;
+                    break;
+                }
+                if (!merged) {
+                    planes.push_back({centroid, normal, offset, area});
+                }
+            }
+        }
+
+        std::sort(cylinders.begin(), cylinders.end(),
+                  [](const CylinderCandidate& a, const CylinderCandidate& b) {
+                      if (a.is_hole != b.is_hole) {
+                          return a.is_hole > b.is_hole;
+                      }
+                      if (a.diameter != b.diameter) {
+                          return a.diameter < b.diameter;
+                      }
+                      if (a.origin.X() != b.origin.X()) {
+                          return a.origin.X() < b.origin.X();
+                      }
+                      if (a.origin.Y() != b.origin.Y()) {
+                          return a.origin.Y() < b.origin.Y();
+                      }
+                      if (a.origin.Z() != b.origin.Z()) {
+                          return a.origin.Z() < b.origin.Z();
+                      }
+                      return a.length < b.length;
+                  });
+        std::sort(planes.begin(), planes.end(),
+                  [](const PlaneCandidate& a, const PlaneCandidate& b) {
+                      if (a.area != b.area) {
+                          return a.area > b.area;
+                      }
+                      if (a.offset != b.offset) {
+                          return a.offset < b.offset;
+                      }
+                      if (a.normal.X() != b.normal.X()) {
+                          return a.normal.X() < b.normal.X();
+                      }
+                      if (a.normal.Y() != b.normal.Y()) {
+                          return a.normal.Y() < b.normal.Y();
+                      }
+                      return a.normal.Z() < b.normal.Z();
+                  });
+
+        const size_t cylinder_count =
+            std::min(cylinders.size(), kMaxStepCylinderDatums);
+        out->cylinder_count = static_cast<uint32_t>(cylinder_count);
+        for (size_t i = 0; i < cylinder_count; ++i) {
+            const CylinderCandidate& source = cylinders[i];
+            DawnCadCylinderDatum& target = out->cylinders[i];
+            target.origin[0] = source.origin.X();
+            target.origin[1] = source.origin.Y();
+            target.origin[2] = source.origin.Z();
+            target.axis[0] = source.axis.X();
+            target.axis[1] = source.axis.Y();
+            target.axis[2] = source.axis.Z();
+            target.diameter = source.diameter;
+            target.length = source.length;
+            target.is_hole = source.is_hole ? 1 : 0;
+            target.reserved = 0;
+        }
+
+        const size_t plane_count = std::min(planes.size(), kMaxStepPlaneDatums);
+        out->plane_count = static_cast<uint32_t>(plane_count);
+        for (size_t i = 0; i < plane_count; ++i) {
+            const PlaneCandidate& source = planes[i];
+            DawnCadPlaneDatum& target = out->planes[i];
+            target.origin[0] = source.origin.X();
+            target.origin[1] = source.origin.Y();
+            target.origin[2] = source.origin.Z();
+            target.normal[0] = source.normal.X();
+            target.normal[1] = source.normal.Y();
+            target.normal[2] = source.normal.Z();
+            target.offset = source.offset;
+            target.area = source.area;
+        }
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
 }
 
 int32_t impl_dawn_cad_shape_measure(const void* handle, DawnCadMeasurement* out,
@@ -2322,6 +2637,10 @@ int32_t dawn_cad_feature_at(const void* handle, double x, double y, double z, Da
 }
 int32_t dawn_cad_cylinders(const void* handle, double threshold, DawnCadCylinderSummary* out, DawnCadError* error) noexcept {
     return impl_dawn_cad_cylinders(handle, threshold, out, error);
+}
+int32_t dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums* out,
+                                     DawnCadError* error) noexcept {
+    return impl_dawn_cad_extract_step_datums(handle, out, error);
 }
 int32_t dawn_cad_shape_measure(const void* handle, DawnCadMeasurement* out,
                            DawnCadError* error) noexcept {

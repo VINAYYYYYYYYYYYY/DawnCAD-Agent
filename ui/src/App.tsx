@@ -1041,6 +1041,8 @@ export default function App() {
         max[2] - min[2],
       ];
       const size = result.size_mm ?? computedSize;
+      const cylinders = result.datums?.cylinders.slice(0, 24) ?? [];
+      const planes = result.datums?.planes.slice(0, 12) ?? [];
       useRouting.getState().setReferenceStep(targetConversationId, {
         filename,
         min_mm: [min[0], min[1], min[2]],
@@ -1050,6 +1052,8 @@ export default function App() {
         volume_mm3: result.volume_mm3 ?? null,
         solids: result.solids,
         notes: null,
+        ...(cylinders.length > 0 ? { cylinders } : {}),
+        ...(planes.length > 0 ? { planes } : {}),
       });
     } catch (error) {
       if (attachRequestToken.current !== token) return;

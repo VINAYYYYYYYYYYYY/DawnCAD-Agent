@@ -380,6 +380,13 @@ impl KernelError {
         }
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn unavailable() -> Self {
+        Self {
+            class_name: "unavailable".to_owned(),
+        }
+    }
+
     /// The bounded OpenCascade/std exception class name.
     pub fn class_name(&self) -> &str {
         &self.class_name

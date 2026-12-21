@@ -335,6 +335,24 @@ export function PromptComposer({
             <span className="chat-ref-step__solids">
               {referenceStep.solids} {referenceStep.solids === 1 ? 'solid' : 'solids'}
             </span>
+            {(() => {
+              const cylinders = referenceStep.cylinders ?? [];
+              const planes = referenceStep.planes ?? [];
+              if (cylinders.length === 0 && planes.length === 0) return null;
+              const holes = cylinders.filter((cylinder) => cylinder.is_hole).length;
+              const bosses = cylinders.length - holes;
+              const parts: string[] = [];
+              if (holes > 0) parts.push(`${holes} ${holes === 1 ? 'bore' : 'bores'}`);
+              if (bosses > 0) parts.push(`${bosses} ${bosses === 1 ? 'boss' : 'bosses'}`);
+              if (planes.length > 0) {
+                parts.push(`${planes.length} ${planes.length === 1 ? 'face' : 'faces'}`);
+              }
+              return (
+                <span className="chat-ref-step__solids chat-ref-step__datums">
+                  · {parts.join(', ')}
+                </span>
+              );
+            })()}
             <button
               type="button"
               className="chat-ref-step__clear"

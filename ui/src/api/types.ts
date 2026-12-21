@@ -232,6 +232,26 @@ export interface ChatHistoryMessage {
 
 export type ReasoningEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
 
+export interface ReferenceStepCylinder {
+  origin_mm: [number, number, number];
+  axis: [number, number, number];
+  diameter_mm: number;
+  length_mm: number;
+  is_hole: boolean;
+}
+
+export interface ReferenceStepPlane {
+  origin_mm: [number, number, number];
+  normal: [number, number, number];
+  offset_mm: number;
+  area_mm2: number;
+}
+
+export interface ImportStepDatums {
+  cylinders: ReferenceStepCylinder[];
+  planes: ReferenceStepPlane[];
+}
+
 export interface ReferenceStepContext {
   filename: string;
   min_mm: [number, number, number];
@@ -241,6 +261,8 @@ export interface ReferenceStepContext {
   volume_mm3?: number | null | undefined;
   solids: number;
   notes?: string | null | undefined;
+  cylinders?: ReferenceStepCylinder[] | undefined;
+  planes?: ReferenceStepPlane[] | undefined;
 }
 
 /** Measured CalculiX + Gmsh FEA feedback attached to a chat turn. */
@@ -559,6 +581,7 @@ export interface ImportResponse {
   min_mm?: [number, number, number] | null | undefined;
   max_mm?: [number, number, number] | null | undefined;
   size_mm?: [number, number, number] | null | undefined;
+  datums?: ImportStepDatums | undefined;
   warnings: string[];
 }
 

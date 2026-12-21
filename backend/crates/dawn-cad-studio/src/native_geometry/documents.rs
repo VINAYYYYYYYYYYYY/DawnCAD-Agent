@@ -304,6 +304,37 @@ pub fn import_document(view: &ImportedView, step_sha256: &str) -> Value {
             .as_ref()
             .map_or(Value::Null, |m| float_array(m.centroid_mm)),
     );
+    if let Some(datums) = view.datums.as_ref() {
+        let cylinders = datums
+            .cylinders
+            .iter()
+            .map(|cylinder| {
+                let mut entry = Map::new();
+                entry.insert("origin_mm".to_owned(), float_array(cylinder.origin_mm));
+                entry.insert("axis".to_owned(), float_array(cylinder.axis));
+                entry.insert("diameter_mm".to_owned(), float(cylinder.diameter_mm));
+                entry.insert("length_mm".to_owned(), float(cylinder.length_mm));
+                entry.insert("is_hole".to_owned(), Value::Bool(cylinder.is_hole));
+                Value::Object(entry)
+            })
+            .collect();
+        let planes = datums
+            .planes
+            .iter()
+            .map(|plane| {
+                let mut entry = Map::new();
+                entry.insert("origin_mm".to_owned(), float_array(plane.origin_mm));
+                entry.insert("normal".to_owned(), float_array(plane.normal));
+                entry.insert("offset_mm".to_owned(), float(plane.offset_mm));
+                entry.insert("area_mm2".to_owned(), float(plane.area_mm2));
+                Value::Object(entry)
+            })
+            .collect();
+        let mut datums_map = Map::new();
+        datums_map.insert("cylinders".to_owned(), Value::Array(cylinders));
+        datums_map.insert("planes".to_owned(), Value::Array(planes));
+        map.insert("datums".to_owned(), Value::Object(datums_map));
+    }
     map.insert(
         "warnings".to_owned(),
         Value::Array(
