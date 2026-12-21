@@ -15,7 +15,7 @@
 
 .chat-header {
   flex: none;
-  border-bottom: 0;
+  border-bottom: 1px solid var(--divider);
   background: transparent;
 }
 
@@ -1231,9 +1231,9 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: 14px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--surface-composer) 62%, var(--surface-content));
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-md);
+  background: transparent;
   box-shadow: none;
   text-align: left;
   animation: chat-suggestion-in 280ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -1267,7 +1267,8 @@
 }
 
 .chat-suggestion:hover {
-  background: var(--surface-user-bubble);
+  border-color: var(--accent);
+  background: var(--accent-tint);
   transform: translateY(-2px);
 }
 
@@ -1306,7 +1307,7 @@
 }
 
 .chat-suggestion:hover .chat-suggestion__arrow {
-  color: var(--text-primary);
+  color: var(--accent);
   transform: translate(2px, -2px);
 }
 
