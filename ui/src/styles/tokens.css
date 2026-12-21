@@ -99,19 +99,19 @@
   --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-/* Last Light — precision obsidian dark studio theme. */
+/* Last Light — true AMOLED pitch-black dark studio theme (zero blue-grey cast). */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --sheet: #111317;
-  --margin: #16191f;
-  --panel: #090a0d;
-  --card: #1b1f27;
-  --ink: #f3f4f6;
-  --construction: #9aa3b2;
-  --hairline: #232832;
-  --grid-major: #232833;
-  --grid-minor: #191d25;
+  --sheet: #000000;
+  --margin: #050505;
+  --panel: #000000;
+  --card: #0d0d0d;
+  --ink: #f5f5f5;
+  --construction: #9e9e9e;
+  --hairline: #1a1a1a;
+  --grid-major: #1a1a1a;
+  --grid-minor: #101010;
   --redline: #ea5b43;
   --redline-ink: #f47b32;
   --prussian: #65b4cf;
@@ -119,56 +119,56 @@
   --sunrise-strong: #ff9458;
   --amber: #eab348;
   --stamp: #2dd49a;
-  --boxwood: #1c212a;
-  --boxwood-border: #2e3542;
+  --boxwood: #0e0e0e;
+  --boxwood-border: #222222;
   --error: #f87171;
-  --backdrop: rgba(0, 0, 0, 0.72);
+  --backdrop: rgba(0, 0, 0, 0.8);
   --focus-ring: #f07c3e;
 
-  /* Dedicated surface roles for clear panel-to-panel contrast */
-  --surface-statusbar: #07080a;
-  --surface-viewport: #0c0e12;
-  --surface-composer: #161a22;
-  --surface-input: #14171d;
-  --surface-input-recessed: #12151b;
-  --surface-user-bubble: #1c212a;
-  --surface-sidebar-active: #161a22;
-  --surface-result-header: #13161c;
-  --surface-pill-track: #0e1015;
-  --border-composer: #2c3340;
-  --text-on-accent-solid: #090a0d;
+  /* Dedicated AMOLED surface roles — pure neutral blacks with subtle tonal lift */
+  --surface-statusbar: #000000;
+  --surface-viewport: #000000;
+  --surface-composer: #0a0a0a;
+  --surface-input: #080808;
+  --surface-input-recessed: #050505;
+  --surface-user-bubble: #121212;
+  --surface-sidebar-active: #111111;
+  --surface-result-header: #050505;
+  --surface-pill-track: #050505;
+  --border-composer: #1f1f1f;
+  --text-on-accent-solid: #000000;
 
-  --drafting-pencil-face: #232832;
-  --drafting-pencil-shade: #2e3542;
+  --drafting-pencil-face: #181818;
+  --drafting-pencil-shade: #242424;
   --drafting-clay-face: #c46134;
   --drafting-clay-shade: #964420;
-  --drafting-hatch: #f3f4f6;
+  --drafting-hatch: #f5f5f5;
 
   --mark-horizon: #65b4cf;
   --mark-horizon-low: #336c80;
 
-  --row-hover: rgba(255, 255, 255, 0.045);
-  --row-selected: rgba(255, 255, 255, 0.08);
-  --accent-ring: rgba(240, 124, 62, 0.22);
-  --dot-grid: rgba(255, 255, 255, 0.07);
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --row-selected: rgba(255, 255, 255, 0.09);
+  --accent-ring: rgba(240, 124, 62, 0.24);
+  --dot-grid: rgba(255, 255, 255, 0.075);
 
   /* Dark-mode specular highlights + deep ambient elevation */
-  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-composer:
-    0 14px 36px -8px rgba(0, 0, 0, 0.62),
-    0 2px 8px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    0 14px 36px -8px rgba(0, 0, 0, 0.8),
+    0 2px 8px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-popover:
-    0 12px 32px -4px rgba(0, 0, 0, 0.58),
-    0 4px 10px rgba(0, 0, 0, 0.38),
+    0 12px 32px -4px rgba(0, 0, 0, 0.78),
+    0 4px 10px rgba(0, 0, 0, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-modal:
-    0 28px 72px -12px rgba(0, 0, 0, 0.74),
-    0 10px 28px -6px rgba(0, 0, 0, 0.5),
+    0 28px 72px -12px rgba(0, 0, 0, 0.88),
+    0 10px 28px -6px rgba(0, 0, 0, 0.68),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --shadow-toast:
-    0 12px 32px -6px rgba(0, 0, 0, 0.6),
+    0 12px 32px -6px rgba(0, 0, 0, 0.78),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
@@ -324,9 +324,9 @@
  * panel reads as one continuous surface hierarchy.
  */
 :root[data-theme='dark'] {
-  --surface-result: #14171d;
-  --surface-popover: #181c24;
-  --text-muted: #6b7485;
+  --surface-result: #060606;
+  --surface-popover: #0f0f0f;
+  --text-muted: #6e6e6e;
   --dot-grid: color-mix(in srgb, var(--hairline) 78%, transparent);
 }
 
