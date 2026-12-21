@@ -32,6 +32,11 @@ describe('stylesheet colour discipline', () => {
     expect(cssFiles.some((file) => basename(file) === 'tokens.css')).toBe(true);
   });
 
+  it('does not use display: revert in layout.css', () => {
+    const css = stripComments(readFileSync(join(srcRoot, 'styles/layout.css'), 'utf8'));
+    expect(css).not.toMatch(/display\s*:\s*revert\b/);
+  });
+
   it.each(cssFiles.filter((file) => basename(file) !== 'tokens.css'))(
     '%s contains no raw colour',
     (file) => {

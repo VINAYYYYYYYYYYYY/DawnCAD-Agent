@@ -94,7 +94,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 18px;
+  height: 20px;
   padding: 0 var(--space-1);
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
@@ -386,11 +386,12 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  overflow: hidden;
 }
 
 .conversation-row__title {
+  flex: 1 1 auto;
   min-width: 0;
-  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1145,55 +1146,12 @@
     box-shadow: var(--shadow-modal);
   }
 
-  .app-body[data-sidebar='expanded'] .sidebar__wordmark,
-  .app-body[data-sidebar='expanded'] .sidebar__search,
-  .app-body[data-sidebar='expanded'] .sidebar__nav-label,
-  .app-body[data-sidebar='expanded'] .sidebar__theme-label,
-  .app-body[data-sidebar='expanded'] .sidebar__group-title,
-  .app-body[data-sidebar='expanded'] .conversation-row__main,
-  .app-body[data-sidebar='expanded'] .conversation-row__badges,
-  .app-body[data-sidebar='expanded'] .conversation-row__menu,
-  .app-body[data-sidebar='expanded'] .sidebar__new-chat span:not(.sidebar__nav-icon),
-  .app-body[data-sidebar='expanded'] .sidebar__result-count,
-  .app-body[data-sidebar='expanded'] .sidebar__palette-hint,
-  .app-body[data-sidebar='expanded'] .sidebar__header .app-mark {
-    display: revert;
-  }
-
   .app-body[data-sidebar='expanded'] .sidebar__list {
     visibility: visible;
   }
 
-  .app-body[data-sidebar='expanded'] .sidebar__header {
-    justify-content: flex-start;
-    gap: var(--space-3);
-    padding: 0 var(--space-4);
-  }
-
   .app-body[data-sidebar='expanded'] .sidebar__controls {
-    align-items: stretch;
-    padding: 0 var(--space-4) var(--space-4);
-  }
-
-  .app-body[data-sidebar='expanded'] .sidebar__new-chat {
-    width: 100%;
-    justify-content: space-between;
-    padding: 0 var(--space-3);
-  }
-
-  .app-body[data-sidebar='expanded'] .sidebar__footer {
-    padding: var(--space-3);
-  }
-
-  .app-body[data-sidebar='expanded'] .sidebar__divider {
-    margin: var(--space-2) calc(-1 * var(--space-3));
-  }
-
-  .app-body[data-sidebar='expanded'] .sidebar__nav-row {
-    justify-content: flex-start;
-    width: 100%;
-    margin-inline: 0;
-    padding: 0 var(--space-3);
+    padding-top: var(--space-2);
   }
 
   .app-body[data-panel='open'] {
