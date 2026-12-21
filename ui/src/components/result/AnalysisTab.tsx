@@ -30,6 +30,8 @@ const MATERIALS = [
   'Ti-6Al-4V',
   'PLA',
   'PETG',
+  'ABS',
+  'PA12',
   'POM',
 ] as const;
 
@@ -180,6 +182,7 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
       : null;
 
   async function runAnalysisNow(): Promise<void> {
+    if (running) return;
     if (facesCollide) {
       setRunError('Fixed face and load face must differ.');
       return;

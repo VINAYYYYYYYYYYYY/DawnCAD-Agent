@@ -919,7 +919,7 @@ export function parseChatResponse(value: unknown): ChatResponse {
     ...(record.clarification === undefined || record.clarification === null
       ? {}
       : { clarification: parseClarification(record.clarification, `${path}.clarification`) }),
-    ...(record.calculations === undefined
+    ...(record.calculations === undefined || record.calculations === null
       ? {}
       : {
           calculations: asArray(record.calculations, `${path}.calculations`).map((entry, index) =>

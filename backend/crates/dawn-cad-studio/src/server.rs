@@ -1489,7 +1489,7 @@ async fn route(
         RouteKind::Health => health(&state).await,
         RouteKind::Integrations => integrations_response(),
         RouteKind::Providers => providers_response(&state).await,
-        RouteKind::ProvidersAnalysis => analysis_providers_response(),
+        RouteKind::ProvidersAnalysis => analysis_providers_response().await,
         RouteKind::ProviderModels => provider_models_route(&state, design_id, query).await,
         RouteKind::Settings => {
             if *method == Method::GET {
@@ -2989,12 +2989,13 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                         )
                         .await
                     } else {
-                        chat_design::part_revision_turn(
+                        chat_design::part_revision_turn_with_context(
                             backend.as_ref(),
                             &request.prompt,
                             request.cad_provider.as_deref(),
                             base,
                             parts,
+                            request.reference_step.as_ref(),
                             call,
                         )
                         .await
@@ -3272,8 +3273,8 @@ fn validate_calc(
     })
 }
 
-fn analysis_providers_response() -> OutResponse {
-    let solvers = crate::analysis::probe_analysis_solvers();
+async fn analysis_providers_response() -> OutResponse {
+    let solvers = crate::analysis::probe_analysis_solvers().await;
     match serde_json::to_vec(&serde_json::json!({ "solvers": solvers })) {
         Ok(body) => OutResponse::json(StatusCode::OK, body),
         Err(_) => internal_error(),
@@ -3304,10 +3305,26 @@ fn validate_analyze_request(
     Ok(request)
 }
 
+/// The at-most-two concurrent local FEA solves shared by the process.
+static ANALYSIS_SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> =
+    std::sync::OnceLock::new();
+
+fn analysis_semaphore() -> &'static tokio::sync::Semaphore {
+    ANALYSIS_SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(2))
+}
+
 async fn analyze_route(
     state: &State,
     request: crate::analysis::AnalysisRunRequest,
 ) -> OutResponse {
+    let Ok(_permit) = analysis_semaphore().try_acquire() else {
+        return sorted(FlatError::new(
+            429,
+            "analysis_busy",
+            "another FEA solve is already running; wait for it to finish and retry",
+            vec!["at most two local FEA solves can run at once".to_owned()],
+        ));
+    };
     let Some(backend) = state.backend.as_ref() else {
         return geometry_unavailable("no geometry worker is attached to this studio");
     };

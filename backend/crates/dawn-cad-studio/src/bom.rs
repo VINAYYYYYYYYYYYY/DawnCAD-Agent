@@ -744,6 +744,19 @@ fn evaluate_clearance(
     datum_b: &InterfaceDatum,
     offset_mm: f64,
 ) -> (&'static str, String) {
+    if let (Some(axis_a), Some(axis_b)) = (datum_a.axis, datum_b.axis) {
+        if let (Some(normal_a), Some(normal_b)) = (unit(axis_a), unit(axis_b)) {
+            if norm(cross(normal_a, normal_b)) > AXIS_TOLERANCE {
+                return (
+                    "unresolved",
+                    format!(
+                        "clearance datum normals are not parallel (datum '{}' and datum '{}')",
+                        datum_a.id, datum_b.id
+                    ),
+                );
+            }
+        }
+    }
     let delta = subtract(datum_b.origin_mm, datum_a.origin_mm);
     let gap = match datum_a.axis.and_then(unit) {
         Some(axis) => dot(delta, axis),
@@ -1175,6 +1188,36 @@ mod tests {
         bom.parts[1].interfaces[0].diameter_mm = Some(10.0);
         evaluate_mates(&mut bom);
         assert_eq!(bom.mates[0].status, "clash");
+    }
+
+    #[test]
+    fn clearance_requires_parallel_datum_normals() {
+        let mut bom = AssemblyBom::default();
+        sync_bom_from_script(&mut bom, &two_part_script(0.0, 5.0), &design("a", None));
+        bom.parts[1]
+            .interfaces
+            .iter_mut()
+            .find(|datum| datum.id == "bottom_face")
+            .unwrap()
+            .axis = Some([0.0, 1.0, 0.0]);
+        add_mate(
+            &mut bom,
+            MateConstraint {
+                id: "clearance-skew".to_owned(),
+                kind: MateKind::Clearance,
+                part_a: "base".to_owned(),
+                datum_a: "top_face".to_owned(),
+                part_b: "cap".to_owned(),
+                datum_b: "bottom_face".to_owned(),
+                offset_mm: 0.0,
+                status: String::new(),
+                detail: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(bom.mates[0].status, "unresolved");
+        let detail = bom.mates[0].detail.as_deref().unwrap();
+        assert!(detail.contains("not parallel"), "{detail}");
     }
 
     #[test]

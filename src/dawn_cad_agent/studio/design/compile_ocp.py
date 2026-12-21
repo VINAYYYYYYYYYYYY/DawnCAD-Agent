@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from OCP.Bnd import Bnd_Box  # type: ignore[import-untyped]
-from OCP.BRep import BRep_Builder  # type: ignore[import-untyped]
+from OCP.BRep import BRep_Builder, BRep_Tool  # type: ignore[import-untyped]
 from OCP.BRepAlgoAPI import (  # type: ignore[import-untyped]
     BRepAlgoAPI_Common,
     BRepAlgoAPI_Cut,
@@ -75,8 +75,11 @@ from OCP.gp import (  # type: ignore[import-untyped]
     gp_Vec,
 )
 from OCP.GProp import GProp_GProps  # type: ignore[import-untyped]
+from OCP.collections import (  # type: ignore[import-untyped]
+    IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher,
+)
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_SOLID  # type: ignore[import-untyped]
-from OCP.TopExp import TopExp_Explorer  # type: ignore[import-untyped]
+from OCP.TopExp import TopExp, TopExp_Explorer  # type: ignore[import-untyped]
 from OCP.TopoDS import (  # type: ignore[import-untyped]
     TopoDS,
     TopoDS_Compound,
@@ -952,6 +955,19 @@ def boolean_common(
     return result
 
 
+def _unique_edges(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """Return every non-degenerated edge of ``shape`` exactly once."""
+    edge_map = IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
+    TopExp.MapShapes_s(shape, TopAbs_EDGE, edge_map)
+    edges: list[TopoDS_Shape] = []
+    for index in range(1, edge_map.Extent() + 1):
+        edge = TopoDS.Edge(edge_map.FindKey(index))
+        if BRep_Tool.Degenerated_s(edge):
+            continue
+        edges.append(edge)
+    return edges
+
+
 def fillet_all_edges(
     shape: TopoDS_Shape,
     radius: float,
@@ -961,13 +977,10 @@ def fillet_all_edges(
     if not math.isfinite(radius) or radius <= 0.0:
         raise ConstructionError("the fillet radius must be a positive finite number")
     fillet = BRepFilletAPI_MakeFillet(shape)
-    edge_count = 0
-    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
-    while explorer.More():
-        fillet.Add(radius, TopoDS.Edge(explorer.Current()))
-        edge_count += 1
-        explorer.Next()
-    if edge_count == 0:
+    edges = _unique_edges(shape)
+    for edge in edges:
+        fillet.Add(radius, edge)
+    if not edges:
         raise ConstructionError(f"the geometry kernel found no edges to fillet on {label}")
     fillet.Build()
     if not fillet.IsDone():
@@ -987,25 +1000,20 @@ def _chamfer_all_edges(
     if not math.isfinite(distance) or distance <= 0.0:
         raise ConstructionError("the chamfer distance must be a positive finite number")
     chamfer = BRepFilletAPI_MakeChamfer(shape)
-    edge_count = 0
-    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
-    while explorer.More():
-        chamfer.Add(distance, TopoDS.Edge(explorer.Current()))
-        edge_count += 1
-        explorer.Next()
-    if edge_count == 0:
+    edges = _unique_edges(shape)
+    for edge in edges:
+        chamfer.Add(distance, edge)
+    if not edges:
         raise ConstructionError(
-            f"the geometry kernel found no edges to chamfer on {component_name!r}"
+            f"the geometry kernel found no edges to chamfer on {component_name}"
         )
     chamfer.Build()
     if not chamfer.IsDone():
-        raise ConstructionError(
-            f"the geometry kernel could not chamfer {component_name!r}"
-        )
+        raise ConstructionError(f"the geometry kernel could not chamfer {component_name}")
     result: TopoDS_Shape = chamfer.Shape()
     if result.IsNull():
         raise ConstructionError(
-            f"the geometry kernel produced an empty chamfer for {component_name!r}"
+            f"the geometry kernel produced an empty chamfer for {component_name}"
         )
     return result
 

@@ -1,6 +1,6 @@
 import { Lock, Trash2, Unlock } from 'lucide-react';
 import type { FormEvent } from 'react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type {
   BomPart,
@@ -32,6 +32,8 @@ const MATERIALS: readonly string[] = [
   'Ti-6Al-4V',
   'PLA',
   'PETG',
+  'ABS',
+  'PA12',
   'POM',
 ];
 
@@ -60,21 +62,45 @@ export interface BomPanelProps {
   onRevisePart?: ((part: string) => void) | undefined;
 }
 
-function preferredDatum(part: BomPart | undefined, kind: MateKind): string {
+interface DatumOption {
+  id: string;
+  label: string;
+}
+
+function datumOptions(part: BomPart | undefined): DatumOption[] {
+  const interfaces = part?.interfaces ?? [];
+  if (interfaces.length === 0) return [{ id: 'center_axis', label: 'center_axis' }];
+  return interfaces.map((datum) => ({
+    id: datum.id,
+    label: datum.name || datum.id,
+  }));
+}
+
+function defaultDatum(part: BomPart | undefined, kind: MateKind, role: 'a' | 'b'): string {
   const interfaces = part?.interfaces ?? [];
   if (interfaces.length === 0) return 'center_axis';
-  const wantedKind = kind === 'coaxial' ? 'axis' : kind === 'bolt_align' ? 'bolt_pattern' : 'plane';
-  const preferred =
-    interfaces.find((datum) => datum.kind === wantedKind) ??
-    interfaces.find((datum) =>
-      kind === 'coaxial'
-        ? /axis/i.test(datum.name)
-        : kind === 'bolt_align'
-          ? /bolt/i.test(datum.name)
-          : /face|plane/i.test(datum.name),
-    ) ??
-    interfaces[0];
-  return preferred?.id ?? 'center_axis';
+  if (kind === 'coaxial') {
+    return (
+      interfaces.find((datum) => datum.id === 'center_axis')?.id ??
+      interfaces.find((datum) => datum.kind === 'axis')?.id ??
+      interfaces.find((datum) => /axis/i.test(datum.name))?.id ??
+      'center_axis'
+    );
+  }
+  if (kind === 'bolt_align') {
+    return (
+      interfaces.find((datum) => datum.kind === 'bolt_pattern')?.id ??
+      interfaces.find((datum) => /bolt/i.test(datum.name))?.id ??
+      'center_axis'
+    );
+  }
+  const preferredId = role === 'a' ? 'top_face' : 'bottom_face';
+  return (
+    interfaces.find((datum) => datum.id === preferredId)?.id ??
+    interfaces.find((datum) => datum.kind === 'plane')?.id ??
+    interfaces.find((datum) => /face|plane/i.test(datum.name))?.id ??
+    'center_axis'
+  );
 }
 
 function totalMassLabel(parts: readonly BomPart[]): string {
@@ -107,15 +133,18 @@ export function BomPanel({
   const [mateKind, setMateKind] = useState<MateKind>('coaxial');
   const [matePartA, setMatePartA] = useState('');
   const [matePartB, setMatePartB] = useState('');
+  const [mateDatumA, setMateDatumA] = useState('');
+  const [mateDatumB, setMateDatumB] = useState('');
   const [mateOffset, setMateOffset] = useState('0');
 
+  const workspaceKey = snapshot?.id ?? workspaceId ?? null;
   const base = snapshot !== undefined ? snapshot : stored;
   const active =
     base !== null && base !== undefined
       ? latest && latest.id === base.id && latest.revision > base.revision
         ? latest
         : base
-      : snapshot === undefined
+      : workspaceKey !== null && latest && latest.id === workspaceKey
         ? latest
         : null;
 
@@ -141,8 +170,49 @@ export function BomPanel({
     return name && parts.some((part) => part.name === name) ? name : null;
   }, [selection, resolvedDesignId, partNames, parts]);
 
-  const effectivePartA = matePartA || parts[0]?.name || '';
-  const effectivePartB = matePartB || parts.find((part) => part.name !== effectivePartA)?.name || parts[0]?.name || '';
+  const effectivePartA =
+    (matePartA && parts.some((part) => part.name === matePartA) ? matePartA : '') ||
+    parts[0]?.name ||
+    '';
+  const effectivePartB =
+    (matePartB && parts.some((part) => part.name === matePartB) ? matePartB : '') ||
+    parts.find((part) => part.name !== effectivePartA)?.name ||
+    parts[0]?.name ||
+    '';
+  const partA = parts.find((part) => part.name === effectivePartA);
+  const partB = parts.find((part) => part.name === effectivePartB);
+  const datumOptionsA = datumOptions(partA);
+  const datumOptionsB = datumOptions(partB);
+  const defaultDatumA = defaultDatum(partA, mateKind, 'a');
+  const defaultDatumB = defaultDatum(partB, mateKind, 'b');
+  const effectiveDatumA = datumOptionsA.some((option) => option.id === mateDatumA)
+    ? mateDatumA
+    : defaultDatumA;
+  const effectiveDatumB = datumOptionsB.some((option) => option.id === mateDatumB)
+    ? mateDatumB
+    : defaultDatumB;
+
+  const activeWorkspaceId = active?.id ?? null;
+  useEffect(() => {
+    setMatePartA('');
+    setMatePartB('');
+    setMateDatumA('');
+    setMateDatumB('');
+    setAddingMate(false);
+    setError(null);
+  }, [activeWorkspaceId]);
+
+  const interfacesKeyA = (partA?.interfaces ?? [])
+    .map((datum) => `${datum.id}:${datum.kind}:${datum.name}`)
+    .join('|');
+  const interfacesKeyB = (partB?.interfaces ?? [])
+    .map((datum) => `${datum.id}:${datum.kind}:${datum.name}`)
+    .join('|');
+  useEffect(() => {
+    if (parts.length < 2) return;
+    setMateDatumA(defaultDatum(partA, mateKind, 'a'));
+    setMateDatumB(defaultDatum(partB, mateKind, 'b'));
+  }, [mateKind, effectivePartA, effectivePartB, interfacesKeyA, interfacesKeyB]);
 
   if (!bom || parts.length === 0) return null;
 
@@ -208,20 +278,20 @@ export function BomPanel({
       setError('Enter a finite mate offset in millimetres.');
       return;
     }
-    const partA = parts.find((part) => part.name === effectivePartA);
-    const partB = parts.find((part) => part.name === effectivePartB);
     const mate: MateInput = {
       kind: mateKind,
       part_a: effectivePartA,
-      datum_a: preferredDatum(partA, mateKind),
+      datum_a: effectiveDatumA,
       part_b: effectivePartB,
-      datum_b: preferredDatum(partB, mateKind),
+      datum_b: effectiveDatumB,
       offset_mm: offset,
     };
     const saved = await commit((current) => addWorkspaceMate(current, mate));
     if (saved) {
       setAddingMate(false);
       setMateOffset('0');
+      setMateDatumA('');
+      setMateDatumB('');
     }
   }
 
@@ -426,6 +496,21 @@ export function BomPanel({
                   </select>
                 </label>
                 <label className="bom-mates__field">
+                  <span>Datum A</span>
+                  <select
+                    aria-label="Datum A"
+                    value={effectiveDatumA}
+                    disabled={busy}
+                    onChange={(event) => setMateDatumA(event.target.value)}
+                  >
+                    {datumOptionsA.map((datum) => (
+                      <option key={datum.id} value={datum.id}>
+                        {datum.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="bom-mates__field">
                   <span>Part B</span>
                   <select
                     aria-label="Part B"
@@ -436,6 +521,21 @@ export function BomPanel({
                     {parts.map((part) => (
                       <option key={part.name} value={part.name}>
                         {part.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="bom-mates__field">
+                  <span>Datum B</span>
+                  <select
+                    aria-label="Datum B"
+                    value={effectiveDatumB}
+                    disabled={busy}
+                    onChange={(event) => setMateDatumB(event.target.value)}
+                  >
+                    {datumOptionsB.map((datum) => (
+                      <option key={datum.id} value={datum.id}>
+                        {datum.label}
                       </option>
                     ))}
                   </select>

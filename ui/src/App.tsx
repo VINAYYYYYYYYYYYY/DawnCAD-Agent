@@ -17,10 +17,7 @@ import {
 import { lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
-import { getArtifact, openInFreecad } from './api/design';
-import { sendChat } from './api/chat';
-import type { ChatStageEvent } from './api/chat';
-import { sendWorkspaceChat } from './api/workspace';
+import { getArtifact } from './api/design';
 import {
   exportDesign as exportDesignBytes,
   exportPrimitive,
@@ -32,17 +29,14 @@ import { previewPrimitive } from './api/preview';
 import { saveProviderKey, saveProviderOptions } from './api/settings';
 import { getStorageSnapshot, pruneStorageArtifacts } from './api/state';
 import type { StoragePruneResult, StorageSnapshot } from './api/state';
-import { formatApiError, isApiError } from './api/errors';
+import { formatApiError } from './api/errors';
 import { pageOrigin } from './api/connection';
 import type {
-  ChatHistoryMessage,
-  ChatRequest,
   DesignResult,
   HandoffRequest,
   ImportResponse,
   PreviewResponse,
   PrimitiveRequest,
-  ReferenceStepContext,
 } from './api/types';
 import { downloadBytes, downloadText, extensionForKind, sanitizeFilename } from './lib/download';
 import {
@@ -54,7 +48,7 @@ import { formatBytes } from './lib/format';
 import { copyText } from './lib/clipboard';
 import { conversationArchive } from './lib/conversationExport';
 import { prefersReducedMotion } from './lib/motion';
-import { isDesignId, shortId } from './lib/ids';
+import { shortId } from './lib/ids';
 import { isLocalProviderId, providerDisplayName } from './lib/providerNames';
 import { providerReadiness } from './lib/providerReadiness';
 import { modelCatalogNeedsConsent } from './lib/modelCatalog';
@@ -80,12 +74,9 @@ import {
   useSettingsQuery,
 } from './state/queries';
 import {
-  buildConversationHistory,
-  failureIsRetryable,
   useActiveTurnElapsedMs,
   useChatTurns,
 } from './state/chatTurns';
-import type { TurnFailureRecord, TurnRequestContext } from './state/chatTurns';
 import {
   startBackendLogPoller,
   stopBackendLogPoller,
@@ -126,8 +117,6 @@ import { LazyBoundary } from './components/shared/LazyBoundary';
 import { Skeleton } from './components/shared/Skeleton';
 import {
   ToastHost,
-  dismissToast,
-  pushToast,
   toastError,
   toastInfo,
   toastSuccess,
@@ -187,81 +176,10 @@ function noop(): void {
   /* A null conversation has no actions. */
 }
 
-function stageLine(event: ChatStageEvent): string {
-  const stage = event.stage.trim();
-  const part = event.part?.trim();
-  if (part) return stage ? `${stage}: ${part}` : part;
-  const note = event.note?.trim();
-  if (note) return note;
-  return stage;
-}
-
-function failureCode(error: unknown): string {
-  return isApiError(error) ? error.code : 'error';
-}
-
-function failureMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
-function failureDetails(error: unknown): string[] {
-  return isApiError(error) ? error.details : [];
-}
-
-/** The routing context for a reference-STEP turn, matching chatTurns.buildContext. */
-function buildReferenceTurnContext(): TurnRequestContext | null {
-  const routing = useRouting.getState();
-  if (routing.providerId === null) return null;
-  const allowRemote =
-    !isLocalProviderId(routing.providerId) &&
-    routing.consentProviderId === routing.providerId;
-  if (!isLocalProviderId(routing.providerId) && !allowRemote) return null;
-  if (routing.baseDesignId !== null && !isDesignId(routing.baseDesignId)) return null;
-  if (routing.baseDesignId !== null && routing.providerId === 'local') return null;
-  if (routing.baseDesignId !== null && routing.cadProviderId === null) return null;
-  return {
-    providerId: routing.providerId,
-    modelId: routing.modelId,
-    cadProviderId: routing.cadProviderId,
-    baseDesignId: routing.baseDesignId,
-    focus: routing.focus,
-    parts: routing.parts,
-    allowRemote,
-  };
-}
-
-function referenceRequest(
-  conversationId: string,
-  context: TurnRequestContext,
-  prompt: string,
-  history: readonly ChatHistoryMessage[],
-  referenceStep: ReferenceStepContext,
-): ChatRequest {
-  const request: ChatRequest = {
-    provider: context.providerId,
-    prompt,
-    allow_remote: context.allowRemote,
-    reference_step: referenceStep,
-  };
-  const reasoning = usePreferences.getState().reasoningEffort;
-  if (reasoning !== 'auto') request.reasoning = reasoning;
-  if (/^[A-Za-z0-9._:-]{1,128}$/.test(conversationId)) {
-    request.conversation_id = conversationId;
-  }
-  if (context.modelId !== null) request.model = context.modelId;
-  if (context.cadProviderId !== null) request.cad_provider = context.cadProviderId;
-  if (context.baseDesignId !== null) {
-    request.base_design_id = context.baseDesignId;
-    if (context.parts.length) request.parts = context.parts;
-    if (context.retryParts) request.retry_parts = context.retryParts;
-    const focus = context.focus?.trim();
-    if (focus) request.focus = focus;
-  }
-  if (history.length > 0) {
-    request.history = history.map((message) => ({ ...message }));
-  }
-  return request;
+function sanitizeReferenceFilename(name: string): string {
+  const cleaned = name.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const truncated = Array.from(cleaned).slice(0, 128).join('').trim();
+  return truncated.length > 0 ? truncated : 'reference.step';
 }
 
 export default function App() {
@@ -307,10 +225,9 @@ export default function App() {
   const [imported, setImported] = useState<ImportResponse | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-  const [referenceStep, setReferenceStep] = useState<ReferenceStepContext | null>(null);
   const [attachingStep, setAttachingStep] = useState(false);
   const [referenceStepError, setReferenceStepError] = useState<string | null>(null);
-  const referenceTurnController = useRef<AbortController | null>(null);
+  const attachRequestToken = useRef(0);
   const [primitiveHandoff, setPrimitiveHandoff] = useState<{
     kind: 'box' | 'cylinder' | 'sphere';
     parameters: Record<string, number>;
@@ -414,6 +331,15 @@ export default function App() {
   const setFocus = useRouting((state) => state.setFocus);
   const beginEdit = useRouting((state) => state.beginEdit);
   const clearEdit = useRouting((state) => state.clearEdit);
+  const referenceStep = useRouting((state) =>
+    activeId ? (state.referenceSteps[activeId] ?? null) : null,
+  );
+
+  useEffect(() => {
+    attachRequestToken.current += 1;
+    setAttachingStep(false);
+    setReferenceStepError(null);
+  }, [activeId]);
 
   const activeTurnConversationId = useChatTurns((state) => state.activeConversationId);
   const turnStopping = useChatTurns((state) => state.stopping);
@@ -1087,11 +1013,18 @@ export default function App() {
   };
 
   const attachReferenceStep = async (file: File): Promise<void> => {
+    const targetConversationId = useConversations.getState().activeId;
+    if (!targetConversationId) return;
+    const token = attachRequestToken.current + 1;
+    attachRequestToken.current = token;
     setAttachingStep(true);
     setReferenceStepError(null);
     try {
+      const filename = sanitizeReferenceFilename(file.name);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = await importStep({ name: file.name, bytes });
+      const result = await importStep({ name: filename, bytes });
+      if (attachRequestToken.current !== token) return;
+      if (useConversations.getState().activeId !== targetConversationId) return;
       const min = result.min_mm ?? result.view.bounds.min;
       const max = result.max_mm ?? result.view.bounds.max;
       const computedSize: [number, number, number] = [
@@ -1100,8 +1033,8 @@ export default function App() {
         max[2] - min[2],
       ];
       const size = result.size_mm ?? computedSize;
-      setReferenceStep({
-        filename: file.name,
+      useRouting.getState().setReferenceStep(targetConversationId, {
+        filename,
         min_mm: [min[0], min[1], min[2]],
         max_mm: [max[0], max[1], max[2]],
         size_mm: [size[0], size[1], size[2]],
@@ -1111,213 +1044,23 @@ export default function App() {
         notes: null,
       });
     } catch (error) {
+      if (attachRequestToken.current !== token) return;
       setReferenceStepError(formatApiError(error));
     } finally {
-      setAttachingStep(false);
+      if (attachRequestToken.current === token) setAttachingStep(false);
     }
   };
 
   const clearReferenceStep = (): void => {
-    setReferenceStep(null);
+    attachRequestToken.current += 1;
+    setAttachingStep(false);
     setReferenceStepError(null);
-  };
-
-  const sendReferenceTurn = async (
-    conversationId: string,
-    attachedStep: ReferenceStepContext,
-  ): Promise<boolean> => {
-    if (useChatTurns.getState().activeConversationId !== null) return false;
-    const conversationRecord = useConversations
-      .getState()
-      .items.find((item) => item.id === conversationId);
-    if (!conversationRecord) return false;
-    const text = conversationRecord.draft.trim();
-    if (text.length === 0) return false;
-    const context = buildReferenceTurnContext();
-    if (!context) return false;
-    if (
-      !isLocalProviderId(context.providerId) &&
-      useRouting.getState().consentProviderId !== context.providerId
-    ) {
-      return false;
-    }
-    const history = buildConversationHistory(conversationRecord.messages);
-    const userMessage = useConversations.getState().addMessage(conversationId, {
-      role: 'user',
-      text,
-      provider: context.providerId,
-      model: context.modelId,
-    });
-    if (!userMessage) return false;
-    useConversations.getState().setProviderModel(
-      conversationId,
-      context.providerId,
-      context.modelId,
-    );
-    useConversations.getState().setCadProvider(conversationId, context.cadProviderId);
-    useConversations.getState().setDraft(conversationId, '');
-    const replyToMessageId = userMessage.id;
-    const startedAt = Date.now();
-    const controller = new AbortController();
-    referenceTurnController.current = controller;
-    useChatTurns.setState({
-      activeConversationId: conversationId,
-      activeStartedAt: startedAt,
-      stopping: false,
-      streamingText: '',
-      streamingReasoning: '',
-      streamingStages: [],
-    });
-    useSession.getState().beginTurn(conversationId);
-    wakeJournal();
-    try {
-      const request = referenceRequest(conversationId, context, text, history, attachedStep);
-      const workspaceOptions = {
-        signal: controller.signal,
-        designTurnBudgetSeconds: useSession.getState().health?.design_turn_budget_seconds,
-      };
-      const chatOptions = {
-        ...workspaceOptions,
-        onDelta: (chunk: string) => {
-          useChatTurns.setState((state) => ({ streamingText: state.streamingText + chunk }));
-        },
-        onReasoning: (chunk: string) => {
-          useChatTurns.setState((state) => ({
-            streamingReasoning: state.streamingReasoning + chunk,
-          }));
-        },
-        onStage: (event: ChatStageEvent) => {
-          const line = stageLine(event);
-          if (!line) return;
-          useChatTurns.setState((state) => ({
-            streamingStages: [...state.streamingStages, line],
-          }));
-        },
-      };
-      const review =
-        useSession.getState().health?.workspace_api_version === 1
-          ? await sendWorkspaceChat(conversationId, request, workspaceOptions)
-          : null;
-      const response = review?.chat ?? (await sendChat(request, chatOptions));
-      if (review) useWorkspaces.getState().put(review.workspace);
-      if (review?.preview) useDesigns.getState().put(review.preview, conversationId);
-      const elapsedMs = Math.max(0, Date.now() - startedAt);
-      if (response.design) {
-        useDesigns.getState().put(response.design, conversationId);
-        useConversations.getState().appendDesign(conversationId, response.design);
-        const mode = usePreferences.getState().freecadAfterBuild;
-        if (
-          !response.design.cached &&
-          response.design.provider.toLowerCase() === 'freecad' &&
-          mode !== 'files'
-        ) {
-          const designId = response.design.design_id;
-          const launch = () => {
-            const pending = pushToast({
-              title: 'Opening in FreeCAD…',
-              tone: 'info',
-              durationMs: Infinity,
-            });
-            void openInFreecad(designId, mode).then(
-              () => {
-                dismissToast(pending);
-                toastSuccess('FreeCAD launched');
-              },
-              (error: unknown) => {
-                dismissToast(pending);
-                pushToast({
-                  title: 'Could not open FreeCAD',
-                  detail: error instanceof Error ? error.message : String(error),
-                  tone: 'error',
-                  action: { label: 'Retry', onClick: launch },
-                });
-              },
-            );
-          };
-          launch();
-        }
-        wakeJournal();
-      }
-      useConversations.getState().addMessage(conversationId, {
-        role: 'assistant',
-        text: review?.preview
-          ? response.text +
-            '\n\nPreview ready. Review the feature plan and approve or reject it in the workspace controls.'
-          : response.text,
-        provider: response.provider,
-        model: response.model,
-        usage: response.usage,
-        designId: review?.preview?.design_id ?? response.design?.design_id ?? null,
-        elapsedMs,
-        cancelled: false,
-        offline: response.offline,
-        ...(response.suggestions ? { suggestions: response.suggestions } : {}),
-        ...(response.missing_parts ? { missingParts: response.missing_parts } : {}),
-        ...(response.clarification ? { clarification: response.clarification } : {}),
-        ...(response.calculations ? { calculations: response.calculations } : {}),
-        replyToMessageId,
-      });
-      const routing = useRouting.getState();
-      if (context.baseDesignId !== null && routing.baseDesignId === context.baseDesignId) {
-        routing.clearEdit();
-      }
-      return true;
-    } catch (error) {
-      const elapsedMs = Math.max(0, Date.now() - startedAt);
-      if (isApiError(error) && error.kind === 'cancelled') {
-        useConversations.getState().addMessage(conversationId, {
-          role: 'assistant',
-          text: '',
-          provider: context.providerId,
-          model: context.modelId,
-          designId: null,
-          elapsedMs,
-          cancelled: true,
-          replyToMessageId,
-        });
-        return false;
-      }
-      const record: TurnFailureRecord = {
-        id: `${conversationId}-${startedAt}-${failureCode(error)}`,
-        code: failureCode(error),
-        message: failureMessage(error),
-        details: failureDetails(error),
-        retryable: failureIsRetryable(error),
-        messageId: userMessage.id,
-        providerId: context.providerId,
-        prompt: text,
-        request: context,
-        history,
-      };
-      useChatTurns.setState((state) => {
-        const current = state.failures[conversationId] ?? [];
-        return {
-          failures: {
-            ...state.failures,
-            [conversationId]: [...current, record],
-          },
-        };
-      });
-      return false;
-    } finally {
-      if (referenceTurnController.current === controller) {
-        referenceTurnController.current = null;
-      }
-      useSession.getState().endTurn();
-      useChatTurns.setState({
-        activeConversationId: null,
-        activeStartedAt: null,
-        stopping: false,
-        streamingText: '',
-        streamingReasoning: '',
-        streamingStages: [],
-      });
-    }
+    const conversationId = useConversations.getState().activeId;
+    if (conversationId) useRouting.getState().clearReferenceStep(conversationId);
   };
 
   const dispatchTurn = (conversationId: string): void => {
-    if (referenceStep) void sendReferenceTurn(conversationId, referenceStep);
-    else void useChatTurns.getState().sendTurn(conversationId);
+    void useChatTurns.getState().sendTurn(conversationId);
   };
 
   const sendTurn = (): void => {
@@ -1332,7 +1075,6 @@ export default function App() {
   const stopTurn = (): void => {
     if (!conversation) return;
     const stopped = useChatTurns.getState().stopTurn(conversation.id);
-    if (referenceTurnController.current) referenceTurnController.current.abort();
     if (stopped) {
       toastInfo(
         'Stopping this window’s wait',
@@ -1962,7 +1704,6 @@ export default function App() {
     onStop: () => {
       if (useChatTurns.getState().activeConversationId !== null) {
         const stopped = useChatTurns.getState().stopTurn();
-        if (referenceTurnController.current) referenceTurnController.current.abort();
         if (stopped) {
           toastInfo(
             'Stopping this window’s wait',

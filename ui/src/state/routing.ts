@@ -9,6 +9,7 @@
 
 import { create } from 'zustand';
 
+import type { ReferenceStepContext } from '../api/types';
 import { isCadProviderId } from '../lib/ids';
 import { isLocalProviderId } from '../lib/providerNames';
 
@@ -22,6 +23,8 @@ export interface RoutingState {
   baseDesignId: string | null;
   focus: string | null;
   parts: string[];
+  /** Attached reference STEP context, keyed by conversation. */
+  referenceSteps: Record<string, ReferenceStepContext>;
   setParts(parts: string[]): void;
   setProvider(providerId: string | null): void;
   setModel(modelId: string | null): void;
@@ -31,6 +34,8 @@ export interface RoutingState {
   beginEdit(baseDesignId: string, focus?: string | null): void;
   /** Update the selected feature without leaving edit mode. */
   setFocus(focus: string | null): void;
+  setReferenceStep(conversationId: string, step: ReferenceStepContext): void;
+  clearReferenceStep(conversationId: string): void;
   clearEdit(): void;
   reset(): void;
 }
@@ -43,6 +48,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   baseDesignId: null,
   focus: null,
   parts: [],
+  referenceSteps: {},
   setParts: (parts) => set({ parts }),
 
   setProvider: (providerId) => {
@@ -76,6 +82,19 @@ export const useRouting = create<RoutingState>()((set, get) => ({
 
   setFocus: (focus) => set({ focus: focus && focus.length > 0 ? focus : null }),
 
+  setReferenceStep: (conversationId, step) =>
+    set((state) => ({
+      referenceSteps: { ...state.referenceSteps, [conversationId]: step },
+    })),
+
+  clearReferenceStep: (conversationId) =>
+    set((state) => {
+      if (!(conversationId in state.referenceSteps)) return {};
+      const referenceSteps = { ...state.referenceSteps };
+      delete referenceSteps[conversationId];
+      return { referenceSteps };
+    }),
+
   clearEdit: () => set({ baseDesignId: null, focus: null, parts: [] }),
 
   reset: () =>
@@ -87,6 +106,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       baseDesignId: null,
       focus: null,
       parts: [],
+      referenceSteps: {},
     }),
 }));
 

@@ -353,7 +353,7 @@ describe('chat response', () => {
     expect(() => parseChatResponse({ ...body, calculations: 'iso_fit' })).toThrow(
       ValidationError,
     );
-    expect(() => parseChatResponse({ ...body, calculations: null })).toThrow(ValidationError);
+    expect(parseChatResponse({ ...body, calculations: null }).calculations).toBeUndefined();
   });
 
   it('accepts a chat body whose design was built', () => {

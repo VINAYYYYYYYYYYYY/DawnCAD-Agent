@@ -21,7 +21,7 @@ import { sendChat } from '../api/chat';
 import type { ChatStageEvent } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
-import type { ChatHistoryMessage, ChatRequest, DesignResult } from '../api/types';
+import type { ChatHistoryMessage, ChatRequest, DesignResult, ReferenceStepContext } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
   MAX_HISTORY_MESSAGES,
@@ -47,6 +47,8 @@ export interface TurnRequestContext {
   parts: string[];
   retryParts?: string[];
   allowRemote: boolean;
+  /** Per-conversation attached reference STEP context, when present. */
+  referenceStep?: ReferenceStepContext | null | undefined;
 }
 
 export interface TurnFailureRecord extends TurnFailure {
@@ -145,7 +147,7 @@ export function failureIsRetryable(error: unknown): boolean {
   return false;
 }
 
-function buildContext(): TurnRequestContext | null {
+function buildContext(conversationId: string): TurnRequestContext | null {
   const routing = useRouting.getState();
   if (routing.providerId === null) return null;
   const allowRemote = allowRemoteFor(routing);
@@ -161,6 +163,7 @@ function buildContext(): TurnRequestContext | null {
     focus: routing.focus,
     parts: routing.parts,
     allowRemote,
+    referenceStep: routing.referenceSteps[conversationId] ?? null,
   };
 }
 
@@ -327,6 +330,11 @@ function requestFrom(
     prompt,
     allow_remote: context.allowRemote,
   };
+  const referenceStep =
+    context.referenceStep !== undefined
+      ? context.referenceStep
+      : (useRouting.getState().referenceSteps[conversationId] ?? null);
+  if (referenceStep) request.reference_step = referenceStep;
   const reasoning = usePreferences.getState().reasoningEffort;
   if (reasoning !== 'auto') request.reasoning = reasoning;
   // OpenCode routes and prompt-caches by a stable per-conversation session.
@@ -581,7 +589,7 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       .getState()
       .items.find((item) => item.id === conversationId);
     if (!conversation) return false;
-    const context = buildContext();
+    const context = buildContext(conversationId);
     if (!context) return false;
     const prompt = promptOverride ?? conversation.draft;
     return runTurn(conversationId, prompt, context, {
@@ -593,7 +601,7 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
 
   retryParts: async (conversationId, designId, names) => {
     const conversation = useConversations.getState().items.find((item) => item.id === conversationId);
-    const context = buildContext();
+    const context = buildContext(conversationId);
     if (!conversation || !context || !context.cadProviderId) return false;
     return runTurn(conversationId, 'Retry the missing parts', { ...context, baseDesignId: designId, parts: [], focus: null, retryParts: names }, { clearDraft: false, appendUser: true, history: buildConversationHistory(conversation.messages) });
   },
@@ -616,13 +624,17 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       (entry) => entry.id === failureId,
     );
     if (!record) return false;
+    const context: TurnRequestContext = {
+      ...record.request,
+      referenceStep: useRouting.getState().referenceSteps[conversationId] ?? null,
+    };
     // Keep the row when the retry cannot start; dropping it would erase the
     // only visible explanation.
-    if (turnBlocked(conversationId, record.prompt, record.request)) return false;
+    if (turnBlocked(conversationId, record.prompt, context)) return false;
     removeFailure(conversationId, failureId);
     // The failed user row stays in the transcript, so a retry must not add a
     // second copy. The stored history snapshot keeps the context stable.
-    return runTurn(conversationId, record.prompt, record.request, {
+    return runTurn(conversationId, record.prompt, context, {
       clearDraft: false,
       appendUser: false,
       history: record.history ?? [],
@@ -655,7 +667,7 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
     }
     const userMessage = userIndex >= 0 ? conversation.messages[userIndex] : null;
     if (!userMessage || userMessage.role !== 'user') return false;
-    const context = buildContext();
+    const context = buildContext(conversationId);
     if (!context) return false;
     if (turnBlocked(conversationId, userMessage.text, context)) return false;
     return runTurn(conversationId, userMessage.text, context, {

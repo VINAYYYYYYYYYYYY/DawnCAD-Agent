@@ -414,7 +414,7 @@ pub const NEUTRAL_OPS_V2_INSTRUCTION: &str = r#"Additional native component oper
 - {"op":"fillet","length":2} — rounds the edges of the current component solid with radius length (mm).
 - {"op":"chamfer","length":1} — 45-degree equal-leg chamfer on the edges of the current component solid with distance length (mm).
 - {"op":"counterbore","plane":"XY","diameter":6.6,"width":11.0,"height":6.5,"x":12,"y":12} — two-stage concentric hole: diameter is the pilot/through hole, width is the counterbore diameter (must be greater than diameter), height is the counterbore depth from the top face, and an optional length sets the pilot depth (otherwise through-all).
-- {"op":"slot","plane":"XY","width":6.6,"length":20.0,"x":20,"y":15} — rounded-end stadium slot: width is the slot width, length is the total end-to-end length (must be greater than width), optional height gives a blind depth (otherwise through-all), and optional angle is the in-plane angle in degrees."#;
+- {"op":"slot","plane":"XY","width":6.6,"length":20.0,"x":20,"y":15} — rounded-end stadium slot: width is the slot width, length is the total end-to-end length (must be greater than width), optional height gives a blind depth (otherwise through-all), and optional angle is the in-plane angle in degrees in (0, 360] (omit angle for 0 degrees)."#;
 
 /// Render the OCCT-measured imported reference part as one bounded,
 /// clearly delimited untrusted-reference section.
@@ -2039,6 +2039,17 @@ fn insert_section_before_request(prompt: &str, section: &str) -> String {
     }
 }
 
+/// Attach the neutral-ops addendum and, when present, the OCCT-measured
+/// reference STEP section in front of the request marker.
+fn with_turn_addenda(prompt: String, reference_step: Option<&ReferenceStepContext>) -> String {
+    let mut prompt = insert_section_before_request(&prompt, NEUTRAL_OPS_V2_INSTRUCTION);
+    if let Some(reference_step) = reference_step {
+        let section = format_reference_step_section(reference_step);
+        prompt = insert_section_before_request(&prompt, &section);
+    }
+    prompt
+}
+
 pub async fn remote_design_turn_with_history<F, Fut>(
     backend: &dyn GeometryBackend,
     prompt: &str,
@@ -2099,11 +2110,7 @@ where
     first_prompt = insert_section_before_request(&first_prompt, crate::calc::CALC_INSTRUCTION);
     first_prompt =
         insert_section_before_request(&first_prompt, crate::clarification::VISUAL_KEY_INSTRUCTION);
-    first_prompt = insert_section_before_request(&first_prompt, NEUTRAL_OPS_V2_INSTRUCTION);
-    if let Some(reference_step) = reference_step {
-        let section = format_reference_step_section(reference_step);
-        first_prompt = insert_section_before_request(&first_prompt, &section);
-    }
+    first_prompt = with_turn_addenda(first_prompt, reference_step);
     let first = call(first_prompt.clone(), CallPurpose::Design)
         .await
         .map_err(DesignTurnError::Provider)?;
@@ -2206,13 +2213,16 @@ where
             // The repair call is stateless: it carries the model's own previous
             // JSON, so it corrects its own answer instead of re-authoring one.
             let repair = call(
-                repair_prompt_with_history(
-                    prompt,
-                    &first_error,
-                    &schema_text,
-                    &first.reply,
-                    base,
-                    history,
+                with_turn_addenda(
+                    repair_prompt_with_history(
+                        prompt,
+                        &first_error,
+                        &schema_text,
+                        &first.reply,
+                        base,
+                        history,
+                    ),
+                    reference_step,
                 ),
                 CallPurpose::ValidationRepair,
             )
@@ -2346,6 +2356,7 @@ where
                     first: &build,
                     base,
                     history,
+                    reference_step,
                 };
                 repair_build(backend, &context, &mut turn, &mut call).await?;
             }
@@ -2371,6 +2382,8 @@ struct BuildRepair<'a> {
     base: Option<&'a BaseDesign>,
     /// The bounded prior conversation of the turn.
     history: &'a [ChatHistoryMessage],
+    /// The optional OCCT-measured reference STEP part.
+    reference_step: Option<&'a ReferenceStepContext>,
 }
 
 /// Spend the turn's one repair call on the build, not on the validation.
@@ -2401,12 +2414,15 @@ where
         context.feedback.reason()
     );
     let repair = match call(
-        build_repair_prompt_with_history(
-            context.prompt,
-            &context.feedback.text(),
-            context.schema_text,
-            context.base,
-            context.history,
+        with_turn_addenda(
+            build_repair_prompt_with_history(
+                context.prompt,
+                &context.feedback.text(),
+                context.schema_text,
+                context.base,
+                context.history,
+            ),
+            context.reference_step,
         ),
         CallPurpose::BuildRepair,
     )
@@ -2607,6 +2623,35 @@ pub async fn part_revision_turn<F, Fut>(
     cad_provider: Option<&str>,
     base: &BaseDesign,
     parts: &[String],
+    call: F,
+) -> Result<DesignTurn, DesignTurnError>
+where
+    F: FnMut(String, CallPurpose) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    part_revision_turn_with_context(
+        backend,
+        prompt,
+        cad_provider,
+        base,
+        parts,
+        None,
+        call,
+    )
+    .await
+}
+
+/// Revise named components with the optional OCCT-measured reference STEP.
+///
+/// # Errors
+/// Returns a provider or geometry backend failure.
+pub async fn part_revision_turn_with_context<F, Fut>(
+    backend: &dyn GeometryBackend,
+    prompt: &str,
+    cad_provider: Option<&str>,
+    base: &BaseDesign,
+    parts: &[String],
+    reference_step: Option<&ReferenceStepContext>,
     mut call: F,
 ) -> Result<DesignTurn, DesignTurnError>
 where
@@ -2648,7 +2693,10 @@ where
                 turn.text = format!("No part was built: unknown part '{name}'.");
                 return Ok(turn);
             };
-            let question = assembly::part_revision_prompt(&intent, name, prompt);
+            let question = with_turn_addenda(
+                assembly::part_revision_prompt(&intent, name, prompt),
+                reference_step,
+            );
             let future = call(question.clone(), CallPurpose::PartRevision);
             futures.push(async move { (index, name, question, future.await) });
         }
@@ -2782,7 +2830,10 @@ where
                 })
                 .collect();
             if let Ok(review) = call(
-                assembly::impact_review_prompt(&base_intent, &intent, parts, &revised_fit),
+                with_turn_addenda(
+                    assembly::impact_review_prompt(&base_intent, &intent, parts, &revised_fit),
+                    reference_step,
+                ),
                 CallPurpose::ImpactReview,
             )
             .await
@@ -4888,6 +4939,8 @@ mod tests {
         }
         assert!(NEUTRAL_OPS_V2_INSTRUCTION.contains("supersede"));
         assert!(NEUTRAL_OPS_V2_INSTRUCTION.contains("no chamfers, fillets, or slots"));
+        assert!(NEUTRAL_OPS_V2_INSTRUCTION.contains("in (0, 360]"));
+        assert!(NEUTRAL_OPS_V2_INSTRUCTION.contains("omit angle for 0 degrees"));
     }
 
     #[test]

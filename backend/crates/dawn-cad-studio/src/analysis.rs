@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -203,8 +203,10 @@ pub fn validate_run_request(
         return Err("target_safety_factor must be between 0.5 and 20.0".to_owned());
     }
     if let Some(size) = request.mesh_size_mm {
-        if !size.is_finite() || size <= 0.0 {
-            return Err("mesh_size_mm must be a finite positive size in millimetres".to_owned());
+        if !size.is_finite() || !(0.2..=1000.0).contains(&size) {
+            return Err(
+                "mesh_size_mm must be a finite size between 0.2 and 1000.0 millimetres".to_owned(),
+            );
         }
     }
     let material = material_properties(&request.material)?;
@@ -277,20 +279,18 @@ fn resolve_solver_paths() -> Option<ResolvedSolvers> {
     Some(ResolvedSolvers { gmsh, ccx })
 }
 
-fn command_first_line(path: &Path, args: &[&str]) -> Option<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let executable = path.to_path_buf();
-    let owned_args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    std::thread::spawn(move || {
-        let output = Command::new(&executable)
-            .args(&owned_args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output();
-        let _ = tx.send(output.ok());
-    });
-    let output = rx.recv_timeout(Duration::from_millis(1_500)).ok()??;
+async fn command_first_line(path: &Path, args: &[&str]) -> Option<String> {
+    let mut command = AsyncCommand::new(path);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_millis(1_500), command.output())
+        .await
+        .ok()?
+        .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let text = if stdout.trim().is_empty() {
@@ -307,16 +307,21 @@ fn command_first_line(path: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-fn probe_version(path: &Path, candidates: &[&[&str]]) -> Option<String> {
-    candidates
-        .iter()
-        .find_map(|args| command_first_line(path, args))
+async fn probe_version(path: &Path, candidates: &[&[&str]]) -> Option<String> {
+    for args in candidates {
+        if let Some(line) = command_first_line(path, args).await {
+            return Some(line);
+        }
+    }
+    None
 }
 
-fn solver_version_string(paths: &ResolvedSolvers) -> Option<String> {
+async fn solver_version_string(paths: &ResolvedSolvers) -> Option<String> {
     let gmsh = probe_version(&paths.gmsh, &[&["--version"], &["-version"]])
+        .await
         .map(|line| format!("gmsh {line}"));
     let ccx = probe_version(&paths.ccx, &[&["-version"], &["-v"], &["--version"]])
+        .await
         .map(|line| format!("ccx {line}"));
     match (gmsh, ccx) {
         (Some(gmsh), Some(ccx)) => Some(format!("{gmsh} ({ccx})").chars().take(180).collect()),
@@ -326,13 +331,13 @@ fn solver_version_string(paths: &ResolvedSolvers) -> Option<String> {
     }
 }
 
-fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRecord {
+async fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRecord {
     match paths {
         Some(paths) => AnalysisSolverRecord {
             id: ANALYSIS_SOLVER_ID.to_owned(),
             name: ANALYSIS_SOLVER_NAME.to_owned(),
             available: true,
-            version: solver_version_string(&paths),
+            version: solver_version_string(&paths).await,
             reason: None,
             capabilities: vec!["static_structural".to_owned()],
         },
@@ -349,8 +354,8 @@ fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRecord {
 
 /// Probe the honest availability of the local Gmsh + CalculiX solver.
 #[must_use]
-pub fn probe_analysis_solvers() -> Vec<AnalysisSolverRecord> {
-    vec![build_solver_record(resolve_solver_paths())]
+pub async fn probe_analysis_solvers() -> Vec<AnalysisSolverRecord> {
+    vec![build_solver_record(resolve_solver_paths()).await]
 }
 
 fn split_tokens(line: &str) -> Vec<&str> {
@@ -400,79 +405,176 @@ pub fn parse_gmsh_inp_nodes(inp: &str) -> Vec<(u64, [f64; 3])> {
     nodes
 }
 
-fn parse_gmsh_inp_elements(inp: &str) -> (String, Vec<(u64, Vec<u64>)>) {
-    let mut element_type = "C3D4".to_owned();
-    let mut elements = Vec::new();
-    let mut in_elements = false;
+fn c3d_expected_node_count(element_type: &str) -> Option<usize> {
+    match element_type {
+        "C3D4" => Some(4),
+        "C3D6" => Some(6),
+        "C3D8" => Some(8),
+        "C3D10" => Some(10),
+        "C3D15" => Some(15),
+        "C3D20" => Some(20),
+        _ => None,
+    }
+}
+
+fn valid_c3d_connectivity(element_type: &str, nodes: &[u64]) -> bool {
+    if !element_type.starts_with("C3D") || nodes.is_empty() {
+        return false;
+    }
+    match c3d_expected_node_count(element_type) {
+        Some(expected) => nodes.len() == expected,
+        None => nodes.len() >= 4,
+    }
+}
+
+/// Parse only the 3D continuum solid (`C3D*`) element blocks from a Gmsh
+/// Abaqus/CalculiX `.inp` mesh, grouped by element type in first-seen order.
+///
+/// Gmsh also emits 1D beam (`T3D2`) and 2D shell/boundary (`CPS3`, `S3`, `S4`)
+/// element blocks in the same file. Those are silently skipped: a CalculiX
+/// solid deck must not mix them into the `C3D*` solid section. Multi-line
+/// Abaqus/CalculiX continuation records (a data line ending in `,`) are joined
+/// so quadratic solids such as `C3D10` and `C3D20` keep their full node list.
+struct ElementBlock {
+    element_type: String,
+    elements: Vec<(u64, Vec<u64>)>,
+}
+
+fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
+    let mut blocks: Vec<ElementBlock> = Vec::new();
+    let mut current_block: Option<usize> = None;
+    let mut current_type: Option<String> = None;
+    let mut pending: Option<(u64, Vec<u64>)> = None;
+
+    let finalize = |pending: &mut Option<(u64, Vec<u64>)>,
+                    block_index: Option<usize>,
+                    element_type: &str,
+                    blocks: &mut Vec<ElementBlock>| {
+        if let Some((id, nodes)) = pending.take()
+            && let Some(index) = block_index
+            && valid_c3d_connectivity(element_type, &nodes)
+        {
+            blocks[index].elements.push((id, nodes));
+        }
+    };
+
     for raw in inp.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with("**") {
             continue;
         }
         if line.starts_with('*') {
-            let upper = line.to_ascii_uppercase();
-            in_elements = upper.starts_with("*ELEMENT");
-            if in_elements
-                && let Some(position) = upper.find("TYPE=")
+            if let (Some(block_index), Some(element_type)) =
+                (current_block, current_type.as_deref())
             {
-                let rest = &upper[position + 5..];
-                let kind = rest
-                    .split(|character: char| character == ',' || character.is_whitespace())
-                    .next()
-                    .unwrap_or("");
-                if !kind.is_empty() {
-                    element_type = kind.to_owned();
+                finalize(&mut pending, Some(block_index), element_type, &mut blocks);
+            }
+            pending = None;
+            let upper = line.to_ascii_uppercase();
+            if upper.starts_with("*ELEMENT") {
+                let kind = upper
+                    .find("TYPE=")
+                    .map(|position| &upper[position + 5..])
+                    .and_then(|rest| {
+                        rest.split(|character: char| character == ',' || character.is_whitespace())
+                            .next()
+                    })
+                    .filter(|kind| !kind.is_empty());
+                if let Some(kind) = kind
+                    && kind.starts_with("C3D")
+                {
+                    let index = blocks
+                        .iter()
+                        .position(|block| block.element_type == kind)
+                        .unwrap_or_else(|| {
+                            blocks.push(ElementBlock {
+                                element_type: kind.to_owned(),
+                                elements: Vec::new(),
+                            });
+                            blocks.len() - 1
+                        });
+                    current_block = Some(index);
+                    current_type = Some(kind.to_owned());
+                } else {
+                    current_block = None;
+                    current_type = None;
                 }
+            } else {
+                current_block = None;
+                current_type = None;
             }
             continue;
         }
-        if !in_elements {
+        let (Some(block_index), Some(element_type)) = (current_block, current_type.as_deref())
+        else {
+            continue;
+        };
+        let tokens = split_tokens(line);
+        if tokens.is_empty() {
             continue;
         }
-        let tokens = split_tokens(line);
-        if tokens.len() < 2 {
+        let continues = line.ends_with(',');
+        if let Some((_, nodes)) = pending.as_mut() {
+            let mut valid = true;
+            for token in &tokens {
+                match token.parse::<u64>() {
+                    Ok(node) => nodes.push(node),
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                pending = None;
+                continue;
+            }
+            if !continues {
+                finalize(
+                    &mut pending,
+                    Some(block_index),
+                    element_type,
+                    &mut blocks,
+                );
+            }
             continue;
         }
         let Ok(id) = tokens[0].parse::<u64>() else {
             continue;
         };
-        let mut connectivity = Vec::with_capacity(tokens.len() - 1);
+        let mut nodes = Vec::with_capacity(tokens.len().saturating_sub(1));
         let mut valid = true;
         for token in &tokens[1..] {
             match token.parse::<u64>() {
-                Ok(node) => connectivity.push(node),
+                Ok(node) => nodes.push(node),
                 Err(_) => {
                     valid = false;
                     break;
                 }
             }
         }
-        if valid && !connectivity.is_empty() {
-            elements.push((id, connectivity));
+        if !valid {
+            continue;
+        }
+        if continues {
+            pending = Some((id, nodes));
+        } else if valid_c3d_connectivity(element_type, &nodes) {
+            blocks[block_index].elements.push((id, nodes));
         }
     }
-    (element_type, elements)
+    if let (Some(block_index), Some(element_type)) = (current_block, current_type.as_deref()) {
+        finalize(&mut pending, Some(block_index), element_type, &mut blocks);
+    }
+    blocks
 }
 
-/// Count the element records in a Gmsh `.inp` mesh.
+/// Count the 3D continuum solid (`C3D*`) element records in a Gmsh `.inp` mesh.
 #[must_use]
 pub fn count_gmsh_elements(inp: &str) -> u64 {
-    let mut count = 0_u64;
-    let mut in_elements = false;
-    for raw in inp.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("**") {
-            continue;
-        }
-        if line.starts_with('*') {
-            in_elements = line.to_ascii_uppercase().starts_with("*ELEMENT");
-            continue;
-        }
-        if in_elements {
-            count += 1;
-        }
-    }
-    count
+    parse_gmsh_inp_elements(inp)
+        .iter()
+        .map(|block| block.elements.len() as u64)
+        .sum()
 }
 
 /// Select every node lying on the requested extreme bounding-box face.
@@ -516,8 +618,18 @@ pub fn select_face_nodes(nodes: &[(u64, [f64; 3])], face: &str, tol_mm: f64) -> 
     selected
 }
 
+/// Remove any node that is constrained by `fixed_nodes` from the loaded set.
+fn free_load_nodes(fixed_nodes: &[u64], load_nodes: &[u64]) -> Vec<u64> {
+    load_nodes
+        .iter()
+        .copied()
+        .filter(|node| !fixed_nodes.contains(node))
+        .collect()
+}
+
 /// Build a complete CalculiX static structural deck in the mm/N/MPa unit
-/// system, distributing `load_n` equally over the loaded nodes.
+/// system, distributing `load_n` equally over the loaded nodes that are not
+/// also constrained by `fixed_nodes`.
 #[must_use]
 pub fn build_calculix_deck(
     mesh_inp: &str,
@@ -529,7 +641,8 @@ pub fn build_calculix_deck(
     poisson: f64,
 ) -> String {
     let nodes = parse_gmsh_inp_nodes(mesh_inp);
-    let (element_type, elements) = parse_gmsh_inp_elements(mesh_inp);
+    let element_blocks = parse_gmsh_inp_elements(mesh_inp);
+    let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
     let mut deck = String::new();
     deck.push_str("*HEADING\nDawn CAD CalculiX static structural analysis\n");
     if !nodes.is_empty() {
@@ -538,9 +651,16 @@ pub fn build_calculix_deck(
             let _ = writeln!(deck, "{id}, {x:.9e}, {y:.9e}, {z:.9e}");
         }
     }
-    if !elements.is_empty() {
-        let _ = writeln!(deck, "*ELEMENT, TYPE={element_type}, ELSET=EALL");
-        for (id, connectivity) in &elements {
+    for block in &element_blocks {
+        if block.elements.is_empty() {
+            continue;
+        }
+        let _ = writeln!(
+            deck,
+            "*ELEMENT, TYPE={}, ELSET=EALL",
+            block.element_type
+        );
+        for (id, connectivity) in &block.elements {
             let _ = write!(deck, "{id}");
             for node in connectivity {
                 let _ = write!(deck, ", {node}");
@@ -897,7 +1017,7 @@ async fn run_calculix_analysis_inner(
     let Some(solvers) = solvers else {
         return unavailable_result(request, &material_name, elapsed_ms(started));
     };
-    let version = solver_version_string(&solvers);
+    let version = solver_version_string(&solvers).await;
 
     let directory = match tempfile::tempdir() {
         Ok(directory) => directory,
@@ -1003,6 +1123,19 @@ async fn run_calculix_analysis_inner(
             ),
         );
     }
+    let load_nodes = free_load_nodes(&fixed_nodes, &load_nodes);
+    if load_nodes.is_empty() {
+        return error_result(
+            request,
+            &material_name,
+            version,
+            elapsed_ms(started),
+            &format!(
+                "all nodes on load face '{}' are constrained by fixed_face '{}'; no free loaded nodes remain to apply the load",
+                validated.load_face, validated.fixed_face
+            ),
+        );
+    }
 
     let deck = build_calculix_deck(
         &mesh_inp,
@@ -1075,7 +1208,57 @@ async fn run_calculix_analysis_inner(
         }
     };
 
+    analysis_result_from_measurements(
+        &validated,
+        material_name,
+        version,
+        nodes.len(),
+        element_count,
+        max_displacement,
+        max_von_mises,
+        elapsed_ms(started),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analysis_result_from_measurements(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    max_displacement: f64,
+    max_von_mises: f64,
+    elapsed: u64,
+) -> AnalysisRunResult {
     let yield_mpa = validated.material.yield_mpa;
+    if validated.load_n > 0.0 && (!max_von_mises.is_finite() || max_von_mises <= 0.0) {
+        let diagnostic = format!(
+            "CalculiX returned zero or non-finite peak stress ({max_von_mises} MPa) under a positive load of {} N, indicating a disconnected mesh or over-constrained load boundary",
+            validated.load_n
+        );
+        return AnalysisRunResult {
+            solver: ANALYSIS_SOLVER_ID.to_owned(),
+            solver_version: version,
+            design_id: validated.design_id.clone(),
+            material: material_name,
+            status: "error".to_owned(),
+            passed: false,
+            target_safety_factor: validated.target_safety_factor,
+            max_von_mises_mpa: Some(max_von_mises),
+            max_displacement_mm: Some(max_displacement),
+            safety_factor: None,
+            yield_strength_mpa: Some(yield_mpa),
+            node_count: Some(node_count as u64),
+            element_count: Some(element_count),
+            elapsed_ms: elapsed,
+            summary: format!(
+                "CalculiX static FEA did not produce a usable stress result: {diagnostic}."
+            ),
+            warnings: vec![diagnostic],
+            revision_prompt: None,
+        };
+    }
     let safety_factor = if max_von_mises > 0.0 && max_von_mises.is_finite() {
         let value = yield_mpa / max_von_mises;
         value.is_finite().then_some(value)
@@ -1084,14 +1267,14 @@ async fn run_calculix_analysis_inner(
     };
     let passed = match safety_factor {
         Some(value) => value >= validated.target_safety_factor,
-        None => max_von_mises == 0.0,
+        None => false,
     };
     let status = if passed { "pass" } else { "fail" };
     let safety_text = safety_factor.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.2}"));
     let summary = format!(
         "CalculiX static FEA on {} ({} nodes, {} elements): peak Von Mises {:.2} MPa, max displacement {:.4} mm, safety factor {} vs target {:.2} ({status}).",
         material_name,
-        nodes.len(),
+        node_count,
         element_count,
         max_von_mises,
         max_displacement,
@@ -1116,7 +1299,7 @@ async fn run_calculix_analysis_inner(
     AnalysisRunResult {
         solver: ANALYSIS_SOLVER_ID.to_owned(),
         solver_version: version,
-        design_id: validated.design_id,
+        design_id: validated.design_id.clone(),
         material: material_name,
         status: status.to_owned(),
         passed,
@@ -1125,9 +1308,9 @@ async fn run_calculix_analysis_inner(
         max_displacement_mm: Some(max_displacement),
         safety_factor,
         yield_strength_mpa: Some(yield_mpa),
-        node_count: Some(nodes.len() as u64),
+        node_count: Some(node_count as u64),
         element_count: Some(element_count),
-        elapsed_ms: elapsed_ms(started),
+        elapsed_ms: elapsed,
         summary,
         warnings: Vec::new(),
         revision_prompt,
@@ -1324,13 +1507,125 @@ mod tests {
         assert!(validate_run_request(&request).is_err());
 
         let mut request = valid_request();
+        request.mesh_size_mm = Some(0.01);
+        assert!(validate_run_request(&request).is_err());
+
+        let mut request = valid_request();
+        request.mesh_size_mm = Some(1000.1);
+        assert!(validate_run_request(&request).is_err());
+
+        let mut request = valid_request();
+        request.mesh_size_mm = Some(0.2);
+        assert!(validate_run_request(&request).is_ok());
+
+        let mut request = valid_request();
+        request.mesh_size_mm = Some(1000.0);
+        assert!(validate_run_request(&request).is_ok());
+
+        let mut request = valid_request();
         request.material = "unobtainium".to_owned();
         assert!(validate_run_request(&request).is_err());
     }
 
     #[test]
-    fn solver_record_is_honest_without_binaries() {
-        let record = build_solver_record(None);
+    fn gmsh_inp_keeps_only_3d_continuum_elements_and_joins_continuation_lines() {
+        let mesh = "\
+*Heading
+** Generated by Gmsh
+*NODE
+1, 0, 0, 0
+2, 1, 0, 0
+3, 1, 1, 0
+4, 0, 1, 0
+5, 0, 0, 1
+6, 1, 0, 1
+7, 1, 1, 1
+8, 0, 1, 1
+9, 0.5, 0.5, 1
+10, 0.5, 0.5, 0
+*ELEMENT, TYPE=T3D2, ELSET=line
+1, 1, 2
+*ELEMENT, TYPE=CPS3, ELSET=shell
+2, 1, 2, 3
+*ELEMENT, TYPE=C3D4, ELSET=element1
+3, 1, 2, 3, 4
+*ELEMENT, TYPE=C3D10, ELSET=element2
+4, 1, 2, 3, 4, 5,
+6, 7, 8, 9, 10
+*END
+";
+        assert_eq!(count_gmsh_elements(mesh), 2);
+        let blocks = parse_gmsh_inp_elements(mesh);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].element_type, "C3D4");
+        assert_eq!(blocks[0].elements, vec![(3, vec![1, 2, 3, 4])]);
+        assert_eq!(blocks[1].element_type, "C3D10");
+        assert_eq!(
+            blocks[1].elements,
+            vec![(4, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10])]
+        );
+
+        let deck = build_calculix_deck(mesh, &[1], &[5], 100.0, [0.0, 0.0, -1.0], 68_900.0, 0.33);
+        assert!(deck.contains("*ELEMENT, TYPE=C3D4, ELSET=EALL"));
+        assert!(deck.contains("*ELEMENT, TYPE=C3D10, ELSET=EALL"));
+        assert!(!deck.contains("TYPE=T3D2"));
+        assert!(!deck.contains("TYPE=CPS3"));
+        assert!(deck.contains("3, 1, 2, 3, 4\n"));
+        assert!(deck.contains("4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\n"));
+    }
+
+    #[test]
+    fn overlapping_fixed_and_load_nodes_are_excluded_from_loaded_nodes() {
+        assert_eq!(free_load_nodes(&[1, 2], &[2, 3, 4]), vec![3, 4]);
+        assert!(free_load_nodes(&[1, 2], &[2, 1]).is_empty());
+        let deck = build_calculix_deck(
+            MESH,
+            &[1, 2, 4],
+            &[2, 3, 6],
+            300.0,
+            [1.0, 0.0, 0.0],
+            68_900.0,
+            0.33,
+        );
+        let cload_start = deck.find("*CLOAD\n").expect("CLOAD block");
+        let cload_end = deck[cload_start..]
+            .find("*NODE FILE")
+            .map(|offset| cload_start + offset)
+            .expect("NODE FILE after CLOAD");
+        let cload = &deck[cload_start..cload_end];
+        assert!(cload.contains("3, 1, 1.500000000e2"), "{cload}");
+        assert!(cload.contains("6, 1, 1.500000000e2"), "{cload}");
+        assert!(!cload.contains("2, 1,"), "{cload}");
+        assert_eq!(cload.lines().filter(|line| line.contains(", 1,")).count(), 2);
+    }
+
+    #[test]
+    fn zero_peak_stress_under_positive_load_is_an_error_not_a_pass() {
+        let request = valid_request();
+        let validated = validate_run_request(&request).unwrap();
+        let result = analysis_result_from_measurements(
+            &validated,
+            validated.material.name.clone(),
+            Some("test-version".to_owned()),
+            8,
+            2,
+            0.004,
+            0.0,
+            12,
+        );
+        assert_eq!(result.status, "error");
+        assert!(!result.passed);
+        assert!(result.safety_factor.is_none());
+        assert!(result.revision_prompt.is_none());
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("zero"));
+        assert!(result.warnings[0].contains("positive load"));
+        assert!(result.summary.contains("did not produce a usable stress result"));
+    }
+
+    #[tokio::test]
+    async fn solver_record_is_honest_without_binaries() {
+        let record = build_solver_record(None).await;
         assert_eq!(record.id, "calculix");
         assert_eq!(record.name, "CalculiX + Gmsh (local)");
         assert!(!record.available);
@@ -1339,7 +1634,7 @@ mod tests {
             reason.contains("gmsh and ccx") && reason.contains("DAWN_CAD_GMSH_BIN")
         }));
         assert_eq!(record.capabilities, vec!["static_structural".to_owned()]);
-        let probed = probe_analysis_solvers();
+        let probed = probe_analysis_solvers().await;
         assert_eq!(probed.len(), 1);
         assert_eq!(probed[0].id, "calculix");
     }

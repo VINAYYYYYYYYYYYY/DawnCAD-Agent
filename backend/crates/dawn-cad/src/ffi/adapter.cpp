@@ -1155,6 +1155,10 @@ int32_t impl_dawn_cad_fillet_all_edges(const void* handle, double radius, void**
         set_error(error, kInvalidArgument, "arguments");
         return kInvalidArgument;
     }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
     try {
         const TopoDS_Shape& source = *as_shape(handle);
         if (source.IsNull()) {
@@ -1162,17 +1166,26 @@ int32_t impl_dawn_cad_fillet_all_edges(const void* handle, double radius, void**
             return kInvalidArgument;
         }
         BRepFilletAPI_MakeFillet fillet(source);
+        TopTools_IndexedMapOfShape edge_map;
+        TopExp::MapShapes(source, TopAbs_EDGE, edge_map);
         int64_t edge_count = 0;
-        TopExp_Explorer explorer(source, TopAbs_EDGE);
-        while (explorer.More()) {
-            fillet.Add(radius, TopoDS::Edge(explorer.Current()));
+        for (int index = 1; index <= edge_map.Extent(); ++index) {
+            const TopoDS_Edge edge = TopoDS::Edge(edge_map(index));
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            fillet.Add(radius, edge);
             ++edge_count;
-            explorer.Next();
         }
         if (edge_count == 0) {
             return kNotDone;
         }
-        fillet.Build();
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        fillet.Build(indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
         if (!fillet.IsDone()) {
             return kNotDone;
         }
@@ -1201,6 +1214,10 @@ int32_t impl_dawn_cad_chamfer_all_edges(const void* handle, double distance, voi
         set_error(error, kInvalidArgument, "arguments");
         return kInvalidArgument;
     }
+    if (check_cancelled()) {
+        set_error(error, kCancelled, "cancelled");
+        return kCancelled;
+    }
     try {
         const TopoDS_Shape& source = *as_shape(handle);
         if (source.IsNull()) {
@@ -1208,17 +1225,26 @@ int32_t impl_dawn_cad_chamfer_all_edges(const void* handle, double distance, voi
             return kInvalidArgument;
         }
         BRepFilletAPI_MakeChamfer chamfer(source);
+        TopTools_IndexedMapOfShape edge_map;
+        TopExp::MapShapes(source, TopAbs_EDGE, edge_map);
         int64_t edge_count = 0;
-        TopExp_Explorer explorer(source, TopAbs_EDGE);
-        while (explorer.More()) {
-            chamfer.Add(distance, TopoDS::Edge(explorer.Current()));
+        for (int index = 1; index <= edge_map.Extent(); ++index) {
+            const TopoDS_Edge edge = TopoDS::Edge(edge_map(index));
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            chamfer.Add(distance, edge);
             ++edge_count;
-            explorer.Next();
         }
         if (edge_count == 0) {
             return kNotDone;
         }
-        chamfer.Build();
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        chamfer.Build(indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
         if (!chamfer.IsDone()) {
             return kNotDone;
         }

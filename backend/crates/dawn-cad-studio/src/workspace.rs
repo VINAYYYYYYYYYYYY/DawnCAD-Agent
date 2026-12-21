@@ -51,6 +51,8 @@ pub fn valid_id(id: &str) -> bool {
 pub struct ModelState {
     pub design_id: Option<String>,
     pub features: Vec<Value>,
+    #[serde(default)]
+    pub bom: Option<crate::bom::AssemblyBom>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -62,6 +64,8 @@ pub struct Proposal {
     pub model: ModelState,
     pub checks: Value,
     pub warnings: Value,
+    #[serde(default)]
+    pub bom: Option<crate::bom::AssemblyBom>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,10 +101,21 @@ impl Workspace {
         &self.states[self.cursor]
     }
 
+    fn active_bom(&self) -> Option<&crate::bom::AssemblyBom> {
+        if let Some(proposal) = &self.proposal {
+            if proposal.status == "pending" {
+                if let Some(bom) = proposal.bom.as_ref() {
+                    return Some(bom);
+                }
+            }
+        }
+        self.model().bom.as_ref()
+    }
+
     pub fn snapshot(&self) -> Value {
         json!({"id": self.id, "revision": self.revision, "units": self.units,
             "model": self.model(), "proposal": self.proposal, "history": self.history,
-            "bom": self.bom,
+            "bom": self.active_bom(),
             "can_undo": self.cursor > 0, "can_redo": self.cursor + 1 < self.states.len(),
             "capabilities": {"proposal_preview": true, "approve_reject": true,
                 "undo_redo": true, "feature_parameters": true, "feature_tree": true,
@@ -170,7 +185,7 @@ impl WorkspaceStore {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(storage_error());
         }
-        let state: Workspace = serde_json::from_slice(&bytes).map_err(|_| storage_error())?;
+        let mut state: Workspace = serde_json::from_slice(&bytes).map_err(|_| storage_error())?;
         if state.id != id
             || state.schema_version != 1
             || state.states.is_empty()
@@ -180,12 +195,19 @@ impl WorkspaceStore {
         {
             return Err(storage_error());
         }
+        if state.model().bom.is_none() {
+            if let Some(legacy_bom) = state.bom.clone() {
+                state.states[state.cursor].bom = Some(legacy_bom);
+            }
+        }
         Ok(state)
     }
 
     fn save(&self, state: &Workspace) -> Result<(), FlatError> {
         std::fs::create_dir_all(&self.directory).map_err(|_| storage_error())?;
-        let bytes = serde_json::to_vec(state).map_err(|_| storage_error())?;
+        let mut persisted = state.clone();
+        persisted.bom = state.active_bom().cloned();
+        let bytes = serde_json::to_vec(&persisted).map_err(|_| storage_error())?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(storage_error());
         }
@@ -240,6 +262,8 @@ impl WorkspaceStore {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|_| storage_error())?;
         let proposal_id: String = random.iter().map(|v| format!("{v:02x}")).collect();
+        let mut candidate_bom = state.model().bom.clone().unwrap_or_default();
+        crate::bom::sync_bom_from_script(&mut candidate_bom, script, design);
         state.proposal = Some(Proposal {
             id: proposal_id,
             base_revision: revision,
@@ -248,15 +272,12 @@ impl WorkspaceStore {
             model: ModelState {
                 design_id: Some(design_id.into()),
                 features: feature_tree(script)?,
+                bom: None,
             },
             checks: design.get("checks").cloned().unwrap_or(json!([])),
             warnings: design.get("warnings").cloned().unwrap_or(json!([])),
+            bom: Some(candidate_bom),
         });
-        crate::bom::sync_bom_from_script(
-            state.bom.get_or_insert_with(Default::default),
-            script,
-            design,
-        );
         self.save(&state)?;
         Ok(state.snapshot())
     }
@@ -274,18 +295,49 @@ impl WorkspaceStore {
         let _guard = self.gate.lock().await;
         let mut state = self.load(id)?;
         state.check_revision(revision)?;
-        {
-            let bom = state.bom.get_or_insert_with(Default::default);
-            mutate(bom).map_err(|detail| {
-                FlatError::new(
-                    422,
-                    "invalid_bom_action",
-                    "the bill of materials action was refused; the workspace was not changed",
-                    vec![detail],
-                )
-            })?;
+        let pending = state
+            .proposal
+            .as_ref()
+            .is_some_and(|proposal| proposal.status == "pending" && proposal.base_revision == state.revision);
+        let committed_bom = state.model().bom.clone().unwrap_or_default();
+        if pending {
+            {
+                let proposal = state.proposal.as_mut().expect("pending proposal checked");
+                let bom = proposal.bom.get_or_insert(committed_bom);
+                mutate(bom).map_err(|detail| {
+                    FlatError::new(
+                        422,
+                        "invalid_bom_action",
+                        "the bill of materials action was refused; the workspace was not changed",
+                        vec![detail],
+                    )
+                })?;
+            }
+            state.record(action)?;
+            let new_revision = state.revision;
+            let mirrored = {
+                let proposal = state.proposal.as_mut().expect("pending proposal checked");
+                proposal.base_revision = new_revision;
+                proposal.bom.clone()
+            };
+            state.bom = mirrored;
+        } else {
+            {
+                let bom = state.states[state.cursor]
+                    .bom
+                    .get_or_insert_with(Default::default);
+                mutate(bom).map_err(|detail| {
+                    FlatError::new(
+                        422,
+                        "invalid_bom_action",
+                        "the bill of materials action was refused; the workspace was not changed",
+                        vec![detail],
+                    )
+                })?;
+            }
+            state.record(action)?;
+            state.bom = state.model().bom.clone();
         }
-        state.record(action)?;
         self.save(&state)?;
         Ok(state.snapshot())
     }
@@ -373,7 +425,8 @@ impl WorkspaceStore {
                     ));
                 }
                 if action == "approve" {
-                    let model = proposal.model.clone();
+                    let mut model = proposal.model.clone();
+                    model.bom = proposal.bom.clone();
                     state.states.truncate(state.cursor + 1);
                     state.states.push(model);
                     state.cursor += 1;
@@ -423,6 +476,7 @@ impl WorkspaceStore {
                 ));
             }
         }
+        state.bom = state.model().bom.clone();
         self.save(&state)?;
         Ok(state.snapshot())
     }
@@ -689,5 +743,163 @@ mod tests {
         assert!(store.freeze_part("bom", 0, "plate").await.is_err());
         assert!(store.freeze_part("bom", 5, "ghost").await.is_err());
         assert_eq!(store.read("bom").await.unwrap().revision, 5);
+    }
+
+    #[tokio::test]
+    async fn rejecting_staged_proposal_restores_committed_bom() {
+        use crate::bom::PartStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+        let staged = store.stage("bom", 0, &design(), &script()).await.unwrap();
+        let first_pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        store
+            .transact("bom", 0, "approve", Some(&first_pid))
+            .await
+            .unwrap();
+        let frozen = store.freeze_part("bom", 1, "plate").await.unwrap();
+        assert_eq!(frozen["revision"], 2);
+        assert_eq!(frozen["bom"]["parts"][0]["status"], "frozen");
+
+        let mut changed = design();
+        changed["design_id"] = json!("b".repeat(64));
+        let staged = store.stage("bom", 2, &changed, &script()).await.unwrap();
+        let proposal_id = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(staged["bom"]["parts"][0]["status"], "review");
+        assert_eq!(staged["model"]["bom"]["parts"][0]["status"], "frozen");
+
+        let rejected = store
+            .transact("bom", 2, "reject", Some(&proposal_id))
+            .await
+            .unwrap();
+        assert_eq!(rejected["bom"]["parts"][0]["status"], "frozen");
+        assert_eq!(rejected["model"]["bom"]["parts"][0]["status"], "frozen");
+        let reloaded = store.read("bom").await.unwrap();
+        assert_eq!(
+            reloaded.model().bom.as_ref().unwrap().parts[0].status,
+            PartStatus::Frozen
+        );
+        assert_eq!(
+            reloaded.bom.as_ref().unwrap().parts[0].status,
+            PartStatus::Frozen
+        );
+    }
+
+    #[tokio::test]
+    async fn bom_mutation_on_pending_proposal_keeps_it_approvable() {
+        use crate::bom::PartStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+        let staged = store.stage("bom", 0, &design(), &script()).await.unwrap();
+        let proposal_id = staged["proposal"]["id"].as_str().unwrap().to_owned();
+
+        let snap = store.freeze_part("bom", 0, "plate").await.unwrap();
+        assert_eq!(snap["revision"], 1);
+        assert_eq!(snap["bom"]["parts"][0]["status"], "frozen");
+        assert_eq!(snap["proposal"]["status"], "pending");
+        assert_eq!(snap["proposal"]["base_revision"], 1);
+
+        let snap = store
+            .set_part_material("bom", 1, "plate", Some("6061-T6".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(snap["revision"], 2);
+        assert_eq!(snap["bom"]["parts"][0]["material"], "6061-T6");
+        assert_eq!(snap["proposal"]["base_revision"], 2);
+
+        let approved = store
+            .transact("bom", 2, "approve", Some(&proposal_id))
+            .await
+            .unwrap();
+        assert_eq!(approved["proposal"]["status"], "approved");
+        assert_eq!(approved["revision"], 3);
+        assert_eq!(approved["bom"]["parts"][0]["status"], "frozen");
+        assert_eq!(approved["bom"]["parts"][0]["material"], "6061-T6");
+        assert_eq!(approved["model"]["bom"]["parts"][0]["status"], "frozen");
+
+        let reloaded = store.read("bom").await.unwrap();
+        assert_eq!(
+            reloaded.model().bom.as_ref().unwrap().parts[0].status,
+            PartStatus::Frozen
+        );
+        assert_eq!(
+            reloaded.bom.as_ref().unwrap().parts[0].material.as_deref(),
+            Some("6061-T6")
+        );
+    }
+
+    #[tokio::test]
+    async fn undo_and_redo_restore_bom_of_each_revision() {
+        use crate::bom::PartStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+        let staged = store.stage("bom", 0, &design(), &script()).await.unwrap();
+        let first_pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        let approved = store
+            .transact("bom", 0, "approve", Some(&first_pid))
+            .await
+            .unwrap();
+        assert_eq!(approved["revision"], 1);
+        assert_eq!(approved["bom"]["parts"][0]["status"], "planned");
+
+        let frozen = store.freeze_part("bom", 1, "plate").await.unwrap();
+        assert_eq!(frozen["revision"], 2);
+        assert_eq!(frozen["bom"]["parts"][0]["status"], "frozen");
+
+        let mut changed = design();
+        changed["design_id"] = json!("b".repeat(64));
+        let staged = store.stage("bom", 2, &changed, &script()).await.unwrap();
+        let second_pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(staged["bom"]["parts"][0]["status"], "review");
+        let approved = store
+            .transact("bom", 2, "approve", Some(&second_pid))
+            .await
+            .unwrap();
+        assert_eq!(approved["revision"], 3);
+        assert_eq!(approved["bom"]["parts"][0]["status"], "review");
+
+        let undone = store.transact("bom", 3, "undo", None).await.unwrap();
+        assert_eq!(undone["revision"], 4);
+        assert_eq!(undone["bom"]["parts"][0]["status"], "frozen");
+        assert_eq!(undone["model"]["bom"]["parts"][0]["status"], "frozen");
+        assert_eq!(
+            store.read("bom").await.unwrap().model().bom.as_ref().unwrap().parts[0].status,
+            PartStatus::Frozen
+        );
+
+        let redone = store.transact("bom", 4, "redo", None).await.unwrap();
+        assert_eq!(redone["revision"], 5);
+        assert_eq!(redone["bom"]["parts"][0]["status"], "review");
+        assert_eq!(redone["model"]["bom"]["parts"][0]["status"], "review");
+    }
+
+    #[tokio::test]
+    async fn legacy_workspace_bom_hydrates_committed_model_bom() {
+        use crate::bom::PartStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+        let staged = store.stage("legacy", 0, &design(), &script()).await.unwrap();
+        let pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        store
+            .transact("legacy", 0, "approve", Some(&pid))
+            .await
+            .unwrap();
+        let path = store.directory.join("legacy.json");
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(saved["bom"]["parts"].is_array());
+        for state in saved["states"].as_array_mut().unwrap() {
+            state.as_object_mut().unwrap().remove("bom");
+        }
+        std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        let loaded = store.read("legacy").await.unwrap();
+        assert_eq!(
+            loaded.model().bom.as_ref().unwrap().parts[0].status,
+            PartStatus::Planned
+        );
+        assert_eq!(loaded.snapshot()["bom"]["parts"][0]["name"], "plate");
     }
 }

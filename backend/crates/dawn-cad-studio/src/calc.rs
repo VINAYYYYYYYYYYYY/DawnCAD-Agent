@@ -495,10 +495,8 @@ fn r_shaft_deviation(nominal_mm: f64) -> f64 {
         23.0
     } else if nominal_mm <= 30.0 {
         28.0
-    } else if nominal_mm <= 40.0 {
-        34.0
     } else if nominal_mm <= 50.0 {
-        36.0
+        34.0
     } else if nominal_mm <= 65.0 {
         41.0
     } else if nominal_mm <= 80.0 {
@@ -1030,6 +1028,11 @@ fn evaluate_beam_bending(
     let deflection_mm = load_n * length_mm.powi(3) / (deflection_factor * e_mpa * second_moment);
     let stress_mpa =
         6.0 * moment_nmm / (width_mm * thickness_mm * thickness_mm);
+    if !stress_mpa.is_finite() || stress_mpa <= 0.0 {
+        return Err(
+            "calculated stress underflowed to zero; check load and dimensions".to_owned(),
+        );
+    }
     let safety_factor = material.yield_mpa / stress_mpa;
     let status = if safety_factor >= 2.0 {
         "pass"
@@ -1139,6 +1142,11 @@ fn evaluate_shaft_torsion(
     let polar_moment = std::f64::consts::PI * diameter_mm.powi(4) / 32.0;
     let shear_mpa = 16.0 * torque_nmm / (std::f64::consts::PI * diameter_mm.powi(3));
     let von_mises_mpa = shear_mpa * 3.0_f64.sqrt();
+    if !shear_mpa.is_finite() || shear_mpa <= 0.0 || !von_mises_mpa.is_finite() || von_mises_mpa <= 0.0 {
+        return Err(
+            "calculated stress underflowed to zero; check load and dimensions".to_owned(),
+        );
+    }
     let safety_factor = material.yield_mpa / von_mises_mpa;
     let status = if safety_factor >= 2.0 {
         "pass"
@@ -1484,6 +1492,59 @@ fn parse_any_number(prompt: &str) -> Option<f64> {
         .and_then(|matched| matched.as_str().parse::<f64>().ok())
 }
 
+fn length_to_mm(number: f64, unit: &str) -> Option<f64> {
+    if !number.is_finite() || number <= 0.0 {
+        return None;
+    }
+    match unit.to_ascii_lowercase().as_str() {
+        "mm" => Some(number),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(number * 1000.0),
+        _ => None,
+    }
+}
+
+fn length_from_captures(captures: &regex::Captures<'_>) -> Option<f64> {
+    let number = captures.get(1)?.as_str().parse::<f64>().ok()?;
+    let unit = captures.get(2)?.as_str();
+    length_to_mm(number, unit)
+}
+
+fn mask_byte_range(text: &str, range: std::ops::Range<usize>) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    let start = range.start.min(bytes.len());
+    let end = range.end.min(bytes.len());
+    for byte in &mut bytes[start..end] {
+        *byte = b' ';
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
+}
+
+fn has_unresolved_material_keyword(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "steel",
+        "stainless",
+        "aluminum",
+        "aluminium",
+        "metal",
+        "alloy",
+        "iron",
+        "copper",
+        "brass",
+        "plastic",
+    ]
+    .iter()
+    .any(|keyword| contains_word_phrase(&lower, keyword))
+}
+
+fn resolve_prompt_material(prompt: &str) -> Option<String> {
+    match find_material_in_text(prompt) {
+        Some(name) => Some(name.to_owned()),
+        None if has_unresolved_material_keyword(prompt) => None,
+        None => Some("6061-T6".to_owned()),
+    }
+}
+
 fn parse_iso_prompt(prompt: &str) -> Option<CalcRequest> {
     let pattern = regex::Regex::new(
         r"(?i)\b(H7|H8|H9|G7|JS7)\s*/\s*(g6|f7|h6|h7|js6|k6|m6|n6|p6|r6)\b",
@@ -1492,7 +1553,11 @@ fn parse_iso_prompt(prompt: &str) -> Option<CalcRequest> {
     let captures = pattern.captures(prompt)?;
     let hole = captures.get(1)?.as_str().to_ascii_uppercase();
     let shaft = captures.get(2)?.as_str().to_ascii_lowercase();
-    let nominal = parse_first_number_after_mm(prompt).or_else(|| parse_any_number(prompt))?;
+    let cleaned = regex::Regex::new(r"(?i)\biso\s*286(?:-\d+)?\b")
+        .ok()?
+        .replace_all(prompt, " ")
+        .into_owned();
+    let nominal = parse_first_number_after_mm(&cleaned).or_else(|| parse_any_number(&cleaned))?;
     Some(CalcRequest::IsoFit {
         nominal_mm: nominal,
         hole_class: hole,
@@ -1552,23 +1617,28 @@ fn parse_torque_value(prompt: &str) -> Option<f64> {
         .and_then(|matched| matched.as_str().parse::<f64>().ok())
 }
 
-fn parse_torsion_length(prompt: &str) -> Option<f64> {
-    let before = regex::Regex::new(
-        r"(?i)(?:length|long|len)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)\s*mm\b",
+fn parse_torsion_length_match(prompt: &str) -> Option<(f64, std::ops::Range<usize>)> {
+    let after = regex::Regex::new(
+        r"(?i)\b(\d+(?:\.\d+)?)\s*(mm|m|meters?|metres?)\s*(?:long|in length)\b",
     )
     .ok()?;
-    if let Some(value) = before
-        .captures(prompt)
-        .and_then(|captures| captures.get(1))
-        .and_then(|matched| matched.as_str().parse::<f64>().ok())
-    {
-        return Some(value);
+    if let Some(captures) = after.captures(prompt) {
+        let whole = captures.get(0)?;
+        if let Some(value) = length_from_captures(&captures) {
+            return Some((value, whole.start()..whole.end()));
+        }
     }
-    let after = regex::Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*mm\s*(?:long|in length)\b").ok()?;
-    after
-        .captures(prompt)
-        .and_then(|captures| captures.get(1))
-        .and_then(|matched| matched.as_str().parse::<f64>().ok())
+    let before = regex::Regex::new(
+        r"(?i)\b(?:length|long|len|l)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)\s*(mm|m|meters?|metres?)\b",
+    )
+    .ok()?;
+    if let Some(captures) = before.captures(prompt) {
+        let whole = captures.get(0)?;
+        if let Some(value) = length_from_captures(&captures) {
+            return Some((value, whole.start()..whole.end()));
+        }
+    }
+    None
 }
 
 fn parse_torsion_prompt(prompt: &str) -> Option<CalcRequest> {
@@ -1576,17 +1646,44 @@ fn parse_torsion_prompt(prompt: &str) -> Option<CalcRequest> {
     if torque <= 0.0 {
         return None;
     }
-    let diameter = parse_first_number_after_mm(prompt)?;
-    let length = parse_torsion_length(prompt);
-    let material = find_material_in_text(prompt)
-        .unwrap_or("6061-T6")
-        .to_owned();
+    let length_match = parse_torsion_length_match(prompt);
+    let masked = match &length_match {
+        Some((_, range)) => mask_byte_range(prompt, range.clone()),
+        None => prompt.to_owned(),
+    };
+    let diameter = parse_first_number_after_mm(&masked)?;
+    let length = length_match.map(|(value, _)| value);
+    let material = resolve_prompt_material(prompt)?;
     Some(CalcRequest::ShaftTorsion {
         torque_nm: torque,
         diameter_mm: diameter,
         length_mm: length,
         material,
     })
+}
+
+fn parse_beam_length(masked: &str) -> Option<f64> {
+    let after = regex::Regex::new(
+        r"(?i)\b(\d+(?:\.\d+)?)\s*(mm|m|meters?|metres?)\s*(?:long|in length|span)\b",
+    )
+    .ok()?;
+    if let Some(captures) = after.captures(masked)
+        && let Some(value) = length_from_captures(&captures)
+    {
+        return Some(value);
+    }
+    let before = regex::Regex::new(
+        r"(?i)\b(?:length|span|long)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)\s*(mm|m|meters?|metres?)\b",
+    )
+    .ok()?;
+    if let Some(captures) = before.captures(masked)
+        && let Some(value) = length_from_captures(&captures)
+    {
+        return Some(value);
+    }
+    let any = regex::Regex::new(r"(?i)\b(\d+(?:\.\d+)?)\s*(mm|m|meters?|metres?)\b").ok()?;
+    let captures = any.captures(masked)?;
+    length_from_captures(&captures)
 }
 
 fn parse_beam_prompt(prompt: &str) -> Option<CalcRequest> {
@@ -1607,40 +1704,41 @@ fn parse_beam_prompt(prompt: &str) -> Option<CalcRequest> {
         .captures(prompt)
         .and_then(|captures| captures.get(1))
         .and_then(|matched| matched.as_str().parse::<f64>().ok())?;
-    let length_pattern = regex::Regex::new(
-        r"(?i)(?:length|long|span)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)\s*mm\b",
+    let section_pattern = regex::Regex::new(
+        r"(?i)(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|m|meters?|metres?)\b)?",
     )
     .ok()?;
-    let length_mm = length_pattern
-        .captures(prompt)
-        .and_then(|captures| captures.get(1))
-        .and_then(|matched| matched.as_str().parse::<f64>().ok())
-        .or_else(|| parse_first_number_after_mm(prompt))?;
-    let section_pattern =
-        regex::Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)").ok()?;
-    let (width_mm, thickness_mm) = if let Some(captures) = section_pattern.captures(prompt) {
-        let width = captures.get(1)?.as_str().parse::<f64>().ok()?;
-        let thickness = captures.get(2)?.as_str().parse::<f64>().ok()?;
-        (width, thickness)
-    } else {
-        let width_pattern =
-            regex::Regex::new(r"(?i)width\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)").ok()?;
-        let thickness_pattern =
-            regex::Regex::new(r"(?i)(?:thickness|height)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)")
-                .ok()?;
-        let width = width_pattern
-            .captures(prompt)
-            .and_then(|captures| captures.get(1))
-            .and_then(|matched| matched.as_str().parse::<f64>().ok())?;
-        let thickness = thickness_pattern
-            .captures(prompt)
-            .and_then(|captures| captures.get(1))
-            .and_then(|matched| matched.as_str().parse::<f64>().ok())?;
-        (width, thickness)
-    };
-    let material = find_material_in_text(prompt)
-        .unwrap_or("6061-T6")
-        .to_owned();
+    let (width_mm, thickness_mm, masked) =
+        if let Some(captures) = section_pattern.captures(prompt) {
+            let whole = captures.get(0)?;
+            let width = captures.get(1)?.as_str().parse::<f64>().ok()?;
+            let thickness = captures.get(2)?.as_str().parse::<f64>().ok()?;
+            (
+                width,
+                thickness,
+                mask_byte_range(prompt, whole.start()..whole.end()),
+            )
+        } else {
+            let width_pattern = regex::Regex::new(
+                r"(?i)\bwidth\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|m|meters?|metres?)\b)?",
+            )
+            .ok()?;
+            let thickness_pattern = regex::Regex::new(
+                r"(?i)\b(?:thickness|height)\s*(?:of|=|:|is)?\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|m|meters?|metres?)\b)?",
+            )
+            .ok()?;
+            let width_captures = width_pattern.captures(prompt)?;
+            let thickness_captures = thickness_pattern.captures(prompt)?;
+            let width_whole = width_captures.get(0)?;
+            let thickness_whole = thickness_captures.get(0)?;
+            let width = width_captures.get(1)?.as_str().parse::<f64>().ok()?;
+            let thickness = thickness_captures.get(1)?.as_str().parse::<f64>().ok()?;
+            let masked = mask_byte_range(prompt, width_whole.start()..width_whole.end());
+            let masked = mask_byte_range(&masked, thickness_whole.start()..thickness_whole.end());
+            (width, thickness, masked)
+        };
+    let length_mm = parse_beam_length(&masked)?;
+    let material = resolve_prompt_material(prompt)?;
     Some(CalcRequest::BeamBending {
         support: support.to_owned(),
         load_n,
@@ -1783,6 +1881,26 @@ mod tests {
         );
         assert_eq!(find_output(&result, "Fit type", None).value, "Clearance fit");
         assert!(result.assumptions.contains(&MATERIAL_ASSUMPTION.to_owned()));
+    }
+
+    #[test]
+    fn iso_fit_r6_50mm_uses_34um_lower_deviation() {
+        let result = evaluate(&CalcRequest::IsoFit {
+            nominal_mm: 50.0,
+            hole_class: "H7".to_owned(),
+            shaft_class: "r6".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(result.kind, "iso_fit");
+        assert_eq!(find_output(&result, "Hole min", Some("mm")).value, "50.000");
+        assert_eq!(find_output(&result, "Hole max", Some("mm")).value, "50.025");
+        assert_eq!(find_output(&result, "Shaft min", Some("mm")).value, "50.034");
+        assert_eq!(find_output(&result, "Shaft max", Some("mm")).value, "50.050");
+        assert_eq!(r_shaft_deviation(50.0), 34.0);
+        assert_eq!(r_shaft_deviation(40.0), 34.0);
+        assert_eq!(r_shaft_deviation(35.0), 34.0);
+        assert_eq!(r_shaft_deviation(30.0), 28.0);
+        assert_eq!(r_shaft_deviation(65.0), 41.0);
     }
 
     #[test]
@@ -2020,6 +2138,32 @@ mod tests {
             "0.006"
         );
         assert_eq!(supported.status, "pass");
+    }
+
+    #[test]
+    fn beam_and_torsion_reject_stress_underflow() {
+        let beam = evaluate(&CalcRequest::BeamBending {
+            support: "cantilever".to_owned(),
+            load_n: 200.0,
+            length_mm: 60.0,
+            width_mm: 1e150,
+            thickness_mm: 1e150,
+            material: "6061-T6".to_owned(),
+        });
+        assert_eq!(
+            beam.unwrap_err(),
+            "calculated stress underflowed to zero; check load and dimensions"
+        );
+        let shaft = evaluate(&CalcRequest::ShaftTorsion {
+            torque_nm: 45.0,
+            diameter_mm: 1e150,
+            length_mm: None,
+            material: "4140".to_owned(),
+        });
+        assert_eq!(
+            shaft.unwrap_err(),
+            "calculated stress underflowed to zero; check load and dimensions"
+        );
     }
 
     #[test]
@@ -2334,11 +2478,89 @@ mod tests {
 
     #[test]
     fn local_calc_handles_variations_and_rejects_unclear_prompts() {
+        let beam_request =
+            parse_beam_prompt("simply supported 500 N 1.2 m 20 x 8 mm 4140 steel").expect("beam");
+        match beam_request {
+            CalcRequest::BeamBending {
+                support,
+                load_n,
+                length_mm,
+                width_mm,
+                thickness_mm,
+                material,
+            } => {
+                assert_eq!(support, "simply_supported");
+                assert_eq!(load_n, 500.0);
+                assert_eq!(length_mm, 1200.0);
+                assert_eq!(width_mm, 20.0);
+                assert_eq!(thickness_mm, 8.0);
+                assert_eq!(material, "4140");
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
         let supported =
-            try_local_calc("simply supported 500 N 1.2 m 20 x 8 mm steel").expect("beam");
+            try_local_calc("simply supported 500 N 1.2 m 20 x 8 mm 4140 steel").expect("beam");
         assert_eq!(supported.kind, "beam_bending");
-        // The 1.2 has no mm after it and the next mm number is the section.
-        // Missing a valid length still falls back to the first mm number.
+        assert_eq!(
+            supported
+                .inputs
+                .iter()
+                .find(|input| input.label == "Length")
+                .map(|input| input.value.as_str()),
+            Some("1200")
+        );
+
+        // A generic material keyword without a recognized grade is ambiguous.
+        assert_eq!(
+            try_local_calc("simply supported 500 N 1.2 m 20 x 8 mm steel"),
+            None
+        );
+        assert_eq!(
+            try_local_calc("cantilever 200 N 60 mm 40x6 aluminum"),
+            None
+        );
+        // Section numbers can never stand in for a missing beam length.
+        assert_eq!(try_local_calc("cantilever 200 N 40x6 mm 6061"), None);
+        assert_eq!(try_local_calc("cantilever 200 N 40 x 6 6061"), None);
+
+        // The matched length span is removed before reading the shaft diameter.
+        match parse_torsion_prompt("200 mm long 12 mm shaft 45 Nm") {
+            Some(CalcRequest::ShaftTorsion {
+                torque_nm,
+                diameter_mm,
+                length_mm,
+                ..
+            }) => {
+                assert_eq!(torque_nm, 45.0);
+                assert_eq!(diameter_mm, 12.0);
+                assert_eq!(length_mm, Some(200.0));
+            }
+            other => panic!("unexpected torsion request: {other:?}"),
+        }
+        match parse_torsion_prompt("L=200 mm 12 mm 4140 shaft 45 Nm") {
+            Some(CalcRequest::ShaftTorsion {
+                diameter_mm,
+                length_mm,
+                ..
+            }) => {
+                assert_eq!(diameter_mm, 12.0);
+                assert_eq!(length_mm, Some(200.0));
+            }
+            other => panic!("unexpected torsion request: {other:?}"),
+        }
+
+        // ISO 286 is the standard number, never a nominal diameter.
+        assert_eq!(parse_iso_prompt("ISO 286 H7/g6"), None);
+        assert_eq!(parse_iso_prompt("ISO286 H7/g6"), None);
+        assert_eq!(
+            parse_iso_prompt("ISO286-2 H7/g6 20 mm"),
+            Some(CalcRequest::IsoFit {
+                nominal_mm: 20.0,
+                hole_class: "H7".to_owned(),
+                shaft_class: "g6".to_owned(),
+            })
+        );
+
         let bolt = try_local_calc("M8 fine clearance hole").expect("bolt fine");
         assert_eq!(
             find_output(&bolt, "Selected clearance hole", Some("mm")).value,

@@ -241,6 +241,12 @@ describe('BomPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add mate' }));
     expect(screen.getByRole('form', { name: 'Add mate' })).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Mate kind' }), 'coincident');
+    expect((screen.getByRole('combobox', { name: 'Datum A' }) as HTMLSelectElement).value).toBe(
+      'top_face',
+    );
+    expect((screen.getByRole('combobox', { name: 'Datum B' }) as HTMLSelectElement).value).toBe(
+      'bottom_face',
+    );
     fireEvent.change(screen.getByLabelText('Offset (mm)'), { target: { value: '2.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
 
@@ -266,5 +272,103 @@ describe('BomPanel', () => {
     );
     await waitFor(() => expect(useWorkspaces.getState().byId.ws1).toEqual(removed));
     expect(screen.queryByText('base.top_face ⇄ shaft.bottom_face')).toBeNull();
+  });
+
+  it('respects a user-selected datum on a coincident mate', async () => {
+    const snapshot = makeSnapshot({ bom: baseBom({ mates: [] }) });
+    const added = makeSnapshot({
+      revision: 2,
+      bom: baseBom({
+        mates: [
+          {
+            id: 'm3',
+            kind: 'coincident',
+            part_a: 'base',
+            datum_a: 'center_axis',
+            part_b: 'shaft',
+            datum_b: 'bottom_face',
+            offset_mm: 0,
+            status: 'unresolved',
+          },
+        ],
+      }),
+    });
+    api.addWorkspaceMate.mockResolvedValue(added);
+    render(<BomPanel snapshot={snapshot} designId={DESIGN_ID} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add mate' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Mate kind' }), 'coincident');
+    expect((screen.getByRole('combobox', { name: 'Datum A' }) as HTMLSelectElement).value).toBe(
+      'top_face',
+    );
+    expect((screen.getByRole('combobox', { name: 'Datum B' }) as HTMLSelectElement).value).toBe(
+      'bottom_face',
+    );
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Datum A' }),
+      'center_axis',
+    );
+    expect((screen.getByRole('combobox', { name: 'Datum A' }) as HTMLSelectElement).value).toBe(
+      'center_axis',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+
+    await waitFor(() =>
+      expect(api.addWorkspaceMate).toHaveBeenCalledWith(snapshot, {
+        kind: 'coincident',
+        part_a: 'base',
+        datum_a: 'center_axis',
+        part_b: 'shaft',
+        datum_b: 'bottom_face',
+        offset_mm: 0,
+      }),
+    );
+  });
+
+  it('never leaks a previous workspace BOM after switching workspaceId', async () => {
+    const ws1 = makeSnapshot({ id: 'ws1' });
+    const next = makeSnapshot({
+      id: 'ws1',
+      revision: 2,
+      bom: baseBom({
+        parts: baseBom().parts.map((part) =>
+          part.name === 'base' ? { ...part, material: '7075-T6', mass_g: 120 } : part,
+        ),
+      }),
+    });
+    api.setWorkspacePartMaterial.mockResolvedValue(next);
+    useWorkspaces.getState().put(ws1);
+    const { rerender, container } = render(<BomPanel workspaceId="ws1" designId={DESIGN_ID} />);
+
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Material for base' }),
+      '7075-T6',
+    );
+    await waitFor(() => expect(useWorkspaces.getState().byId.ws1).toEqual(next));
+
+    rerender(<BomPanel workspaceId="ws2" designId={DESIGN_ID} />);
+    expect(container).toBeEmptyDOMElement();
+
+    const ws2 = makeSnapshot({
+      id: 'ws2',
+      bom: baseBom({
+        parts: [
+          {
+            name: 'housing',
+            material: 'ABS',
+            status: 'review',
+            design_id: DESIGN_ID,
+            volume_mm3: 1000,
+            mass_g: 10,
+            interfaces: [],
+          },
+        ],
+        mates: [],
+      }),
+    });
+    useWorkspaces.getState().put(ws2);
+    rerender(<BomPanel workspaceId="ws2" designId={DESIGN_ID} />);
+    expect(screen.getByRole('button', { name: 'housing' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'base' })).toBeNull();
   });
 });
