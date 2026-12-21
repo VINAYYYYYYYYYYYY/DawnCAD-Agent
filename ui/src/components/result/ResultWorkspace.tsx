@@ -16,6 +16,7 @@ import { IconButton } from '../shared/IconButton';
 import { LazyBoundary } from '../shared/LazyBoundary';
 import type { ResultPanelProps, ResultTab } from './ResultPanel';
 import { ModelTree } from './ModelTree';
+import { AnalysisTab } from './AnalysisTab';
 import { DataTab } from './DataTab';
 import { DesignSwitcher } from './DesignSwitcher';
 import { FilesTab } from './FilesTab';
@@ -62,6 +63,7 @@ const TABS: readonly { value: ResultTab; label: string }[] = [
   { value: '2d', label: '2D' },
   { value: 'section', label: 'Section' },
   { value: 'data', label: 'Data' },
+  { value: 'analysis', label: 'Analysis' },
   { value: 'files', label: 'Files' },
   { value: 'revisions', label: 'Revisions' },
 ];
@@ -324,6 +326,14 @@ export function ResultWorkspace({
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="data" className="result-panel__tab">
                 <DataTab design={design} />
+              </TabsPrimitive.Content>
+              <TabsPrimitive.Content value="analysis" className="result-panel__tab">
+                <AnalysisTab
+                  design={design}
+                  onSendRevisionPrompt={() => {
+                    document.querySelector<HTMLElement>('[data-composer-input]')?.focus();
+                  }}
+                />
               </TabsPrimitive.Content>
               <TabsPrimitive.Content value="files" className="result-panel__tab">
                 <FilesTab

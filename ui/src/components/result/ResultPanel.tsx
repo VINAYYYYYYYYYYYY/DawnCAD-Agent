@@ -18,7 +18,7 @@ import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
 import { Tabs } from '../shared/Tabs';
 
-export type ResultTab = 'model' | '3d' | '2d' | 'section' | 'data' | 'files' | 'revisions';
+export type ResultTab = 'model' | '3d' | '2d' | 'section' | 'data' | 'analysis' | 'files' | 'revisions';
 
 export interface ResultPanelProps {
   design: DesignResult | null;

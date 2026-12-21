@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod analysis;
 pub mod artifacts;
 pub mod assembly;
 pub mod bom;

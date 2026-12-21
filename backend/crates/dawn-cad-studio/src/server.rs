@@ -206,12 +206,14 @@ enum RouteKind {
     Providers,
     ProviderModels,
     ProvidersCad,
+    ProvidersAnalysis,
     Settings,
     Preview,
     Export,
     Handoff,
     Chat,
     Calc,
+    Analyze,
     Design,
     Import,
     Journal,
@@ -247,6 +249,7 @@ impl RouteKind {
                 | Self::Manufacturing
                 | Self::Artifact
                 | Self::ProvidersCad
+                | Self::ProvidersAnalysis
                 | Self::ProviderModels
                 | Self::Workspace
                 | Self::StoredDesign
@@ -267,12 +270,14 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/integrations" => RouteKind::Integrations,
         "/api/studio/providers" => RouteKind::Providers,
         "/api/studio/providers/cad" => RouteKind::ProvidersCad,
+        "/api/studio/providers/analysis" => RouteKind::ProvidersAnalysis,
         "/api/studio/settings" => RouteKind::Settings,
         "/api/studio/preview" => RouteKind::Preview,
         "/api/studio/export" => RouteKind::Export,
         "/api/studio/handoff" => RouteKind::Handoff,
         "/api/studio/chat" => RouteKind::Chat,
         "/api/studio/calc" => RouteKind::Calc,
+        "/api/studio/analyze" => RouteKind::Analyze,
         "/api/studio/design" => RouteKind::Design,
         "/api/studio/import" => RouteKind::Import,
         "/api/studio/journal" => RouteKind::Journal,
@@ -360,6 +365,7 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Providers
         | RouteKind::ProviderModels
         | RouteKind::ProvidersCad
+        | RouteKind::ProvidersAnalysis
         | RouteKind::Journal
         | RouteKind::JournalVerify
         | RouteKind::Drawing
@@ -381,6 +387,7 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Handoff
         | RouteKind::Chat
         | RouteKind::Calc
+        | RouteKind::Analyze
         | RouteKind::Design
         | RouteKind::Import
         | RouteKind::StoragePrune => &[Method::POST],
@@ -1482,6 +1489,7 @@ async fn route(
         RouteKind::Health => health(&state).await,
         RouteKind::Integrations => integrations_response(),
         RouteKind::Providers => providers_response(&state).await,
+        RouteKind::ProvidersAnalysis => analysis_providers_response(),
         RouteKind::ProviderModels => provider_models_route(&state, design_id, query).await,
         RouteKind::Settings => {
             if *method == Method::GET {
@@ -1628,6 +1636,18 @@ async fn route(
                     )),
                 }
             })
+            .await
+        }
+        RouteKind::Analyze => {
+            with_request(
+                body,
+                content_type,
+                validate_analyze_request,
+                |request| {
+                    let state = Arc::clone(&state);
+                    async move { analyze_route(&state, request).await }
+                },
+            )
             .await
         }
         RouteKind::Preview
@@ -3248,6 +3268,70 @@ fn validate_calc(
             vec![error.to_string()],
         )
     })
+}
+
+fn analysis_providers_response() -> OutResponse {
+    let solvers = crate::analysis::probe_analysis_solvers();
+    match serde_json::to_vec(&serde_json::json!({ "solvers": solvers })) {
+        Ok(body) => OutResponse::json(StatusCode::OK, body),
+        Err(_) => internal_error(),
+    }
+}
+
+/// Validate the body of a local static structural analysis request.
+fn validate_analyze_request(
+    map: &serde_json::Map<String, Value>,
+) -> Result<crate::analysis::AnalysisRunRequest, FlatError> {
+    let request: crate::analysis::AnalysisRunRequest =
+        serde_json::from_value(Value::Object(map.clone())).map_err(|error| {
+            FlatError::new(
+                422,
+                "invalid_request",
+                VALIDATION_MESSAGE,
+                vec![error.to_string()],
+            )
+        })?;
+    crate::analysis::validate_run_request(&request).map_err(|detail| {
+        FlatError::new(
+            422,
+            "invalid_request",
+            VALIDATION_MESSAGE,
+            vec![detail],
+        )
+    })?;
+    Ok(request)
+}
+
+async fn analyze_route(
+    state: &State,
+    request: crate::analysis::AnalysisRunRequest,
+) -> OutResponse {
+    let Some(backend) = state.backend.as_ref() else {
+        return geometry_unavailable("no geometry worker is attached to this studio");
+    };
+    let response = match backend.artifact(&request.design_id, "step").await {
+        Ok(response) => response,
+        Err(error) => return backend_failure(error),
+    };
+    if response.status == 404 {
+        return design_not_found(&request.design_id);
+    }
+    if !(200..300).contains(&response.status) {
+        return sorted(FlatError::new(
+            502,
+            "analysis_step_unavailable",
+            "the stored design STEP artifact could not be fetched",
+            vec![format!(
+                "the geometry worker answered with status {}",
+                response.status
+            )],
+        ));
+    }
+    let result = crate::analysis::run_calculix_analysis(&request, &response.body).await;
+    match serde_json::to_vec(&result) {
+        Ok(bytes) => OutResponse::json(StatusCode::OK, bytes),
+        Err(_) => internal_error(),
+    }
 }
 
 /// The number of characters of the selected feature, when the turn named one.
