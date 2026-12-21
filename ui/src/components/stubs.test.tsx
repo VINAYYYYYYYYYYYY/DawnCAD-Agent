@@ -3,18 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DesignResult, JournalEvent } from '../api/types';
-import { newConversationRecord } from '../state/conversations';
-import type { ComposerProps } from './chat/Composer';
-import { Composer } from './chat/Composer';
-import { Conversation } from './chat/Conversation';
-import { Onboarding } from './chat/Onboarding';
-import { ResultPanel } from './result/ResultPanel';
 import { BuildsScreen } from './builds/BuildsScreen';
 import { LogsScreen } from './logs/LogsScreen';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { CommandPalette } from './settings/CommandPalette';
 import { Playground } from './playground/Playground';
-import { ExportDialog } from './exports/ExportDialog';
 import type { SettingsSection } from './settings/SettingsDialog';
 
 const DESIGN_ID = 'a'.repeat(64);
@@ -94,189 +87,7 @@ function journalEvent(
   };
 }
 
-const COMPOSER_PROPS: ComposerProps = {
-  draft: 'size a bracket',
-  onDraftChange: () => undefined,
-  onSend: () => undefined,
-  onStop: () => undefined,
-  sending: false,
-  elapsedMs: null,
-  providers: [],
-  providerId: null,
-  onProviderChange: () => undefined,
-  models: [],
-  modelId: null,
-  onModelChange: () => undefined,
-  modelsLoading: false,
-  modelsError: null,
-  cadProviders: [],
-  cadProviderId: null,
-  onCadProviderChange: () => undefined,
-  cadLoading: false,
-  cadError: null,
-  consentRequired: false,
-  consentGranted: false,
-  onConsentChange: () => undefined,
-  offline: false,
-  disabledReason: null,
-};
-
-describe('Conversation stub', () => {
-  it('renders the real header and an honest empty thread', () => {
-    const conversation = {
-      ...newConversationRecord(),
-      title: 'L-bracket · 200 N',
-      provider: 'freecad',
-      model: null,
-    };
-    render(
-      <Conversation
-        conversation={conversation}
-        activeDesign={null}
-        panelOpen={false}
-        onTogglePanel={() => undefined}
-        onRename={() => true}
-        onTogglePin={() => undefined}
-        onExportTranscript={() => undefined}
-        onDelete={() => undefined}
-        onCopyDesignId={() => undefined}
-        onNewChat={() => undefined}
-        onOpenDesign={() => undefined}
-        onOpenExport={() => undefined}
-        composer={<Composer {...COMPOSER_PROPS} />}
-      />,
-    );
-    expect(screen.getByRole('heading', { name: 'L-bracket · 200 N' })).toBeInTheDocument();
-    expect(screen.getByText('Nothing said yet')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Ask Dawn CAD to design or explain…')).toBeInTheDocument();
-  });
-
-  it('renders a null conversation as a new-chat empty state', () => {
-    render(
-      <Conversation
-        conversation={null}
-        activeDesign={null}
-        panelOpen={false}
-        onTogglePanel={() => undefined}
-        onRename={() => true}
-        onTogglePin={() => undefined}
-        onExportTranscript={() => undefined}
-        onDelete={() => undefined}
-        onCopyDesignId={() => undefined}
-        onNewChat={() => undefined}
-        onOpenDesign={() => undefined}
-        onOpenExport={() => undefined}
-      />,
-    );
-    expect(screen.getByText('No conversation selected')).toBeInTheDocument();
-  });
-});
-
-describe('Composer stub', () => {
-  it('shows the real character count and disables Send without a provider', () => {
-    render(<Composer {...COMPOSER_PROPS} />);
-    expect(screen.getByText(/\/ 32768/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Chat provider' })).toBeDisabled();
-    expect(screen.getByText('No CAD tool')).toBeInTheDocument();
-  });
-
-  it('shows honest waiting with a Stop action', () => {
-    render(<Composer {...COMPOSER_PROPS} sending elapsedMs={42000} />);
-    expect(screen.getByText(/Working… 0:42/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toBeInTheDocument();
-  });
-});
-
-describe('Onboarding stub', () => {
-  it('shows the reported connection and provider facts', () => {
-    render(
-      <Onboarding
-        health={{
-          status: 'ok',
-          service: 'dawn-cad-studio',
-          version: '0.1.0',
-          offline: true,
-          step_available: true,
-          integrations: [],
-          providers: ['local'],
-        }}
-        settings={null}
-        providers={[
-          {
-            id: 'local',
-            name: 'Local helper',
-            kind: 'builtin',
-            configured: true,
-            notes: '',
-            available: null,
-            reason: null,
-            source: null,
-            key_env: null,
-            key_url: null,
-            options: [],
-            default_model: null,
-          },
-        ]}
-        selectedProviderId="local"
-        onChooseProvider={() => undefined}
-        onNewChat={() => undefined}
-        onOpenSettings={() => undefined}
-      />,
-    );
-    expect(screen.getByRole('heading', { name: 'Dawn CAD' })).toBeInTheDocument();
-    expect(screen.getByText('Connected · backend v0.1.0 · dawn-cad-studio')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Local helper' })).toBeInTheDocument();
-  });
-});
-
-describe('ResultPanel stub', () => {
-  it('renders six tabs and a real measured table', () => {
-    render(
-      <ResultPanel
-        design={DESIGN}
-        designIds={[DESIGN_ID]}
-        activeDesignId={DESIGN_ID}
-        onSelectDesign={() => undefined}
-        tab="data"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        onExport={() => undefined}
-        onDownloadArtifact={() => undefined}
-        onRevise={() => undefined}
-        missingDesignId={null}
-        stepAvailable
-      />,
-    );
-    expect(screen.getByRole('tab', { name: '3D' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Revisions' })).toBeInTheDocument();
-    expect(screen.getByText('60.00 × 45.00 × 40.00 mm')).toBeInTheDocument();
-    expect(screen.getAllByText('1/1 checks').length).toBeGreaterThan(0);
-  });
-
-  it('renders the dashed missing-design state', () => {
-    render(
-      <ResultPanel
-        design={null}
-        designIds={[]}
-        activeDesignId={null}
-        onSelectDesign={() => undefined}
-        tab="3d"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        onExport={() => undefined}
-        onDownloadArtifact={() => undefined}
-        onRevise={() => undefined}
-        missingDesignId={DESIGN_ID}
-        stepAvailable={false}
-      />,
-    );
-    expect(screen.getByText('Design no longer available')).toBeInTheDocument();
-  });
-});
-
-describe('BuildsScreen stub', () => {
+describe('BuildsScreen', () => {
   it('derives its header counts and rows from journal events', () => {
     const events = [
       journalEvent(1, 'provider.build.requested', { provider: 'freecad' }),
@@ -328,7 +139,7 @@ describe('BuildsScreen stub', () => {
   });
 });
 
-describe('LogsScreen stub', () => {
+describe('LogsScreen', () => {
   it('only shows Chain OK for a verified chain', () => {
     const events = [journalEvent(1, 'chat.turn', { provider: 'local' })];
     const { rerender } = render(
@@ -392,7 +203,7 @@ describe('LogsScreen stub', () => {
   });
 });
 
-describe('SettingsDialog stub', () => {
+describe('SettingsDialog', () => {
   const props = {
     open: true,
     onOpenChange: () => undefined,
@@ -480,7 +291,7 @@ describe('SettingsDialog stub', () => {
   });
 });
 
-describe('CommandPalette stub', () => {
+describe('CommandPalette', () => {
   it('filters actions, navigates with the keyboard and runs the active one', async () => {
     const onRun = vi.fn();
     render(
@@ -503,7 +314,7 @@ describe('CommandPalette stub', () => {
   });
 });
 
-describe('Playground stub', () => {
+describe('Playground', () => {
   it('offers the real primitive actions and says what is not available', () => {
     render(
       <Playground
@@ -525,40 +336,5 @@ describe('Playground stub', () => {
     expect(screen.getByRole('heading', { name: 'Playground' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Box' })).toBeInTheDocument();
     expect(screen.getByText(/STEP export is not reported as available/)).toBeInTheDocument();
-  });
-});
-
-describe('ExportDialog stub', () => {
-  it('disables STEP when the backend does not report it', () => {
-    render(
-      <ExportDialog
-        open
-        onOpenChange={() => undefined}
-        design={DESIGN}
-        stepAvailable={false}
-        onExport={() => undefined}
-        exporting={null}
-        error={null}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Export STEP' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Export STL' })).toBeEnabled();
-  });
-
-  it('calls the export action with the chosen format', async () => {
-    const onExport = vi.fn();
-    render(
-      <ExportDialog
-        open
-        onOpenChange={() => undefined}
-        design={DESIGN}
-        stepAvailable
-        onExport={onExport}
-        exporting={null}
-        error={null}
-      />,
-    );
-    await userEvent.click(screen.getByRole('button', { name: 'Export STL' }));
-    expect(onExport).toHaveBeenCalledWith('stl');
   });
 });

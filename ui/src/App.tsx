@@ -102,7 +102,7 @@ import { PromptComposer } from './components/chat/PromptComposer';
 import type { PromptComposerProps } from './components/chat/PromptComposer';
 import { WelcomeFlow } from './components/chat/WelcomeFlow';
 import type { WelcomeDestination } from './components/chat/WelcomeFlow';
-import type { ResultTab } from './components/result/ResultPanel';
+import type { ResultTab } from './components/result/ResultWorkspace';
 import { BuildsScreen } from './components/builds/BuildsScreen';
 import { buildRowsToCsv } from './components/builds/buildFilters';
 import { LogsScreen } from './components/logs/LogsScreen';

@@ -4,7 +4,7 @@ import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { getDesign } from '../../api/design';
 import type { DesignResult, JournalEvent, SectionResponse } from '../../api/types';
-import type { ArtifactKind, SectionPlane } from '../../lib/ids';
+import type { ArtifactKind, ExportFormat, SectionPlane } from '../../lib/ids';
 import { shortId } from '../../lib/ids';
 import { useDesigns } from '../../state/designs';
 import { useJournal } from '../../state/journal';
@@ -14,7 +14,6 @@ import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
 import { IconButton } from '../shared/IconButton';
 import { LazyBoundary } from '../shared/LazyBoundary';
-import type { ResultPanelProps, ResultTab } from './ResultPanel';
 import { ModelTree } from './ModelTree';
 import { AnalysisTab } from './AnalysisTab';
 import { DataTab } from './DataTab';
@@ -43,6 +42,25 @@ const Drawing2D = lazy(async () => {
   const module = await import('./Drawing2D');
   return { default: module.Drawing2D };
 });
+
+export type ResultTab = 'model' | '3d' | '2d' | 'section' | 'data' | 'analysis' | 'files' | 'revisions';
+
+export interface ResultPanelProps {
+  design: DesignResult | null;
+  /** The client-side lineage of the open conversation, oldest first. */
+  designIds: readonly string[];
+  activeDesignId: string | null;
+  onSelectDesign(designId: string): void;
+  tab: ResultTab;
+  onTabChange(tab: ResultTab): void;
+  onClose(): void;
+  onExport(format: ExportFormat): void;
+  onDownloadArtifact(kind: ArtifactKind): void;
+  onRevise(designId: string, part?: string): void;
+  /** Set when the panel was opened for a design the session no longer holds. */
+  missingDesignId: string | null;
+  stepAvailable: boolean;
+}
 
 export interface ResultWorkspaceProps extends ResultPanelProps {
   /** Optional explicit directory; the design store is the default. */
@@ -116,8 +134,7 @@ function ResultStandby({ onOpenPlayground }: { onOpenPlayground?: (() => void) |
 }
 
 /**
- * The real right result panel. The integration entrypoint (`ResultPanel`)
- * keeps its frozen props; this component consumes the same props plus optional
+ * The real right result panel. It consumes the frozen props plus optional
  * directory/journal overrides for tests.
  */
 export function ResultWorkspace({

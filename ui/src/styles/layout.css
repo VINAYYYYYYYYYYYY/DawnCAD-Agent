@@ -632,14 +632,6 @@
   background: var(--surface-content);
 }
 
-.main-column__body {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-
 .screen {
   display: flex;
   flex-direction: column;
@@ -826,49 +818,12 @@
   flex: none;
 }
 
-.panel-frame__title {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  overflow: hidden;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.panel-frame__title-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.panel-frame__id {
-  color: var(--text-muted);
-}
-
 .panel-frame__body {
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--density-panel-padding);
-}
-
-.panel-frame__tabs {
-  flex: none;
-}
-
-.panel-frame__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex: none;
-  padding: var(--space-2) var(--space-4);
-  border-top: 1px solid var(--divider);
-  background: var(--surface-result-header);
 }
 
 /* -------------------------------------------------------------- Status Bar */
@@ -1089,18 +1044,10 @@
   gap: var(--space-4);
 }
 
-.stack--tight {
-  gap: var(--space-2);
-}
-
 .row {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-}
-
-.row--between {
-  justify-content: space-between;
 }
 
 .flex-1 {

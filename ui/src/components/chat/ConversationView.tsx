@@ -17,7 +17,6 @@ import { formatFacts, formatMeasuredBy, formatTimestamp } from '../../lib/format
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import type { ConversationRecord } from '../../state/conversations';
-import type { ConversationProps } from './Conversation';
 import { AssistantMessage } from './AssistantMessage';
 import { EmptyThread } from './EmptyThread';
 import { TurnFailureRow } from './TurnFailureRow';
@@ -42,6 +41,26 @@ import '../../styles/chat.css';
 const EMPTY_MESSAGES: ConversationRecord['messages'] = [];
 const EMPTY_FAILURES: readonly TurnFailure[] = [];
 const EMPTY_STAGES: readonly string[] = [];
+
+export interface ConversationProps {
+  conversation: ConversationRecord | null;
+  activeDesign: DesignResult | null;
+  panelOpen: boolean;
+  onTogglePanel(): void;
+  /** Returns false when the title is empty; the field then keeps focus. */
+  onRename(title: string): boolean;
+  onTogglePin(): void;
+  onExportTranscript(): void;
+  onDelete(): void;
+  onCopyDesignId(designId: string): void;
+  onNewChat(): void;
+  onOpenDesign(designId: string): void;
+  onOpenExport(designId: string): void;
+  /** The composer region, supplied by the Chat area. */
+  composer?: ReactNode;
+  /** Persistent banners above the thread. */
+  banner?: ReactNode;
+}
 
 export interface ConversationViewProps extends ConversationProps {
   /** Older designs of this conversation, when the screen keeps them. */

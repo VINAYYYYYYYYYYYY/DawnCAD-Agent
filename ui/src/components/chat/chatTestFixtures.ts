@@ -10,9 +10,9 @@ import type {
   ModelRow,
   ProviderRecord,
 } from '../../api/types';
-import type { ComposerProps } from './Composer';
-import type { ConversationProps } from './Conversation';
-import type { OnboardingProps } from './Onboarding';
+import type { ComposerProps } from './PromptComposer';
+import type { ConversationProps } from './ConversationView';
+import type { OnboardingProps } from './WelcomeFlow';
 import { newConversationRecord } from '../../state/conversations';
 import type { ChatMessage, ConversationRecord } from '../../state/conversations';
 

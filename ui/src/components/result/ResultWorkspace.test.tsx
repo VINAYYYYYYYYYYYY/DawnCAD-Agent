@@ -14,7 +14,7 @@ import {
 } from './result-fixtures';
 import * as designApi from '../../api/design';
 import { ResultWorkspace } from './ResultWorkspace';
-import type { ResultTab } from './ResultPanel';
+import type { ResultTab } from './ResultWorkspace';
 import { clearDrawingCache } from './useDrawing';
 import { clearSectionCache } from './useSection';
 

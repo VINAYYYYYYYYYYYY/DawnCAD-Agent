@@ -12,11 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
 import type {
   AnalysisFeedbackContext,
+  CadProviderRecord,
   DatasheetContext,
+  ModelRow,
+  ProviderRecord,
   ReferenceStepContext,
   SilhouetteContext,
   SketchPlane,
@@ -32,7 +36,6 @@ import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
 import { RECENT_CONTEXT_SUMMARY } from '../../lib/conversationCopy';
 import { providerReadiness } from '../../lib/providerReadiness';
-import type { ComposerProps } from './Composer';
 import { CadPicker } from '../pickers/CadPicker';
 import { ConsentControl } from '../pickers/ConsentControl';
 import { ProviderPicker } from '../pickers/ProviderPicker';
@@ -70,6 +73,35 @@ function referenceImageFilename(title: string, contentType: string): string {
 export interface ComposerReviseState {
   designId: string;
   label: string;
+}
+
+export interface ComposerProps {
+  draft: string;
+  onDraftChange(value: string): void;
+  onSend(): void;
+  onStop(): void;
+  sending: boolean;
+  elapsedMs: number | null;
+  providers: readonly ProviderRecord[];
+  providerId: string | null;
+  onProviderChange(providerId: string): void;
+  models: readonly ModelRow[];
+  modelId: string | null;
+  onModelChange(modelId: string | null): void;
+  modelsLoading: boolean;
+  modelsError: string | null;
+  cadProviders: readonly CadProviderRecord[];
+  cadProviderId: string | null;
+  onCadProviderChange(cadProviderId: string | null): void;
+  cadLoading: boolean;
+  cadError: string | null;
+  consentRequired: boolean;
+  consentGranted: boolean;
+  onConsentChange(granted: boolean): void;
+  offline: boolean;
+  /** A precise reason the composer cannot send, or null. */
+  disabledReason: string | null;
+  banner?: ReactNode;
 }
 
 export interface PromptComposerProps extends ComposerProps {

@@ -15,6 +15,7 @@ import { formatApiError } from '../../api/errors';
 import type { CredentialProvider } from '../../api/settings';
 import type {
   CadProviderRecord,
+  HealthResponse,
   ModelRow,
   ProviderRecord,
   SettingsResponse,
@@ -23,7 +24,6 @@ import { EM_DASH, formatCount } from '../../lib/format';
 import { isLocalProviderId } from '../../lib/providerNames';
 import { providerReadiness } from '../../lib/providerReadiness';
 import { modelCatalogNeedsConsent } from '../../lib/modelCatalog';
-import type { OnboardingProps } from './Onboarding';
 import { ConsentControl } from '../pickers/ConsentControl';
 import { ModelPicker } from '../pickers/ModelPicker';
 import { Badge } from '../shared/Badge';
@@ -38,6 +38,16 @@ type CheckStatus = 'passed' | 'failed' | 'skipped';
 interface WelcomeConnection {
   baseUrl: string;
   mode?: 'bridge' | 'browser' | undefined;
+}
+
+export interface OnboardingProps {
+  health: HealthResponse | null;
+  settings: SettingsResponse | null;
+  providers: readonly ProviderRecord[];
+  selectedProviderId: string | null;
+  onChooseProvider(providerId: string): void;
+  onNewChat(): void;
+  onOpenSettings(section?: string): void;
 }
 
 export interface WelcomeFlowProps extends OnboardingProps {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Download, ExternalLink, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import type { DesignResult } from '../../api/types';
 import { formatApiError } from '../../api/errors';
 import type { ArtifactKind, ExportFormat } from '../../lib/ids';
 import { formatBytes, formatMeasuredBy } from '../../lib/format';
@@ -12,7 +13,6 @@ import { Dialog } from '../shared/Dialog';
 import { EmptyState } from '../shared/EmptyState';
 import { KeyHint } from '../shared/KeyHint';
 import { DigestCopyButton } from './DigestCopyButton';
-import type { ExportDialogProps } from './ExportDialog';
 import type { ExportReceipt } from './export-types';
 import { isExportReceipt } from './export-types';
 import { buildArtifactRows } from '../result/result-model';
@@ -21,6 +21,16 @@ import '../../styles/result.css';
 export type { ExportReceipt } from './export-types';
 export { PrimitiveExportSection } from './PrimitiveExportSection';
 export type { PrimitiveExportSectionProps } from './PrimitiveExportSection';
+
+export interface ExportDialogProps {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  design: DesignResult | null;
+  stepAvailable: boolean;
+  onExport(format: ExportFormat): void;
+  exporting: ExportFormat | null;
+  error: string | null;
+}
 
 export interface ExportWorkspaceProps extends Omit<ExportDialogProps, 'onExport'> {
   /**
