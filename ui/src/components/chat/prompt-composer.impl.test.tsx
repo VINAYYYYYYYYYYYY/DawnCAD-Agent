@@ -680,7 +680,7 @@ describe('PromptComposer', () => {
       images: [
         {
           title: 'Bicycle side view',
-          thumb_url: 'https://upload.wikimedia.org/thumb.jpg',
+          thumb_url: 'https://upload.wikimedia.org/wikipedia/commons/thumb.jpg',
           source_url: 'https://commons.wikimedia.org/wiki/File:Bicycle.jpg',
           width: 512,
           height: 288,
@@ -716,7 +716,8 @@ describe('PromptComposer', () => {
 
     await user.click(screen.getByRole('button', { name: /Trace/ }));
     expect(fetchReferenceImageBlob).toHaveBeenCalledWith(
-      'https://upload.wikimedia.org/thumb.jpg',
+      'https://upload.wikimedia.org/wikipedia/commons/thumb.jpg',
+      expect.any(AbortSignal),
     );
     await waitFor(() =>
       expect(onSetSilhouette).toHaveBeenCalledWith(

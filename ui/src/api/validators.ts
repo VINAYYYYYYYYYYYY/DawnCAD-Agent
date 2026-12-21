@@ -781,6 +781,35 @@ const MIN_SILHOUETTE_AREA_MM2 = 0.001;
 const SILHOUETTE_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const ALLOWED_WIKIMEDIA_IMAGE_PREFIX = 'https://upload.wikimedia.org/';
 
+function isAllowedWikimediaThumbnailUrl(raw: string): boolean {
+  if (raw.length === 0 || raw.length > 1024) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\s\\]/.test(raw)) return false;
+  if (!raw.startsWith(ALLOWED_WIKIMEDIA_IMAGE_PREFIX)) return false;
+  const rest = raw.slice(ALLOWED_WIKIMEDIA_IMAGE_PREFIX.length);
+  if (!rest.startsWith('wikipedia/') || rest.includes('?') || rest.includes('#')) return false;
+  const lower = rest.toLowerCase();
+  if (lower.includes('%2e') || lower.includes('%2f') || lower.includes('%5c')) return false;
+  if (rest.split('/').some((seg) => seg.length === 0 || seg === '.' || seg === '..')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'upload.wikimedia.org' &&
+      parsed.port === '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.search === '' &&
+      parsed.hash === '' &&
+      parsed.pathname.startsWith('/wikipedia/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validate one proxied Wikimedia reference image record. The thumbnail URL is
  * restricted to the same allowlist the backend proxy enforces.
@@ -790,7 +819,7 @@ function parseReferenceImageRecord(value: unknown, path: string): ReferenceImage
   const title = requireString(record, 'title', path);
   if (title.trim().length === 0) fail(`${path}.title`, 'expected a non-empty string');
   const thumb_url = requireString(record, 'thumb_url', path);
-  if (!thumb_url.startsWith(ALLOWED_WIKIMEDIA_IMAGE_PREFIX)) {
+  if (!isAllowedWikimediaThumbnailUrl(thumb_url)) {
     fail(`${path}.thumb_url`, 'expected an upload.wikimedia.org URL');
   }
   const source_url = requireString(record, 'source_url', path);
@@ -1336,9 +1365,31 @@ export function parsePreviewResponse(value: unknown): PreviewResponse {
 
 const MAX_STEP_DATUM_CYLINDERS = 24;
 const MAX_STEP_DATUM_PLANES = 12;
+const MAX_STEP_DATUM_COORD_MM = 100_000;
+const REFERENCE_STEP_CYLINDER_KEYS = new Set([
+  'origin_mm',
+  'axis',
+  'diameter_mm',
+  'length_mm',
+  'is_hole',
+]);
+const REFERENCE_STEP_PLANE_KEYS = new Set(['origin_mm', 'normal', 'offset_mm', 'area_mm2']);
+
+function boundedTriple(value: unknown, path: string): [number, number, number] {
+  const vector = triple(value, path);
+  for (let index = 0; index < 3; index += 1) {
+    if (Math.abs(vector[index]!) > MAX_STEP_DATUM_COORD_MM) {
+      fail(
+        `${path}[${index}]`,
+        `expected a number between -${MAX_STEP_DATUM_COORD_MM} and ${MAX_STEP_DATUM_COORD_MM}`,
+      );
+    }
+  }
+  return vector;
+}
 
 function nonZeroVector(value: unknown, path: string): [number, number, number] {
-  const vector = triple(value, path);
+  const vector = boundedTriple(value, path);
   const normSq =
     vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2];
   if (!Number.isFinite(normSq) || normSq <= 0) {
@@ -1347,9 +1398,18 @@ function nonZeroVector(value: unknown, path: string): [number, number, number] {
   return vector;
 }
 
-function parseReferenceStepCylinder(value: unknown, path: string): ReferenceStepCylinder {
+function parseReferenceStepCylinder(
+  value: unknown,
+  path: string,
+  rejectUnknown = false,
+): ReferenceStepCylinder {
   const record = asObject(value, path);
-  const origin = triple(field(record, 'origin_mm', path), `${path}.origin_mm`);
+  if (rejectUnknown) {
+    for (const key of Object.keys(record)) {
+      if (!REFERENCE_STEP_CYLINDER_KEYS.has(key)) fail(`${path}.${key}`, 'unknown field');
+    }
+  }
+  const origin = boundedTriple(field(record, 'origin_mm', path), `${path}.origin_mm`);
   const axis = nonZeroVector(field(record, 'axis', path), `${path}.axis`);
   const diameter = requireNumber(record, 'diameter_mm', path);
   if (diameter <= 0 || diameter > 10_000) {
@@ -1369,11 +1429,26 @@ function parseReferenceStepCylinder(value: unknown, path: string): ReferenceStep
   };
 }
 
-function parseReferenceStepPlane(value: unknown, path: string): ReferenceStepPlane {
+function parseReferenceStepPlane(
+  value: unknown,
+  path: string,
+  rejectUnknown = false,
+): ReferenceStepPlane {
   const record = asObject(value, path);
-  const origin = triple(field(record, 'origin_mm', path), `${path}.origin_mm`);
+  if (rejectUnknown) {
+    for (const key of Object.keys(record)) {
+      if (!REFERENCE_STEP_PLANE_KEYS.has(key)) fail(`${path}.${key}`, 'unknown field');
+    }
+  }
+  const origin = boundedTriple(field(record, 'origin_mm', path), `${path}.origin_mm`);
   const normal = nonZeroVector(field(record, 'normal', path), `${path}.normal`);
   const offset = requireNumber(record, 'offset_mm', path);
+  if (Math.abs(offset) > MAX_STEP_DATUM_COORD_MM) {
+    fail(
+      `${path}.offset_mm`,
+      `expected a number between -${MAX_STEP_DATUM_COORD_MM} and ${MAX_STEP_DATUM_COORD_MM}`,
+    );
+  }
   const area = requireNumber(record, 'area_mm2', path);
   if (area <= 0) fail(`${path}.area_mm2`, 'expected a number greater than 0');
   return {
@@ -1387,22 +1462,29 @@ function parseReferenceStepPlane(value: unknown, path: string): ReferenceStepPla
 function parseReferenceStepCylinders(
   value: unknown,
   path: string,
+  rejectUnknown = false,
 ): ReferenceStepCylinder[] {
   if (!Array.isArray(value)) fail(path, 'expected an array');
   if (value.length > MAX_STEP_DATUM_CYLINDERS) {
     fail(path, `expected at most ${MAX_STEP_DATUM_CYLINDERS} cylinders`);
   }
   return value.map((entry, index) =>
-    parseReferenceStepCylinder(entry, `${path}[${index}]`),
+    parseReferenceStepCylinder(entry, `${path}[${index}]`, rejectUnknown),
   );
 }
 
-function parseReferenceStepPlanes(value: unknown, path: string): ReferenceStepPlane[] {
+function parseReferenceStepPlanes(
+  value: unknown,
+  path: string,
+  rejectUnknown = false,
+): ReferenceStepPlane[] {
   if (!Array.isArray(value)) fail(path, 'expected an array');
   if (value.length > MAX_STEP_DATUM_PLANES) {
     fail(path, `expected at most ${MAX_STEP_DATUM_PLANES} planes`);
   }
-  return value.map((entry, index) => parseReferenceStepPlane(entry, `${path}[${index}]`));
+  return value.map((entry, index) =>
+    parseReferenceStepPlane(entry, `${path}[${index}]`, rejectUnknown),
+  );
 }
 
 function parseImportStepDatums(value: unknown, path: string): ImportStepDatums {
@@ -1656,11 +1738,11 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
   }
   let cylinders: ReferenceStepCylinder[] | undefined;
   if (record['cylinders'] !== undefined) {
-    cylinders = parseReferenceStepCylinders(record['cylinders'], `${path}.cylinders`);
+    cylinders = parseReferenceStepCylinders(record['cylinders'], `${path}.cylinders`, true);
   }
   let planes: ReferenceStepPlane[] | undefined;
   if (record['planes'] !== undefined) {
-    planes = parseReferenceStepPlanes(record['planes'], `${path}.planes`);
+    planes = parseReferenceStepPlanes(record['planes'], `${path}.planes`, true);
   }
   return {
     filename,

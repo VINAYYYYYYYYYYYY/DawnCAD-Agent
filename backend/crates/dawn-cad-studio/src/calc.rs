@@ -2120,56 +2120,164 @@ fn parse_material_prompt(prompt: &str) -> Option<CalcRequest> {
     }
 }
 
+fn followed_by_physical_unit(prompt: &str, match_end: usize) -> bool {
+    let tail = prompt[match_end..].trim_start();
+    let unit: String = tail
+        .chars()
+        .take_while(|character| character.is_ascii_alphabetic() || *character == '°')
+        .map(|character| character.to_ascii_lowercase())
+        .collect();
+    matches!(
+        unit.as_str(),
+        "mm" | "cm"
+            | "m"
+            | "in"
+            | "inch"
+            | "inches"
+            | "rpm"
+            | "n"
+            | "kn"
+            | "nm"
+            | "mpa"
+            | "gpa"
+            | "kpa"
+            | "pa"
+            | "kg"
+            | "g"
+            | "lb"
+            | "lbs"
+            | "hz"
+            | "v"
+            | "mv"
+            | "a"
+            | "ma"
+            | "w"
+            | "kw"
+            | "deg"
+            | "°"
+            | "°c"
+            | "c"
+    )
+}
+
+fn has_word(lower: &str, candidate: &str) -> bool {
+    lower
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+        .any(|word| word == candidate)
+}
+
 fn parse_cots_prompt(prompt: &str) -> Option<CalcRequest> {
     let lower = prompt.to_lowercase();
     let word_count = prompt.split_whitespace().count();
+
+    let has_lookup_intent = [
+        "dimension",
+        "dimensions",
+        "spec",
+        "specs",
+        "datasheet",
+        "bolt pattern",
+        "bolt spacing",
+        "mounting pattern",
+        "footprint",
+        "lookup",
+        "standard",
+        "what is",
+        "what are",
+        "table",
+    ]
+    .iter()
+    .any(|keyword| lower.contains(keyword));
+
+    let has_design_intent = [
+        "design",
+        "make",
+        "build",
+        "create",
+        "model",
+        "draw",
+        "generate",
+        "extrude",
+        "bracket",
+        "plate",
+        "housing",
+        "enclosure",
+        "adapter",
+        "mount",
+        "flange",
+        "block",
+        "holder",
+        "clamp",
+        "frame",
+        "case",
+        "cover",
+        "fixture",
+    ]
+    .iter()
+    .any(|word| has_word(&lower, word));
+
+    if has_design_intent && !has_lookup_intent {
+        return None;
+    }
+
     if let Some(captures) = regex::Regex::new(r"(?i)\bnema[\s\-_]*(14|17|23|34)\b")
         .ok()?
         .captures(prompt)
     {
-        return Some(CalcRequest::CotsLookup {
-            part: captures.get(0)?.as_str().trim().to_owned(),
-        });
+        if has_lookup_intent || word_count <= 4 {
+            return Some(CalcRequest::CotsLookup {
+                part: captures.get(0)?.as_str().trim().to_owned(),
+            });
+        }
     }
     if let Some(captures) = regex::Regex::new(r"(?i)\b(mgn9h|mgn12h|mgn12c|mgn15h|hgh20ca)\b")
         .ok()?
         .captures(prompt)
     {
-        return Some(CalcRequest::CotsLookup {
-            part: captures.get(1)?.as_str().to_owned(),
-        });
+        if has_lookup_intent || word_count <= 4 {
+            return Some(CalcRequest::CotsLookup {
+                part: captures.get(1)?.as_str().to_owned(),
+            });
+        }
     }
     let bearing = regex::Regex::new(
         r"(?i)\b(608|6000|6001|6002|6004|6200|6201|6202|6203|6204|6205|6304|6305)(?:[\s\-_]?(?:zz|2rs1?|2rsh|rs1?|du|ddu|open))?\b",
     )
     .ok()?;
     if let Some(captures) = bearing.captures(prompt) {
-        let has_context = ["bearing", "ball", "skf", "nsk", "fag", "dimension", "spec"]
-            .iter()
-            .any(|keyword| lower.contains(keyword));
-        if has_context || word_count <= 3 {
-            return Some(CalcRequest::CotsLookup {
-                part: captures.get(0)?.as_str().trim().to_owned(),
-            });
+        let matched = captures.get(0)?;
+        if !followed_by_physical_unit(prompt, matched.end()) {
+            let has_context = ["bearing", "ball", "skf", "nsk", "fag", "iso", "dimension", "spec"]
+                .iter()
+                .any(|keyword| lower.contains(keyword));
+            if has_context || word_count == 1 {
+                return Some(CalcRequest::CotsLookup {
+                    part: matched.as_str().trim().to_owned(),
+                });
+            }
         }
     }
     let extrusion = regex::Regex::new(r"(?i)\b(2020|2040|3030|4040|4080)\b").ok()?;
     if let Some(captures) = extrusion.captures(prompt) {
-        let has_context = [
-            "extrusion",
-            "t-slot",
-            "tslot",
-            "aluminum",
-            "aluminium",
-            "profile",
-            "slot",
-        ]
-        .iter()
-        .any(|keyword| lower.contains(keyword));
-        if has_context || word_count <= 2 {
-            return Some(CalcRequest::CotsLookup {
-                part: captures.get(1)?.as_str().to_owned(),
-            });
+        let matched = captures.get(1)?;
+        if !followed_by_physical_unit(prompt, matched.end()) {
+            let has_extrusion_context = [
+                "extrusion",
+                "t-slot",
+                "tslot",
+                "v-slot",
+                "vslot",
+                "profile",
+            ]
+            .iter()
+            .any(|keyword| lower.contains(keyword));
+            let short_aluminum = word_count <= 4
+                && (lower.contains("aluminum") || lower.contains("aluminium"));
+            if has_extrusion_context || short_aluminum || word_count == 1 {
+                return Some(CalcRequest::CotsLookup {
+                    part: matched.as_str().to_owned(),
+                });
+            }
         }
     }
     None
@@ -3201,5 +3309,19 @@ mod tests {
             assert_eq!(result.title, expected, "{prompt}");
         }
         assert_eq!(try_local_calc("what is the weather"), None);
+        for non_lookup in [
+            "design a bracket for a NEMA 17 motor",
+            "mount plate for MGN12H rail",
+            "608 rpm",
+            "6000 N",
+            "design a 2020 mm aluminum plate with a slot",
+            "2020 mm bar",
+        ] {
+            assert_eq!(
+                try_local_calc(non_lookup),
+                None,
+                "must not hijack non-lookup CAD/unit prompt: {non_lookup}"
+            );
+        }
     }
 }

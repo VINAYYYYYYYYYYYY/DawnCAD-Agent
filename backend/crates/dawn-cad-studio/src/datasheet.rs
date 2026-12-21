@@ -186,7 +186,7 @@ pub fn filename_from_query(query: Option<&str>) -> String {
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if key == "filename" {
-            let decoded = percent_decode(value).replace('+', " ");
+            let decoded = percent_decode(&value.replace('+', " "));
             return sanitize_filename(Some(&decoded));
         }
     }
@@ -673,6 +673,10 @@ This prose line has no engineering units at all.
             .await
             .expect("extract");
         assert_eq!(response.filename, "skf-6204.pdf");
+        assert_eq!(
+            filename_from_query(Some("filename=motor%2Bdrive+spec.pdf")),
+            "motor+drive spec.pdf"
+        );
         assert_eq!(response.page_count, 2);
         for expected in [
             "Bore diameter d = 20 mm",

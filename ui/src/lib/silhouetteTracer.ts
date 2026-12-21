@@ -32,12 +32,23 @@ export interface TraceImageOptions {
 const FOREGROUND_ERROR = 'Could not detect a clear foreground silhouette in this image.';
 const DEFAULT_TARGET_WIDTH_MM = 100;
 const DEFAULT_MAX_VERTICES = 48;
-const MIN_VERTICES = 8;
 const MAX_VERTICES_HARD_LIMIT = 64;
 const MAX_TRACE_SIDE = 256;
+const MIN_DIMENSION_MM = 0.1;
+const MAX_DIMENSION_MM = 5_000;
 const MIN_VERTEX_SPACING_MM = 0.05;
+const MIN_WIRE_EDGE_MM = 0.001;
+const MIN_WIRE_AREA_MM2 = 0.001;
 const MIN_DISTANCE_DELTA = 24;
 const MAX_RGB_DISTANCE = Math.sqrt(3) * 255;
+
+interface BaseOutline {
+  /** Unit-normalized points with x in [0, 1] and y in [0, aspect]. */
+  points: [number, number][];
+  aspect: number;
+}
+
+const baseOutlineStore = new WeakMap<SilhouetteContext, BaseOutline>();
 
 interface Point {
   x: number;
@@ -294,6 +305,8 @@ function traceOuterBoundary(component: Uint8Array, width: number, height: number
       const startY = startEdge.sy;
       let cursorX = startEdge.ex;
       let cursorY = startEdge.ey;
+      let inDx = startEdge.ex - startEdge.sx;
+      let inDy = startEdge.ey - startEdge.sy;
       const loop: Point[] = [{ x: startX, y: startY }];
       let closed = false;
       let guard = 0;
@@ -307,15 +320,31 @@ function traceOuterBoundary(component: Uint8Array, width: number, height: number
         const outgoing = adjacency.get(`${cursorX},${cursorY}`);
         let nextEdge: Edge | null = null;
         if (outgoing) {
+          // For any 4-connected foreground component, a degree-4 checkerboard
+          // vertex separates the exterior background (on the left of directed
+          // edges in screen coordinates +X right, +Y down) from an interior
+          // hole. Prefer turning left (inDy, -inDx) → straight (inDx, inDy) →
+          // right (-inDy, inDx) so the outer boundary stays strictly simple
+          // and never merges with an interior hole into a figure-8.
+          let bestRank = 99;
           for (const candidate of outgoing) {
-            if (!candidate.used) {
+            if (candidate.used) continue;
+            const outDx = candidate.ex - candidate.sx;
+            const outDy = candidate.ey - candidate.sy;
+            let rank = 3;
+            if (outDx === inDy && outDy === -inDx) rank = 0;
+            else if (outDx === inDx && outDy === inDy) rank = 1;
+            else if (outDx === -inDy && outDy === inDx) rank = 2;
+            if (rank < bestRank) {
+              bestRank = rank;
               nextEdge = candidate;
-              break;
             }
           }
         }
         if (!nextEdge) break;
         nextEdge.used = true;
+        inDx = nextEdge.ex - nextEdge.sx;
+        inDy = nextEdge.ey - nextEdge.sy;
         cursorX = nextEdge.ex;
         cursorY = nextEdge.ey;
       }
@@ -418,40 +447,16 @@ function simplifyClosed(points: readonly Point[], epsilon: number): Point[] {
   return points.slice(0, 3);
 }
 
-function augmentToMinimum(points: readonly Point[], minimum: number): Point[] {
-  const result = points.slice();
-  while (result.length < minimum) {
-    let bestIndex = -1;
-    let bestLengthSq = -1;
-    for (let index = 0; index < result.length; index += 1) {
-      const current = result[index]!;
-      const next = result[(index + 1) % result.length]!;
-      const dx = next.x - current.x;
-      const dy = next.y - current.y;
-      const lengthSq = dx * dx + dy * dy;
-      if (lengthSq > bestLengthSq) {
-        bestLengthSq = lengthSq;
-        bestIndex = index;
-      }
-    }
-    if (bestIndex < 0 || bestLengthSq <= 1e-9) break;
-    const current = result[bestIndex]!;
-    const next = result[(bestIndex + 1) % result.length]!;
-    result.splice(bestIndex + 1, 0, {
-      x: (current.x + next.x) / 2,
-      y: (current.y + next.y) / 2,
-    });
-  }
-  return result;
-}
-
-function dedupeClosed(points: [number, number][]): [number, number][] {
+function dedupeClosed(
+  points: [number, number][],
+  minSpacing = MIN_VERTEX_SPACING_MM,
+): [number, number][] {
   const result: [number, number][] = [];
   for (const point of points) {
     const previous = result[result.length - 1];
     if (
       !previous ||
-      Math.hypot(point[0] - previous[0], point[1] - previous[1]) >= MIN_VERTEX_SPACING_MM
+      Math.hypot(point[0] - previous[0], point[1] - previous[1]) >= minSpacing
     ) {
       result.push(point);
     }
@@ -459,13 +464,32 @@ function dedupeClosed(points: [number, number][]): [number, number][] {
   while (result.length > 1) {
     const first = result[0]!;
     const last = result[result.length - 1]!;
-    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < MIN_VERTEX_SPACING_MM) {
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < minSpacing) {
       result.pop();
     } else {
       break;
     }
   }
   return result;
+}
+
+/** Clamp a requested width so both width_mm and height_mm stay in [0.1, 5000]. */
+function clampWidthForAspect(widthMm: number, aspect: number): number | null {
+  if (!Number.isFinite(aspect) || aspect <= 0) return null;
+  const minAllowed = Math.max(MIN_DIMENSION_MM, MIN_DIMENSION_MM / aspect);
+  const maxAllowed = Math.min(MAX_DIMENSION_MM, MAX_DIMENSION_MM / aspect);
+  if (minAllowed > maxAllowed) return null;
+  const clamped = Math.min(maxAllowed, Math.max(minAllowed, widthMm));
+  const rounded = round2(clamped);
+  if (rounded < minAllowed) {
+    const raised = Math.ceil(minAllowed * 100) / 100;
+    return raised <= maxAllowed ? raised : null;
+  }
+  if (rounded > maxAllowed) {
+    const lowered = Math.floor(maxAllowed * 100) / 100;
+    return lowered >= minAllowed ? lowered : null;
+  }
+  return rounded;
 }
 
 function signedArea(points: readonly [number, number][]): number {
@@ -494,7 +518,7 @@ export function traceRgbaSilhouette(
   if (!(rgba instanceof Uint8ClampedArray) || rgba.length < width * height * 4) {
     throw new Error('RGBA buffer does not match the image dimensions.');
   }
-  const targetWidthMm =
+  const requestedWidthMm =
     typeof options.targetWidthMm === 'number' &&
     Number.isFinite(options.targetWidthMm) &&
     options.targetWidthMm > 0
@@ -504,8 +528,7 @@ export function traceRgbaSilhouette(
     typeof options.maxVertices === 'number' && Number.isFinite(options.maxVertices)
       ? Math.floor(options.maxVertices)
       : DEFAULT_MAX_VERTICES;
-  const upper = Math.max(3, Math.min(MAX_VERTICES_HARD_LIMIT, Math.min(48, requestedMax)));
-  const lower = Math.min(MIN_VERTICES, upper);
+  const upper = Math.max(3, Math.min(MAX_VERTICES_HARD_LIMIT, requestedMax));
 
   const mask = detectForeground(rgba, width, height);
   const component = largestComponentMask(mask, width, height);
@@ -519,7 +542,6 @@ export function traceRgbaSilhouette(
     simplified = simplifyClosed(contour, epsilon);
     guard += 1;
   }
-  if (simplified.length < lower) simplified = augmentToMinimum(simplified, lower);
 
   let maxY = -Infinity;
   let minX = Infinity;
@@ -539,37 +561,34 @@ export function traceRgbaSilhouette(
   const boundingWidth = maxX - minX;
   const boundingHeight = maxV - minV;
   if (!(boundingWidth > 0) || !(boundingHeight > 0)) throw new Error(FOREGROUND_ERROR);
+  const aspect = boundingHeight / boundingWidth;
+  const targetWidthMm = clampWidthForAspect(requestedWidthMm, aspect);
+  if (targetWidthMm === null) throw new Error(FOREGROUND_ERROR);
   const scale = targetWidthMm / boundingWidth;
-  let points: [number, number][] = flipped.map((point) => [
-    round2((point.x - minX) * scale),
-    round2((point.v - minV) * scale),
-  ]);
-  points = dedupeClosed(points);
-  let deduped = points;
-  // Re-add collinear vertices on the long edges if deduplication thinned a
-  // tiny silhouette below the target minimum, without altering its shape.
-  if (deduped.length < lower) {
-    const metric = deduped.map(([x, y]) => ({ x, y }));
-    const augmented = augmentToMinimum(metric, lower).map(
-      (point) => [round2(point.x), round2(point.y)] as [number, number],
-    );
-    deduped = dedupeClosed(augmented);
-  }
-  if (deduped.length > MAX_VERTICES_HARD_LIMIT) {
+  const spacing = Math.min(MIN_VERTEX_SPACING_MM, Math.max(MIN_WIRE_EDGE_MM, targetWidthMm * 0.002));
+  let deduped = dedupeClosed(
+    flipped.map((point) => [
+      Math.min(MAX_DIMENSION_MM, Math.max(0, round2((point.x - minX) * scale))),
+      Math.min(MAX_DIMENSION_MM, Math.max(0, round2((point.v - minV) * scale))),
+    ]),
+    spacing,
+  );
+  if (deduped.length > MAX_VERTICES_HARD_LIMIT || deduped.length < 3) {
     throw new Error(FOREGROUND_ERROR);
   }
-  if (deduped.length < 3) throw new Error(FOREGROUND_ERROR);
   let area = signedArea(deduped);
-  if (!(Math.abs(area) >= 0.001)) throw new Error(FOREGROUND_ERROR);
+  if (!(Math.abs(area) >= MIN_WIRE_AREA_MM2)) throw new Error(FOREGROUND_ERROR);
   if (area < 0) {
     deduped = deduped.slice().reverse();
     area = -area;
   }
-  const heightMm = round2(boundingHeight * scale);
-  if (!(heightMm > 0)) throw new Error(FOREGROUND_ERROR);
+  const heightMm = Math.min(MAX_DIMENSION_MM, Math.max(MIN_DIMENSION_MM, round2(targetWidthMm * aspect)));
+  if (!(heightMm >= MIN_DIMENSION_MM) || heightMm > MAX_DIMENSION_MM) {
+    throw new Error(FOREGROUND_ERROR);
+  }
   return {
     points: deduped,
-    width_mm: round2(targetWidthMm),
+    width_mm: targetWidthMm,
     height_mm: heightMm,
   };
 }
@@ -596,15 +615,69 @@ interface DecodedImage {
   height: number;
 }
 
+async function svgViewBoxDimensions(file: File | Blob): Promise<[number, number] | null> {
+  const isSvg =
+    file.type === 'image/svg+xml' ||
+    (typeof (file as { name?: unknown }).name === 'string' &&
+      ((file as { name: string }).name).toLowerCase().endsWith('.svg'));
+  if (!isSvg || typeof file.text !== 'function') return null;
+  try {
+    const text = await file.text();
+    let widthAttr: string | null = null;
+    let heightAttr: string | null = null;
+    let viewBoxAttr: string | null = null;
+    if (typeof DOMParser !== 'undefined') {
+      const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+      const root = doc.documentElement;
+      if (root && root.tagName.toLowerCase() === 'svg') {
+        widthAttr = root.getAttribute('width');
+        heightAttr = root.getAttribute('height');
+        viewBoxAttr = root.getAttribute('viewBox');
+      }
+    }
+    if (!viewBoxAttr) {
+      const match = /<svg\b[^>]*\bviewBox\s*=\s*["']([^"']+)["']/i.exec(text);
+      if (match?.[1]) viewBoxAttr = match[1];
+    }
+    const explicitW = widthAttr ? Number.parseFloat(widthAttr) : NaN;
+    const explicitH = heightAttr ? Number.parseFloat(heightAttr) : NaN;
+    if (
+      Number.isFinite(explicitW) &&
+      explicitW > 0 &&
+      Number.isFinite(explicitH) &&
+      explicitH > 0 &&
+      !widthAttr?.includes('%') &&
+      !heightAttr?.includes('%')
+    ) {
+      return [explicitW, explicitH];
+    }
+    if (viewBoxAttr) {
+      const parts = viewBoxAttr
+        .trim()
+        .split(/[\s,]+/)
+        .map((part) => Number(part));
+      if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3])) {
+        const vbW = parts[2]!;
+        const vbH = parts[3]!;
+        if (vbW > 0 && vbH > 0) return [vbW, vbH];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function decodeToImageData(file: File | Blob): Promise<DecodedImage> {
   if (typeof document === 'undefined' || typeof URL === 'undefined') {
     throw new Error('Image tracing requires a browser canvas.');
   }
+  const svgDims = await svgViewBoxDimensions(file);
   const objectUrl = URL.createObjectURL(file);
   try {
     const image = await loadImageElement(objectUrl);
-    const naturalWidth = image.naturalWidth || image.width || MAX_TRACE_SIDE;
-    const naturalHeight = image.naturalHeight || image.height || MAX_TRACE_SIDE;
+    const naturalWidth = svgDims ? svgDims[0] : image.naturalWidth || image.width || MAX_TRACE_SIDE;
+    const naturalHeight = svgDims ? svgDims[1] : image.naturalHeight || image.height || MAX_TRACE_SIDE;
     if (!(naturalWidth > 0) || !(naturalHeight > 0)) {
       throw new Error('Could not read the image file.');
     }
@@ -623,6 +696,21 @@ async function decodeToImageData(file: File | Blob): Promise<DecodedImage> {
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+function registerBaseOutline(context: SilhouetteContext, base?: BaseOutline): SilhouetteContext {
+  if (base) {
+    baseOutlineStore.set(context, base);
+    return context;
+  }
+  if (context.width_mm > 0 && context.height_mm > 0) {
+    const invWidth = 1 / context.width_mm;
+    baseOutlineStore.set(context, {
+      aspect: context.height_mm / context.width_mm,
+      points: context.points.map(([x, y]) => [x * invWidth, y * invWidth]),
+    });
+  }
+  return context;
 }
 
 /**
@@ -647,35 +735,70 @@ export async function traceImageFile(
   const traced = traceRgbaSilhouette(decoded.data, decoded.width, decoded.height, {
     targetWidthMm: options.targetWidthMm,
   });
-  return {
+  return registerBaseOutline({
     filename,
     plane,
     width_mm: traced.width_mm,
     height_mm: traced.height_mm,
     points: traced.points,
-  };
+  });
 }
 
 /**
  * Scale an attached silhouette to a new bounding width and optionally switch
  * its sketch plane without re-uploading or re-tracing the image.
+ *
+ * Always derives scaled coordinates from the immutable high-precision base
+ * outline so repeated edits (e.g. typing 100 -> 10 -> 1 -> 250) never
+ * accumulate quantization collapse, and clamps both axes inside [0.1, 5000] mm.
  */
 export function rescaleSilhouette(
   context: SilhouetteContext,
   nextWidthMm: number,
   nextPlane?: SketchPlane,
 ): SilhouetteContext {
-  const safeWidth =
+  const base =
+    baseOutlineStore.get(context) ??
+    (context.width_mm > 0 && context.height_mm > 0
+      ? {
+          aspect: context.height_mm / context.width_mm,
+          points: context.points.map(
+            ([x, y]) => [x / context.width_mm, y / context.width_mm] as [number, number],
+          ),
+        }
+      : null);
+  const requested =
     Number.isFinite(nextWidthMm) && nextWidthMm > 0 ? nextWidthMm : context.width_mm;
-  const factor =
-    context.width_mm > 0 && Number.isFinite(context.width_mm)
-      ? safeWidth / context.width_mm
-      : 1;
-  return {
-    filename: context.filename,
-    plane: nextPlane ?? context.plane,
-    width_mm: round2(safeWidth),
-    height_mm: round2(context.height_mm * factor),
-    points: context.points.map(([x, y]) => [round2(x * factor), round2(y * factor)]),
-  };
+  const plane = nextPlane ?? context.plane;
+  if (!base) {
+    return { ...context, plane };
+  }
+  const clampedWidth = clampWidthForAspect(requested, base.aspect);
+  if (clampedWidth === null) {
+    return registerBaseOutline({ ...context, plane }, base);
+  }
+  const clampedHeight = Math.min(
+    MAX_DIMENSION_MM,
+    Math.max(MIN_DIMENSION_MM, round2(clampedWidth * base.aspect)),
+  );
+  const scaled = dedupeClosed(
+    base.points.map(([ux, uy]) => [
+      Math.min(MAX_DIMENSION_MM, Math.max(0, round2(ux * clampedWidth))),
+      Math.min(MAX_DIMENSION_MM, Math.max(0, round2(uy * clampedWidth))),
+    ]),
+    MIN_WIRE_EDGE_MM,
+  );
+  if (scaled.length < 3 || Math.abs(signedArea(scaled)) < MIN_WIRE_AREA_MM2) {
+    return registerBaseOutline({ ...context, plane }, base);
+  }
+  return registerBaseOutline(
+    {
+      filename: context.filename,
+      plane,
+      width_mm: clampedWidth,
+      height_mm: clampedHeight,
+      points: scaled,
+    },
+    base,
+  );
 }

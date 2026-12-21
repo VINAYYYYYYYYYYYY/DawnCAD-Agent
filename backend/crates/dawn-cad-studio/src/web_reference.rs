@@ -419,21 +419,56 @@ pub async fn lookup_reference(prompt: &str) -> Option<WebReference> {
 
 /// Whether a URL names a Wikimedia upload thumbnail the proxy may fetch.
 ///
-/// The URL must start with the fixed `https://upload.wikimedia.org/` prefix
-/// and carry a non-empty path with no whitespace, control characters or
-/// backslashes. No other host is ever allowed.
+/// The URL is parsed strictly with `reqwest::Url::parse`: it must use HTTPS on
+/// the exact host `upload.wikimedia.org` with no userinfo, no explicit port,
+/// no query or fragment, a raw path under `/wikipedia/`, and no `.` / `..` or
+/// percent-encoded path traversal segments.
 #[must_use]
 pub fn is_allowed_thumbnail_url(url: &str) -> bool {
     if url.is_empty() || url.len() > MAX_IMAGE_URL_CHARS {
         return false;
     }
-    if url.chars().any(|character| character.is_control() || character.is_whitespace()) {
+    if url
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
         return false;
     }
-    let Some(rest) = url.strip_prefix(ALLOWED_IMAGE_PREFIX) else {
+    let Some(raw_rest) = url.strip_prefix(ALLOWED_IMAGE_PREFIX) else {
         return false;
     };
-    !rest.is_empty() && !rest.starts_with('/') && !rest.contains('\\')
+    if raw_rest.is_empty()
+        || !raw_rest.starts_with("wikipedia/")
+        || raw_rest.contains('\\')
+        || raw_rest.contains('?')
+        || raw_rest.contains('#')
+    {
+        return false;
+    }
+    let lower_rest = raw_rest.to_ascii_lowercase();
+    if lower_rest.contains("%2e") || lower_rest.contains("%2f") || lower_rest.contains("%5c") {
+        return false;
+    }
+    if raw_rest
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str() == Some("upload.wikimedia.org")
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+        && parsed.path().starts_with("/wikipedia/")
+        && parsed
+            .path_segments()
+            .is_some_and(|mut segments| !segments.any(|segment| segment.is_empty() || segment == "." || segment == ".."))
 }
 
 /// The allowlisted image content type of a response header, when it matches.
@@ -658,18 +693,19 @@ pub fn parse_commons_imageinfo_response(document: &Value) -> Vec<ReferenceImage>
 }
 
 /// Look up up to [`MAX_REFERENCE_IMAGES`] free Wikimedia reference images for
-/// a query.
+/// a query, returning `(images, offline)`.
 ///
 /// The English Wikipedia page-image API and the Commons side/orthographic
 /// search are queried in parallel against fixed endpoints, with no redirects,
-/// a four-second timeout each and the 128 KiB JSON cap. Every failure or
-/// disallowed thumbnail yields an empty list, never an error.
-pub async fn lookup_reference_images(query: &str) -> Vec<ReferenceImage> {
+/// a four-second timeout each and the 128 KiB JSON cap. `offline` is `true`
+/// only when both upstream fetches fail to produce a response (for example,
+/// when there is no internet connection).
+pub async fn lookup_reference_images(query: &str) -> (Vec<ReferenceImage>, bool) {
     let Some(query) = sanitize_image_query(query) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let Some(client) = reference_client(REQUEST_TIMEOUT) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     let wikipedia_url = format!(
         "{API_ENDPOINT}?action=query&generator=search&gsrsearch={}&gsrnamespace=0&gsrlimit={MAX_REFERENCE_IMAGES}&prop=pageimages&piprop=thumbnail&pithumbsize=512&pilimit={MAX_REFERENCE_IMAGES}&format=json&redirects=1",
@@ -684,6 +720,9 @@ pub async fn lookup_reference_images(query: &str) -> Vec<ReferenceImage> {
         fetch_json(&client, &wikipedia_url),
         fetch_json(&client, &commons_url)
     );
+    if wikipedia.is_none() && commons.is_none() {
+        return (Vec::new(), true);
+    }
     let mut candidates = Vec::new();
     if let Some(document) = wikipedia {
         candidates.extend(parse_pageimages_response(&document));
@@ -704,7 +743,7 @@ pub async fn lookup_reference_images(query: &str) -> Vec<ReferenceImage> {
         }
         images.push(image);
     }
-    images
+    (images, false)
 }
 
 /// Fetch one allowlisted Wikimedia thumbnail through the bounded proxy.
@@ -1133,6 +1172,14 @@ mod tests {
             "https://upload.wikimedia.org/wikipedia/Car.jpg?x=1 2",
             "https://upload.wikimedia.org/wikipedia/Car\n.jpg",
             "https://upload.wikimedia.org/wikipedia/a\\b.jpg",
+            "https://upload.wikimedia.org/?a=b",
+            "https://upload.wikimedia.org/#frag",
+            "https://upload.wikimedia.org/wikipedia/commons/../../etc/passwd",
+            "https://upload.wikimedia.org/wikipedia/commons/%2e%2e/secret.jpg",
+            "https://upload.wikimedia.org/wikipedia/commons/a.jpg?width=100",
+            "https://upload.wikimedia.org/wikipedia/commons/a.jpg#section",
+            "https://upload.wikimedia.org:443/wikipedia/commons/a.jpg",
+            "https://upload.wikimedia.org/other/a.jpg",
             "https://evil.example/https://upload.wikimedia.org/wikipedia/Car.jpg",
         ] {
             assert!(!is_allowed_thumbnail_url(rejected), "{rejected:?}");

@@ -1669,7 +1669,7 @@ async fn route(
         }
         RouteKind::Datasheet => datasheet_route(body, query).await,
         RouteKind::ReferenceImages => reference_images_route(&state, query).await,
-        RouteKind::ReferenceImageProxy => reference_image_proxy_route(query).await,
+        RouteKind::ReferenceImageProxy => reference_image_proxy_route(&state, query).await,
         RouteKind::Analyze => {
             with_request(
                 body,
@@ -3374,26 +3374,18 @@ async fn reference_images_route(state: &State, query: Option<&str>) -> OutRespon
             Vec::new(),
         ));
     }
-    let (environ, stored, _) = match state.environ_and_stored() {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!(
-                "unhandled studio failure: {}",
-                error.python_exception_name()
-            );
-            return internal_error();
-        }
-    };
-    let offline =
-        !any_remote_route_available(&environ, &stored) || state.transport_override;
-    if offline {
+    if state.transport_override {
         return value_response(serde_json::json!({ "images": [], "offline": true }));
     }
-    let images = crate::web_reference::lookup_reference_images(query_text).await;
-    value_response(serde_json::json!({ "images": images }))
+    let (images, offline) = crate::web_reference::lookup_reference_images(query_text).await;
+    if offline {
+        value_response(serde_json::json!({ "images": [], "offline": true }))
+    } else {
+        value_response(serde_json::json!({ "images": images }))
+    }
 }
 
-async fn reference_image_proxy_route(query: Option<&str>) -> OutResponse {
+async fn reference_image_proxy_route(state: &State, query: Option<&str>) -> OutResponse {
     let Some(url) = query_parameter(query, "url") else {
         return sorted(FlatError::new(
             400,
@@ -3407,6 +3399,14 @@ async fn reference_image_proxy_route(query: Option<&str>) -> OutResponse {
             400,
             "invalid_image_url",
             "only https://upload.wikimedia.org/ image URLs are allowed",
+            Vec::new(),
+        ));
+    }
+    if state.transport_override {
+        return sorted(FlatError::new(
+            502,
+            "reference_image_unavailable",
+            "the remote reference image could not be fetched",
             Vec::new(),
         ));
     }
@@ -3878,11 +3878,35 @@ mod tests {
 
     #[tokio::test]
     async fn the_reference_image_routes_are_offline_safe_and_reject_external_urls() {
+        struct StubTransport;
+        impl HttpTransport for StubTransport {
+            fn post<'a>(
+                &'a self,
+                _request: crate::providers::remote::RemoteRequest,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<
+                            Output = Result<
+                                crate::providers::remote::RemoteResponse,
+                                crate::providers::remote::TransportError,
+                            >,
+                        > + Send
+                        + 'a,
+                >,
+            > {
+                Box::pin(async {
+                    Err(crate::providers::remote::TransportError::Network(
+                        "stub offline".to_owned(),
+                    ))
+                })
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         let service = StudioService::new(StudioConfig {
             data_dir: Some(dir.path().to_path_buf()),
             api_token: Some("a".repeat(32)),
             environ: Some(HashMap::new()),
+            transport: Some(Arc::new(StubTransport)),
             ..StudioConfig::default()
         })
         .unwrap();
@@ -3899,12 +3923,22 @@ mod tests {
         for query in [
             None,
             Some("url=https%3A%2F%2Fevil.example%2Fimage.png"),
-            Some("url=http%3A%2F%2Fupload.wikimedia.org%2Fa%2Fb.jpg"),
-            Some("url=https%3A%2F%2Fupload.wikimedia.org.evil.example%2Fa%2Fb.jpg"),
+            Some("url=http%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fa%2Fb.jpg"),
+            Some("url=https%3A%2F%2Fupload.wikimedia.org.evil.example%2Fwikipedia%2Fa%2Fb.jpg"),
+            Some("url=https%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2F..%2Fb.jpg"),
+            Some("url=https%3A%2F%2Fupload.wikimedia.org%2F%3Fa%3Db"),
         ] {
-            let response = reference_image_proxy_route(query).await;
+            let response = reference_image_proxy_route(&service.state, query).await;
             assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query:?}");
         }
+
+        // Valid Wikimedia URL under transport_override must never hit live network.
+        let stubbed = reference_image_proxy_route(
+            &service.state,
+            Some("url=https%3A%2F%2Fupload.wikimedia.org%2Fwikipedia%2Fcommons%2Fa%2Fb.jpg"),
+        )
+        .await;
+        assert_eq!(stubbed.status, StatusCode::BAD_GATEWAY);
     }
 
     #[test]

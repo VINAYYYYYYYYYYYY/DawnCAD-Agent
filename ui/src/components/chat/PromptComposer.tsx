@@ -102,9 +102,10 @@ export interface PromptComposerProps extends ComposerProps {
   silhouette?: SilhouetteContext | null;
   attachingSilhouette?: boolean;
   silhouetteError?: string | null;
+  conversationId?: string | null;
   onAttachSilhouette?(file: File): void;
   onClearSilhouette?(): void;
-  onSetSilhouette?(silhouette: SilhouetteContext): void;
+  onSetSilhouette?(silhouette: SilhouetteContext, targetConversationId?: string | null): void;
   onRescaleSilhouette?(widthMm: number): void;
   onChangeSilhouettePlane?(plane: SketchPlane): void;
   /** Opt-in Concept mode; off by default so Strict Engineering Mode stays default. */
@@ -167,6 +168,7 @@ export function PromptComposer({
   silhouette = null,
   attachingSilhouette = false,
   silhouetteError = null,
+  conversationId = undefined,
   onAttachSilhouette,
   onClearSilhouette,
   onSetSilhouette,
@@ -197,6 +199,7 @@ export function PromptComposer({
   const [silhouetteWidthText, setSilhouetteWidthText] = useState(() =>
     formatWidthInput(silhouette?.width_mm ?? 100),
   );
+  const silhouetteWidthFocused = useRef(false);
   const [refOpen, setRefOpen] = useState(false);
   const [refQuery, setRefQuery] = useState('');
   const [refLoading, setRefLoading] = useState(false);
@@ -207,6 +210,7 @@ export function PromptComposer({
   const [refImages, setRefImages] = useState<ReferenceImageRecord[]>([]);
   const [refThumbs, setRefThumbs] = useState<Record<string, string>>({});
   const refAbortRef = useRef<AbortController | null>(null);
+  const refTraceAbortRef = useRef<AbortController | null>(null);
   const refRequestId = useRef(0);
 
   const trimmed = draft.trim();
@@ -258,16 +262,45 @@ export function PromptComposer({
   }, [revise?.designId]);
 
   useEffect(() => {
-    if (silhouette) setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+    if (silhouette && !silhouetteWidthFocused.current) {
+      setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+    }
   }, [silhouette?.width_mm, silhouette?.filename]);
+
+  useEffect(() => {
+    if (silhouette) setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+  }, [silhouette?.filename, conversationId]);
 
   useEffect(
     () => () => {
       refRequestId.current += 1;
       refAbortRef.current?.abort();
+      refTraceAbortRef.current?.abort();
     },
     [],
   );
+
+  // Switching conversations closes the reference picker and aborts any
+  // in-flight Wikimedia search or trace so a result never lands on the wrong chat.
+  const prevConversationId = useRef(conversationId);
+  useEffect(() => {
+    if (prevConversationId.current === conversationId) return;
+    prevConversationId.current = conversationId;
+    refRequestId.current += 1;
+    refAbortRef.current?.abort();
+    refAbortRef.current = null;
+    refTraceAbortRef.current?.abort();
+    refTraceAbortRef.current = null;
+    setRefOpen(false);
+    setRefLoading(false);
+    setRefTracingUrl(null);
+    setRefError(null);
+    setRefOffline(false);
+    setRefSearched(false);
+    setRefImages([]);
+    setRefThumbs({});
+    setRefQuery('');
+  }, [conversationId]);
 
   // Load proxied Wikimedia thumbnails as local blob: URLs (CSP forbids direct
   // foreign img-src requests) and revoke every URL on close/unmount.
@@ -303,6 +336,8 @@ export function PromptComposer({
     refRequestId.current += 1;
     refAbortRef.current?.abort();
     refAbortRef.current = null;
+    refTraceAbortRef.current?.abort();
+    refTraceAbortRef.current = null;
     setRefOpen(false);
     setRefLoading(false);
     setRefTracingUrl(null);
@@ -372,23 +407,33 @@ export function PromptComposer({
   const traceReferenceImage = async (image: ReferenceImageRecord): Promise<void> => {
     if (refTracingUrl !== null) return;
     const requestId = refRequestId.current;
+    const targetConversationId = conversationId;
+    refTraceAbortRef.current?.abort();
+    const controller = new AbortController();
+    refTraceAbortRef.current = controller;
     setRefTracingUrl(image.thumb_url);
     setRefError(null);
     try {
-      const blob = await fetchReferenceImageBlob(image.thumb_url);
-      if (refRequestId.current !== requestId) return;
+      const blob = await fetchReferenceImageBlob(image.thumb_url, controller.signal);
+      if (refRequestId.current !== requestId || controller.signal.aborted) return;
       const traced = await traceImageFile(blob, {
         filename: referenceImageFilename(image.title, blob.type),
         plane: silhouette?.plane ?? 'XZ',
         targetWidthMm: silhouette?.width_mm ?? 100,
       });
-      if (refRequestId.current !== requestId) return;
-      onSetSilhouette?.(traced);
+      if (refRequestId.current !== requestId || controller.signal.aborted) return;
+      if (targetConversationId !== undefined) {
+        onSetSilhouette?.(traced, targetConversationId);
+      } else {
+        onSetSilhouette?.(traced);
+      }
       closeReferencePanel();
     } catch (error) {
-      if (refRequestId.current !== requestId) return;
+      if (refRequestId.current !== requestId || controller.signal.aborted) return;
       setRefError(error instanceof Error ? error.message : String(error));
       setRefTracingUrl(null);
+    } finally {
+      if (refTraceAbortRef.current === controller) refTraceAbortRef.current = null;
     }
   };
 
@@ -710,22 +755,33 @@ export function PromptComposer({
                 aria-label="Silhouette width in mm"
                 min={0.1}
                 max={5000}
-                step={1}
+                step="any"
                 value={silhouetteWidthText}
+                onFocus={() => {
+                  silhouetteWidthFocused.current = true;
+                }}
                 onChange={(event) => {
                   const raw = event.currentTarget.value;
                   setSilhouetteWidthText(raw);
-                  if (raw.trim() === '') return;
+                  if (raw.trim() === '' || raw.endsWith('.')) return;
                   const nextWidth = Number(raw);
                   if (Number.isFinite(nextWidth) && nextWidth > 0) {
                     onRescaleSilhouette?.(nextWidth);
                   }
                 }}
-                onBlur={() => {
-                  const parsed = Number(silhouetteWidthText);
-                  if (!Number.isFinite(parsed) || parsed <= 0) {
-                    setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    event.currentTarget.blur();
                   }
+                }}
+                onBlur={() => {
+                  silhouetteWidthFocused.current = false;
+                  const parsed = Number(silhouetteWidthText);
+                  if (Number.isFinite(parsed) && parsed > 0) {
+                    onRescaleSilhouette?.(parsed);
+                  }
+                  setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
                 }}
               />
               <span className="chat-silhouette__unit">mm</span>

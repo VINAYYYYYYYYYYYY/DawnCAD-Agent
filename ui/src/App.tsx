@@ -1160,11 +1160,17 @@ export default function App() {
     if (conversationId) useRouting.getState().clearSilhouette(conversationId);
   };
 
-  const setSilhouetteContext = (next: SilhouetteContext): void => {
-    const conversationId = useConversations.getState().activeId;
-    if (!conversationId) return;
+  const setSilhouetteContext = (
+    next: SilhouetteContext,
+    targetConversationId?: string | null,
+  ): void => {
+    const activeConversationId = useConversations.getState().activeId;
+    if (!activeConversationId) return;
+    if (targetConversationId !== undefined && targetConversationId !== activeConversationId) {
+      return;
+    }
     setSilhouetteError(null);
-    useRouting.getState().setSilhouette(conversationId, next);
+    useRouting.getState().setSilhouette(activeConversationId, next);
   };
 
   const rescaleSilhouetteWidth = (widthMm: number): void => {
@@ -1735,6 +1741,7 @@ export default function App() {
     silhouette,
     attachingSilhouette,
     silhouetteError,
+    conversationId: activeId,
     onAttachSilhouette: (file) => void attachSilhouette(file),
     onClearSilhouette: clearSilhouette,
     onSetSilhouette: setSilhouetteContext,

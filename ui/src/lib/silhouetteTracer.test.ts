@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { SilhouetteContext } from '../api/types';
 import { rescaleSilhouette, traceRgbaSilhouette } from './silhouetteTracer';
 
 const FOREGROUND_ERROR = 'Could not detect a clear foreground silhouette in this image.';
@@ -193,5 +194,79 @@ describe('traceRgbaSilhouette', () => {
     const samePlane = rescaleSilhouette(original, 120);
     expect(samePlane.plane).toBe('XZ');
     expect(samePlane.width_mm).toBe(120);
+  });
+
+  it('preserves distinct vertices across repeated downscale/upscale edits and clamps to 0.1..=5000 mm', () => {
+    // Non-convex L-shape with fine stepped detail.
+    const width = 100;
+    const height = 200;
+    const buffer = makeBuffer(
+      width,
+      height,
+      [255, 255, 255, 255],
+      (x, y) =>
+        (x >= 10 && x < 50 && y >= 10 && y < 190) ||
+        (x >= 10 && x < 90 && y >= 150 && y < 190)
+          ? [0, 0, 0, 255]
+          : null,
+    );
+    const traced = traceRgbaSilhouette(buffer, width, height, { targetWidthMm: 100 });
+    let current: SilhouetteContext = {
+      filename: 'tall-l.png',
+      plane: 'XZ',
+      width_mm: traced.width_mm,
+      height_mm: traced.height_mm,
+      points: traced.points,
+    };
+    const originalCount = current.points.length;
+
+    // Simulate user backspacing "100" -> "10" -> "1" -> typing "250".
+    current = rescaleSilhouette(current, 10);
+    current = rescaleSilhouette(current, 1);
+    current = rescaleSilhouette(current, 250);
+    expect(current.width_mm).toBe(250);
+    expect(current.points.length).toBe(originalCount);
+    expectNoAdjacentDuplicates(current.points);
+
+    // Portrait silhouette (aspect ~2.25): requesting 3000 mm width must clamp so height <= 5000 mm.
+    const clampedLarge = rescaleSilhouette(current, 3000);
+    expect(clampedLarge.width_mm).toBeLessThanOrEqual(5000);
+    expect(clampedLarge.height_mm).toBeLessThanOrEqual(5000);
+    for (const [x, y] of clampedLarge.points) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(5000);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(5000);
+    }
+
+    // Requesting a tiny width clamps so both axes remain >= 0.1 mm.
+    const clampedTiny = rescaleSilhouette(current, 0.01);
+    expect(clampedTiny.width_mm).toBeGreaterThanOrEqual(0.1);
+    expect(clampedTiny.height_mm).toBeGreaterThanOrEqual(0.1);
+  });
+
+  it('produces a simple non-self-touching polygon at diagonal checkerboard corners', () => {
+    // Single 4-connected component where two blocks pinch diagonally at (20, 20)
+    // and connect via a lower-left bridge, creating an interior hole touching
+    // the exterior at the degree-4 vertex (20, 20).
+    const width = 40;
+    const height = 40;
+    const buffer = makeBuffer(
+      width,
+      height,
+      [255, 255, 255, 255],
+      (x, y) => {
+        const blockA = x >= 5 && x < 20 && y >= 5 && y < 20;
+        const blockB = x >= 20 && x < 35 && y >= 20 && y < 35;
+        const leftLeg = x >= 5 && x < 9 && y >= 20 && y < 35;
+        const bottomLeg = x >= 5 && x < 20 && y >= 31 && y < 35;
+        return blockA || blockB || leftLeg || bottomLeg ? [0, 0, 0, 255] : null;
+      },
+    );
+    const traced = traceRgbaSilhouette(buffer, width, height);
+    const seen = new Set(traced.points.map(([x, y]) => `${x},${y}`));
+    expect(seen.size).toBe(traced.points.length);
+    // Clean L-outer silhouette (6 corners), never entering the interior hole!
+    expect(traced.points.length).toBe(6);
   });
 });

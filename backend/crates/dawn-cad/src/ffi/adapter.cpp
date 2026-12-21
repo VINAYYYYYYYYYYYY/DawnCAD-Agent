@@ -708,17 +708,21 @@ int32_t impl_dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums*
                 const double t_min = std::min(t1, t2);
                 const double t_max = std::max(t1, t2);
                 const double length = t_max - t_min;
-                if (!std::isfinite(length) || length <= 1e-4) {
+                if (!std::isfinite(length) || length <= 1e-4 || length > 100000.0) {
                     continue;
                 }
                 const double mid_t = 0.5 * (t_min + t_max);
                 const gp_Pnt origin(loc.X() + axis.X() * mid_t,
                                     loc.Y() + axis.Y() * mid_t,
                                     loc.Z() + axis.Z() * mid_t);
-                if (!finite3(origin.X(), origin.Y(), origin.Z())) {
+                if (!finite3(origin.X(), origin.Y(), origin.Z()) ||
+                    std::abs(origin.X()) > 100000.0 ||
+                    std::abs(origin.Y()) > 100000.0 ||
+                    std::abs(origin.Z()) > 100000.0) {
                     continue;
                 }
-                const bool is_hole = face.Orientation() == TopAbs_REVERSED;
+                const bool is_hole =
+                    (face.Orientation() == TopAbs_REVERSED) != (!cyl.Direct());
 
                 bool merged = false;
                 for (CylinderCandidate& existing : cylinders) {
@@ -758,9 +762,16 @@ int32_t impl_dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums*
                     const double union_hi = std::max(n_max, half);
                     const double new_length = union_hi - union_lo;
                     const double new_mid = 0.5 * (union_lo + union_hi);
-                    existing.origin.SetCoord(eo.X() + ea.X() * new_mid,
-                                             eo.Y() + ea.Y() * new_mid,
-                                             eo.Z() + ea.Z() * new_mid);
+                    const double nx = eo.X() + ea.X() * new_mid;
+                    const double ny = eo.Y() + ea.Y() * new_mid;
+                    const double nz = eo.Z() + ea.Z() * new_mid;
+                    if (!std::isfinite(new_length) || new_length <= 1e-4 ||
+                        new_length > 100000.0 || !finite3(nx, ny, nz) ||
+                        std::abs(nx) > 100000.0 || std::abs(ny) > 100000.0 ||
+                        std::abs(nz) > 100000.0) {
+                        continue;
+                    }
+                    existing.origin.SetCoord(nx, ny, nz);
                     existing.length = new_length;
                     merged = true;
                     break;
@@ -775,21 +786,25 @@ int32_t impl_dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums*
                 if (!std::isfinite(area) || area < 1.0) {
                     continue;
                 }
-                gp_Dir normal = surface.Plane().Axis().Direction();
-                if (face.Orientation() == TopAbs_REVERSED) {
+                const gp_Pln plane_geom = surface.Plane();
+                gp_Dir normal = plane_geom.Axis().Direction();
+                if ((face.Orientation() == TopAbs_REVERSED) != (!plane_geom.Direct())) {
                     normal.Reverse();
                 }
                 if (!finite3(normal.X(), normal.Y(), normal.Z())) {
                     continue;
                 }
                 const gp_Pnt centroid = props.CentreOfMass();
-                if (!finite3(centroid.X(), centroid.Y(), centroid.Z())) {
+                if (!finite3(centroid.X(), centroid.Y(), centroid.Z()) ||
+                    std::abs(centroid.X()) > 100000.0 ||
+                    std::abs(centroid.Y()) > 100000.0 ||
+                    std::abs(centroid.Z()) > 100000.0) {
                     continue;
                 }
                 const double offset = centroid.X() * normal.X() +
                                       centroid.Y() * normal.Y() +
                                       centroid.Z() * normal.Z();
-                if (!std::isfinite(offset)) {
+                if (!std::isfinite(offset) || std::abs(offset) > 100000.0) {
                     continue;
                 }
 
@@ -814,9 +829,15 @@ int32_t impl_dawn_cad_extract_step_datums(const void* handle, DawnCadStepDatums*
                                        centroid.Y() * area) / total;
                     const double cz = (existing.origin.Z() * existing.area +
                                        centroid.Z() * area) / total;
+                    const double new_offset = cx * en.X() + cy * en.Y() + cz * en.Z();
+                    if (!finite3(cx, cy, cz) || !std::isfinite(new_offset) ||
+                        std::abs(cx) > 100000.0 || std::abs(cy) > 100000.0 ||
+                        std::abs(cz) > 100000.0 || std::abs(new_offset) > 100000.0) {
+                        continue;
+                    }
                     existing.origin.SetCoord(cx, cy, cz);
                     existing.area = total;
-                    existing.offset = cx * en.X() + cy * en.Y() + cz * en.Z();
+                    existing.offset = new_offset;
                     merged = true;
                     break;
                 }
