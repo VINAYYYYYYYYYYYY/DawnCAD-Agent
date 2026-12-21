@@ -9,7 +9,7 @@
 
 import { create } from 'zustand';
 
-import type { AnalysisFeedbackContext, ReferenceStepContext } from '../api/types';
+import type { AnalysisFeedbackContext, DatasheetContext, ReferenceStepContext } from '../api/types';
 import { isCadProviderId } from '../lib/ids';
 import { isLocalProviderId } from '../lib/providerNames';
 
@@ -27,6 +27,8 @@ export interface RoutingState {
   referenceSteps: Record<string, ReferenceStepContext>;
   /** Attached measured FEA feedback context, keyed by conversation. */
   analysisContexts: Record<string, AnalysisFeedbackContext>;
+  /** Attached local PDF datasheet context, keyed by conversation. */
+  datasheets: Record<string, DatasheetContext>;
   /** Opt-in Concept mode per conversation; absent means strict mode (off). */
   conceptModes: Record<string, boolean>;
   setParts(parts: string[]): void;
@@ -42,6 +44,8 @@ export interface RoutingState {
   clearReferenceStep(conversationId: string): void;
   setAnalysisContext(conversationId: string, ctx: AnalysisFeedbackContext): void;
   clearAnalysisContext(conversationId: string): void;
+  setDatasheet(conversationId: string, datasheet: DatasheetContext): void;
+  clearDatasheet(conversationId: string): void;
   setConceptMode(conversationId: string, enabled: boolean): void;
   toggleConceptMode(conversationId: string): void;
   clearEdit(): void;
@@ -58,6 +62,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   parts: [],
   referenceSteps: {},
   analysisContexts: {},
+  datasheets: {},
   conceptModes: {},
   setParts: (parts) => set({ parts }),
 
@@ -118,6 +123,19 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       return { analysisContexts };
     }),
 
+  setDatasheet: (conversationId, datasheet) =>
+    set((state) => ({
+      datasheets: { ...state.datasheets, [conversationId]: datasheet },
+    })),
+
+  clearDatasheet: (conversationId) =>
+    set((state) => {
+      if (!(conversationId in state.datasheets)) return {};
+      const datasheets = { ...state.datasheets };
+      delete datasheets[conversationId];
+      return { datasheets };
+    }),
+
   setConceptMode: (conversationId, enabled) =>
     set((state) => {
       if (enabled) {
@@ -153,6 +171,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       parts: [],
       referenceSteps: {},
       analysisContexts: {},
+      datasheets: {},
       conceptModes: {},
     }),
 }));

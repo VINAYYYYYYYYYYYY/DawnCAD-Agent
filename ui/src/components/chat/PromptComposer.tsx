@@ -1,8 +1,8 @@
-import { ArrowUp, Box, Check, Compass, Info, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Box, Check, Compass, FileText, Info, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
-import type { AnalysisFeedbackContext, ReferenceStepContext } from '../../api/types';
+import type { AnalysisFeedbackContext, DatasheetContext, ReferenceStepContext } from '../../api/types';
 import { formatCount } from '../../lib/format';
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
@@ -46,6 +46,11 @@ export interface PromptComposerProps extends ComposerProps {
   referenceStepError?: string | null;
   onAttachReferenceStep?(file: File): void;
   onClearReferenceStep?(): void;
+  datasheet?: DatasheetContext | null;
+  attachingDatasheet?: boolean;
+  datasheetError?: string | null;
+  onAttachDatasheet?(file: File): void;
+  onClearDatasheet?(): void;
   analysisContext?: AnalysisFeedbackContext | null;
   onClearAnalysisContext?(): void;
   /** Opt-in Concept mode; off by default so Strict Engineering Mode stays default. */
@@ -98,6 +103,11 @@ export function PromptComposer({
   referenceStepError = null,
   onAttachReferenceStep,
   onClearReferenceStep,
+  datasheet = null,
+  attachingDatasheet = false,
+  datasheetError = null,
+  onAttachDatasheet,
+  onClearDatasheet,
   analysisContext = null,
   onClearAnalysisContext,
   conceptMode = false,
@@ -105,6 +115,7 @@ export function PromptComposer({
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const stepInputRef = useRef<HTMLInputElement>(null);
+  const datasheetInputRef = useRef<HTMLInputElement>(null);
   // Where the arrows are in the prompt history, and the draft to come back to.
   const recall = useRef<{ index: number; saved: string } | null>(null);
   const showRecalled = (text: string) => {
@@ -369,6 +380,43 @@ export function PromptComposer({
           </p>
         ) : null}
 
+        {datasheet ? (
+          <div className="chat-datasheet">
+            <FileText
+              size={14}
+              strokeWidth={1.5}
+              className="chat-datasheet__icon"
+              aria-hidden="true"
+            />
+            <span className="chat-datasheet__label">Datasheet</span>
+            {' · '}
+            <strong className="chat-datasheet__name">{datasheet.filename}</strong>
+            {' · '}
+            <span className="chat-datasheet__specs">
+              {datasheet.specs.length} {datasheet.specs.length === 1 ? 'spec' : 'specs'}
+            </span>
+            {datasheet.page_count !== undefined && datasheet.page_count !== null ? (
+              <>
+                {' · '}
+                <span className="chat-datasheet__pages">{datasheet.page_count} pp</span>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="chat-datasheet__clear"
+              aria-label="Remove PDF datasheet"
+              onClick={onClearDatasheet}
+            >
+              <X size={13} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+        {datasheetError ? (
+          <p className="chat-datasheet__error" role="alert">
+            {datasheetError}
+          </p>
+        ) : null}
+
         {analysisContext ? (
           <div className="chat-fea-context">
             <span
@@ -535,6 +583,34 @@ export function PromptComposer({
                 >
                   <Paperclip size={13} strokeWidth={1.5} aria-hidden="true" />
                   Attach STEP
+                </button>
+              </>
+            ) : null}
+            {onAttachDatasheet ? (
+              <>
+                <input
+                  ref={datasheetInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="visually-hidden"
+                  aria-label="Choose a PDF datasheet file"
+                  onChange={(event) => {
+                    const input = event.currentTarget;
+                    const file = input.files?.[0];
+                    if (file) onAttachDatasheet(file);
+                    input.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="chat-attach-pdf"
+                  disabled={sending || attachingDatasheet || offline}
+                  aria-busy={attachingDatasheet || undefined}
+                  title="Attach a local PDF datasheet to extract engineering specs"
+                  onClick={() => datasheetInputRef.current?.click()}
+                >
+                  <FileText size={13} strokeWidth={1.5} aria-hidden="true" />
+                  Attach PDF
                 </button>
               </>
             ) : null}

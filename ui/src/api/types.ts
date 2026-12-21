@@ -285,6 +285,14 @@ export interface AnalysisFeedbackContext {
   warnings?: string[] | undefined;
 }
 
+/** Extracted engineering spec lines from an attached local PDF datasheet. */
+export interface DatasheetContext {
+  filename: string;
+  page_count?: number | null | undefined;
+  specs: string[];
+  excerpt?: string | null | undefined;
+}
+
 export interface ChatRequest {
   reasoning?: ReasoningEffort;
   provider: string;
@@ -306,6 +314,8 @@ export interface ChatRequest {
   concept_mode?: boolean | undefined;
   /** Measured CalculiX + Gmsh FEA feedback for this turn, when attached. */
   analysis_context?: AnalysisFeedbackContext | undefined;
+  /** Specs extracted from an attached local PDF datasheet, when present. */
+  datasheet_context?: DatasheetContext | undefined;
 }
 
 export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }

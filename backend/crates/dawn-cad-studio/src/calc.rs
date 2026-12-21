@@ -19,6 +19,7 @@ pub const CALC_INSTRUCTION: &str = r#"Deterministic engineering calculations: wh
 {"calc":{"kind":"beam_bending","support":"cantilever","load_n":200,"length_mm":60,"width_mm":40,"thickness_mm":6,"material":"6061-T6"}}
 {"calc":{"kind":"shaft_torsion","torque_nm":45,"diameter_mm":12,"length_mm":200,"material":"4140"}}
 {"calc":{"kind":"material_lookup","material":"6061-T6"}}
+{"calc":{"kind":"cots_lookup","part":"NEMA 17"}}
 A calc block is never combined with script, template or assembly_plan in the same reply. The application evaluates the calc and shows the verified result; use its returned numbers rather than inventing any."#;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +54,9 @@ pub enum CalcRequest {
     },
     MaterialLookup {
         material: String,
+    },
+    CotsLookup {
+        part: String,
     },
 }
 
@@ -423,6 +427,7 @@ pub fn evaluate(request: &CalcRequest) -> Result<CalcResult, String> {
             material,
         } => evaluate_shaft_torsion(*torque_nm, *diameter_mm, *length_mm, material),
         CalcRequest::MaterialLookup { material } => evaluate_material_lookup(material),
+        CalcRequest::CotsLookup { part } => evaluate_cots_lookup(part),
     }
 }
 
@@ -1290,6 +1295,348 @@ fn evaluate_material_lookup(material_name: &str) -> Result<CalcResult, String> {
 }
 
 // ---------------------------------------------------------------------------
+// COTS hardware standards library
+// ---------------------------------------------------------------------------
+
+/// The nominal-dimension assumption attached to every COTS handbook lookup.
+pub const COTS_ASSUMPTION: &str =
+    "Nominal handbook dimensions — verify the supplier drawing or datasheet before fabrication.";
+
+struct NemaSpec {
+    size: &'static str,
+    face: &'static str,
+    bolt_spacing: &'static str,
+    mounting: &'static str,
+    clearance: Option<&'static str>,
+    pilot: &'static str,
+    shaft: &'static str,
+}
+
+const NEMA_SPECS: &[NemaSpec] = &[
+    NemaSpec {
+        size: "14",
+        face: "35.3 × 35.3",
+        bolt_spacing: "26.0 × 26.0",
+        mounting: "4× M3",
+        clearance: None,
+        pilot: "Ø22.0 × 2.0",
+        shaft: "Ø5.0",
+    },
+    NemaSpec {
+        size: "17",
+        face: "42.3 × 42.3",
+        bolt_spacing: "31.0 × 31.0",
+        mounting: "4× M3",
+        clearance: None,
+        pilot: "Ø22.0 × 2.0",
+        shaft: "Ø5.0",
+    },
+    NemaSpec {
+        size: "23",
+        face: "57.2 × 57.2",
+        bolt_spacing: "47.14 × 47.14",
+        mounting: "4× M5",
+        clearance: Some("5.0 / 5.2"),
+        pilot: "Ø38.1 × 1.6",
+        shaft: "Ø6.35 (1/4\")",
+    },
+    NemaSpec {
+        size: "34",
+        face: "86.0 × 86.0",
+        bolt_spacing: "69.6 × 69.6",
+        mounting: "4× M6",
+        clearance: Some("6.6"),
+        pilot: "Ø73.0 × 2.0",
+        shaft: "Ø14.0",
+    },
+];
+
+struct BearingSpec {
+    code: &'static str,
+    bore: &'static str,
+    outside: &'static str,
+    width: &'static str,
+    radius: &'static str,
+}
+
+const BEARING_SPECS: &[BearingSpec] = &[
+    BearingSpec { code: "608", bore: "8", outside: "22", width: "7", radius: "0.3" },
+    BearingSpec { code: "6000", bore: "10", outside: "26", width: "8", radius: "0.3" },
+    BearingSpec { code: "6001", bore: "12", outside: "28", width: "8", radius: "0.3" },
+    BearingSpec { code: "6002", bore: "15", outside: "32", width: "9", radius: "0.3" },
+    BearingSpec { code: "6004", bore: "20", outside: "42", width: "12", radius: "0.6" },
+    BearingSpec { code: "6200", bore: "10", outside: "30", width: "9", radius: "0.6" },
+    BearingSpec { code: "6201", bore: "12", outside: "32", width: "10", radius: "0.6" },
+    BearingSpec { code: "6202", bore: "15", outside: "35", width: "11", radius: "0.6" },
+    BearingSpec { code: "6203", bore: "17", outside: "40", width: "12", radius: "0.6" },
+    BearingSpec { code: "6204", bore: "20", outside: "47", width: "14", radius: "1.0" },
+    BearingSpec { code: "6205", bore: "25", outside: "52", width: "15", radius: "1.0" },
+    BearingSpec { code: "6304", bore: "20", outside: "52", width: "15", radius: "1.1" },
+    BearingSpec { code: "6305", bore: "25", outside: "62", width: "17", radius: "1.1" },
+];
+
+struct ExtrusionSpec {
+    code: &'static str,
+    section: &'static str,
+    slot: &'static str,
+    bore: Option<&'static str>,
+    pitch: Option<&'static str>,
+}
+
+const EXTRUSION_SPECS: &[ExtrusionSpec] = &[
+    ExtrusionSpec { code: "2020", section: "20 × 20", slot: "6", bore: Some("M5"), pitch: None },
+    ExtrusionSpec { code: "2040", section: "20 × 40", slot: "6", bore: None, pitch: Some("20") },
+    ExtrusionSpec { code: "3030", section: "30 × 30", slot: "8", bore: Some("M8"), pitch: None },
+    ExtrusionSpec {
+        code: "4040",
+        section: "40 × 40",
+        slot: "8",
+        bore: Some("M8/M10"),
+        pitch: None,
+    },
+    ExtrusionSpec { code: "4080", section: "40 × 80", slot: "8", bore: None, pitch: Some("40") },
+];
+
+struct RailSpec {
+    code: &'static str,
+    dimensions: &'static str,
+    pattern: &'static str,
+    screw: &'static str,
+}
+
+const RAIL_SPECS: &[RailSpec] = &[
+    RailSpec {
+        code: "MGN9H",
+        dimensions: "20 × 39.9 × 10",
+        pattern: "15 × 16",
+        screw: "M3",
+    },
+    RailSpec {
+        code: "MGN12H",
+        dimensions: "27 × 45.4 × 13",
+        pattern: "20 × 20",
+        screw: "M3",
+    },
+    RailSpec {
+        code: "MGN12C",
+        dimensions: "27 × 34.7 × 13",
+        pattern: "20 × 15",
+        screw: "M3",
+    },
+    RailSpec {
+        code: "MGN15H",
+        dimensions: "32 × 58.8 × 16",
+        pattern: "25 × 25",
+        screw: "M3",
+    },
+    RailSpec {
+        code: "HGH20CA",
+        dimensions: "44 × 77.5 × 30",
+        pattern: "32 × 36",
+        screw: "M5",
+    },
+];
+
+fn cots_key(text: &str) -> String {
+    text.chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+fn cots_token_present(key: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let bytes = key.as_bytes();
+    let mut offset = 0usize;
+    while offset < key.len() {
+        let Some(found) = key[offset..].find(token) else {
+            return false;
+        };
+        let start = offset + found;
+        let end = start + token.len();
+        let before_ok = start == 0 || !bytes[start - 1].is_ascii_digit();
+        let after_ok = end == key.len() || !bytes[end].is_ascii_digit();
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = end;
+    }
+    false
+}
+
+fn bearing_suffix_supported(suffix: &str) -> bool {
+    suffix.is_empty()
+        || matches!(suffix, "zz" | "2rs" | "rs" | "2rsh" | "rsh" | "du" | "ddu" | "open")
+        || suffix.starts_with("zz")
+        || suffix.starts_with("2rs")
+        || suffix.starts_with("rs")
+        || suffix.starts_with("bearing")
+}
+
+fn evaluate_nema(spec: &NemaSpec, part: &str) -> CalcResult {
+    let canonical = format!("NEMA {}", spec.size);
+    let mut outputs = vec![
+        output("Faceplate", spec.face, Some("mm")),
+        output("Bolt spacing", spec.bolt_spacing, Some("mm")),
+        output("Mounting", spec.mounting, None),
+    ];
+    if let Some(clearance) = spec.clearance {
+        outputs.push(output("Mounting clearance", clearance, Some("mm")));
+    }
+    outputs.push(output("Pilot boss", spec.pilot, Some("mm")));
+    outputs.push(output("Shaft diameter", spec.shaft, Some("mm")));
+    let summary = format!(
+        "{canonical} stepper motor: faceplate {} mm, bolt spacing {} mm ({}), pilot boss {} mm, shaft {} mm.",
+        spec.face, spec.bolt_spacing, spec.mounting, spec.pilot, spec.shaft
+    );
+    CalcResult {
+        kind: "cots_lookup".to_owned(),
+        title: format!("COTS standard — {canonical} stepper motor"),
+        standard: "NEMA ICS 16 stepper motor mounting dimensions".to_owned(),
+        status: "info".to_owned(),
+        summary,
+        inputs: vec![field("Part", part.trim()), field("Standard", &canonical)],
+        outputs,
+        assumptions: vec![COTS_ASSUMPTION.to_owned()],
+        warnings: Vec::new(),
+    }
+}
+
+fn evaluate_bearing(spec: &BearingSpec, part: &str) -> CalcResult {
+    let dimensions = format!("{} × {} × {}", spec.bore, spec.outside, spec.width);
+    let summary = format!(
+        "{} deep groove ball bearing: {dimensions} mm (d × D × B), chamfer radius {} mm.",
+        spec.code, spec.radius
+    );
+    CalcResult {
+        kind: "cots_lookup".to_owned(),
+        title: format!("COTS standard — {} deep groove ball bearing", spec.code),
+        standard: "ISO 15 / ISO 492 deep groove ball bearings".to_owned(),
+        status: "info".to_owned(),
+        summary,
+        inputs: vec![
+            field("Part", part.trim()),
+            field("Standard", spec.code),
+        ],
+        outputs: vec![
+            output("Designation", spec.code, None),
+            output("Bore diameter (d)", spec.bore, Some("mm")),
+            output("Outside diameter (D)", spec.outside, Some("mm")),
+            output("Width (B)", spec.width, Some("mm")),
+            output("Chamfer radius (r)", spec.radius, Some("mm")),
+            output("Dimensions (d × D × B)", dimensions, Some("mm")),
+        ],
+        assumptions: vec![COTS_ASSUMPTION.to_owned()],
+        warnings: Vec::new(),
+    }
+}
+
+fn evaluate_extrusion(spec: &ExtrusionSpec, part: &str) -> CalcResult {
+    let mut outputs = vec![
+        output("Cross-section", spec.section, Some("mm")),
+        output("Slot width", spec.slot, Some("mm")),
+    ];
+    if let Some(bore) = spec.bore {
+        outputs.push(output("Center bore", bore, None));
+    }
+    if let Some(pitch) = spec.pitch {
+        outputs.push(output("Hole pitch", pitch, Some("mm")));
+    }
+    let bore_text = spec
+        .bore
+        .map(|bore| format!(", {bore} center bore"))
+        .unwrap_or_default();
+    let pitch_text = spec
+        .pitch
+        .map(|pitch| format!(", {pitch} mm pitch"))
+        .unwrap_or_default();
+    let summary = format!(
+        "{} T-slot aluminum extrusion: {} mm section, {} mm slot{bore_text}{pitch_text}.",
+        spec.code, spec.section, spec.slot
+    );
+    CalcResult {
+        kind: "cots_lookup".to_owned(),
+        title: format!("COTS standard — {} T-slot extrusion", spec.code),
+        standard: "T-slot aluminum extrusion profile series".to_owned(),
+        status: "info".to_owned(),
+        summary,
+        inputs: vec![field("Part", part.trim()), field("Profile", spec.code)],
+        outputs,
+        assumptions: vec![COTS_ASSUMPTION.to_owned()],
+        warnings: Vec::new(),
+    }
+}
+
+fn evaluate_rail(spec: &RailSpec, part: &str) -> CalcResult {
+    let summary = format!(
+        "{} linear rail carriage: {} mm, {} mm mounting pattern, {} screws.",
+        spec.code, spec.dimensions, spec.pattern, spec.screw
+    );
+    CalcResult {
+        kind: "cots_lookup".to_owned(),
+        title: format!("COTS standard — {} linear rail carriage", spec.code),
+        standard: "MGN/HGH linear guide carriage mounting dimensions".to_owned(),
+        status: "info".to_owned(),
+        summary,
+        inputs: vec![field("Part", part.trim()), field("Series", spec.code)],
+        outputs: vec![
+            output("Carriage dimensions", spec.dimensions, Some("mm")),
+            output("Mounting pattern", spec.pattern, Some("mm")),
+            output("Mounting screw", spec.screw, None),
+        ],
+        assumptions: vec![COTS_ASSUMPTION.to_owned()],
+        warnings: Vec::new(),
+    }
+}
+
+fn evaluate_cots_lookup(part: &str) -> Result<CalcResult, String> {
+    let trimmed = part.trim();
+    if trimmed.is_empty() {
+        return Err("part name is required for a COTS lookup".to_owned());
+    }
+    let raw_key = cots_key(trimmed);
+    let key = raw_key.strip_prefix("bearing").unwrap_or(&raw_key);
+    let key = key.strip_prefix("skf").unwrap_or(key);
+
+    if let Some(position) = key.find("nema") {
+        let rest = &key[position + 4..];
+        for spec in NEMA_SPECS {
+            if let Some(suffix) = rest.strip_prefix(spec.size) {
+                if suffix.chars().next().is_none_or(|character| !character.is_ascii_digit()) {
+                    return Ok(evaluate_nema(spec, trimmed));
+                }
+            }
+        }
+    }
+
+    for spec in RAIL_SPECS {
+        if cots_token_present(key, &cots_key(spec.code)) {
+            return Ok(evaluate_rail(spec, trimmed));
+        }
+    }
+
+    for spec in BEARING_SPECS {
+        if let Some(suffix) = key.strip_prefix(spec.code) {
+            if bearing_suffix_supported(suffix) {
+                return Ok(evaluate_bearing(spec, trimmed));
+            }
+        }
+    }
+
+    for spec in EXTRUSION_SPECS {
+        if cots_token_present(key, spec.code) {
+            return Ok(evaluate_extrusion(spec, trimmed));
+        }
+    }
+
+    Err(format!(
+        "unknown COTS part '{trimmed}'; supported: NEMA 14/17/23/34, ISO bearings 608/6000–6305, T-slot extrusions 2020/2040/3030/4040/4080, linear rail carriages MGN9H/MGN12H/MGN12C/MGN15H/HGH20CA"
+    ))
+}
+
+// ---------------------------------------------------------------------------
 // Remote reply extraction
 // ---------------------------------------------------------------------------
 
@@ -1773,6 +2120,61 @@ fn parse_material_prompt(prompt: &str) -> Option<CalcRequest> {
     }
 }
 
+fn parse_cots_prompt(prompt: &str) -> Option<CalcRequest> {
+    let lower = prompt.to_lowercase();
+    let word_count = prompt.split_whitespace().count();
+    if let Some(captures) = regex::Regex::new(r"(?i)\bnema[\s\-_]*(14|17|23|34)\b")
+        .ok()?
+        .captures(prompt)
+    {
+        return Some(CalcRequest::CotsLookup {
+            part: captures.get(0)?.as_str().trim().to_owned(),
+        });
+    }
+    if let Some(captures) = regex::Regex::new(r"(?i)\b(mgn9h|mgn12h|mgn12c|mgn15h|hgh20ca)\b")
+        .ok()?
+        .captures(prompt)
+    {
+        return Some(CalcRequest::CotsLookup {
+            part: captures.get(1)?.as_str().to_owned(),
+        });
+    }
+    let bearing = regex::Regex::new(
+        r"(?i)\b(608|6000|6001|6002|6004|6200|6201|6202|6203|6204|6205|6304|6305)(?:[\s\-_]?(?:zz|2rs1?|2rsh|rs1?|du|ddu|open))?\b",
+    )
+    .ok()?;
+    if let Some(captures) = bearing.captures(prompt) {
+        let has_context = ["bearing", "ball", "skf", "nsk", "fag", "dimension", "spec"]
+            .iter()
+            .any(|keyword| lower.contains(keyword));
+        if has_context || word_count <= 3 {
+            return Some(CalcRequest::CotsLookup {
+                part: captures.get(0)?.as_str().trim().to_owned(),
+            });
+        }
+    }
+    let extrusion = regex::Regex::new(r"(?i)\b(2020|2040|3030|4040|4080)\b").ok()?;
+    if let Some(captures) = extrusion.captures(prompt) {
+        let has_context = [
+            "extrusion",
+            "t-slot",
+            "tslot",
+            "aluminum",
+            "aluminium",
+            "profile",
+            "slot",
+        ]
+        .iter()
+        .any(|keyword| lower.contains(keyword));
+        if has_context || word_count <= 2 {
+            return Some(CalcRequest::CotsLookup {
+                part: captures.get(1)?.as_str().to_owned(),
+            });
+        }
+    }
+    None
+}
+
 /// Parse a clear local engineering prompt and evaluate it deterministically.
 ///
 /// Returns `None` when the prompt does not clearly name a supported
@@ -1783,6 +2185,7 @@ pub fn try_local_calc(prompt: &str) -> Option<CalcResult> {
         .or_else(|| parse_bolt_prompt(prompt))
         .or_else(|| parse_beam_prompt(prompt))
         .or_else(|| parse_torsion_prompt(prompt))
+        .or_else(|| parse_cots_prompt(prompt))
         .or_else(|| parse_material_prompt(prompt))?;
     evaluate(&request).ok()
 }
@@ -2588,5 +2991,215 @@ mod tests {
         assert_eq!(try_local_calc("20 mm H7/Z9"), None);
         assert_eq!(try_local_calc("properties of unobtainium"), None);
         assert_eq!(try_local_calc("cantilever 0 N 60 mm 40x6 6061"), None);
+    }
+
+    #[test]
+    fn cots_lookup_wire_contract_and_nema_dimensions() {
+        let request: CalcRequest =
+            serde_json::from_str(r#"{"kind":"cots_lookup","part":"NEMA 17"}"#).unwrap();
+        assert_eq!(
+            request,
+            CalcRequest::CotsLookup {
+                part: "NEMA 17".to_owned(),
+            }
+        );
+        assert!(CALC_INSTRUCTION.contains(r#"{"calc":{"kind":"cots_lookup","part":"NEMA 17"}}"#));
+
+        let nema14 = evaluate(&CalcRequest::CotsLookup {
+            part: "nema-14".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(nema14.kind, "cots_lookup");
+        assert_eq!(nema14.status, "info");
+        assert_eq!(find_output(&nema14, "Faceplate", Some("mm")).value, "35.3 × 35.3");
+        assert_eq!(
+            find_output(&nema14, "Bolt spacing", Some("mm")).value,
+            "26.0 × 26.0"
+        );
+        assert_eq!(find_output(&nema14, "Mounting", None).value, "4× M3");
+        assert_eq!(
+            find_output(&nema14, "Pilot boss", Some("mm")).value,
+            "Ø22.0 × 2.0"
+        );
+        assert_eq!(find_output(&nema14, "Shaft diameter", Some("mm")).value, "Ø5.0");
+
+        let nema17 = evaluate(&CalcRequest::CotsLookup {
+            part: "nema17".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(find_output(&nema17, "Faceplate", Some("mm")).value, "42.3 × 42.3");
+        assert_eq!(
+            find_output(&nema17, "Bolt spacing", Some("mm")).value,
+            "31.0 × 31.0"
+        );
+        assert_eq!(find_output(&nema17, "Mounting", None).value, "4× M3");
+        assert_eq!(
+            find_output(&nema17, "Pilot boss", Some("mm")).value,
+            "Ø22.0 × 2.0"
+        );
+        assert_eq!(find_output(&nema17, "Shaft diameter", Some("mm")).value, "Ø5.0");
+
+        let nema23 = evaluate(&CalcRequest::CotsLookup {
+            part: "NEMA 23".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(find_output(&nema23, "Faceplate", Some("mm")).value, "57.2 × 57.2");
+        assert_eq!(
+            find_output(&nema23, "Bolt spacing", Some("mm")).value,
+            "47.14 × 47.14"
+        );
+        assert_eq!(find_output(&nema23, "Mounting", None).value, "4× M5");
+        assert_eq!(
+            find_output(&nema23, "Mounting clearance", Some("mm")).value,
+            "5.0 / 5.2"
+        );
+        assert_eq!(
+            find_output(&nema23, "Pilot boss", Some("mm")).value,
+            "Ø38.1 × 1.6"
+        );
+        assert!(
+            find_output(&nema23, "Shaft diameter", Some("mm"))
+                .value
+                .contains("Ø6.35")
+        );
+
+        let nema34 = evaluate(&CalcRequest::CotsLookup {
+            part: "NEMA-34".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(find_output(&nema34, "Faceplate", Some("mm")).value, "86.0 × 86.0");
+        assert_eq!(
+            find_output(&nema34, "Bolt spacing", Some("mm")).value,
+            "69.6 × 69.6"
+        );
+        assert_eq!(find_output(&nema34, "Mounting", None).value, "4× M6");
+        assert_eq!(
+            find_output(&nema34, "Mounting clearance", Some("mm")).value,
+            "6.6"
+        );
+        assert_eq!(
+            find_output(&nema34, "Pilot boss", Some("mm")).value,
+            "Ø73.0 × 2.0"
+        );
+        assert_eq!(
+            find_output(&nema34, "Shaft diameter", Some("mm")).value,
+            "Ø14.0"
+        );
+    }
+
+    #[test]
+    fn cots_lookup_covers_bearings_extrusions_and_linear_rails() {
+        for (code, bore, outside, width, radius) in [
+            ("608", "8", "22", "7", "0.3"),
+            ("6000", "10", "26", "8", "0.3"),
+            ("6001", "12", "28", "8", "0.3"),
+            ("6002", "15", "32", "9", "0.3"),
+            ("6004", "20", "42", "12", "0.6"),
+            ("6200", "10", "30", "9", "0.6"),
+            ("6201", "12", "32", "10", "0.6"),
+            ("6202", "15", "35", "11", "0.6"),
+            ("6203", "17", "40", "12", "0.6"),
+            ("6204", "20", "47", "14", "1.0"),
+            ("6205", "25", "52", "15", "1.0"),
+            ("6304", "20", "52", "15", "1.1"),
+            ("6305", "25", "62", "17", "1.1"),
+        ] {
+            for alias in [code.to_owned(), format!("{code}zz"), format!("{code}-2rs")] {
+                let result = evaluate(&CalcRequest::CotsLookup { part: alias.clone() })
+                    .unwrap_or_else(|error| panic!("{alias}: {error}"));
+                assert_eq!(result.kind, "cots_lookup");
+                assert_eq!(find_output(&result, "Bore diameter (d)", Some("mm")).value, bore);
+                assert_eq!(
+                    find_output(&result, "Outside diameter (D)", Some("mm")).value,
+                    outside
+                );
+                assert_eq!(find_output(&result, "Width (B)", Some("mm")).value, width);
+                assert_eq!(
+                    find_output(&result, "Chamfer radius (r)", Some("mm")).value,
+                    radius
+                );
+            }
+        }
+        assert_eq!(
+            evaluate(&CalcRequest::CotsLookup {
+                part: "6204zz".to_owned(),
+            })
+            .unwrap()
+            .title,
+            "COTS standard — 6204 deep groove ball bearing"
+        );
+
+        for (part, section, slot, bore, pitch) in [
+            ("2020", "20 × 20", "6", Some("M5"), None),
+            ("2020 extrusion", "20 × 20", "6", Some("M5"), None),
+            ("2040", "20 × 40", "6", None, Some("20")),
+            ("3030", "30 × 30", "8", Some("M8"), None),
+            ("4040", "40 × 40", "8", Some("M8/M10"), None),
+            ("4040 aluminum", "40 × 40", "8", Some("M8/M10"), None),
+            ("4080", "40 × 80", "8", None, Some("40")),
+        ] {
+            let result = evaluate(&CalcRequest::CotsLookup {
+                part: part.to_owned(),
+            })
+            .unwrap_or_else(|error| panic!("{part}: {error}"));
+            assert_eq!(find_output(&result, "Cross-section", Some("mm")).value, section);
+            assert_eq!(find_output(&result, "Slot width", Some("mm")).value, slot);
+            if let Some(bore) = bore {
+                assert_eq!(find_output(&result, "Center bore", None).value, bore);
+            }
+            if let Some(pitch) = pitch {
+                assert_eq!(find_output(&result, "Hole pitch", Some("mm")).value, pitch);
+            }
+        }
+
+        for (part, dimensions, pattern, screw) in [
+            ("MGN9H", "20 × 39.9 × 10", "15 × 16", "M3"),
+            ("mgn12h", "27 × 45.4 × 13", "20 × 20", "M3"),
+            ("MGN12C", "27 × 34.7 × 13", "20 × 15", "M3"),
+            ("MGN15H", "32 × 58.8 × 16", "25 × 25", "M3"),
+            ("HGH20CA", "44 × 77.5 × 30", "32 × 36", "M5"),
+        ] {
+            let result = evaluate(&CalcRequest::CotsLookup {
+                part: part.to_owned(),
+            })
+            .unwrap_or_else(|error| panic!("{part}: {error}"));
+            assert_eq!(
+                find_output(&result, "Carriage dimensions", Some("mm")).value,
+                dimensions
+            );
+            assert_eq!(
+                find_output(&result, "Mounting pattern", Some("mm")).value,
+                pattern
+            );
+            assert_eq!(find_output(&result, "Mounting screw", None).value, screw);
+        }
+
+        assert!(evaluate(&CalcRequest::CotsLookup {
+            part: "not-a-part".to_owned(),
+        })
+        .is_err());
+        assert!(evaluate(&CalcRequest::CotsLookup {
+            part: "  ".to_owned(),
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn local_calc_parses_cots_prompts_and_aliases() {
+        for (prompt, expected) in [
+            ("NEMA 17 dimensions", "COTS standard — NEMA 17 stepper motor"),
+            ("nema-17 mounting pattern", "COTS standard — NEMA 17 stepper motor"),
+            ("6204 bearing", "COTS standard — 6204 deep groove ball bearing"),
+            ("608zz", "COTS standard — 608 deep groove ball bearing"),
+            ("6204-2rs bearing specs", "COTS standard — 6204 deep groove ball bearing"),
+            ("2020 extrusion", "COTS standard — 2020 T-slot extrusion"),
+            ("4040 aluminum profile", "COTS standard — 4040 T-slot extrusion"),
+            ("mgn12h", "COTS standard — MGN12H linear rail carriage"),
+        ] {
+            let result = try_local_calc(prompt).unwrap_or_else(|| panic!("no calc for {prompt}"));
+            assert_eq!(result.kind, "cots_lookup", "{prompt}");
+            assert_eq!(result.title, expected, "{prompt}");
+        }
+        assert_eq!(try_local_calc("what is the weather"), None);
     }
 }

@@ -328,6 +328,32 @@ const ANALYSIS_KNOWN_KEYS: &[&str] = &[
     "warnings",
 ];
 
+/// The longest accepted datasheet filename.
+pub const MAX_DATASHEET_FILENAME_LENGTH: usize = 128;
+/// The largest accepted datasheet page count.
+pub const MAX_DATASHEET_PAGE_COUNT: u32 = 10_000;
+/// The largest accepted number of extracted datasheet specifications.
+pub const MAX_DATASHEET_SPECS: usize = 24;
+/// The longest accepted extracted datasheet specification line.
+pub const MAX_DATASHEET_SPEC_LENGTH: usize = 240;
+/// The longest accepted datasheet excerpt.
+pub const MAX_DATASHEET_EXCERPT_LENGTH: usize = 1_500;
+
+/// The local extraction of an attached vendor PDF datasheet.
+///
+/// The values come from `POST /api/studio/datasheet` and are untrusted
+/// reference data at the model boundary: they are bounded, strictly validated,
+/// injected as one delimited prompt section, and never journalled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatasheetContext {
+    pub filename: String,
+    pub page_count: Option<u32>,
+    pub specs: Vec<String>,
+    pub excerpt: Option<String>,
+}
+
+const DATASHEET_KNOWN_KEYS: &[&str] = &["filename", "page_count", "specs", "excerpt"];
+
 /// A validated chat request.
 #[derive(Debug)]
 pub struct ChatRequest {
@@ -379,6 +405,8 @@ pub struct ChatRequest {
     pub reference_step: Option<ReferenceStepContext>,
     /// The measured CalculiX + Gmsh FEA feedback for this turn, when attached.
     pub analysis_context: Option<AnalysisFeedbackContext>,
+    /// The locally extracted PDF datasheet attached to this turn, when any.
+    pub datasheet_context: Option<DatasheetContext>,
 }
 
 /// Whether a design identifier is the sha256 digest the source requires.
@@ -1861,6 +1889,219 @@ fn analysis_context_field(
     })
 }
 
+fn datasheet_filename(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.datasheet_context.filename";
+    let Some(value) = object.get("filename") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(
+            location.to_owned(),
+            "string_type",
+            "Input should be a valid string",
+        );
+        return None;
+    };
+    let text = strip(raw);
+    let length = text.chars().count();
+    if length == 0 {
+        errors.push(
+            location.to_owned(),
+            "string_too_short",
+            "String should have at least 1 character",
+        );
+        return None;
+    }
+    if length > MAX_DATASHEET_FILENAME_LENGTH {
+        errors.push(
+            location.to_owned(),
+            "string_too_long",
+            &format!(
+                "String should have at most {MAX_DATASHEET_FILENAME_LENGTH} characters"
+            ),
+        );
+        return None;
+    }
+    if text.chars().any(char::is_control) {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, the filename must not contain control characters",
+        );
+        return None;
+    }
+    Some(text)
+}
+
+fn datasheet_page_count(object: &Map<String, Value>, errors: &mut Errors) -> Option<u32> {
+    let location = "body.datasheet_context.page_count";
+    match object.get("page_count") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let Some(number) = value.as_u64() else {
+                errors.push(
+                    location.to_owned(),
+                    "int_type",
+                    "Input should be a valid integer",
+                );
+                return None;
+            };
+            if number > u64::from(MAX_DATASHEET_PAGE_COUNT) {
+                errors.push(
+                    location.to_owned(),
+                    "value_error",
+                    &format!(
+                        "Value error, page_count must be at most {MAX_DATASHEET_PAGE_COUNT}"
+                    ),
+                );
+                return None;
+            }
+            u32::try_from(number).ok()
+        }
+    }
+}
+
+fn datasheet_specs(object: &Map<String, Value>, errors: &mut Errors) -> Vec<String> {
+    match object.get("specs") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_DATASHEET_SPECS {
+                errors.push(
+                    "body.datasheet_context.specs".to_owned(),
+                    "too_long",
+                    &format!(
+                        "List should have at most {MAX_DATASHEET_SPECS} items after validation, not {}",
+                        items.len()
+                    ),
+                );
+                return Vec::new();
+            }
+            let mut specs = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let location = format!("body.datasheet_context.specs.{index}");
+                let Value::String(raw) = item else {
+                    errors.push(
+                        location,
+                        "string_type",
+                        "Input should be a valid string",
+                    );
+                    continue;
+                };
+                let text = strip(raw);
+                if text.chars().count() > MAX_DATASHEET_SPEC_LENGTH {
+                    errors.push(
+                        location,
+                        "string_too_long",
+                        &format!(
+                            "String should have at most {MAX_DATASHEET_SPEC_LENGTH} characters"
+                        ),
+                    );
+                    continue;
+                }
+                if text.chars().any(char::is_control) {
+                    errors.push(
+                        location,
+                        "value_error",
+                        "Value error, a spec must not contain control characters",
+                    );
+                    continue;
+                }
+                specs.push(text);
+            }
+            specs
+        }
+        Some(_) => {
+            errors.push(
+                "body.datasheet_context.specs".to_owned(),
+                "list_type",
+                "Input should be a valid list",
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn datasheet_excerpt(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.datasheet_context.excerpt";
+    match object.get("excerpt") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let text = strip(raw);
+            if text.is_empty() {
+                return None;
+            }
+            if text.chars().count() > MAX_DATASHEET_EXCERPT_LENGTH {
+                errors.push(
+                    location.to_owned(),
+                    "string_too_long",
+                    &format!(
+                        "String should have at most {MAX_DATASHEET_EXCERPT_LENGTH} characters"
+                    ),
+                );
+                return None;
+            }
+            if text
+                .chars()
+                .any(|character| character.is_control() && character != '\n')
+            {
+                errors.push(
+                    location.to_owned(),
+                    "value_error",
+                    "Value error, the excerpt must not contain control characters other than newline",
+                );
+                return None;
+            }
+            Some(text)
+        }
+        Some(_) => {
+            errors.push(
+                location.to_owned(),
+                "string_type",
+                "Input should be a valid string",
+            );
+            None
+        }
+    }
+}
+
+fn datasheet_context_field(
+    map: &Map<String, Value>,
+    errors: &mut Errors,
+) -> Option<DatasheetContext> {
+    let value = map.get("datasheet_context")?;
+    if value.is_null() {
+        return None;
+    }
+    let Value::Object(object) = value else {
+        errors.push(
+            "body.datasheet_context".to_owned(),
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        );
+        return None;
+    };
+    for key in object.keys() {
+        if !DATASHEET_KNOWN_KEYS.contains(&key.as_str()) {
+            errors.push(
+                format!("body.datasheet_context.{key}"),
+                "extra_forbidden",
+                "Extra inputs are not permitted",
+            );
+        }
+    }
+    let filename = datasheet_filename(object, errors);
+    let page_count = datasheet_page_count(object, errors);
+    let specs = datasheet_specs(object, errors);
+    let excerpt = datasheet_excerpt(object, errors);
+    Some(DatasheetContext {
+        filename: filename?,
+        page_count,
+        specs,
+        excerpt,
+    })
+}
+
 fn matches_pattern(value: &str, pattern: &str) -> bool {
     // Only the fixed Studio patterns are needed here; all of them are simple
     // ASCII classes and anchors.
@@ -2262,6 +2503,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let history = history_field(map, &mut errors);
     let reference_step = reference_step_field(map, &mut errors);
     let analysis_context = analysis_context_field(map, &mut errors);
+    let datasheet_context = datasheet_context_field(map, &mut errors);
     let reasoning = if map.contains_key("reasoning") {
         required_enum(
             map,
@@ -2301,6 +2543,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "reasoning",
             "reference_step",
             "analysis_context",
+            "datasheet_context",
         ],
         &mut errors,
     );
@@ -2321,6 +2564,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             history,
             reference_step,
             analysis_context,
+            datasheet_context,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
@@ -3351,5 +3595,184 @@ mod tests {
         assert!(validate_with_analysis_context(context).is_err());
 
         assert!(validate_with_analysis_context(serde_json::json!("nope")).is_err());
+    }
+
+    fn validate_with_datasheet(datasheet: Value) -> Result<ChatRequest, FlatError> {
+        let map = serde_json::json!({
+            "provider": "local",
+            "prompt": "mount the bearing",
+            "datasheet_context": datasheet,
+        });
+        validate_chat(map.as_object().unwrap())
+    }
+
+    #[test]
+    fn datasheet_context_accepts_and_trims_the_wire_contract() {
+        let request = validate_with_datasheet(serde_json::json!({
+            "filename": " skf-6204.pdf ",
+            "page_count": 2,
+            "specs": [" Bore diameter d = 20 mm ", "Width B = 14 mm"],
+            "excerpt": "Bore diameter d = 20 mm\nWidth B = 14 mm"
+        }))
+        .unwrap();
+        let context = request.datasheet_context.expect("datasheet context");
+        assert_eq!(context.filename, "skf-6204.pdf");
+        assert_eq!(context.page_count, Some(2));
+        assert_eq!(
+            context.specs,
+            vec![
+                "Bore diameter d = 20 mm".to_owned(),
+                "Width B = 14 mm".to_owned(),
+            ]
+        );
+        assert_eq!(
+            context.excerpt.as_deref(),
+            Some("Bore diameter d = 20 mm\nWidth B = 14 mm")
+        );
+
+        let minimal = validate_with_datasheet(serde_json::json!({
+            "filename": "datasheet.pdf",
+            "page_count": null,
+            "specs": null,
+            "excerpt": null
+        }))
+        .unwrap()
+        .datasheet_context
+        .expect("minimal datasheet context");
+        assert_eq!(minimal.page_count, None);
+        assert!(minimal.specs.is_empty());
+        assert_eq!(minimal.excerpt, None);
+    }
+
+    #[test]
+    fn datasheet_context_rejects_oversized_or_unsafe_values() {
+        for filename in [
+            serde_json::json!(""),
+            serde_json::json!("x".repeat(MAX_DATASHEET_FILENAME_LENGTH + 1)),
+            serde_json::json!("bad\nname.pdf"),
+            serde_json::json!("bad\0name.pdf"),
+            serde_json::json!(7),
+        ] {
+            assert!(
+                validate_with_datasheet(serde_json::json!({
+                    "filename": filename,
+                    "specs": []
+                }))
+                .is_err(),
+                "filename {filename:?}"
+            );
+        }
+        assert!(
+            validate_with_datasheet(serde_json::json!({
+                "specs": []
+            }))
+            .is_err()
+        );
+
+        for page_count in [
+            serde_json::json!(-1),
+            serde_json::json!(1.5),
+            serde_json::json!(MAX_DATASHEET_PAGE_COUNT + 1),
+            serde_json::json!("2"),
+        ] {
+            assert!(
+                validate_with_datasheet(serde_json::json!({
+                    "filename": "a.pdf",
+                    "page_count": page_count
+                }))
+                .is_err(),
+                "page_count {page_count:?}"
+            );
+        }
+        assert!(
+            validate_with_datasheet(serde_json::json!({
+                "filename": "a.pdf",
+                "page_count": MAX_DATASHEET_PAGE_COUNT
+            }))
+            .is_ok()
+        );
+
+        let too_many: Vec<String> = (0..=MAX_DATASHEET_SPECS)
+            .map(|index| format!("spec {index} mm"))
+            .collect();
+        assert!(
+            validate_with_datasheet(serde_json::json!({
+                "filename": "a.pdf",
+                "specs": too_many
+            }))
+            .is_err()
+        );
+        assert!(
+            validate_with_datasheet(serde_json::json!({
+                "filename": "a.pdf",
+                "specs": ["x".repeat(MAX_DATASHEET_SPEC_LENGTH + 1)]
+            }))
+            .is_err()
+        );
+        for specs in [
+            serde_json::json!(["bad\nspec"]),
+            serde_json::json!([7]),
+            serde_json::json!("not a list"),
+        ] {
+            assert!(
+                validate_with_datasheet(serde_json::json!({
+                    "filename": "a.pdf",
+                    "specs": specs
+                }))
+                .is_err(),
+                "specs {specs:?}"
+            );
+        }
+
+        assert!(
+            validate_with_datasheet(serde_json::json!({
+                "filename": "a.pdf",
+                "excerpt": "x".repeat(MAX_DATASHEET_EXCERPT_LENGTH + 1)
+            }))
+            .is_err()
+        );
+        for excerpt in [
+            serde_json::json!("bad\ttab"),
+            serde_json::json!("bad\r\nline"),
+            serde_json::json!(7),
+        ] {
+            assert!(
+                validate_with_datasheet(serde_json::json!({
+                    "filename": "a.pdf",
+                    "excerpt": excerpt
+                }))
+                .is_err(),
+                "excerpt {excerpt:?}"
+            );
+        }
+
+        let error = validate_with_datasheet(serde_json::json!({
+            "filename": "a.pdf",
+            "unexpected": 1
+        }))
+        .unwrap_err();
+        assert!(
+            error.details.iter().any(|detail| detail
+                == "body.datasheet_context.unexpected: extra_forbidden: Extra inputs are not permitted"),
+            "{:?}",
+            error.details
+        );
+        assert!(
+            validate_with_datasheet(serde_json::json!("not an object")).is_err()
+        );
+        assert!(
+            validate_chat(
+                serde_json::json!({
+                    "provider": "local",
+                    "prompt": "x",
+                    "datasheet_context": null
+                })
+                .as_object()
+                .unwrap()
+            )
+            .unwrap()
+            .datasheet_context
+            .is_none()
+        );
     }
 }

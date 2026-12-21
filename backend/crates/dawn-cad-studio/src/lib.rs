@@ -34,6 +34,7 @@ pub mod clarification;
 pub mod cli;
 pub mod client_state;
 pub mod context;
+pub mod datasheet;
 pub mod errors;
 pub mod geometry;
 pub mod geometry_backend;

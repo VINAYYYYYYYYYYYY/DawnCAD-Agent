@@ -1687,6 +1687,82 @@
   line-height: var(--leading-xs);
 }
 
+/* Extracted PDF datasheet chip above the composer textarea */
+.chat-datasheet {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: 2px var(--space-2) 2px var(--space-3);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-full);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.chat-datasheet__icon {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.chat-datasheet__label {
+  flex: none;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chat-datasheet__name {
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-datasheet__specs,
+.chat-datasheet__pages {
+  flex: none;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-datasheet__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.chat-datasheet__clear:hover {
+  background: var(--row-hover);
+  color: var(--text-primary);
+}
+
+.chat-datasheet__error {
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
 /* Measured FEA feedback context chip above the composer textarea */
 .chat-fea-context {
   display: flex;
@@ -1752,7 +1828,8 @@
   color: var(--text-primary);
 }
 
-.chat-attach-step {
+.chat-attach-step,
+.chat-attach-pdf {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -1772,16 +1849,19 @@
     transform var(--motion-instant) var(--ease-standard);
 }
 
-.chat-attach-step:hover:not(:disabled) {
+.chat-attach-step:hover:not(:disabled),
+.chat-attach-pdf:hover:not(:disabled) {
   background: var(--row-hover);
   color: var(--text-primary);
 }
 
-.chat-attach-step:active:not(:disabled) {
+.chat-attach-step:active:not(:disabled),
+.chat-attach-pdf:active:not(:disabled) {
   transform: scale(0.97);
 }
 
-.chat-attach-step:disabled {
+.chat-attach-step:disabled,
+.chat-attach-pdf:disabled {
   color: var(--text-disabled);
   cursor: not-allowed;
 }

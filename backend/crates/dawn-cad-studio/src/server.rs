@@ -213,6 +213,7 @@ enum RouteKind {
     Handoff,
     Chat,
     Calc,
+    Datasheet,
     Analyze,
     Design,
     Import,
@@ -277,6 +278,7 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/handoff" => RouteKind::Handoff,
         "/api/studio/chat" => RouteKind::Chat,
         "/api/studio/calc" => RouteKind::Calc,
+        "/api/studio/datasheet" => RouteKind::Datasheet,
         "/api/studio/analyze" => RouteKind::Analyze,
         "/api/studio/design" => RouteKind::Design,
         "/api/studio/import" => RouteKind::Import,
@@ -387,6 +389,7 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Handoff
         | RouteKind::Chat
         | RouteKind::Calc
+        | RouteKind::Datasheet
         | RouteKind::Analyze
         | RouteKind::Design
         | RouteKind::Import
@@ -402,6 +405,7 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
 fn body_limit(kind: Option<RouteKind>, shared: usize, import_limit: usize) -> usize {
     match kind {
         Some(RouteKind::Import) => import_limit,
+        Some(RouteKind::Datasheet) => crate::datasheet::MAX_DATASHEET_BYTES,
         Some(RouteKind::ConversationItem) => {
             shared.max(crate::client_state::MAX_CONVERSATION_BYTES)
         }
@@ -1643,6 +1647,7 @@ async fn route(
             })
             .await
         }
+        RouteKind::Datasheet => datasheet_route(body, query).await,
         RouteKind::Analyze => {
             with_request(
                 body,
@@ -2987,6 +2992,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             concept_mode: request.concept_mode,
             web_reference: web_reference.as_ref(),
             analysis_context: request.analysis_context.as_ref(),
+            datasheet_context: request.datasheet_context.as_ref(),
         };
         let result = chat_design::PROGRESS
             .scope(progress, async {
@@ -3308,6 +3314,22 @@ async fn analysis_providers_response() -> OutResponse {
     match serde_json::to_vec(&serde_json::json!({ "solvers": solvers })) {
         Ok(body) => OutResponse::json(StatusCode::OK, body),
         Err(_) => internal_error(),
+    }
+}
+
+async fn datasheet_route(body: &[u8], query: Option<&str>) -> OutResponse {
+    let filename = crate::datasheet::filename_from_query(query);
+    match crate::datasheet::extract_datasheet(body, Some(&filename)).await {
+        Ok(result) => match serde_json::to_vec(&result) {
+            Ok(bytes) => OutResponse::json(StatusCode::OK, bytes),
+            Err(_) => internal_error(),
+        },
+        Err(error) => sorted(FlatError::new(
+            error.status(),
+            error.code(),
+            error.message(),
+            vec![error.detail().to_owned()],
+        )),
     }
 }
 
@@ -3690,6 +3712,17 @@ mod tests {
         // The import ceiling is the worker's own, even when it is below the
         // shared Studio limit.
         assert_eq!(body_limit(Some(RouteKind::Import), shared, 1_024), 1_024);
+    }
+
+    #[test]
+    fn the_datasheet_route_has_a_strict_ten_mib_body_limit() {
+        assert_eq!(
+            body_limit(Some(RouteKind::Datasheet), 262_144, 64_000),
+            crate::datasheet::MAX_DATASHEET_BYTES
+        );
+        assert_eq!(crate::datasheet::MAX_DATASHEET_BYTES, 10 * 1024 * 1024);
+        assert_eq!(allowed_methods(RouteKind::Datasheet), &[Method::POST]);
+        assert_eq!(classify("/api/studio/datasheet"), Some((RouteKind::Datasheet, None)));
     }
 
     #[test]

@@ -23,6 +23,7 @@ import {
   exportPrimitive,
   handoff,
 } from './api/export';
+import { uploadPdfDatasheet } from './api/datasheet';
 import { getHealth } from './api/health';
 import { importStep } from './api/import';
 import { previewPrimitive } from './api/preview';
@@ -227,7 +228,10 @@ export default function App() {
   const [importError, setImportError] = useState<string | null>(null);
   const [attachingStep, setAttachingStep] = useState(false);
   const [referenceStepError, setReferenceStepError] = useState<string | null>(null);
+  const [attachingDatasheet, setAttachingDatasheet] = useState(false);
+  const [datasheetError, setDatasheetError] = useState<string | null>(null);
   const attachRequestToken = useRef(0);
+  const attachDatasheetToken = useRef(0);
   const [primitiveHandoff, setPrimitiveHandoff] = useState<{
     kind: 'box' | 'cylinder' | 'sphere';
     parameters: Record<string, number>;
@@ -337,6 +341,9 @@ export default function App() {
   const analysisContext = useRouting((state) =>
     activeId ? (state.analysisContexts[activeId] ?? null) : null,
   );
+  const datasheet = useRouting((state) =>
+    activeId ? (state.datasheets[activeId] ?? null) : null,
+  );
   const clearAnalysisContext = useRouting((state) => state.clearAnalysisContext);
   const conceptMode = useRouting((state) =>
     activeId ? Boolean(state.conceptModes[activeId]) : false,
@@ -347,6 +354,12 @@ export default function App() {
     attachRequestToken.current += 1;
     setAttachingStep(false);
     setReferenceStepError(null);
+  }, [activeId]);
+
+  useEffect(() => {
+    attachDatasheetToken.current += 1;
+    setAttachingDatasheet(false);
+    setDatasheetError(null);
   }, [activeId]);
 
   const activeTurnConversationId = useChatTurns((state) => state.activeConversationId);
@@ -1071,6 +1084,35 @@ export default function App() {
     if (conversationId) useRouting.getState().clearReferenceStep(conversationId);
   };
 
+  const attachDatasheet = async (file: File): Promise<void> => {
+    const targetConversationId = useConversations.getState().activeId;
+    if (!targetConversationId) return;
+    const token = attachDatasheetToken.current + 1;
+    attachDatasheetToken.current = token;
+    setAttachingDatasheet(true);
+    setDatasheetError(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = await uploadPdfDatasheet({ name: file.name, bytes });
+      if (attachDatasheetToken.current !== token) return;
+      if (useConversations.getState().activeId !== targetConversationId) return;
+      useRouting.getState().setDatasheet(targetConversationId, result);
+    } catch (error) {
+      if (attachDatasheetToken.current !== token) return;
+      setDatasheetError(formatApiError(error));
+    } finally {
+      if (attachDatasheetToken.current === token) setAttachingDatasheet(false);
+    }
+  };
+
+  const clearDatasheet = (): void => {
+    attachDatasheetToken.current += 1;
+    setAttachingDatasheet(false);
+    setDatasheetError(null);
+    const conversationId = useConversations.getState().activeId;
+    if (conversationId) useRouting.getState().clearDatasheet(conversationId);
+  };
+
   const dispatchTurn = (conversationId: string): void => {
     void useChatTurns.getState().sendTurn(conversationId);
   };
@@ -1613,6 +1655,11 @@ export default function App() {
     referenceStepError,
     onAttachReferenceStep: (file) => void attachReferenceStep(file),
     onClearReferenceStep: clearReferenceStep,
+    datasheet,
+    attachingDatasheet,
+    datasheetError,
+    onAttachDatasheet: (file) => void attachDatasheet(file),
+    onClearDatasheet: clearDatasheet,
     analysisContext,
     onClearAnalysisContext: () => {
       if (activeId) clearAnalysisContext(activeId);

@@ -21,7 +21,7 @@ import { sendChat } from '../api/chat';
 import type { ChatStageEvent } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
-import type { AnalysisFeedbackContext, ChatHistoryMessage, ChatRequest, DesignResult, ReferenceStepContext } from '../api/types';
+import type { AnalysisFeedbackContext, ChatHistoryMessage, ChatRequest, DatasheetContext, DesignResult, ReferenceStepContext } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
   MAX_HISTORY_MESSAGES,
@@ -51,6 +51,8 @@ export interface TurnRequestContext {
   referenceStep?: ReferenceStepContext | null | undefined;
   /** Per-conversation measured FEA feedback context, when present. */
   analysisContext?: AnalysisFeedbackContext | null | undefined;
+  /** Per-conversation attached PDF datasheet context, when present. */
+  datasheetContext?: DatasheetContext | null | undefined;
   /** Opt-in Concept mode for this turn; omitted when off. */
   conceptMode?: boolean | undefined;
 }
@@ -169,6 +171,7 @@ function buildContext(conversationId: string): TurnRequestContext | null {
     allowRemote,
     referenceStep: routing.referenceSteps[conversationId] ?? null,
     analysisContext: useRouting.getState().analysisContexts[conversationId] ?? null,
+    datasheetContext: routing.datasheets[conversationId] ?? null,
     conceptMode: Boolean(routing.conceptModes[conversationId]),
   };
 }
@@ -342,6 +345,11 @@ function requestFrom(
       : (useRouting.getState().referenceSteps[conversationId] ?? null);
   if (referenceStep) request.reference_step = referenceStep;
   if (context.analysisContext) request.analysis_context = context.analysisContext;
+  const datasheet =
+    context.datasheetContext !== undefined
+      ? context.datasheetContext
+      : (useRouting.getState().datasheets[conversationId] ?? null);
+  if (datasheet) request.datasheet_context = datasheet;
   if (context.conceptMode) request.concept_mode = true;
   const reasoning = usePreferences.getState().reasoningEffort;
   if (reasoning !== 'auto') request.reasoning = reasoning;
@@ -643,6 +651,7 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       referenceStep: liveRouting.referenceSteps[conversationId] ?? null,
       conceptMode: Boolean(liveRouting.conceptModes[conversationId]),
       analysisContext: liveRouting.analysisContexts[conversationId] ?? null,
+      datasheetContext: liveRouting.datasheets[conversationId] ?? null,
     };
     // Keep the row when the retry cannot start; dropping it would erase the
     // only visible explanation.

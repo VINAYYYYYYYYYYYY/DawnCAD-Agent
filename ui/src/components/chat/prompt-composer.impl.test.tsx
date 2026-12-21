@@ -505,4 +505,64 @@ describe('PromptComposer', () => {
     );
     expect(screen.getByText('FEA PASS')).toHaveAttribute('data-status', 'pass');
   });
+
+  it('shows the attached PDF datasheet chip with specs and page count, and clears it', async () => {
+    const user = userEvent.setup();
+    const onClearDatasheet = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        datasheet={{
+          filename: 'skf-6204.pdf',
+          page_count: 2,
+          specs: [
+            'Bore diameter d = 20 mm',
+            'Outside diameter D = 47 mm',
+            'Width B = 14 mm',
+          ],
+          excerpt: 'Deep groove ball bearing.',
+        }}
+        onClearDatasheet={onClearDatasheet}
+      />,
+    );
+
+    const chip = document.querySelector('.chat-datasheet');
+    expect(chip).not.toBeNull();
+    expect(chip).toHaveTextContent('Datasheet · skf-6204.pdf · 3 specs · 2 pp');
+    await user.click(screen.getByRole('button', { name: 'Remove PDF datasheet' }));
+    expect(onClearDatasheet).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders an inline alert for a PDF datasheet attach error', () => {
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        datasheetError="The PDF could not be read."
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('The PDF could not be read.');
+  });
+
+  it('opens the PDF file picker and forwards the chosen file', async () => {
+    const user = userEvent.setup();
+    const onAttachDatasheet = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        onAttachDatasheet={onAttachDatasheet}
+      />,
+    );
+
+    const input = screen.getByLabelText('Choose a PDF datasheet file') as HTMLInputElement;
+    expect(input).toHaveAttribute('accept', '.pdf,application/pdf');
+    const clickSpy = vi.spyOn(input, 'click');
+    await user.click(screen.getByRole('button', { name: /Attach PDF/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const file = new File(['%PDF-1.4'], 'skf-6204.pdf', { type: 'application/pdf' });
+    await user.upload(input, file);
+    expect(onAttachDatasheet).toHaveBeenCalledTimes(1);
+    expect(onAttachDatasheet.mock.calls[0]?.[0]?.name).toBe('skf-6204.pdf');
+    expect(input.value).toBe('');
+  });
 });

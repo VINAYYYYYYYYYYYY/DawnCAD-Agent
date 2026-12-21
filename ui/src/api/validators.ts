@@ -52,6 +52,7 @@ import type {
   ClarificationSpec,
   CredentialSource,
   CredentialStatus,
+  DatasheetContext,
   DesignArtifacts,
   DesignCheck,
   DesignMeasured,
@@ -662,6 +663,105 @@ export function parseDesignResult(value: unknown, path = 'design'): DesignResult
     component_count: requireInteger(record, 'component_count', path),
     fused: requireBoolean(record, 'fused', path),
   };
+}
+
+/* ------------------------------------------------------------- datasheet */
+
+const MAX_DATASHEET_FILENAME_LENGTH = 128;
+const MAX_DATASHEET_PAGES = 10_000;
+const MAX_DATASHEET_SPECS = 24;
+const MAX_DATASHEET_SPEC_LENGTH = 240;
+const MAX_DATASHEET_EXCERPT_LENGTH = 1_500;
+const DATASHEET_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const DATASHEET_EXCERPT_CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f]/;
+
+function parseDatasheetRecord(
+  value: unknown,
+  path: string,
+  rejectUnknown: boolean,
+): DatasheetContext {
+  const record = asObject(value, path);
+  if (rejectUnknown) {
+    const known = new Set(['filename', 'page_count', 'specs', 'excerpt']);
+    for (const key of Object.keys(record)) {
+      if (!known.has(key)) fail(`${path}.${key}`, 'unknown field');
+    }
+  }
+  const filename = requireString(record, 'filename', path);
+  if (filename.trim().length === 0) {
+    fail(`${path}.filename`, 'expected a non-empty string');
+  }
+  if (Array.from(filename).length > MAX_DATASHEET_FILENAME_LENGTH) {
+    fail(`${path}.filename`, `expected at most ${MAX_DATASHEET_FILENAME_LENGTH} characters`);
+  }
+  if (DATASHEET_CONTROL_CHARS.test(filename)) {
+    fail(`${path}.filename`, 'must not contain control characters');
+  }
+  let pageCount: number | null = null;
+  const pageCountRaw = field(record, 'page_count', path);
+  if (pageCountRaw !== undefined && pageCountRaw !== null) {
+    if (
+      typeof pageCountRaw !== 'number' ||
+      !Number.isInteger(pageCountRaw) ||
+      pageCountRaw < 0 ||
+      pageCountRaw > MAX_DATASHEET_PAGES
+    ) {
+      fail(
+        `${path}.page_count`,
+        `expected an integer between 0 and ${MAX_DATASHEET_PAGES}`,
+      );
+    }
+    pageCount = pageCountRaw;
+  }
+  const specsRaw = field(record, 'specs', path);
+  if (!Array.isArray(specsRaw)) fail(`${path}.specs`, 'expected an array');
+  if (specsRaw.length > MAX_DATASHEET_SPECS) {
+    fail(`${path}.specs`, `expected at most ${MAX_DATASHEET_SPECS} specs`);
+  }
+  const specs = specsRaw.map((entry, index) => {
+    const entryPath = `${path}.specs[${index}]`;
+    if (typeof entry !== 'string') fail(entryPath, 'expected a string');
+    if (Array.from(entry).length > MAX_DATASHEET_SPEC_LENGTH) {
+      fail(entryPath, `expected at most ${MAX_DATASHEET_SPEC_LENGTH} characters`);
+    }
+    if (DATASHEET_CONTROL_CHARS.test(entry)) {
+      fail(entryPath, 'must not contain control characters');
+    }
+    return entry;
+  });
+  let excerpt: string | null = null;
+  const excerptRaw = field(record, 'excerpt', path);
+  if (excerptRaw !== undefined && excerptRaw !== null) {
+    if (typeof excerptRaw !== 'string') {
+      fail(`${path}.excerpt`, 'expected a string or null');
+    }
+    if (Array.from(excerptRaw).length > MAX_DATASHEET_EXCERPT_LENGTH) {
+      fail(`${path}.excerpt`, `expected at most ${MAX_DATASHEET_EXCERPT_LENGTH} characters`);
+    }
+    if (DATASHEET_EXCERPT_CONTROL_CHARS.test(excerptRaw)) {
+      fail(`${path}.excerpt`, 'must not contain control characters other than newline');
+    }
+    excerpt = excerptRaw;
+  }
+  return {
+    filename,
+    ...(pageCount !== null ? { page_count: pageCount } : {}),
+    specs,
+    ...(excerpt !== null ? { excerpt } : {}),
+  };
+}
+
+/** Parse the `POST /api/studio/datasheet` response payload. */
+export function parseDatasheetContext(value: unknown): DatasheetContext {
+  return parseDatasheetRecord(value, 'datasheet', false);
+}
+
+/** Validate an extracted PDF datasheet context before it is sent to chat. */
+export function assertDatasheetContext(
+  value: unknown,
+  path = 'datasheet_context',
+): DatasheetContext {
+  return parseDatasheetRecord(value, path, true);
 }
 
 /* -------------------------------------------------------------------- chat */
@@ -1615,6 +1715,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'reference_step',
     'concept_mode',
     'analysis_context',
+    'datasheet_context',
   ]);
   for (const key of Object.keys(request)) {
     if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
@@ -1669,6 +1770,9 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   }
   if (request.analysis_context !== undefined && request.analysis_context !== null) {
     payload.analysis_context = assertAnalysisContext(request.analysis_context);
+  }
+  if (request.datasheet_context !== undefined && request.datasheet_context !== null) {
+    payload.datasheet_context = assertDatasheetContext(request.datasheet_context);
   }
   return payload;
 }
