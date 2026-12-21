@@ -67,14 +67,6 @@
   background: transparent;
   line-height: 1;
   user-select: none;
-  transition:
-    transform var(--motion-fast) var(--ease-standard),
-    filter var(--motion-fast) var(--ease-standard);
-}
-
-.app-mark:hover {
-  filter: drop-shadow(0 0 6px var(--accent-glow));
-  transform: translateY(-0.5px);
 }
 
 .app-mark--lg {
@@ -163,15 +155,13 @@
   line-height: var(--leading-sm);
   font-weight: 500;
   transition:
-    border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-instant) var(--ease-standard);
 }
 
 .sidebar__new-chat:hover {
-  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--surface-composer) 50%, transparent);
   color: var(--text-primary);
 }
 
@@ -188,13 +178,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent-text);
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-base) var(--ease-standard);
-}
-
-.sidebar__new-chat:hover .sidebar__nav-icon {
-  transform: rotate(90deg);
+  transition: color var(--motion-fast) var(--ease-standard);
 }
 
 .sidebar__new-chat > span:nth-child(2) {
@@ -343,7 +327,6 @@
   color: var(--text-secondary);
   text-align: left;
   transition:
-    border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-instant) var(--ease-standard);
@@ -359,23 +342,8 @@
 }
 
 .conversation-row[data-active='true'] {
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--border-quiet));
   background: var(--surface-composer);
   color: var(--text-primary);
-}
-
-.conversation-row[data-active='true']::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 0;
-  width: 2px;
-  height: 16px;
-  transform: translateY(-50%);
-  border-radius: var(--radius-full);
-  background: var(--row-active-bar);
-  box-shadow: 0 0 8px var(--accent-glow-strong);
-  pointer-events: none;
 }
 
 .conversation-row[data-search-active='true'] {
@@ -409,7 +377,6 @@
 
 .conversation-row[data-active='true'] .conversation-row__dot {
   display: block;
-  box-shadow: 0 0 8px var(--accent-glow-strong);
 }
 
 .conversation-row__main {
@@ -549,7 +516,6 @@
 }
 
 .sidebar__nav-row[aria-current='page'] {
-  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
   background: var(--surface-sidebar-active);
   color: var(--text-primary);
 }
@@ -559,14 +525,11 @@
   width: 16px;
   height: 16px;
   color: var(--text-muted);
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-base) var(--ease-standard);
+  transition: color var(--motion-fast) var(--ease-standard);
 }
 
 .sidebar__nav-row:hover .sidebar__nav-icon {
-  color: var(--accent-text);
-  transform: translateX(1px);
+  color: var(--text-primary);
 }
 
 .sidebar__nav-row[aria-current='page'] .sidebar__nav-icon {
@@ -740,30 +703,29 @@
 .banner {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  padding: var(--space-1) var(--space-5);
+  gap: var(--space-3);
+  min-height: var(--banner-height);
+  padding: var(--space-2) var(--space-6);
   border-bottom: 1px solid var(--divider);
   background: var(--surface-content);
-  color: var(--text-secondary);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   flex: none;
 }
 
 .banner[data-tone='warning'] {
-  background: color-mix(in srgb, var(--warning) 5%, var(--surface-content));
-  border-bottom-color: color-mix(in srgb, var(--warning) 26%, var(--divider));
+  background: var(--warning-tint);
+  border-bottom-color: var(--border-warning);
 }
 
 .banner[data-tone='error'] {
-  background: color-mix(in srgb, var(--danger) 6%, var(--surface-content));
-  border-bottom-color: color-mix(in srgb, var(--danger) 28%, var(--divider));
+  background: var(--danger-tint);
+  border-bottom-color: var(--border-danger);
 }
 
 .banner[data-tone='info'] {
-  background: var(--surface-content);
-  border-bottom-color: var(--divider);
+  background: var(--info-tint);
+  border-bottom-color: color-mix(in srgb, var(--info) 35%, transparent);
 }
 
 .banner__icon {
@@ -779,7 +741,7 @@
 }
 
 .banner[data-tone='info'] .banner__icon {
-  color: var(--text-muted);
+  color: var(--info);
 }
 
 .banner__message {
@@ -795,33 +757,12 @@
   flex: none;
 }
 
-.banner__actions .btn {
-  height: 24px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  background: transparent;
-  border: 1px solid var(--border-quiet);
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-size: var(--text-2xs);
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
-}
-
-.banner__actions .btn:hover:not(:disabled) {
-  background: var(--accent-tint);
-  border-color: color-mix(in srgb, var(--accent) 34%, var(--border-quiet));
-  color: var(--text-primary);
-}
-
 .banner-more {
   display: flex;
   justify-content: flex-end;
   padding: var(--space-1) var(--space-6);
   border-bottom: 1px solid var(--divider);
-  background: var(--surface-content);
+  background: var(--surface-result-header);
 }
 
 .banner-more__button {
@@ -932,7 +873,7 @@
 
 .statusbar__connection:hover {
   background: var(--row-hover);
-  color: var(--accent-text);
+  color: var(--text-primary);
 }
 
 .statusbar__dot {
@@ -947,7 +888,6 @@
 
 .statusbar__dot[data-state='connected'] {
   background: var(--success);
-  box-shadow: 0 0 6px var(--success-glow);
 }
 
 /* Pulsing halo ring around the live emerald dot (animate-ping parity). */
@@ -1008,11 +948,6 @@
 
 .statusbar__builds {
   color: var(--text-primary);
-  transition: color var(--motion-fast) var(--ease-standard);
-}
-
-.statusbar__builds:hover {
-  color: var(--accent-text);
 }
 
 .statusbar__lock {

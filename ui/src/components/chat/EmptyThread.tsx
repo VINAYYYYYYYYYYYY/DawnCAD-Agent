@@ -73,7 +73,6 @@ export function EmptyThread({ onUsePrompt }: EmptyThreadProps) {
               key={starter.title}
               type="button"
               className="chat-suggestion"
-              data-category={starter.tag.toLowerCase()}
               onClick={() => onUsePrompt?.(starter.prompt)}
             >
               <span className="chat-suggestion__top">

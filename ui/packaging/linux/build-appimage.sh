@@ -3,10 +3,7 @@
 #
 # Pipeline:
 #   Vite UI -> native dawn-cad-studio release (native-geometry) -> OCCT/FreeCAD
-#   stage -> Tauri v2 AppImage -> headless smoke test.
-#
-# Default runtime is the Tauri v2 shell (`packaging/linux/pack-tauri.mjs`).
-# Pass `--electron` to use the legacy electron-builder packager.
+#   stage -> electron-builder AppImage -> headless smoke test.
 #
 # It never publishes, never uses sudo and never reads a user data directory.
 #
@@ -14,7 +11,6 @@
 #   ui/packaging/linux/build-appimage.sh
 #   ui/packaging/linux/build-appimage.sh --no-smoke
 #   ui/packaging/linux/build-appimage.sh --skip-ui-build --skip-backend-build
-#   ui/packaging/linux/build-appimage.sh --electron
 #
 # Environment:
 #   RUSTUP_HOME / CARGO_HOME   Rust toolchain locations (inherited)
@@ -36,7 +32,6 @@ BUILD_UI=1
 BUILD_BACKEND=1
 KEEP=0
 DEV_CHANNEL=0
-RUNTIME="tauri"
 
 for argument in "$@"; do
   case "$argument" in
@@ -45,10 +40,8 @@ for argument in "$@"; do
     --skip-ui-build) BUILD_UI=0 ;;
     --skip-backend-build) BUILD_BACKEND=0 ;;
     --keep) KEEP=1 ;;
-    --tauri) RUNTIME="tauri" ;;
-    --electron) RUNTIME="electron" ;;
     -h|--help)
-      awk 'NR > 1 && /^$/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
+      sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -121,13 +114,8 @@ fi
 echo "[build-appimage] native backend stage (OCCT closure + FreeCAD adapter)"
 node packaging/linux/stage-backend.mjs "${NATIVE_ARGS[@]}"
 
-if [[ "$RUNTIME" == "electron" ]]; then
-  echo "[build-appimage] electron-builder AppImage (legacy --electron)"
-  node packaging/linux/pack.mjs --linux AppImage --x64
-else
-  echo "[build-appimage] Tauri v2 AppImage"
-  node packaging/linux/pack-tauri.mjs
-fi
+echo "[build-appimage] electron-builder AppImage"
+node packaging/linux/pack.mjs --linux AppImage --x64
 
 APPIMAGE="$(
   find "$UI_ROOT/packaging/release" -maxdepth 1 -type f -name '*.AppImage' -printf '%T@ %p\n' \
@@ -136,7 +124,7 @@ APPIMAGE="$(
     | cut -d' ' -f2-
 )"
 if [[ -z "$APPIMAGE" || ! -f "$APPIMAGE" ]]; then
-  echo "[build-appimage] the packager did not produce an AppImage under ui/packaging/release" >&2
+  echo "[build-appimage] electron-builder did not produce an AppImage under ui/packaging/release" >&2
   exit 1
 fi
 
