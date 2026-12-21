@@ -873,6 +873,32 @@ test('the electron-builder config pins the app id, product name and icon', () =>
   }
 });
 
+test('the electron-builder config excludes frontend node_modules and shell has no third-party requires', () => {
+  const config = require('../../electron-builder.cjs');
+  assert.ok(
+    Array.isArray(config.files) && config.files.includes('!node_modules/**'),
+    'electron-builder.cjs must exclude !node_modules/** from app.asar',
+  );
+  const runtimeFiles = fs.readdirSync(SHELL_ROOT)
+    .filter((name) => name.endsWith('.cjs') && name !== 'dev.cjs');
+  assert.ok(runtimeFiles.length > 0);
+  const requirePattern = /\brequire\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const name of runtimeFiles) {
+    const source = fs.readFileSync(path.join(SHELL_ROOT, name), 'utf8');
+    let match;
+    while ((match = requirePattern.exec(source)) !== null) {
+      const specifier = match[1];
+      const allowed = specifier === 'electron'
+        || specifier.startsWith('node:')
+        || specifier.startsWith('./');
+      assert.ok(
+        allowed,
+        `shell/${name} requires external package "${specifier}", which is excluded from app.asar`,
+      );
+    }
+  }
+});
+
 test('the default rotation limits match the SPEC', () => {
   assert.equal(DEFAULT_MAX_BYTES, 1024 * 1024);
   assert.equal(DEFAULT_MAX_FILES, 5);

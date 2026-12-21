@@ -83,9 +83,14 @@ module.exports = {
     output: 'packaging/release',
     buildResources: 'packaging/icons',
   },
+  // The Electron shell only imports Node built-ins, `electron`, and local
+  // `./*.cjs` modules; Vite already bundles every frontend dependency into
+  // `resources/backend/ui/dist/`. Excluding `node_modules` keeps `app.asar`
+  // tiny instead of duplicating ~64 MB of web packages.
   files: [
     'shell/**/*.cjs',
     '!shell/test/**',
+    '!node_modules/**',
     'package.json',
   ],
   extraResources: [
