@@ -2826,6 +2826,8 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
     let offline = !crate::providers::any_remote_route_available(&environ, &stored);
     let web_reference = if request.concept_mode
         && request.allow_remote
+        && is_remote_design_request
+        && request.provider.spec().kind != ProviderKind::Builtin
         && !offline
         && !state.transport_override
     {

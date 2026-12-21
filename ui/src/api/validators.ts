@@ -1324,7 +1324,12 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
 
 const MAX_ANALYSIS_WARNINGS = 8;
 const MAX_ANALYSIS_WARNING_LENGTH = 256;
+const MAX_ANALYSIS_LABEL_LENGTH = 64;
+const MAX_ANALYSIS_MESH_COUNT = 100_000_000;
+const MAX_ANALYSIS_LOAD_N = 10_000_000;
 const ANALYSIS_STATUSES = ['pass', 'fail'] as const;
+const ANALYSIS_BOUNDARY_FACES = ['min_x', 'max_x', 'min_y', 'max_y', 'min_z', 'max_z'] as const;
+const ANALYSIS_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /** Validate one measured FEA feedback context before it is sent to chat. */
 export function assertAnalysisContext(
@@ -1357,13 +1362,37 @@ export function assertAnalysisContext(
   if (typeof designId !== 'string' || !isDesignId(designId)) {
     fail(`${path}.design_id`, 'expected a sha256 design id');
   }
-  const nonEmptyString = (key: string): string => {
+  const boundedLabel = (key: string): string => {
     const raw = record[key];
-    if (typeof raw !== 'string' || raw.trim().length === 0) {
+    if (typeof raw !== 'string') {
       fail(`${path}.${key}`, 'expected a non-empty string');
     }
-    return raw;
+    const trimmed = raw.trim();
+    if (
+      trimmed.length === 0 ||
+      Array.from(trimmed).length > MAX_ANALYSIS_LABEL_LENGTH ||
+      ANALYSIS_CONTROL_CHARS.test(trimmed)
+    ) {
+      fail(
+        `${path}.${key}`,
+        `expected a non-empty string up to ${MAX_ANALYSIS_LABEL_LENGTH} characters without control characters`,
+      );
+    }
+    return trimmed;
   };
+  const fixedFace = enumString(
+    record['fixed_face'],
+    ANALYSIS_BOUNDARY_FACES,
+    `${path}.fixed_face`,
+  );
+  const loadFace = enumString(
+    record['load_face'],
+    ANALYSIS_BOUNDARY_FACES,
+    `${path}.load_face`,
+  );
+  if (fixedFace === loadFace) {
+    fail(`${path}.load_face`, 'fixed_face and load_face must differ');
+  }
   const boundedNumber = (
     key: string,
     bounds: { exclusiveMin?: number; min?: number; max?: number },
@@ -1384,20 +1413,37 @@ export function assertAnalysisContext(
     return raw;
   };
   const loadDirection = triple(record['load_direction'], `${path}.load_direction`);
+  const dirNormSq =
+    loadDirection[0] * loadDirection[0] +
+    loadDirection[1] * loadDirection[1] +
+    loadDirection[2] * loadDirection[2];
+  if (!Number.isFinite(dirNormSq) || dirNormSq <= 0) {
+    fail(`${path}.load_direction`, 'expected a non-zero finite vector');
+  }
   let nodeCount: number | null | undefined;
   if (record['node_count'] !== undefined) {
     const raw = record['node_count'];
     if (raw === null) nodeCount = null;
-    else if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
-      fail(`${path}.node_count`, 'expected a non-negative integer');
+    else if (
+      typeof raw !== 'number' ||
+      !Number.isInteger(raw) ||
+      raw < 0 ||
+      raw > MAX_ANALYSIS_MESH_COUNT
+    ) {
+      fail(`${path}.node_count`, `expected an integer in 0..${MAX_ANALYSIS_MESH_COUNT}`);
     } else nodeCount = raw;
   }
   let elementCount: number | null | undefined;
   if (record['element_count'] !== undefined) {
     const raw = record['element_count'];
     if (raw === null) elementCount = null;
-    else if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
-      fail(`${path}.element_count`, 'expected a non-negative integer');
+    else if (
+      typeof raw !== 'number' ||
+      !Number.isInteger(raw) ||
+      raw < 0 ||
+      raw > MAX_ANALYSIS_MESH_COUNT
+    ) {
+      fail(`${path}.element_count`, `expected an integer in 0..${MAX_ANALYSIS_MESH_COUNT}`);
     } else elementCount = raw;
   }
   let warnings: string[] | undefined;
@@ -1411,10 +1457,13 @@ export function assertAnalysisContext(
       if (typeof entry !== 'string') {
         fail(`${path}.warnings[${index}]`, 'expected a string');
       }
-      if (Array.from(entry).length > MAX_ANALYSIS_WARNING_LENGTH) {
+      if (
+        Array.from(entry).length > MAX_ANALYSIS_WARNING_LENGTH ||
+        ANALYSIS_CONTROL_CHARS.test(entry)
+      ) {
         fail(
           `${path}.warnings[${index}]`,
-          `expected at most ${MAX_ANALYSIS_WARNING_LENGTH} characters`,
+          `expected at most ${MAX_ANALYSIS_WARNING_LENGTH} characters without control characters`,
         );
       }
       return entry;
@@ -1422,11 +1471,11 @@ export function assertAnalysisContext(
   }
   return {
     design_id: designId,
-    solver: nonEmptyString('solver'),
-    material: nonEmptyString('material'),
-    fixed_face: nonEmptyString('fixed_face'),
-    load_face: nonEmptyString('load_face'),
-    load_n: boundedNumber('load_n', { exclusiveMin: 0 }),
+    solver: boundedLabel('solver'),
+    material: boundedLabel('material'),
+    fixed_face: fixedFace,
+    load_face: loadFace,
+    load_n: boundedNumber('load_n', { exclusiveMin: 0, max: MAX_ANALYSIS_LOAD_N }),
     load_direction: loadDirection,
     target_safety_factor: boundedNumber('target_safety_factor', { min: 0.5, max: 20 }),
     status: enumString(record['status'], ANALYSIS_STATUSES, `${path}.status`),

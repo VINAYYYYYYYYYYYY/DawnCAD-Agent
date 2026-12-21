@@ -315,7 +315,7 @@ pub async fn lookup_reference(prompt: &str) -> Option<WebReference> {
     }
 
     let article_url = format!(
-        "{API_ENDPOINT}?action=query&prop=revisions|extracts&rvprop=content&rvsection=0&exintro=1&explaintext=1&exchars=500&titles={}&format=json",
+        "{API_ENDPOINT}?action=query&redirects=1&prop=revisions|extracts&rvprop=content&rvsection=0&exintro=1&explaintext=1&exchars=500&titles={}&format=json",
         percent_encode_query(title)
     );
     let article = fetch_json(&client, &article_url).await?;

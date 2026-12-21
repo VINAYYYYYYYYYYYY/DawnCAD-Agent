@@ -197,6 +197,7 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
   const [targetSfText, setTargetSfText] = useState('2.0');
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<AnalysisRunResult | null>(null);
+  const [lastRunInputs, setLastRunInputs] = useState<AnalysisBoundaryInputs | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
 
@@ -224,6 +225,7 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     setRunning(false);
     setMaterial(defaultMaterial(design.material));
     setResult(null);
+    setLastRunInputs(null);
     setRunError(null);
   }, [design.design_id, design.material]);
 
@@ -272,33 +274,36 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     const controller = new AbortController();
     runAbortRef.current?.abort();
     runAbortRef.current = controller;
+    const targetConversationId = useConversations.getState().activeId;
+    const runInputs: AnalysisBoundaryInputs = {
+      fixedFace,
+      loadFace,
+      loadN,
+      loadDirection: [directionVector[0], directionVector[1], directionVector[2]],
+    };
     setRunning(true);
     setRunError(null);
     setResult(null);
+    setLastRunInputs(null);
     try {
       const response = await runAnalysis(
         {
           design_id: design.design_id,
           material,
-          fixed_face: fixedFace,
-          load_face: loadFace,
-          load_n: loadN,
-          load_direction: directionVector,
+          fixed_face: runInputs.fixedFace,
+          load_face: runInputs.loadFace,
+          load_n: runInputs.loadN,
+          load_direction: runInputs.loadDirection,
           target_safety_factor: targetSf,
         },
         controller.signal,
       );
       if (!controller.signal.aborted) {
         setResult(response);
-        const ctx = toAnalysisFeedbackContext(response, {
-          fixedFace,
-          loadFace,
-          loadN,
-          loadDirection: directionVector,
-        });
-        const activeConversationId = useConversations.getState().activeId;
-        if (ctx && activeConversationId) {
-          useRouting.getState().setAnalysisContext(activeConversationId, ctx);
+        setLastRunInputs(runInputs);
+        const ctx = toAnalysisFeedbackContext(response, runInputs);
+        if (ctx && targetConversationId) {
+          useRouting.getState().setAnalysisContext(targetConversationId, ctx);
         }
       }
     } catch (error: unknown) {
@@ -317,13 +322,8 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
   }
 
   function currentFeedbackContext(): AnalysisFeedbackContext | null {
-    if (result === null || loadN === null) return null;
-    return toAnalysisFeedbackContext(result, {
-      fixedFace,
-      loadFace,
-      loadN,
-      loadDirection: directionVector,
-    });
+    if (result === null || lastRunInputs === null) return null;
+    return toAnalysisFeedbackContext(result, lastRunInputs);
   }
 
   function proposeFix(prompt: string): void {
@@ -342,8 +342,8 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
   }
 
   function useFeaDataInChat(): void {
-    if (result === null || result.status !== 'pass' || loadN === null) return;
-    const prompt = passRevisionPrompt(result, loadN, loadFace);
+    if (result === null || result.status !== 'pass' || lastRunInputs === null) return;
+    const prompt = passRevisionPrompt(result, lastRunInputs.loadN, lastRunInputs.loadFace);
     if (prompt === null) return;
     const conversations = useConversations.getState();
     const conversationId = conversations.activeId ?? conversations.create().id;

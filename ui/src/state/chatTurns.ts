@@ -535,9 +535,14 @@ async function runTurn(
       ...(response.calculations ? { calculations: response.calculations } : {}),
       ...(replyToMessageId ? { replyToMessageId } : {}),
     });
+    const builtDesignId = review?.preview?.design_id ?? response.design?.design_id ?? null;
     const routing = useRouting.getState();
     if (context.baseDesignId !== null && routing.baseDesignId === context.baseDesignId) {
       routing.clearEdit();
+    }
+    const attachedAnalysis = routing.analysisContexts[conversationId];
+    if (builtDesignId !== null && attachedAnalysis && attachedAnalysis.design_id !== builtDesignId) {
+      routing.clearAnalysisContext(conversationId);
     }
     return true;
   } catch (error) {
@@ -632,9 +637,12 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       (entry) => entry.id === failureId,
     );
     if (!record) return false;
+    const liveRouting = useRouting.getState();
     const context: TurnRequestContext = {
       ...record.request,
-      referenceStep: useRouting.getState().referenceSteps[conversationId] ?? null,
+      referenceStep: liveRouting.referenceSteps[conversationId] ?? null,
+      conceptMode: Boolean(liveRouting.conceptModes[conversationId]),
+      analysisContext: liveRouting.analysisContexts[conversationId] ?? null,
     };
     // Keep the row when the retry cannot start; dropping it would erase the
     // only visible explanation.

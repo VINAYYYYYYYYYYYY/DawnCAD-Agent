@@ -777,16 +777,39 @@ pub fn build_calculix_deck(
 ) -> String {
     let nodes = parse_gmsh_inp_nodes(mesh_inp);
     let element_blocks = parse_gmsh_inp_elements(mesh_inp);
+    build_calculix_deck_from_parsed(
+        &nodes,
+        &element_blocks,
+        fixed_nodes,
+        load_nodes,
+        load_n,
+        dir,
+        youngs_mpa,
+        poisson,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_calculix_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    load_n: f64,
+    dir: [f64; 3],
+    youngs_mpa: f64,
+    poisson: f64,
+) -> String {
     let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
     let mut deck = String::new();
     deck.push_str("*HEADING\nDawn CAD CalculiX static structural analysis\n");
     if !nodes.is_empty() {
         deck.push_str("*NODE\n");
-        for (id, [x, y, z]) in &nodes {
+        for (id, [x, y, z]) in nodes {
             let _ = writeln!(deck, "{id}, {x:.9e}, {y:.9e}, {z:.9e}");
         }
     }
-    for block in &element_blocks {
+    for block in element_blocks {
         if block.elements.is_empty() {
             continue;
         }
@@ -1326,8 +1349,43 @@ async fn run_calculix_analysis_inner(
         );
     }
 
-    let deck = build_calculix_deck(
-        &mesh_inp,
+    let (solved_nodes, solved_blocks, solved_element_count) = if component_count > 1 {
+        let filtered_blocks: Vec<GmshElementBlock> = element_blocks
+            .iter()
+            .filter_map(|block| {
+                let elements: Vec<(u64, Vec<u64>)> = block
+                    .elements
+                    .iter()
+                    .filter(|(_, conn)| conn.iter().all(|node| reachable.contains(node)))
+                    .cloned()
+                    .collect();
+                if elements.is_empty() {
+                    None
+                } else {
+                    Some(GmshElementBlock {
+                        element_type: block.element_type.clone(),
+                        elements,
+                    })
+                }
+            })
+            .collect();
+        let filtered_nodes: Vec<(u64, [f64; 3])> = nodes
+            .iter()
+            .filter(|(id, _)| reachable.contains(id))
+            .copied()
+            .collect();
+        let count: u64 = filtered_blocks
+            .iter()
+            .map(|block| block.elements.len() as u64)
+            .sum();
+        (filtered_nodes, filtered_blocks, count)
+    } else {
+        (nodes, element_blocks, element_count)
+    };
+
+    let deck = build_calculix_deck_from_parsed(
+        &solved_nodes,
+        &solved_blocks,
         &fixed_nodes,
         &load_nodes,
         validated.load_n,
@@ -1401,8 +1459,8 @@ async fn run_calculix_analysis_inner(
         &validated,
         material_name,
         version,
-        nodes.len(),
-        element_count,
+        solved_nodes.len(),
+        solved_element_count,
         max_displacement,
         max_von_mises,
         elapsed_ms(started),
