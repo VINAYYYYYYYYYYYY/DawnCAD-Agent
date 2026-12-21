@@ -154,6 +154,63 @@ describe('the Analysis tab', () => {
     expect(within(region).getByText('CalculiX static FEA passed.')).toBeInTheDocument();
     expect(within(region).getByText('No warnings reported.')).toBeInTheDocument();
     expect(within(region).queryByRole('button', { name: 'Propose CAD Fix in Chat' })).toBeNull();
+    expect(within(region).getByRole('button', { name: 'Use FEA Data in Chat' })).toBeInTheDocument();
+  });
+
+  it('auto-attaches passing FEA context and seeds the optimize draft from Use FEA Data in Chat', async () => {
+    const conversation = { ...newConversationRecord(), id: 'conv-pass', title: 'Bracket' };
+    useConversations.setState({
+      items: [conversation],
+      activeId: 'conv-pass',
+      loaded: true,
+      loading: false,
+      storageError: null,
+    });
+    api.listAnalysisSolvers.mockResolvedValue([READY_SOLVER]);
+    api.runAnalysis.mockResolvedValue(makeResult());
+    const onSendRevisionPrompt = vi.fn();
+
+    render(
+      <AnalysisTab design={makeDesign()} onSendRevisionPrompt={onSendRevisionPrompt} />,
+    );
+
+    await screen.findByText('CalculiX + Gmsh ready');
+    await userEvent.click(screen.getByRole('button', { name: 'Run FEA' }));
+
+    const region = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(region).getByText('PASS')).toBeInTheDocument();
+    expect(useRouting.getState().analysisContexts['conv-pass']).toMatchObject({
+      design_id: DESIGN_ID,
+      solver: 'calculix',
+      material: '6061-T6',
+      fixed_face: 'min_z',
+      load_face: 'max_z',
+      load_n: 200,
+      load_direction: [0, 0, -1],
+      target_safety_factor: 2,
+      status: 'pass',
+      max_von_mises_mpa: 92.5,
+      max_displacement_mm: 0.142,
+      safety_factor: 2.7,
+      yield_strength_mpa: 276,
+      node_count: 4200,
+      element_count: 18900,
+    });
+
+    await userEvent.click(
+      within(region).getByRole('button', { name: 'Use FEA Data in Chat' }),
+    );
+
+    expect(useRouting.getState().baseDesignId).toBe(DESIGN_ID);
+    const updated = useConversations.getState().items.find((item) => item.id === 'conv-pass');
+    expect(updated?.draft).toContain('CalculiX FEA passed');
+    expect(updated?.draft).toContain('92.5');
+    expect(updated?.draft).toContain('0.142');
+    expect(updated?.draft).toContain('2.70');
+    expect(updated?.draft).toContain('200 N');
+    expect(updated?.draft).toContain('max_z');
+    expect(onSendRevisionPrompt).toHaveBeenCalledTimes(1);
+    expect(useToasts.getState().toasts.length).toBeGreaterThan(0);
   });
 
   it('offers Propose CAD Fix in Chat and seeds routing plus the active draft for review', async () => {
@@ -194,6 +251,24 @@ describe('the Analysis tab', () => {
     expect(
       within(region).getByText('Peak stress exceeds the target safety factor.'),
     ).toBeInTheDocument();
+    expect(useRouting.getState().analysisContexts['conv-1']).toMatchObject({
+      design_id: DESIGN_ID,
+      solver: 'calculix',
+      material: '6061-T6',
+      fixed_face: 'min_z',
+      load_face: 'max_z',
+      load_n: 200,
+      load_direction: [0, 0, -1],
+      target_safety_factor: 2,
+      status: 'fail',
+      max_von_mises_mpa: 310,
+      max_displacement_mm: 0.42,
+      safety_factor: 0.89,
+      yield_strength_mpa: 276,
+      node_count: 4200,
+      element_count: 18900,
+      warnings: ['Peak stress exceeds the target safety factor.'],
+    });
 
     await userEvent.click(
       within(region).getByRole('button', { name: 'Propose CAD Fix in Chat' }),

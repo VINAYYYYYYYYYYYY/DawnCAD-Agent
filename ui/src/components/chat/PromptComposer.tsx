@@ -1,8 +1,8 @@
-import { ArrowUp, Box, Check, Info, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Box, Check, Compass, Info, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
-import type { ReferenceStepContext } from '../../api/types';
+import type { AnalysisFeedbackContext, ReferenceStepContext } from '../../api/types';
 import { formatCount } from '../../lib/format';
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
@@ -46,6 +46,11 @@ export interface PromptComposerProps extends ComposerProps {
   referenceStepError?: string | null;
   onAttachReferenceStep?(file: File): void;
   onClearReferenceStep?(): void;
+  analysisContext?: AnalysisFeedbackContext | null;
+  onClearAnalysisContext?(): void;
+  /** Opt-in Concept mode; off by default so Strict Engineering Mode stays default. */
+  conceptMode?: boolean;
+  onToggleConceptMode?(): void;
 }
 
 /**
@@ -93,6 +98,10 @@ export function PromptComposer({
   referenceStepError = null,
   onAttachReferenceStep,
   onClearReferenceStep,
+  analysisContext = null,
+  onClearAnalysisContext,
+  conceptMode = false,
+  onToggleConceptMode,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const stepInputRef = useRef<HTMLInputElement>(null);
@@ -342,6 +351,56 @@ export function PromptComposer({
           </p>
         ) : null}
 
+        {analysisContext ? (
+          <div className="chat-fea-context">
+            <span
+              className="chat-fea-context__status"
+              data-status={analysisContext.status}
+            >
+              {analysisContext.status === 'fail' ? 'FEA FAIL' : 'FEA PASS'}
+            </span>
+            <span className="chat-fea-context__material">{analysisContext.material}</span>
+            <span className="chat-fea-context__metric">
+              σ {analysisContext.max_von_mises_mpa.toFixed(1)} MPa
+            </span>
+            <span className="chat-fea-context__metric">
+              δ {analysisContext.max_displacement_mm.toFixed(3)} mm
+            </span>
+            <span className="chat-fea-context__metric">
+              SF {analysisContext.safety_factor.toFixed(2)} /{' '}
+              {analysisContext.target_safety_factor.toFixed(1)}
+            </span>
+            <button
+              type="button"
+              className="chat-fea-context__clear"
+              aria-label="Remove FEA analysis context"
+              onClick={onClearAnalysisContext}
+            >
+              <X size={13} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+
+        {conceptMode ? (
+          <div className="chat-concept-banner">
+            <Compass size={13} strokeWidth={1.5} aria-hidden="true" />
+            <span>
+              Concept mode — uses public web reference dimensions when online and estimates
+              unspecified sub-parts (verify before manufacture).
+            </span>
+            {onToggleConceptMode ? (
+              <button
+                type="button"
+                className="chat-concept-banner__off"
+                disabled={sending}
+                onClick={onToggleConceptMode}
+              >
+                Turn off
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <label className="visually-hidden" htmlFor="composer-input">
           Message Dawn CAD
         </label>
@@ -461,7 +520,20 @@ export function PromptComposer({
                 </button>
               </>
             ) : null}
-
+            {onToggleConceptMode ? (
+              <button
+                type="button"
+                className="chat-concept-toggle"
+                aria-pressed={Boolean(conceptMode)}
+                data-active={conceptMode ? 'true' : 'false'}
+                disabled={sending}
+                title="Concept mode: look up public reference dimensions and estimate missing sub-part sizes for quick multi-part starting points (verify before manufacture)"
+                onClick={onToggleConceptMode}
+              >
+                <Compass size={13} strokeWidth={1.5} aria-hidden="true" />
+                Concept
+              </button>
+            ) : null}
           </div>
           <div className="chat-composer__right">
             <span

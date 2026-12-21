@@ -57,6 +57,7 @@ pub mod static_files;
 pub mod step_limit;
 pub mod storage;
 pub mod tls;
+pub mod web_reference;
 pub mod worker;
 pub mod workspace;
 

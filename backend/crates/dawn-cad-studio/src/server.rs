@@ -419,6 +419,9 @@ struct State {
     custom_environ: Option<BTreeMap<String, String>>,
     step_exporter: Arc<dyn crate::geometry::StepExporter>,
     transport: Arc<dyn HttpTransport>,
+    /// Whether the embedding/tests supplied a custom transport. A mocked
+    /// transport skips the optional Concept Mode web-reference lookup.
+    transport_override: bool,
     catalog: crate::providers::catalog::ModelCatalog,
     backend: Option<Arc<dyn GeometryBackend>>,
     workspaces: crate::workspace::WorkspaceStore,
@@ -521,6 +524,7 @@ impl StudioService {
             )
             .map_err(StartupError)?,
         };
+        let transport_override = config.transport.is_some();
         let transport = match config.transport {
             Some(transport) => transport,
             None => Arc::new(ReqwestTransport::new().map_err(StartupError)?),
@@ -542,6 +546,7 @@ impl StudioService {
                 custom_environ: config.environ.map(|environ| environ.into_iter().collect()),
                 step_exporter: config.step_exporter,
                 transport,
+                transport_override,
                 catalog: crate::providers::catalog::ModelCatalog::new(),
                 backend: config.geometry_backend,
                 credential_store_mode,
@@ -2814,6 +2819,21 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
         || (request.provider.spec().kind != ProviderKind::Builtin
             && request.cad_provider.is_some());
 
+    // Opt-in Concept Mode may consult the strictly allowlisted Wikipedia API,
+    // and only when the request also allows remote egress, the studio is not
+    // offline and no mock transport override is active. A lookup failure is
+    // always `None` and never fails the chat turn.
+    let offline = !crate::providers::any_remote_route_available(&environ, &stored);
+    let web_reference = if request.concept_mode
+        && request.allow_remote
+        && !offline
+        && !state.transport_override
+    {
+        crate::web_reference::lookup_reference(&request.prompt).await
+    } else {
+        None
+    };
+
     let (outcome, turn) = if is_remote_design_request
         && request.provider.spec().kind != ProviderKind::Builtin
     {
@@ -2961,6 +2981,11 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             conversation_id: request.conversation_id.clone(),
             backend: Arc::clone(&backend),
         };
+        let options = chat_design::TurnOptions {
+            concept_mode: request.concept_mode,
+            web_reference: web_reference.as_ref(),
+            analysis_context: request.analysis_context.as_ref(),
+        };
         let result = chat_design::PROGRESS
             .scope(progress, async {
                 if let (Some(names), Some(plan), Some(base)) =
@@ -2978,36 +3003,39 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                     .await
                 } else if let (Some(parts), Some(base)) = (&request.parts, &base) {
                     if parts.is_empty() {
-                        chat_design::remote_design_turn_with_context(
+                        chat_design::remote_design_turn_with_options(
                             backend.as_ref(),
                             &request.prompt,
                             request.cad_provider.as_deref(),
                             Some(base),
                             &request.history,
                             request.reference_step.as_ref(),
+                            options,
                             call,
                         )
                         .await
                     } else {
-                        chat_design::part_revision_turn_with_context(
+                        chat_design::part_revision_turn_with_options(
                             backend.as_ref(),
                             &request.prompt,
                             request.cad_provider.as_deref(),
                             base,
                             parts,
                             request.reference_step.as_ref(),
+                            options,
                             call,
                         )
                         .await
                     }
                 } else {
-                    chat_design::remote_design_turn_with_context(
+                    chat_design::remote_design_turn_with_options(
                         backend.as_ref(),
                         &request.prompt,
                         request.cad_provider.as_deref(),
                         base.as_ref(),
                         &request.history,
                         request.reference_step.as_ref(),
+                        options,
                         call,
                     )
                     .await

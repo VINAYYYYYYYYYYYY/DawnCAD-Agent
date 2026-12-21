@@ -372,4 +372,98 @@ describe('PromptComposer', () => {
     expect(onAttachReferenceStep.mock.calls[0]?.[0]?.name).toBe('motor.step');
     expect(input.value).toBe('');
   });
+
+  it('renders the Concept toggle off by default and invokes the toggle on click', async () => {
+    const user = userEvent.setup();
+    const onToggleConceptMode = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        onToggleConceptMode={onToggleConceptMode}
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: 'Concept' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('data-active', 'false');
+    expect(screen.queryByText(/Concept mode —/)).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(onToggleConceptMode).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the Concept mode disclosure banner and Turn off action when enabled', async () => {
+    const user = userEvent.setup();
+    const onToggleConceptMode = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        conceptMode
+        onToggleConceptMode={onToggleConceptMode}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Concept' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(
+      screen.getByText(
+        'Concept mode — uses public web reference dimensions when online and estimates unspecified sub-parts (verify before manufacture).',
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(onToggleConceptMode).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the FEA analysis context chip with measured values and clears it', async () => {
+    const user = userEvent.setup();
+    const onClearAnalysisContext = vi.fn();
+    const analysisContext = {
+      design_id: DESIGN_ID,
+      solver: 'calculix',
+      material: '6061-T6',
+      fixed_face: 'min_z',
+      load_face: 'max_z',
+      load_n: 200,
+      load_direction: [0, 0, -1] as [number, number, number],
+      target_safety_factor: 2,
+      status: 'fail',
+      max_von_mises_mpa: 310,
+      max_displacement_mm: 0.42,
+      safety_factor: 0.89,
+      yield_strength_mpa: 276,
+      node_count: 4200,
+      element_count: 18900,
+      warnings: ['Peak stress exceeds the target safety factor.'],
+    };
+    const { rerender } = render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        analysisContext={analysisContext}
+        onClearAnalysisContext={onClearAnalysisContext}
+      />,
+    );
+
+    const chip = document.querySelector('.chat-fea-context');
+    expect(chip).not.toBeNull();
+    const status = screen.getByText('FEA FAIL');
+    expect(status).toHaveAttribute('data-status', 'fail');
+    expect(screen.getByText('6061-T6')).toBeInTheDocument();
+    expect(screen.getByText('σ 310.0 MPa')).toBeInTheDocument();
+    expect(screen.getByText('δ 0.420 mm')).toBeInTheDocument();
+    expect(screen.getByText('SF 0.89 / 2.0')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove FEA analysis context' }));
+    expect(onClearAnalysisContext).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        analysisContext={{ ...analysisContext, status: 'pass' }}
+        onClearAnalysisContext={onClearAnalysisContext}
+      />,
+    );
+    expect(screen.getByText('FEA PASS')).toHaveAttribute('data-status', 'pass');
+  });
 });

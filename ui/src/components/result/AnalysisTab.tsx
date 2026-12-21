@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, LoaderCircle, ShieldAlert, Wrench } from '
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { DesignResult } from '../../api/types';
+import type { AnalysisFeedbackContext, DesignResult } from '../../api/types';
 import { listAnalysisSolvers, runAnalysis } from '../../api/analysis';
 import type {
   AnalysisRunResult,
@@ -93,6 +93,80 @@ function parseTargetSf(text: string): number | null {
   const value = Number(text);
   if (!Number.isFinite(value) || value < 0.5 || value > 20) return null;
   return value;
+}
+
+type SolvedAnalysisResult = AnalysisRunResult & {
+  status: 'pass' | 'fail';
+  max_von_mises_mpa: number;
+  max_displacement_mm: number;
+  safety_factor: number;
+  yield_strength_mpa: number;
+};
+
+function isSolvedResult(result: AnalysisRunResult): result is SolvedAnalysisResult {
+  return (
+    (result.status === 'pass' || result.status === 'fail') &&
+    result.max_von_mises_mpa !== null &&
+    result.max_displacement_mm !== null &&
+    result.safety_factor !== null &&
+    result.yield_strength_mpa !== null
+  );
+}
+
+interface AnalysisBoundaryInputs {
+  fixedFace: BoundaryFace;
+  loadFace: BoundaryFace;
+  loadN: number;
+  loadDirection: [number, number, number];
+}
+
+function toAnalysisFeedbackContext(
+  result: AnalysisRunResult,
+  inputs: AnalysisBoundaryInputs,
+): AnalysisFeedbackContext | null {
+  if (!isSolvedResult(result)) return null;
+  if (!Number.isFinite(inputs.loadN) || inputs.loadN <= 0) return null;
+  const warnings = result.warnings
+    .map((entry) =>
+      entry
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .trim()
+        .slice(0, 256),
+    )
+    .filter((entry) => entry.length > 0)
+    .slice(0, 8);
+  return {
+    design_id: result.design_id,
+    solver: result.solver,
+    material: result.material,
+    fixed_face: inputs.fixedFace,
+    load_face: inputs.loadFace,
+    load_n: inputs.loadN,
+    load_direction: [
+      inputs.loadDirection[0],
+      inputs.loadDirection[1],
+      inputs.loadDirection[2],
+    ],
+    target_safety_factor: result.target_safety_factor,
+    status: result.status,
+    max_von_mises_mpa: result.max_von_mises_mpa,
+    max_displacement_mm: result.max_displacement_mm,
+    safety_factor: result.safety_factor,
+    yield_strength_mpa: result.yield_strength_mpa,
+    ...(result.node_count !== null ? { node_count: result.node_count } : {}),
+    ...(result.element_count !== null ? { element_count: result.element_count } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+function passRevisionPrompt(
+  result: AnalysisRunResult,
+  loadN: number,
+  loadFace: BoundaryFace,
+): string | null {
+  if (!isSolvedResult(result) || result.status !== 'pass') return null;
+  const target = result.target_safety_factor.toFixed(1);
+  return `CalculiX FEA passed (peak Von Mises ${result.max_von_mises_mpa.toFixed(1)} MPa, max displacement ${result.max_displacement_mm.toFixed(3)} mm, SF ${result.safety_factor.toFixed(2)} vs target ${target} under ${loadN} N on ${loadFace}). Optimize this design (for example reduce mass or refine features) while keeping SF >= ${target}.`;
 }
 
 type SolverProbe =
@@ -214,7 +288,19 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
         },
         controller.signal,
       );
-      if (!controller.signal.aborted) setResult(response);
+      if (!controller.signal.aborted) {
+        setResult(response);
+        const ctx = toAnalysisFeedbackContext(response, {
+          fixedFace,
+          loadFace,
+          loadN,
+          loadDirection: directionVector,
+        });
+        const activeConversationId = useConversations.getState().activeId;
+        if (ctx && activeConversationId) {
+          useRouting.getState().setAnalysisContext(activeConversationId, ctx);
+        }
+      }
     } catch (error: unknown) {
       if (!controller.signal.aborted) setRunError(formatApiError(error));
     } finally {
@@ -230,14 +316,49 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     void runAnalysisNow();
   }
 
+  function currentFeedbackContext(): AnalysisFeedbackContext | null {
+    if (result === null || loadN === null) return null;
+    return toAnalysisFeedbackContext(result, {
+      fixedFace,
+      loadFace,
+      loadN,
+      loadDirection: directionVector,
+    });
+  }
+
   function proposeFix(prompt: string): void {
-    const routing = useRouting.getState();
-    routing.beginEdit(design.design_id);
     const conversations = useConversations.getState();
     const conversationId = conversations.activeId ?? conversations.create().id;
+    const ctx = currentFeedbackContext();
+    if (ctx) useRouting.getState().setAnalysisContext(conversationId, ctx);
+    const routing = useRouting.getState();
+    routing.beginEdit(design.design_id);
     useConversations.getState().setDraft(conversationId, prompt);
     toastSuccess(
       'CAD fix draft ready',
+      'Review the prompt in the chat composer before sending.',
+    );
+    onSendRevisionPrompt?.(prompt);
+  }
+
+  function useFeaDataInChat(): void {
+    if (result === null || result.status !== 'pass' || loadN === null) return;
+    const prompt = passRevisionPrompt(result, loadN, loadFace);
+    if (prompt === null) return;
+    const conversations = useConversations.getState();
+    const conversationId = conversations.activeId ?? conversations.create().id;
+    const ctx = currentFeedbackContext();
+    if (ctx) useRouting.getState().setAnalysisContext(conversationId, ctx);
+    const routing = useRouting.getState();
+    routing.beginEdit(design.design_id);
+    const conversation = useConversations
+      .getState()
+      .items.find((item) => item.id === conversationId);
+    if (conversation && conversation.draft.trim().length === 0) {
+      useConversations.getState().setDraft(conversationId, prompt);
+    }
+    toastSuccess(
+      'FEA data attached',
       'Review the prompt in the chat composer before sending.',
     );
     onSendRevisionPrompt?.(prompt);
@@ -532,6 +653,23 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
               <p className="analysis-result__fix-note">
                 Fills the chat draft with the FEA revision prompt and selects this design as the
                 edit base. Review the prompt before sending.
+              </p>
+            </div>
+          ) : null}
+
+          {result.status === 'pass' && isSolvedResult(result) ? (
+            <div className="analysis-result__fix">
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<CheckCircle2 size={13} strokeWidth={1.5} aria-hidden="true" />}
+                onClick={useFeaDataInChat}
+              >
+                Use FEA Data in Chat
+              </Button>
+              <p className="analysis-result__fix-note">
+                Attaches the measured FEA context to the chat draft so the next revision keeps the
+                same material, boundary conditions and safety factor target.
               </p>
             </div>
           ) : null}

@@ -334,6 +334,14 @@ export default function App() {
   const referenceStep = useRouting((state) =>
     activeId ? (state.referenceSteps[activeId] ?? null) : null,
   );
+  const analysisContext = useRouting((state) =>
+    activeId ? (state.analysisContexts[activeId] ?? null) : null,
+  );
+  const clearAnalysisContext = useRouting((state) => state.clearAnalysisContext);
+  const conceptMode = useRouting((state) =>
+    activeId ? Boolean(state.conceptModes[activeId]) : false,
+  );
+  const toggleConceptMode = useRouting((state) => state.toggleConceptMode);
 
   useEffect(() => {
     attachRequestToken.current += 1;
@@ -1601,6 +1609,14 @@ export default function App() {
     referenceStepError,
     onAttachReferenceStep: (file) => void attachReferenceStep(file),
     onClearReferenceStep: clearReferenceStep,
+    analysisContext,
+    onClearAnalysisContext: () => {
+      if (activeId) clearAnalysisContext(activeId);
+    },
+    conceptMode,
+    onToggleConceptMode: () => {
+      if (activeId) toggleConceptMode(activeId);
+    },
   };
 
   const paletteActions: PaletteAction[] = [

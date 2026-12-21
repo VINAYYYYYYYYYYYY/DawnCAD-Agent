@@ -239,6 +239,59 @@ pub const MAX_REFERENCE_COORDINATE_MM: f64 = 100_000.0;
 /// The largest accepted solid count of a reference STEP measurement.
 pub const MAX_REFERENCE_SOLIDS: u64 = 100_000;
 
+/// The measured CalculiX + Gmsh FEA feedback attached to a chat turn.
+///
+/// The values come from a solved analysis run and are untrusted reference data
+/// at the model boundary: they are bounded and strictly validated, injected as
+/// one delimited prompt section, and never journalled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnalysisFeedbackContext {
+    pub design_id: String,
+    pub solver: String,
+    pub material: String,
+    pub fixed_face: String,
+    pub load_face: String,
+    pub load_n: f64,
+    pub load_direction: [f64; 3],
+    pub target_safety_factor: f64,
+    pub status: String,
+    pub max_von_mises_mpa: f64,
+    pub max_displacement_mm: f64,
+    pub safety_factor: f64,
+    pub yield_strength_mpa: f64,
+    pub node_count: Option<u64>,
+    pub element_count: Option<u64>,
+    pub warnings: Vec<String>,
+}
+
+const MAX_ANALYSIS_NAME_LENGTH: usize = 64;
+const MAX_ANALYSIS_LOAD_N: f64 = 10_000_000.0;
+const MIN_ANALYSIS_TARGET_SF: f64 = 0.5;
+const MAX_ANALYSIS_TARGET_SF: f64 = 20.0;
+const MAX_ANALYSIS_MESH_COUNT: u64 = 100_000_000;
+const MAX_ANALYSIS_WARNINGS: usize = 8;
+const MAX_ANALYSIS_WARNING_LENGTH: usize = 256;
+const ANALYSIS_FACES: &[&str] = &["min_x", "max_x", "min_y", "max_y", "min_z", "max_z"];
+const ANALYSIS_STATUSES: &[&str] = &["pass", "fail"];
+const ANALYSIS_KNOWN_KEYS: &[&str] = &[
+    "design_id",
+    "solver",
+    "material",
+    "fixed_face",
+    "load_face",
+    "load_n",
+    "load_direction",
+    "target_safety_factor",
+    "status",
+    "max_von_mises_mpa",
+    "max_displacement_mm",
+    "safety_factor",
+    "yield_strength_mpa",
+    "node_count",
+    "element_count",
+    "warnings",
+];
+
 /// A validated chat request.
 #[derive(Debug)]
 pub struct ChatRequest {
@@ -246,6 +299,9 @@ pub struct ChatRequest {
     pub model: Option<String>,
     pub prompt: String,
     pub allow_remote: bool,
+    /// Opt-in Concept Mode: allow an allowlisted Wikipedia reference lookup
+    /// and a minimum-viable multi-part concept starting point.
+    pub concept_mode: bool,
     pub reasoning: Option<crate::providers::remote::Reasoning>,
     /// The conversation this turn belongs to, when the client names one.
     ///
@@ -285,6 +341,8 @@ pub struct ChatRequest {
     /// The OCCT-measured geometry of an imported reference STEP part, when
     /// the turn is designed around one.
     pub reference_step: Option<ReferenceStepContext>,
+    /// The measured CalculiX + Gmsh FEA feedback for this turn, when attached.
+    pub analysis_context: Option<AnalysisFeedbackContext>,
 }
 
 /// Whether a design identifier is the sha256 digest the source requires.
@@ -1106,6 +1164,427 @@ fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option
     })
 }
 
+struct AnalysisNumberBound {
+    min: f64,
+    min_inclusive: bool,
+    max: f64,
+    message: &'static str,
+}
+
+fn analysis_string(
+    object: &Map<String, Value>,
+    key: &str,
+    maximum: usize,
+    errors: &mut Errors,
+) -> Option<String> {
+    let location = format!("body.analysis_context.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(location, "string_type", "Input should be a valid string");
+        return None;
+    };
+    let text = strip(raw);
+    let length = text.chars().count();
+    if length == 0 {
+        errors.push(
+            location,
+            "string_too_short",
+            "String should have at least 1 character",
+        );
+        return None;
+    }
+    if length > maximum {
+        errors.push(
+            location,
+            "string_too_long",
+            &format!("String should have at most {maximum} characters"),
+        );
+        return None;
+    }
+    if text.chars().any(char::is_control) {
+        errors.push(
+            location,
+            "value_error",
+            "Value error, value must not contain control characters",
+        );
+        return None;
+    }
+    Some(text)
+}
+
+fn analysis_face(
+    object: &Map<String, Value>,
+    key: &str,
+    errors: &mut Errors,
+) -> Option<String> {
+    let location = format!("body.analysis_context.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(location, "string_type", "Input should be a valid string");
+        return None;
+    };
+    let text = strip(raw);
+    if ANALYSIS_FACES.contains(&text.as_str()) {
+        Some(text)
+    } else {
+        errors.push(location, "enum", &enum_message(ANALYSIS_FACES));
+        None
+    }
+}
+
+fn analysis_status(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.analysis_context.status".to_owned();
+    let Some(value) = object.get("status") else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(location, "string_type", "Input should be a valid string");
+        return None;
+    };
+    let text = strip(raw);
+    if ANALYSIS_STATUSES.contains(&text.as_str()) {
+        Some(text)
+    } else {
+        errors.push(location, "enum", &enum_message(ANALYSIS_STATUSES));
+        None
+    }
+}
+
+fn analysis_design_id(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.analysis_context.design_id".to_owned();
+    let Some(value) = object.get("design_id") else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(location, "string_type", "Input should be a valid string");
+        return None;
+    };
+    let text = strip(raw);
+    if valid_design_id(&text) {
+        Some(text)
+    } else {
+        errors.push(
+            location,
+            "value_error",
+            "Value error, design_id must be a 64-character lowercase hex digest",
+        );
+        None
+    }
+}
+
+fn analysis_number(
+    object: &Map<String, Value>,
+    key: &str,
+    bound: &AnalysisNumberBound,
+    errors: &mut Errors,
+) -> Option<f64> {
+    let location = format!("body.analysis_context.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Some(number) = value.as_f64() else {
+        errors.push(location, "number_type", "Input should be a valid number");
+        return None;
+    };
+    if !number.is_finite() {
+        errors.push(
+            location,
+            "value_error",
+            "Value error, value must be a finite number",
+        );
+        return None;
+    }
+    let below_min = if bound.min_inclusive {
+        number < bound.min
+    } else {
+        number <= bound.min
+    };
+    if below_min || number > bound.max {
+        errors.push(location, "value_error", bound.message);
+        return None;
+    }
+    Some(number)
+}
+
+fn analysis_direction(object: &Map<String, Value>, errors: &mut Errors) -> Option<[f64; 3]> {
+    let location = "body.analysis_context.load_direction";
+    let Some(value) = object.get("load_direction") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::Array(items) = value else {
+        errors.push(
+            location.to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return None;
+    };
+    if items.len() != 3 {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, expected exactly 3 numbers",
+        );
+        return None;
+    }
+    let mut direction = [0.0; 3];
+    for (index, item) in items.iter().enumerate() {
+        let Some(number) = item.as_f64() else {
+            errors.push(
+                format!("{location}.{index}"),
+                "number_type",
+                "Input should be a valid number",
+            );
+            return None;
+        };
+        if !number.is_finite() {
+            errors.push(
+                format!("{location}.{index}"),
+                "value_error",
+                "Value error, value must be a finite number",
+            );
+            return None;
+        }
+        direction[index] = number;
+    }
+    if direction.iter().all(|component| *component == 0.0) {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, load_direction must be a non-zero vector",
+        );
+        return None;
+    }
+    Some(direction)
+}
+
+fn analysis_optional_count(
+    object: &Map<String, Value>,
+    key: &str,
+    errors: &mut Errors,
+) -> Option<u64> {
+    let location = format!("body.analysis_context.{key}");
+    match object.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let Some(number) = value.as_u64() else {
+                errors.push(location, "int_type", "Input should be a valid integer");
+                return None;
+            };
+            if number > MAX_ANALYSIS_MESH_COUNT {
+                errors.push(
+                    location,
+                    "value_error",
+                    &format!(
+                        "Value error, {key} must be at most {MAX_ANALYSIS_MESH_COUNT}"
+                    ),
+                );
+                return None;
+            }
+            Some(number)
+        }
+    }
+}
+
+fn analysis_warnings(object: &Map<String, Value>, errors: &mut Errors) -> Vec<String> {
+    match object.get("warnings") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_ANALYSIS_WARNINGS {
+                errors.push(
+                    "body.analysis_context.warnings".to_owned(),
+                    "too_long",
+                    &format!(
+                        "List should have at most {MAX_ANALYSIS_WARNINGS} items after validation, not {}",
+                        items.len()
+                    ),
+                );
+                return Vec::new();
+            }
+            let mut warnings = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let location = format!("body.analysis_context.warnings.{index}");
+                let Value::String(text) = item else {
+                    errors.push(
+                        location,
+                        "string_type",
+                        "Input should be a valid string",
+                    );
+                    continue;
+                };
+                if text.chars().count() > MAX_ANALYSIS_WARNING_LENGTH {
+                    errors.push(
+                        location,
+                        "string_too_long",
+                        &format!(
+                            "String should have at most {MAX_ANALYSIS_WARNING_LENGTH} characters"
+                        ),
+                    );
+                    continue;
+                }
+                if text.chars().any(char::is_control) {
+                    errors.push(
+                        location,
+                        "value_error",
+                        "Value error, warning must not contain control characters",
+                    );
+                    continue;
+                }
+                warnings.push(text.clone());
+            }
+            warnings
+        }
+        Some(_) => {
+            errors.push(
+                "body.analysis_context.warnings".to_owned(),
+                "list_type",
+                "Input should be a valid list",
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn analysis_context_field(
+    map: &Map<String, Value>,
+    errors: &mut Errors,
+) -> Option<AnalysisFeedbackContext> {
+    let value = map.get("analysis_context")?;
+    if value.is_null() {
+        return None;
+    }
+    let Value::Object(object) = value else {
+        errors.push(
+            "body.analysis_context".to_owned(),
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        );
+        return None;
+    };
+    for key in object.keys() {
+        if !ANALYSIS_KNOWN_KEYS.contains(&key.as_str()) {
+            errors.push(
+                format!("body.analysis_context.{key}"),
+                "extra_forbidden",
+                "Extra inputs are not permitted",
+            );
+        }
+    }
+    let design_id = analysis_design_id(object, errors);
+    let solver = analysis_string(object, "solver", MAX_ANALYSIS_NAME_LENGTH, errors);
+    let material = analysis_string(object, "material", MAX_ANALYSIS_NAME_LENGTH, errors);
+    let fixed_face = analysis_face(object, "fixed_face", errors);
+    let load_face = analysis_face(object, "load_face", errors);
+    if let (Some(fixed), Some(load)) = (&fixed_face, &load_face) {
+        if fixed == load {
+            errors.push(
+                "body.analysis_context.load_face".to_owned(),
+                "value_error",
+                "Value error, load_face must differ from fixed_face",
+            );
+        }
+    }
+    let load_n = analysis_number(
+        object,
+        "load_n",
+        &AnalysisNumberBound {
+            min: 0.0,
+            min_inclusive: false,
+            max: MAX_ANALYSIS_LOAD_N,
+            message: "Value error, load_n must be greater than 0 and at most 10000000 N",
+        },
+        errors,
+    );
+    let load_direction = analysis_direction(object, errors);
+    let target_safety_factor = analysis_number(
+        object,
+        "target_safety_factor",
+        &AnalysisNumberBound {
+            min: MIN_ANALYSIS_TARGET_SF,
+            min_inclusive: true,
+            max: MAX_ANALYSIS_TARGET_SF,
+            message: "Value error, target_safety_factor must be between 0.5 and 20",
+        },
+        errors,
+    );
+    let status = analysis_status(object, errors);
+    let max_von_mises_mpa = analysis_number(
+        object,
+        "max_von_mises_mpa",
+        &AnalysisNumberBound {
+            min: 0.0,
+            min_inclusive: false,
+            max: f64::MAX,
+            message: "Value error, max_von_mises_mpa must be a finite number greater than 0",
+        },
+        errors,
+    );
+    let max_displacement_mm = analysis_number(
+        object,
+        "max_displacement_mm",
+        &AnalysisNumberBound {
+            min: 0.0,
+            min_inclusive: true,
+            max: f64::MAX,
+            message: "Value error, max_displacement_mm must be a finite non-negative number",
+        },
+        errors,
+    );
+    let safety_factor = analysis_number(
+        object,
+        "safety_factor",
+        &AnalysisNumberBound {
+            min: 0.0,
+            min_inclusive: false,
+            max: f64::MAX,
+            message: "Value error, safety_factor must be a finite number greater than 0",
+        },
+        errors,
+    );
+    let yield_strength_mpa = analysis_number(
+        object,
+        "yield_strength_mpa",
+        &AnalysisNumberBound {
+            min: 0.0,
+            min_inclusive: false,
+            max: f64::MAX,
+            message: "Value error, yield_strength_mpa must be a finite number greater than 0",
+        },
+        errors,
+    );
+    let node_count = analysis_optional_count(object, "node_count", errors);
+    let element_count = analysis_optional_count(object, "element_count", errors);
+    let warnings = analysis_warnings(object, errors);
+    Some(AnalysisFeedbackContext {
+        design_id: design_id?,
+        solver: solver?,
+        material: material?,
+        fixed_face: fixed_face?,
+        load_face: load_face?,
+        load_n: load_n?,
+        load_direction: load_direction?,
+        target_safety_factor: target_safety_factor?,
+        status: status?,
+        max_von_mises_mpa: max_von_mises_mpa?,
+        max_displacement_mm: max_displacement_mm?,
+        safety_factor: safety_factor?,
+        yield_strength_mpa: yield_strength_mpa?,
+        node_count,
+        element_count,
+        warnings,
+    })
+}
+
 fn matches_pattern(value: &str, pattern: &str) -> bool {
     // Only the fixed Studio patterns are needed here; all of them are simple
     // ASCII classes and anchors.
@@ -1229,6 +1708,23 @@ fn bool_field(map: &Map<String, Value>, name: &str, default: bool, errors: &mut 
                 "Input should be a valid boolean, unable to interpret input",
             );
             default
+        }
+    }
+}
+
+/// The opt-in Concept Mode flag: missing or `null` means `false`; only a JSON
+/// boolean is accepted.
+fn concept_mode_field(map: &Map<String, Value>, errors: &mut Errors) -> bool {
+    match map.get("concept_mode") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            errors.push(
+                "body.concept_mode".to_owned(),
+                "bool_type",
+                "Input should be a valid boolean",
+            );
+            false
         }
     }
 }
@@ -1453,6 +1949,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     );
     let prompt = required_string(map, "prompt", 1, MAX_PROMPT_LENGTH, None, &mut errors);
     let allow_remote = bool_field(map, "allow_remote", false, &mut errors);
+    let concept_mode = concept_mode_field(map, &mut errors);
     let conversation_id = optional_string(
         map,
         "conversation_id",
@@ -1488,6 +1985,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     }
     let history = history_field(map, &mut errors);
     let reference_step = reference_step_field(map, &mut errors);
+    let analysis_context = analysis_context_field(map, &mut errors);
     let reasoning = if map.contains_key("reasoning") {
         required_enum(
             map,
@@ -1516,6 +2014,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "model",
             "prompt",
             "allow_remote",
+            "concept_mode",
             "conversation_id",
             "cad_provider",
             "base_design_id",
@@ -1525,6 +2024,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "history",
             "reasoning",
             "reference_step",
+            "analysis_context",
         ],
         &mut errors,
     );
@@ -1534,6 +2034,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             model,
             prompt,
             allow_remote,
+            concept_mode,
             reasoning,
             conversation_id,
             cad_provider,
@@ -1543,6 +2044,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             retry_parts,
             history,
             reference_step,
+            analysis_context,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
@@ -1832,6 +2334,46 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn concept_mode_defaults_false_accepts_booleans_and_rejects_non_booleans() {
+        let default = validate_chat(&map(r#"{"provider":"local","prompt":"x"}"#)).unwrap();
+        assert!(!default.concept_mode);
+
+        let null = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","concept_mode":null}"#,
+        ))
+        .unwrap();
+        assert!(!null.concept_mode);
+
+        let off = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","concept_mode":false}"#,
+        ))
+        .unwrap();
+        assert!(!off.concept_mode);
+
+        let on = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","concept_mode":true}"#,
+        ))
+        .unwrap();
+        assert!(on.concept_mode);
+
+        for bad in [
+            r#"{"provider":"local","prompt":"x","concept_mode":"yes"}"#,
+            r#"{"provider":"local","prompt":"x","concept_mode":1}"#,
+            r#"{"provider":"local","prompt":"x","concept_mode":[]}"#,
+        ] {
+            let error = validate_chat(&map(bad)).unwrap_err();
+            assert_eq!(error.status, 422);
+            assert_eq!(
+                error.details,
+                vec![
+                    "body.concept_mode: bool_type: Input should be a valid boolean".to_owned()
+                ],
+                "{bad}"
+            );
+        }
     }
 
     #[cfg(feature = "native-primitives")]
@@ -2130,5 +2672,207 @@ mod tests {
 
         let not_object = map(r#"{"provider":"local","prompt":"x","reference_step":"nope"}"#);
         assert!(validate_chat(&not_object).is_err());
+    }
+
+    fn valid_analysis_context() -> Value {
+        serde_json::json!({
+            "design_id": "a".repeat(64),
+            "solver": "CalculiX",
+            "material": "AlSi10Mg",
+            "fixed_face": "min_z",
+            "load_face": "max_z",
+            "load_n": 1500.0,
+            "load_direction": [0.0, 0.0, -1.0],
+            "target_safety_factor": 2.5,
+            "status": "pass",
+            "max_von_mises_mpa": 92.5,
+            "max_displacement_mm": 0.125,
+            "safety_factor": 3.2,
+            "yield_strength_mpa": 296.0,
+            "node_count": 18422,
+            "element_count": 9140,
+            "warnings": ["mesh converged"]
+        })
+    }
+
+    fn validate_with_analysis_context(context: Value) -> Result<ChatRequest, FlatError> {
+        let mut body = map(r#"{"provider":"local","prompt":"x"}"#);
+        body.insert("analysis_context".to_owned(), context);
+        validate_chat(&body)
+    }
+
+    #[test]
+    fn analysis_context_is_optional_and_validates_the_measured_fea_contract() {
+        let default = validate_chat(&map(r#"{"provider":"local","prompt":"x"}"#)).unwrap();
+        assert!(default.analysis_context.is_none());
+
+        let null = validate_with_analysis_context(Value::Null).unwrap();
+        assert!(null.analysis_context.is_none());
+
+        let request = validate_with_analysis_context(valid_analysis_context()).unwrap();
+        let context = request.analysis_context.expect("analysis context");
+        assert_eq!(context.design_id, "a".repeat(64));
+        assert_eq!(context.solver, "CalculiX");
+        assert_eq!(context.material, "AlSi10Mg");
+        assert_eq!(context.fixed_face, "min_z");
+        assert_eq!(context.load_face, "max_z");
+        assert_eq!(context.load_n, 1500.0);
+        assert_eq!(context.load_direction, [0.0, 0.0, -1.0]);
+        assert_eq!(context.target_safety_factor, 2.5);
+        assert_eq!(context.status, "pass");
+        assert_eq!(context.max_von_mises_mpa, 92.5);
+        assert_eq!(context.max_displacement_mm, 0.125);
+        assert_eq!(context.safety_factor, 3.2);
+        assert_eq!(context.yield_strength_mpa, 296.0);
+        assert_eq!(context.node_count, Some(18422));
+        assert_eq!(context.element_count, Some(9140));
+        assert_eq!(context.warnings, vec!["mesh converged".to_owned()]);
+
+        let minimal = serde_json::json!({
+            "design_id": "b".repeat(64),
+            "solver": " CalculiX ",
+            "material": " Steel ",
+            "fixed_face": "min_x",
+            "load_face": "max_x",
+            "load_n": 10,
+            "load_direction": [-1, 0, 0],
+            "target_safety_factor": 2,
+            "status": "fail",
+            "max_von_mises_mpa": 350,
+            "max_displacement_mm": 0,
+            "safety_factor": 0.85,
+            "yield_strength_mpa": 300,
+            "node_count": null,
+            "element_count": null,
+            "warnings": null
+        });
+        let request = validate_with_analysis_context(minimal).unwrap();
+        let context = request.analysis_context.expect("minimal context");
+        assert_eq!(context.solver, "CalculiX");
+        assert_eq!(context.material, "Steel");
+        assert_eq!(context.node_count, None);
+        assert_eq!(context.element_count, None);
+        assert!(context.warnings.is_empty());
+    }
+
+    #[test]
+    fn analysis_context_rejects_invalid_faces_and_status() {
+        for face in ["top", "max", "", "min_z "] {
+            let mut context = valid_analysis_context();
+            context["load_face"] = serde_json::json!(face);
+            if face.trim() == "min_z" {
+                assert!(validate_with_analysis_context(context).is_err());
+            } else {
+                assert!(validate_with_analysis_context(context).is_err(), "{face:?}");
+            }
+        }
+        let mut same = valid_analysis_context();
+        same["load_face"] = serde_json::json!("min_z");
+        let error = validate_with_analysis_context(same).unwrap_err();
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.contains("load_face must differ from fixed_face")),
+            "{:?}",
+            error.details
+        );
+        for status in ["ok", "PASS", "", "completed"] {
+            let mut context = valid_analysis_context();
+            context["status"] = serde_json::json!(status);
+            assert!(
+                validate_with_analysis_context(context).is_err(),
+                "status {status:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn analysis_context_rejects_out_of_range_numbers_and_bad_directions() {
+        for (key, value) in [
+            ("load_n", serde_json::json!(0.0)),
+            ("load_n", serde_json::json!(-1.0)),
+            ("load_n", serde_json::json!(10_000_001.0)),
+            ("max_von_mises_mpa", serde_json::json!(0.0)),
+            ("max_von_mises_mpa", serde_json::json!(-2.0)),
+            ("max_displacement_mm", serde_json::json!(-0.01)),
+            ("safety_factor", serde_json::json!(0.0)),
+            ("yield_strength_mpa", serde_json::json!(0.0)),
+            ("target_safety_factor", serde_json::json!(0.4)),
+            ("target_safety_factor", serde_json::json!(20.1)),
+        ] {
+            let mut context = valid_analysis_context();
+            context[key] = value;
+            assert!(
+                validate_with_analysis_context(context).is_err(),
+                "{key} out of range"
+            );
+        }
+        for direction in [
+            serde_json::json!([0, 0, 0]),
+            serde_json::json!([0, 1]),
+            serde_json::json!([0, 1, "x"]),
+            serde_json::json!("up"),
+        ] {
+            let mut context = valid_analysis_context();
+            context["load_direction"] = direction;
+            assert!(validate_with_analysis_context(context).is_err());
+        }
+        for (key, value) in [
+            ("node_count", serde_json::json!(-1)),
+            ("node_count", serde_json::json!(100_000_001_u64)),
+            ("element_count", serde_json::json!(1.5)),
+            ("element_count", serde_json::json!("many")),
+        ] {
+            let mut context = valid_analysis_context();
+            context[key] = value;
+            assert!(
+                validate_with_analysis_context(context).is_err(),
+                "{key} count"
+            );
+        }
+    }
+
+    #[test]
+    fn analysis_context_rejects_oversized_warnings_and_unknown_keys() {
+        let too_many: Vec<String> = (0..=MAX_ANALYSIS_WARNINGS)
+            .map(|index| format!("warning {index}"))
+            .collect();
+        let mut context = valid_analysis_context();
+        context["warnings"] = serde_json::json!(too_many);
+        assert!(validate_with_analysis_context(context).is_err());
+
+        let long = "x".repeat(MAX_ANALYSIS_WARNING_LENGTH + 1);
+        let mut context = valid_analysis_context();
+        context["warnings"] = serde_json::json!([long]);
+        assert!(validate_with_analysis_context(context).is_err());
+
+        for warning in [serde_json::json!(["bad\nwarning"]), serde_json::json!([7])] {
+            let mut context = valid_analysis_context();
+            context["warnings"] = warning;
+            assert!(validate_with_analysis_context(context).is_err());
+        }
+
+        let mut context = valid_analysis_context();
+        context["unexpected"] = serde_json::json!(1);
+        let error = validate_with_analysis_context(context).unwrap_err();
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.contains("body.analysis_context.unexpected: extra_forbidden")),
+            "{:?}",
+            error.details
+        );
+
+        let mut context = valid_analysis_context();
+        context["design_id"] = serde_json::json!("not-a-design-id");
+        assert!(validate_with_analysis_context(context).is_err());
+
+        let mut context = valid_analysis_context();
+        context["solver"] = serde_json::json!("bad\tsolver");
+        assert!(validate_with_analysis_context(context).is_err());
+
+        assert!(validate_with_analysis_context(serde_json::json!("nope")).is_err());
     }
 }

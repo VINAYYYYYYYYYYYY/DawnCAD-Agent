@@ -243,6 +243,26 @@ export interface ReferenceStepContext {
   notes?: string | null | undefined;
 }
 
+/** Measured CalculiX + Gmsh FEA feedback attached to a chat turn. */
+export interface AnalysisFeedbackContext {
+  design_id: string;
+  solver: string;
+  material: string;
+  fixed_face: string;
+  load_face: string;
+  load_n: number;
+  load_direction: [number, number, number];
+  target_safety_factor: number;
+  status: string; // "pass" | "fail"
+  max_von_mises_mpa: number;
+  max_displacement_mm: number;
+  safety_factor: number;
+  yield_strength_mpa: number;
+  node_count?: number | null | undefined;
+  element_count?: number | null | undefined;
+  warnings?: string[] | undefined;
+}
+
 export interface ChatRequest {
   reasoning?: ReasoningEffort;
   provider: string;
@@ -260,6 +280,10 @@ export interface ChatRequest {
   history?: ChatHistoryMessage[];
   /** Optional OCCT-measured geometry of an imported reference STEP part. */
   reference_step?: ReferenceStepContext | undefined;
+  /** Opt-in concept mode; omitted when off so strict-mode requests are unchanged. */
+  concept_mode?: boolean | undefined;
+  /** Measured CalculiX + Gmsh FEA feedback for this turn, when attached. */
+  analysis_context?: AnalysisFeedbackContext | undefined;
 }
 
 export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }

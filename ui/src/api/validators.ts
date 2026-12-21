@@ -35,6 +35,7 @@ import type {
   SectionPlane,
 } from '../lib/ids';
 import type {
+  AnalysisFeedbackContext,
   Bounds,
   CadProviderRecord,
   CalcField,
@@ -1321,6 +1322,124 @@ export function assertReferenceStep(value: unknown, path = 'reference_step'): Re
   };
 }
 
+const MAX_ANALYSIS_WARNINGS = 8;
+const MAX_ANALYSIS_WARNING_LENGTH = 256;
+const ANALYSIS_STATUSES = ['pass', 'fail'] as const;
+
+/** Validate one measured FEA feedback context before it is sent to chat. */
+export function assertAnalysisContext(
+  value: unknown,
+  path = 'analysis_context',
+): AnalysisFeedbackContext {
+  const record = asObject(value, path);
+  const known = new Set([
+    'design_id',
+    'solver',
+    'material',
+    'fixed_face',
+    'load_face',
+    'load_n',
+    'load_direction',
+    'target_safety_factor',
+    'status',
+    'max_von_mises_mpa',
+    'max_displacement_mm',
+    'safety_factor',
+    'yield_strength_mpa',
+    'node_count',
+    'element_count',
+    'warnings',
+  ]);
+  for (const key of Object.keys(record)) {
+    if (!known.has(key)) fail(`${path}.${key}`, 'unknown field');
+  }
+  const designId = record['design_id'];
+  if (typeof designId !== 'string' || !isDesignId(designId)) {
+    fail(`${path}.design_id`, 'expected a sha256 design id');
+  }
+  const nonEmptyString = (key: string): string => {
+    const raw = record[key];
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      fail(`${path}.${key}`, 'expected a non-empty string');
+    }
+    return raw;
+  };
+  const boundedNumber = (
+    key: string,
+    bounds: { exclusiveMin?: number; min?: number; max?: number },
+  ): number => {
+    const raw = record[key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      fail(`${path}.${key}`, 'expected a finite number');
+    }
+    if (bounds.exclusiveMin !== undefined && raw <= bounds.exclusiveMin) {
+      fail(`${path}.${key}`, `expected a number greater than ${bounds.exclusiveMin}`);
+    }
+    if (bounds.min !== undefined && raw < bounds.min) {
+      fail(`${path}.${key}`, `expected a number at least ${bounds.min}`);
+    }
+    if (bounds.max !== undefined && raw > bounds.max) {
+      fail(`${path}.${key}`, `expected a number at most ${bounds.max}`);
+    }
+    return raw;
+  };
+  const loadDirection = triple(record['load_direction'], `${path}.load_direction`);
+  let nodeCount: number | null | undefined;
+  if (record['node_count'] !== undefined) {
+    const raw = record['node_count'];
+    if (raw === null) nodeCount = null;
+    else if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+      fail(`${path}.node_count`, 'expected a non-negative integer');
+    } else nodeCount = raw;
+  }
+  let elementCount: number | null | undefined;
+  if (record['element_count'] !== undefined) {
+    const raw = record['element_count'];
+    if (raw === null) elementCount = null;
+    else if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+      fail(`${path}.element_count`, 'expected a non-negative integer');
+    } else elementCount = raw;
+  }
+  let warnings: string[] | undefined;
+  if (record['warnings'] !== undefined) {
+    const raw = record['warnings'];
+    if (!Array.isArray(raw)) fail(`${path}.warnings`, 'expected an array');
+    if (raw.length > MAX_ANALYSIS_WARNINGS) {
+      fail(`${path}.warnings`, `expected at most ${MAX_ANALYSIS_WARNINGS} warnings`);
+    }
+    warnings = raw.map((entry, index) => {
+      if (typeof entry !== 'string') {
+        fail(`${path}.warnings[${index}]`, 'expected a string');
+      }
+      if (Array.from(entry).length > MAX_ANALYSIS_WARNING_LENGTH) {
+        fail(
+          `${path}.warnings[${index}]`,
+          `expected at most ${MAX_ANALYSIS_WARNING_LENGTH} characters`,
+        );
+      }
+      return entry;
+    });
+  }
+  return {
+    design_id: designId,
+    solver: nonEmptyString('solver'),
+    material: nonEmptyString('material'),
+    fixed_face: nonEmptyString('fixed_face'),
+    load_face: nonEmptyString('load_face'),
+    load_n: boundedNumber('load_n', { exclusiveMin: 0 }),
+    load_direction: loadDirection,
+    target_safety_factor: boundedNumber('target_safety_factor', { min: 0.5, max: 20 }),
+    status: enumString(record['status'], ANALYSIS_STATUSES, `${path}.status`),
+    max_von_mises_mpa: boundedNumber('max_von_mises_mpa', { exclusiveMin: 0 }),
+    max_displacement_mm: boundedNumber('max_displacement_mm', { min: 0 }),
+    safety_factor: boundedNumber('safety_factor', { exclusiveMin: 0 }),
+    yield_strength_mpa: boundedNumber('yield_strength_mpa', { exclusiveMin: 0 }),
+    ...(nodeCount !== undefined ? { node_count: nodeCount } : {}),
+    ...(elementCount !== undefined ? { element_count: elementCount } : {}),
+    ...(warnings !== undefined ? { warnings } : {}),
+  };
+}
+
 /** Validate and normalize one `POST /chat` request before it is sent. */
 export function assertChatRequest(request: ChatRequest): ChatRequest {
   const allowed = new Set([
@@ -1337,6 +1456,8 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'history',
     'reasoning',
     'reference_step',
+    'concept_mode',
+    'analysis_context',
   ]);
   for (const key of Object.keys(request)) {
     if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
@@ -1382,6 +1503,15 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   }
   if (request.reference_step !== undefined && request.reference_step !== null) {
     payload.reference_step = assertReferenceStep(request.reference_step);
+  }
+  if (request.concept_mode !== undefined) {
+    if (typeof request.concept_mode !== 'boolean') {
+      invalid('concept_mode must be a boolean');
+    }
+    payload.concept_mode = request.concept_mode;
+  }
+  if (request.analysis_context !== undefined && request.analysis_context !== null) {
+    payload.analysis_context = assertAnalysisContext(request.analysis_context);
   }
   return payload;
 }

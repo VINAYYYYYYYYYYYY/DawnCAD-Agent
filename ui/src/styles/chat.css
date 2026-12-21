@@ -1687,6 +1687,71 @@
   line-height: var(--leading-xs);
 }
 
+/* Measured FEA feedback context chip above the composer textarea */
+.chat-fea-context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: 3px var(--space-2) 3px var(--space-3);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-full);
+  background: var(--surface-code);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+}
+
+.chat-fea-context__status {
+  flex: none;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.chat-fea-context__status[data-status='fail'] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.chat-fea-context__material {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.chat-fea-context__metric {
+  flex: none;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-fea-context__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.chat-fea-context__clear:hover {
+  background: var(--row-hover);
+  color: var(--text-primary);
+}
+
 .chat-attach-step {
   display: inline-flex;
   align-items: center;
@@ -1717,6 +1782,94 @@
 }
 
 .chat-attach-step:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.chat-concept-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: var(--leading-xs);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-instant) var(--ease-standard);
+}
+
+.chat-concept-toggle:hover:not(:disabled) {
+  background: var(--row-hover);
+  color: var(--text-primary);
+}
+
+.chat-concept-toggle:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.chat-concept-toggle[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+
+.chat-concept-toggle:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.chat-concept-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.chat-concept-banner > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.chat-concept-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-concept-banner__off {
+  flex: none;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-quiet);
+  border-radius: var(--radius-full);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.chat-concept-banner__off:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+
+.chat-concept-banner__off:disabled {
   color: var(--text-disabled);
   cursor: not-allowed;
 }

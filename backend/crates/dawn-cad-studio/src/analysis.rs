@@ -4,6 +4,7 @@
 //! real `ccx` solve. When either executable is missing the solver is reported
 //! unavailable and no stress, displacement or mesh figures are invented.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -190,10 +191,9 @@ pub fn validate_run_request(
     if direction.iter().any(|component| !component.is_finite()) {
         return Err("load_direction components must be finite numbers".to_owned());
     }
-    let norm = (direction[0] * direction[0]
-        + direction[1] * direction[1]
-        + direction[2] * direction[2])
-        .sqrt();
+    let norm =
+        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+            .sqrt();
     if !norm.is_finite() || norm <= 0.0 {
         return Err("load_direction must be a non-zero finite vector".to_owned());
     }
@@ -376,9 +376,8 @@ pub fn parse_gmsh_inp_nodes(inp: &str) -> Vec<(u64, [f64; 3])> {
         }
         if line.starts_with('*') {
             let upper = line.to_ascii_uppercase();
-            in_nodes = upper == "*NODE"
-                || upper.starts_with("*NODE,")
-                || upper.starts_with("*NODE ");
+            in_nodes =
+                upper == "*NODE" || upper.starts_with("*NODE,") || upper.starts_with("*NODE ");
             continue;
         }
         if !in_nodes {
@@ -435,13 +434,13 @@ fn valid_c3d_connectivity(element_type: &str, nodes: &[u64]) -> bool {
 /// solid deck must not mix them into the `C3D*` solid section. Multi-line
 /// Abaqus/CalculiX continuation records (a data line ending in `,`) are joined
 /// so quadratic solids such as `C3D10` and `C3D20` keep their full node list.
-struct ElementBlock {
-    element_type: String,
-    elements: Vec<(u64, Vec<u64>)>,
+pub struct GmshElementBlock {
+    pub element_type: String,
+    pub elements: Vec<(u64, Vec<u64>)>,
 }
 
-fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
-    let mut blocks: Vec<ElementBlock> = Vec::new();
+fn parse_gmsh_inp_elements(inp: &str) -> Vec<GmshElementBlock> {
+    let mut blocks: Vec<GmshElementBlock> = Vec::new();
     let mut current_block: Option<usize> = None;
     let mut current_type: Option<String> = None;
     let mut pending: Option<(u64, Vec<u64>)> = None;
@@ -449,7 +448,7 @@ fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
     let finalize = |pending: &mut Option<(u64, Vec<u64>)>,
                     block_index: Option<usize>,
                     element_type: &str,
-                    blocks: &mut Vec<ElementBlock>| {
+                    blocks: &mut Vec<GmshElementBlock>| {
         if let Some((id, nodes)) = pending.take()
             && let Some(index) = block_index
             && valid_c3d_connectivity(element_type, &nodes)
@@ -487,7 +486,7 @@ fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
                         .iter()
                         .position(|block| block.element_type == kind)
                         .unwrap_or_else(|| {
-                            blocks.push(ElementBlock {
+                            blocks.push(GmshElementBlock {
                                 element_type: kind.to_owned(),
                                 elements: Vec::new(),
                             });
@@ -530,12 +529,7 @@ fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
                 continue;
             }
             if !continues {
-                finalize(
-                    &mut pending,
-                    Some(block_index),
-                    element_type,
-                    &mut blocks,
-                );
+                finalize(&mut pending, Some(block_index), element_type, &mut blocks);
             }
             continue;
         }
@@ -566,6 +560,149 @@ fn parse_gmsh_inp_elements(inp: &str) -> Vec<ElementBlock> {
         finalize(&mut pending, Some(block_index), element_type, &mut blocks);
     }
     blocks
+}
+
+/// Whether a STEP filename is a plain safe base name with no directory, quote,
+/// newline or control characters.
+fn is_plain_step_filename(step_filename: &str) -> bool {
+    !step_filename.is_empty()
+        && step_filename.len() <= 128
+        && step_filename != "."
+        && step_filename != ".."
+        && !step_filename.starts_with('.')
+        && !step_filename.contains("..")
+        && step_filename.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        })
+}
+
+/// Build the Gmsh OpenCASCADE wrapper that imports one or more touching solids
+/// and imprints them into a conformal mesh with `BooleanFragments` + `Coherence`.
+///
+/// # Panics
+///
+/// Panics when `step_filename` is not a plain safe filename such as `model.step`.
+#[must_use]
+pub fn build_gmsh_geo_script(step_filename: &str) -> String {
+    assert!(
+        is_plain_step_filename(step_filename),
+        "step_filename must be a plain safe filename such as \"model.step\""
+    );
+    format!(
+        "SetFactory(\"OpenCASCADE\");\nv() = ShapeFromFile(\"{step_filename}\");\nIf (#v() > 1)\n  BooleanFragments{{ Volume{{:}}; Delete; }}{{}}\nEndIf\nCoherence;\n"
+    )
+}
+
+/// Build undirected node adjacency across every retained 3D `C3D*` element.
+fn element_node_adjacency(elements: &[GmshElementBlock]) -> HashMap<u64, Vec<u64>> {
+    let mut adjacency: HashMap<u64, Vec<u64>> = HashMap::new();
+    for block in elements {
+        if !block.element_type.starts_with("C3D") {
+            continue;
+        }
+        for (_, nodes) in &block.elements {
+            let Some((&first, rest)) = nodes.split_first() else {
+                continue;
+            };
+            adjacency.entry(first).or_default();
+            for &node in rest {
+                adjacency.entry(node).or_default();
+                if node != first {
+                    adjacency.entry(first).or_default().push(node);
+                    adjacency.entry(node).or_default().push(first);
+                }
+            }
+        }
+    }
+    adjacency
+}
+
+/// Collect every node reachable from `seeds` through 3D element connectivity.
+fn reachable_from_seeds(seeds: &[u64], adjacency: &HashMap<u64, Vec<u64>>) -> HashSet<u64> {
+    let mut reachable = HashSet::new();
+    let mut stack = Vec::new();
+    for &seed in seeds {
+        if adjacency.contains_key(&seed) && reachable.insert(seed) {
+            stack.push(seed);
+        }
+    }
+    while let Some(node) = stack.pop() {
+        let Some(neighbors) = adjacency.get(&node) else {
+            continue;
+        };
+        for &neighbor in neighbors {
+            if reachable.insert(neighbor) {
+                stack.push(neighbor);
+            }
+        }
+    }
+    reachable
+}
+
+/// Count the connected components of the 3D element node graph.
+fn connected_component_count(adjacency: &HashMap<u64, Vec<u64>>) -> usize {
+    let mut visited: HashSet<u64> = HashSet::new();
+    let mut components = 0;
+    for &node in adjacency.keys() {
+        if visited.contains(&node) {
+            continue;
+        }
+        components += 1;
+        let reachable = reachable_from_seeds(&[node], adjacency);
+        visited.extend(reachable);
+    }
+    components
+}
+
+/// Verify that at least one loaded node is reachable from the fixed nodes
+/// through retained 3D solid elements, returning the total component count.
+///
+/// # Errors
+///
+/// Returns a human-readable message when no loaded node is structurally
+/// connected to the fixed nodes.
+pub fn verify_load_path_connected(
+    elements: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+) -> Result<usize, String> {
+    let adjacency = element_node_adjacency(elements);
+    let reachable = reachable_from_seeds(fixed_nodes, &adjacency);
+    if !load_nodes.iter().any(|node| reachable.contains(node)) {
+        return Err(
+            "the loaded face is not structurally connected to the fixed face; ensure mating parts touch cleanly with no air gap"
+                .to_owned(),
+        );
+    }
+    Ok(connected_component_count(&adjacency))
+}
+
+/// Return the set of loaded nodes structurally reachable from `fixed_nodes`.
+fn reachable_nodes_from_fixed(elements: &[GmshElementBlock], fixed_nodes: &[u64]) -> HashSet<u64> {
+    let adjacency = element_node_adjacency(elements);
+    reachable_from_seeds(fixed_nodes, &adjacency)
+}
+
+/// Parse how many 3D volumes Gmsh meshed from its standard output log.
+fn gmsh_volume_count(text: &str) -> Option<usize> {
+    let mut meshed = None;
+    let mut found = 0usize;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((_, rest)) = trimmed.split_once("3D Meshing ")
+            && rest.contains("volume")
+            && let Some(number) = rest.split_whitespace().next()
+            && let Ok(count) = number.parse::<usize>()
+        {
+            meshed = Some(count);
+        }
+        if let Some(rest) = trimmed.strip_prefix("Info    : Found volume ")
+            && let Ok(number) = rest.trim().parse::<usize>()
+        {
+            found = found.max(number);
+        }
+    }
+    meshed.or_else(|| (found > 0).then_some(found))
 }
 
 /// Count the 3D continuum solid (`C3D*`) element records in a Gmsh `.inp` mesh.
@@ -609,9 +746,7 @@ pub fn select_face_nodes(nodes: &[(u64, [f64; 3])], face: &str, tol_mm: f64) -> 
     let tolerance = tol_mm.max(0.0);
     let mut selected: Vec<u64> = nodes
         .iter()
-        .filter(|(_, point)| {
-            point[axis].is_finite() && (point[axis] - extremum).abs() <= tolerance
-        })
+        .filter(|(_, point)| point[axis].is_finite() && (point[axis] - extremum).abs() <= tolerance)
         .map(|(id, _)| *id)
         .collect();
     selected.sort_unstable();
@@ -655,11 +790,7 @@ pub fn build_calculix_deck(
         if block.elements.is_empty() {
             continue;
         }
-        let _ = writeln!(
-            deck,
-            "*ELEMENT, TYPE={}, ELSET=EALL",
-            block.element_type
-        );
+        let _ = writeln!(deck, "*ELEMENT, TYPE={}, ELSET=EALL", block.element_type);
         for (id, connectivity) in &block.elements {
             let _ = write!(deck, "{id}");
             for node in connectivity {
@@ -814,10 +945,9 @@ pub fn parse_frd_results(frd: &str) -> Result<(f64, f64), String> {
         }
         if let Some(rest) = trimmed.strip_prefix("-1") {
             if !(rest.is_empty()
-                || rest
-                    .chars()
-                    .next()
-                    .is_some_and(|character| character.is_whitespace() || character.is_ascii_digit()))
+                || rest.chars().next().is_some_and(|character| {
+                    character.is_whitespace() || character.is_ascii_digit()
+                }))
             {
                 continue;
             }
@@ -831,7 +961,8 @@ pub fn parse_frd_results(frd: &str) -> Result<(f64, f64), String> {
                         let magnitude = (dx * dx + dy * dy + dz * dz).sqrt();
                         if magnitude.is_finite() {
                             max_displacement = Some(
-                                max_displacement.map_or(magnitude, |current| current.max(magnitude)),
+                                max_displacement
+                                    .map_or(magnitude, |current| current.max(magnitude)),
                             );
                         }
                     }
@@ -884,10 +1015,7 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 
 fn truncate_message(message: &str, limit: usize) -> String {
-    let cleaned = message
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let cleaned = message.split_whitespace().collect::<Vec<_>>().join(" ");
     let truncated: String = cleaned.chars().take(limit).collect();
     if truncated.is_empty() {
         "no diagnostic output".to_owned()
@@ -1040,11 +1168,26 @@ async fn run_calculix_analysis_inner(
             &format!("could not write the STEP model: {error}"),
         );
     }
+    let geo_script = build_gmsh_geo_script("model.step");
+    if let Err(error) = std::fs::write(directory.path().join("mesh.geo"), geo_script) {
+        return error_result(
+            request,
+            &material_name,
+            version,
+            elapsed_ms(started),
+            &format!("could not write the Gmsh geometry wrapper: {error}"),
+        );
+    }
 
     let mut gmsh = AsyncCommand::new(&solvers.gmsh);
     gmsh.current_dir(directory.path())
-        .arg("model.step")
+        .arg("mesh.geo")
         .arg("-3")
+        .arg("-order")
+        .arg("2")
+        .arg("-setnumber")
+        .arg("Mesh.SecondOrderLinear")
+        .arg("1")
         .arg("-format")
         .arg("inp")
         .arg("-o")
@@ -1079,6 +1222,11 @@ async fn run_calculix_analysis_inner(
         );
     }
 
+    let gmsh_log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&gmsh_output.stdout),
+        String::from_utf8_lossy(&gmsh_output.stderr)
+    );
     let mesh_inp = match std::fs::read_to_string(directory.path().join("mesh.inp")) {
         Ok(mesh) => mesh,
         Err(error) => {
@@ -1092,7 +1240,11 @@ async fn run_calculix_analysis_inner(
         }
     };
     let nodes = parse_gmsh_inp_nodes(&mesh_inp);
-    let element_count = count_gmsh_elements(&mesh_inp);
+    let element_blocks = parse_gmsh_inp_elements(&mesh_inp);
+    let element_count: u64 = element_blocks
+        .iter()
+        .map(|block| block.elements.len() as u64)
+        .sum();
     if nodes.is_empty() || element_count == 0 {
         return error_result(
             request,
@@ -1123,7 +1275,7 @@ async fn run_calculix_analysis_inner(
             ),
         );
     }
-    let load_nodes = free_load_nodes(&fixed_nodes, &load_nodes);
+    let mut load_nodes = free_load_nodes(&fixed_nodes, &load_nodes);
     if load_nodes.is_empty() {
         return error_result(
             request,
@@ -1134,6 +1286,43 @@ async fn run_calculix_analysis_inner(
                 "all nodes on load face '{}' are constrained by fixed_face '{}'; no free loaded nodes remain to apply the load",
                 validated.load_face, validated.fixed_face
             ),
+        );
+    }
+    let mut warnings = Vec::new();
+    if gmsh_volume_count(&gmsh_log).is_some_and(|count| count > 1) {
+        warnings.push(
+            "Multi-part assembly solved with bonded conformal contact at touching faces."
+                .to_owned(),
+        );
+    }
+    let component_count =
+        match verify_load_path_connected(&element_blocks, &fixed_nodes, &load_nodes) {
+            Ok(count) => count,
+            Err(detail) => {
+                return error_result(
+                    request,
+                    &material_name,
+                    version,
+                    elapsed_ms(started),
+                    &detail,
+                );
+            }
+        };
+    if component_count > 1 {
+        warnings.push(
+            "assembly contains detached volume(s) not structurally connected to the primary load path"
+                .to_owned(),
+        );
+    }
+    let reachable = reachable_nodes_from_fixed(&element_blocks, &fixed_nodes);
+    load_nodes.retain(|node| reachable.contains(node));
+    if load_nodes.is_empty() {
+        return error_result(
+            request,
+            &material_name,
+            version,
+            elapsed_ms(started),
+            "the loaded face is not structurally connected to the fixed face; ensure mating parts touch cleanly with no air gap",
         );
     }
 
@@ -1208,7 +1397,7 @@ async fn run_calculix_analysis_inner(
         }
     };
 
-    analysis_result_from_measurements(
+    let mut result = analysis_result_from_measurements(
         &validated,
         material_name,
         version,
@@ -1217,7 +1406,9 @@ async fn run_calculix_analysis_inner(
         max_displacement,
         max_von_mises,
         elapsed_ms(started),
-    )
+    );
+    result.warnings.extend(warnings);
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1418,15 +1609,7 @@ mod tests {
 
     #[test]
     fn deck_distributes_load_across_loaded_nodes() {
-        let deck = build_calculix_deck(
-            MESH,
-            &[1],
-            &[2, 3],
-            200.0,
-            [1.0, 0.0, 0.0],
-            68_900.0,
-            0.33,
-        );
+        let deck = build_calculix_deck(MESH, &[1], &[2, 3], 200.0, [1.0, 0.0, 0.0], 68_900.0, 0.33);
         assert!(deck.contains("2, 1, 1.000000000e2"));
         assert!(deck.contains("3, 1, 1.000000000e2"));
     }
@@ -1596,7 +1779,10 @@ mod tests {
         assert!(cload.contains("3, 1, 1.500000000e2"), "{cload}");
         assert!(cload.contains("6, 1, 1.500000000e2"), "{cload}");
         assert!(!cload.contains("2, 1,"), "{cload}");
-        assert_eq!(cload.lines().filter(|line| line.contains(", 1,")).count(), 2);
+        assert_eq!(
+            cload.lines().filter(|line| line.contains(", 1,")).count(),
+            2
+        );
     }
 
     #[test]
@@ -1620,7 +1806,11 @@ mod tests {
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("zero"));
         assert!(result.warnings[0].contains("positive load"));
-        assert!(result.summary.contains("did not produce a usable stress result"));
+        assert!(
+            result
+                .summary
+                .contains("did not produce a usable stress result")
+        );
     }
 
     #[tokio::test]
@@ -1657,6 +1847,87 @@ mod tests {
         assert!(result.summary.contains("gmsh and ccx"));
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("DAWN_CAD_CCX_BIN"));
+    }
+
+    #[test]
+    fn gmsh_geo_script_enables_conformal_boolean_fragments() {
+        let script = build_gmsh_geo_script("model.step");
+        assert_eq!(
+            script,
+            "SetFactory(\"OpenCASCADE\");\nv() = ShapeFromFile(\"model.step\");\nIf (#v() > 1)\n  BooleanFragments{ Volume{:}; Delete; }{}\nEndIf\nCoherence;\n"
+        );
+        assert!(script.contains("BooleanFragments{ Volume{:}; Delete; }{}"));
+        assert!(script.contains("Coherence;"));
+        assert!(std::panic::catch_unwind(|| build_gmsh_geo_script("bad\"name.step")).is_err());
+        assert!(std::panic::catch_unwind(|| build_gmsh_geo_script("bad\nname.step")).is_err());
+        assert!(std::panic::catch_unwind(|| build_gmsh_geo_script("../model.step")).is_err());
+        let log = "Info    : 3D Meshing 2 volumes with 1 connected component\n";
+        assert_eq!(gmsh_volume_count(log), Some(2));
+        assert_eq!(
+            gmsh_volume_count("Info    : 3D Meshing 1 volume with 1 connected component"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn connectivity_check_accepts_connected_mesh_and_rejects_air_gap() {
+        let connected = "\
+*NODE
+1, 0, 0, 0
+2, 10, 0, 0
+3, 10, 10, 0
+4, 0, 10, 0
+5, 0, 0, 10
+6, 10, 0, 10
+7, 10, 10, 10
+8, 0, 10, 10
+*ELEMENT, type=C3D4, ELSET=lower
+1, 1, 2, 3, 4
+*ELEMENT, type=C3D4, ELSET=upper
+2, 5, 1, 2, 3
+*END
+";
+        let blocks = parse_gmsh_inp_elements(connected);
+        assert_eq!(verify_load_path_connected(&blocks, &[4], &[5]), Ok(1));
+
+        let gap_blocks = parse_gmsh_inp_elements(MESH);
+        let error = verify_load_path_connected(&gap_blocks, &[1], &[5]).unwrap_err();
+        assert_eq!(
+            error,
+            "the loaded face is not structurally connected to the fixed face; ensure mating parts touch cleanly with no air gap"
+        );
+        assert_eq!(
+            verify_load_path_connected(&gap_blocks, &[1], &[4, 5]),
+            Ok(2)
+        );
+
+        let with_detached = "\
+*NODE
+1, 0, 0, 0
+2, 10, 0, 0
+3, 10, 10, 0
+4, 0, 10, 0
+5, 0, 0, 10
+6, 10, 0, 10
+7, 10, 10, 10
+8, 0, 10, 10
+9, 50, 0, 0
+10, 60, 0, 0
+11, 60, 10, 0
+12, 50, 10, 0
+*ELEMENT, type=C3D4, ELSET=lower
+1, 1, 2, 3, 4
+*ELEMENT, type=C3D4, ELSET=upper
+2, 5, 1, 2, 3
+*ELEMENT, type=C3D10, ELSET=detached
+3, 9, 10, 11, 12, 9, 10, 11, 12, 9, 10
+*END
+";
+        let blocks = parse_gmsh_inp_elements(with_detached);
+        assert_eq!(verify_load_path_connected(&blocks, &[4], &[5, 9]), Ok(2));
+        let reachable = reachable_nodes_from_fixed(&blocks, &[4]);
+        assert!(reachable.contains(&5));
+        assert!(!reachable.contains(&9));
     }
 
     #[test]

@@ -9,7 +9,7 @@
 
 import { create } from 'zustand';
 
-import type { ReferenceStepContext } from '../api/types';
+import type { AnalysisFeedbackContext, ReferenceStepContext } from '../api/types';
 import { isCadProviderId } from '../lib/ids';
 import { isLocalProviderId } from '../lib/providerNames';
 
@@ -25,6 +25,10 @@ export interface RoutingState {
   parts: string[];
   /** Attached reference STEP context, keyed by conversation. */
   referenceSteps: Record<string, ReferenceStepContext>;
+  /** Attached measured FEA feedback context, keyed by conversation. */
+  analysisContexts: Record<string, AnalysisFeedbackContext>;
+  /** Opt-in Concept mode per conversation; absent means strict mode (off). */
+  conceptModes: Record<string, boolean>;
   setParts(parts: string[]): void;
   setProvider(providerId: string | null): void;
   setModel(modelId: string | null): void;
@@ -36,6 +40,10 @@ export interface RoutingState {
   setFocus(focus: string | null): void;
   setReferenceStep(conversationId: string, step: ReferenceStepContext): void;
   clearReferenceStep(conversationId: string): void;
+  setAnalysisContext(conversationId: string, ctx: AnalysisFeedbackContext): void;
+  clearAnalysisContext(conversationId: string): void;
+  setConceptMode(conversationId: string, enabled: boolean): void;
+  toggleConceptMode(conversationId: string): void;
   clearEdit(): void;
   reset(): void;
 }
@@ -49,6 +57,8 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   focus: null,
   parts: [],
   referenceSteps: {},
+  analysisContexts: {},
+  conceptModes: {},
   setParts: (parts) => set({ parts }),
 
   setProvider: (providerId) => {
@@ -95,6 +105,41 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       return { referenceSteps };
     }),
 
+  setAnalysisContext: (conversationId, ctx) =>
+    set((state) => ({
+      analysisContexts: { ...state.analysisContexts, [conversationId]: ctx },
+    })),
+
+  clearAnalysisContext: (conversationId) =>
+    set((state) => {
+      if (!(conversationId in state.analysisContexts)) return {};
+      const analysisContexts = { ...state.analysisContexts };
+      delete analysisContexts[conversationId];
+      return { analysisContexts };
+    }),
+
+  setConceptMode: (conversationId, enabled) =>
+    set((state) => {
+      if (enabled) {
+        if (state.conceptModes[conversationId]) return {};
+        return { conceptModes: { ...state.conceptModes, [conversationId]: true } };
+      }
+      if (!(conversationId in state.conceptModes)) return {};
+      const conceptModes = { ...state.conceptModes };
+      delete conceptModes[conversationId];
+      return { conceptModes };
+    }),
+
+  toggleConceptMode: (conversationId) =>
+    set((state) => {
+      if (state.conceptModes[conversationId]) {
+        const conceptModes = { ...state.conceptModes };
+        delete conceptModes[conversationId];
+        return { conceptModes };
+      }
+      return { conceptModes: { ...state.conceptModes, [conversationId]: true } };
+    }),
+
   clearEdit: () => set({ baseDesignId: null, focus: null, parts: [] }),
 
   reset: () =>
@@ -107,6 +152,8 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       focus: null,
       parts: [],
       referenceSteps: {},
+      analysisContexts: {},
+      conceptModes: {},
     }),
 }));
 

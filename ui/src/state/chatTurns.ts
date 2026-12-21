@@ -21,7 +21,7 @@ import { sendChat } from '../api/chat';
 import type { ChatStageEvent } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
-import type { ChatHistoryMessage, ChatRequest, DesignResult, ReferenceStepContext } from '../api/types';
+import type { AnalysisFeedbackContext, ChatHistoryMessage, ChatRequest, DesignResult, ReferenceStepContext } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
   MAX_HISTORY_MESSAGES,
@@ -49,6 +49,10 @@ export interface TurnRequestContext {
   allowRemote: boolean;
   /** Per-conversation attached reference STEP context, when present. */
   referenceStep?: ReferenceStepContext | null | undefined;
+  /** Per-conversation measured FEA feedback context, when present. */
+  analysisContext?: AnalysisFeedbackContext | null | undefined;
+  /** Opt-in Concept mode for this turn; omitted when off. */
+  conceptMode?: boolean | undefined;
 }
 
 export interface TurnFailureRecord extends TurnFailure {
@@ -164,6 +168,8 @@ function buildContext(conversationId: string): TurnRequestContext | null {
     parts: routing.parts,
     allowRemote,
     referenceStep: routing.referenceSteps[conversationId] ?? null,
+    analysisContext: useRouting.getState().analysisContexts[conversationId] ?? null,
+    conceptMode: Boolean(routing.conceptModes[conversationId]),
   };
 }
 
@@ -335,6 +341,8 @@ function requestFrom(
       ? context.referenceStep
       : (useRouting.getState().referenceSteps[conversationId] ?? null);
   if (referenceStep) request.reference_step = referenceStep;
+  if (context.analysisContext) request.analysis_context = context.analysisContext;
+  if (context.conceptMode) request.concept_mode = true;
   const reasoning = usePreferences.getState().reasoningEffort;
   if (reasoning !== 'auto') request.reasoning = reasoning;
   // OpenCode routes and prompt-caches by a stable per-conversation session.
