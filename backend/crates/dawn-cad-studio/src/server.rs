@@ -1706,6 +1706,99 @@ async fn workspace_action(
             )
             .await;
     }
+    if matches!(
+        action,
+        "freeze_part" | "unfreeze_part" | "set_part_material" | "add_mate" | "remove_mate"
+    ) {
+        let part_name = || {
+            map.get("part")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        };
+        match action {
+            "freeze_part" => {
+                let part = part_name().ok_or_else(invalid)?;
+                return state.workspaces.freeze_part(id, expected, part).await;
+            }
+            "unfreeze_part" => {
+                let part = part_name().ok_or_else(invalid)?;
+                return state.workspaces.unfreeze_part(id, expected, part).await;
+            }
+            "set_part_material" => {
+                let part = part_name().ok_or_else(invalid)?;
+                let material = match map.get("material") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(value)) => {
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed.to_owned())
+                        }
+                    }
+                    Some(_) => return Err(invalid()),
+                };
+                return state
+                    .workspaces
+                    .set_part_material(id, expected, part, material)
+                    .await;
+            }
+            "add_mate" => {
+                let mate = map
+                    .get("mate")
+                    .and_then(Value::as_object)
+                    .ok_or_else(invalid)?;
+                let kind_text = mate
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .ok_or_else(invalid)?;
+                let kind: crate::bom::MateKind =
+                    serde_json::from_value(Value::String(kind_text.to_owned()))
+                        .map_err(|_| invalid())?;
+                let required = |key: &str| -> Result<String, FlatError> {
+                    mate.get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(invalid)
+                };
+                let offset_mm = match mate.get("offset_mm") {
+                    None | Some(Value::Null) => 0.0,
+                    Some(value) => value
+                        .as_f64()
+                        .filter(|offset| offset.is_finite())
+                        .ok_or_else(invalid)?,
+                };
+                let constraint = crate::bom::MateConstraint {
+                    id: mate
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_default(),
+                    kind,
+                    part_a: required("part_a")?,
+                    datum_a: required("datum_a")?,
+                    part_b: required("part_b")?,
+                    datum_b: required("datum_b")?,
+                    offset_mm,
+                    status: "unresolved".to_owned(),
+                    detail: None,
+                };
+                return state.workspaces.add_mate(id, expected, constraint).await;
+            }
+            "remove_mate" => {
+                let mate_id = map
+                    .get("mate_id")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(invalid)?;
+                return state.workspaces.remove_mate(id, expected, mate_id).await;
+            }
+            _ => {}
+        }
+    }
     if !matches!(action, "propose" | "edit_feature" | "chat") {
         return Err(invalid());
     }

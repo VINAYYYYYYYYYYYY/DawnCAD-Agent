@@ -15,6 +15,49 @@ export interface WorkspaceModel {
   design_id: string | null;
   features: { id: string; name: string; features: WorkspaceFeature[] }[];
 }
+export type PartStatus = 'planned' | 'drafting' | 'review' | 'frozen' | 'stale';
+
+export interface InterfaceDatum {
+  id: string;
+  name: string;
+  kind: string;
+  origin_mm: [number, number, number];
+  axis?: [number, number, number] | undefined;
+  diameter_mm?: number | undefined;
+}
+
+export interface BomPart {
+  name: string;
+  material?: string | undefined;
+  status: PartStatus;
+  design_id?: string | undefined;
+  spec_summary?: string | undefined;
+  volume_mm3?: number | undefined;
+  mass_g?: number | undefined;
+  interfaces: InterfaceDatum[];
+  stale_reason?: string | undefined;
+}
+
+export type MateKind = 'coaxial' | 'coincident' | 'bolt_align' | 'clearance';
+
+export interface MateConstraint {
+  id: string;
+  kind: MateKind;
+  part_a: string;
+  datum_a: string;
+  part_b: string;
+  datum_b: string;
+  offset_mm: number;
+  status: 'resolved' | 'clash' | 'unresolved';
+  detail?: string | undefined;
+}
+
+export interface AssemblyBom {
+  parts: BomPart[];
+  mates: MateConstraint[];
+  active_part?: string | undefined;
+}
+
 export interface WorkspaceSnapshot {
   id: string;
   revision: number;
@@ -23,6 +66,7 @@ export interface WorkspaceSnapshot {
   proposal: null | { id: string; base_revision: number; status: string; model: WorkspaceModel };
   can_undo: boolean;
   can_redo: boolean;
+  bom?: AssemblyBom | null | undefined;
 }
 function path(id: string): string {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw new Error('Invalid workspace identifier.');
@@ -78,4 +122,29 @@ export function editWorkspaceFeature(snapshot: WorkspaceSnapshot, provider: stri
       return { workspace: parseWorkspace(result.workspace), preview: parseDesignResult(result.preview) };
     },
   });
+}
+
+export type MateInput = Pick<MateConstraint, 'kind' | 'part_a' | 'datum_a' | 'part_b' | 'datum_b'> & {
+  offset_mm?: number | undefined;
+};
+
+function bomAction(snapshot: WorkspaceSnapshot, body: Record<string, unknown>): Promise<WorkspaceSnapshot> {
+  return apiRequest(path(snapshot.id), { method: 'POST', timeoutMs: BUDGETS.catalog,
+    body: { ...body, expected_revision: snapshot.revision }, parse: parseWorkspace });
+}
+
+export function freezeWorkspacePart(snapshot: WorkspaceSnapshot, part: string): Promise<WorkspaceSnapshot> {
+  return bomAction(snapshot, { action: 'freeze_part', part });
+}
+export function unfreezeWorkspacePart(snapshot: WorkspaceSnapshot, part: string): Promise<WorkspaceSnapshot> {
+  return bomAction(snapshot, { action: 'unfreeze_part', part });
+}
+export function setWorkspacePartMaterial(snapshot: WorkspaceSnapshot, part: string, material: string | null): Promise<WorkspaceSnapshot> {
+  return bomAction(snapshot, { action: 'set_part_material', part, material });
+}
+export function addWorkspaceMate(snapshot: WorkspaceSnapshot, mate: MateInput): Promise<WorkspaceSnapshot> {
+  return bomAction(snapshot, { action: 'add_mate', mate });
+}
+export function removeWorkspaceMate(snapshot: WorkspaceSnapshot, mateId: string): Promise<WorkspaceSnapshot> {
+  return bomAction(snapshot, { action: 'remove_mate', mate_id: mateId });
 }

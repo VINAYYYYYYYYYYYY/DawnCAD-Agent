@@ -74,6 +74,8 @@ pub struct Workspace {
     cursor: usize,
     pub proposal: Option<Proposal>,
     history: Vec<Value>,
+    #[serde(default)]
+    pub bom: Option<crate::bom::AssemblyBom>,
 }
 
 impl Workspace {
@@ -87,6 +89,7 @@ impl Workspace {
             cursor: 0,
             proposal: None,
             history: vec![],
+            bom: None,
         }
     }
 
@@ -97,10 +100,11 @@ impl Workspace {
     pub fn snapshot(&self) -> Value {
         json!({"id": self.id, "revision": self.revision, "units": self.units,
             "model": self.model(), "proposal": self.proposal, "history": self.history,
+            "bom": self.bom,
             "can_undo": self.cursor > 0, "can_redo": self.cursor + 1 < self.states.len(),
             "capabilities": {"proposal_preview": true, "approve_reject": true,
                 "undo_redo": true, "feature_parameters": true, "feature_tree": true,
-                "assemblies_and_mates": false, "sketch_constraint_solver": false,
+                "assemblies_and_mates": true, "sketch_constraint_solver": false,
                 "feature_suppression": false, "feature_reorder": false}})
     }
 
@@ -248,8 +252,103 @@ impl WorkspaceStore {
             checks: design.get("checks").cloned().unwrap_or(json!([])),
             warnings: design.get("warnings").cloned().unwrap_or(json!([])),
         });
+        crate::bom::sync_bom_from_script(
+            state.bom.get_or_insert_with(Default::default),
+            script,
+            design,
+        );
         self.save(&state)?;
         Ok(state.snapshot())
+    }
+
+    async fn mutate_bom<F>(
+        &self,
+        id: &str,
+        revision: u64,
+        action: &str,
+        mutate: F,
+    ) -> Result<Value, FlatError>
+    where
+        F: FnOnce(&mut crate::bom::AssemblyBom) -> Result<(), String>,
+    {
+        let _guard = self.gate.lock().await;
+        let mut state = self.load(id)?;
+        state.check_revision(revision)?;
+        {
+            let bom = state.bom.get_or_insert_with(Default::default);
+            mutate(bom).map_err(|detail| {
+                FlatError::new(
+                    422,
+                    "invalid_bom_action",
+                    "the bill of materials action was refused; the workspace was not changed",
+                    vec![detail],
+                )
+            })?;
+        }
+        state.record(action)?;
+        self.save(&state)?;
+        Ok(state.snapshot())
+    }
+
+    pub async fn freeze_part(
+        &self,
+        id: &str,
+        revision: u64,
+        part: &str,
+    ) -> Result<Value, FlatError> {
+        self.mutate_bom(id, revision, "freeze_part", |bom| {
+            crate::bom::freeze_part(bom, part)
+        })
+        .await
+    }
+
+    pub async fn unfreeze_part(
+        &self,
+        id: &str,
+        revision: u64,
+        part: &str,
+    ) -> Result<Value, FlatError> {
+        self.mutate_bom(id, revision, "unfreeze_part", |bom| {
+            crate::bom::unfreeze_part(bom, part)
+        })
+        .await
+    }
+
+    pub async fn set_part_material(
+        &self,
+        id: &str,
+        revision: u64,
+        part: &str,
+        material: Option<String>,
+    ) -> Result<Value, FlatError> {
+        self.mutate_bom(id, revision, "set_part_material", |bom| {
+            crate::bom::set_part_material(bom, part, material)
+        })
+        .await
+    }
+
+    pub async fn add_mate(
+        &self,
+        id: &str,
+        revision: u64,
+        mate: crate::bom::MateConstraint,
+    ) -> Result<Value, FlatError> {
+        self.mutate_bom(id, revision, "add_mate", |bom| {
+            crate::bom::add_mate(bom, mate)
+        })
+        .await
+    }
+
+    pub async fn remove_mate(
+        &self,
+        id: &str,
+        revision: u64,
+        mate_id: &str,
+    ) -> Result<Value, FlatError> {
+        self.mutate_bom(id, revision, "remove_mate", |bom| {
+            crate::bom::remove_mate(bom, mate_id)
+        })
+        .await
     }
 
     pub async fn transact(
@@ -479,5 +578,116 @@ mod tests {
             feature_tree(&source).unwrap()[0]["features"][1]["depends_on"],
             json!(["component-0/step-0"])
         );
+    }
+
+    #[test]
+    fn legacy_workspace_json_without_bom_reads_cleanly() {
+        let legacy = json!({
+            "schema_version": 1,
+            "id": "part",
+            "revision": 0,
+            "units": "mm",
+            "states": [{"design_id": null, "features": []}],
+            "cursor": 0,
+            "proposal": null,
+            "history": []
+        });
+        let state: Workspace = serde_json::from_value(legacy).unwrap();
+        assert!(state.bom.is_none());
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot["bom"], Value::Null);
+        assert_eq!(snapshot["capabilities"]["assemblies_and_mates"], true);
+    }
+
+    #[tokio::test]
+    async fn bom_stage_actions_and_persistence_round_trip() {
+        use crate::bom::{MateConstraint, MateKind, PartStatus};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+        let script = json!({
+            "summary": "stacked plates",
+            "components": [
+                {
+                    "name": "plate",
+                    "steps": [
+                        {"op": "sketch", "width": 40, "height": 30},
+                        {"op": "extrude", "length": 5}
+                    ]
+                },
+                {
+                    "name": "cover",
+                    "steps": [
+                        {"op": "sketch", "width": 40, "height": 30},
+                        {"op": "extrude", "length": 2}
+                    ]
+                }
+            ],
+            "assembly": [
+                {"op": "place", "component": "plate", "x": 0, "y": 0, "z": 0},
+                {"op": "place", "component": "cover", "x": 0, "y": 0, "z": 5}
+            ]
+        });
+        let staged = store.stage("bom", 0, &design(), &script).await.unwrap();
+        assert_eq!(staged["capabilities"]["assemblies_and_mates"], true);
+        assert_eq!(staged["bom"]["parts"].as_array().unwrap().len(), 2);
+        assert_eq!(staged["bom"]["parts"][0]["name"], "plate");
+        assert_eq!(staged["bom"]["parts"][0]["status"], "planned");
+
+        let snap = store.freeze_part("bom", 0, "plate").await.unwrap();
+        assert_eq!(snap["revision"], 1);
+        assert_eq!(snap["bom"]["parts"][0]["status"], "frozen");
+
+        let snap = store
+            .set_part_material("bom", 1, "plate", Some("6061-T6".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(snap["revision"], 2);
+        assert_eq!(snap["bom"]["parts"][0]["material"], "6061-T6");
+
+        let snap = store
+            .add_mate(
+                "bom",
+                2,
+                MateConstraint {
+                    id: String::new(),
+                    kind: MateKind::Coaxial,
+                    part_a: "plate".to_owned(),
+                    datum_a: "center_axis".to_owned(),
+                    part_b: "cover".to_owned(),
+                    datum_b: "center_axis".to_owned(),
+                    offset_mm: 0.0,
+                    status: String::new(),
+                    detail: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(snap["revision"], 3);
+        assert_eq!(snap["bom"]["mates"][0]["status"], "resolved");
+        let mate_id = snap["bom"]["mates"][0]["id"].as_str().unwrap().to_owned();
+
+        let snap = store.unfreeze_part("bom", 3, "plate").await.unwrap();
+        assert_eq!(snap["revision"], 4);
+        assert_eq!(snap["bom"]["parts"][0]["status"], "review");
+        assert_eq!(snap["bom"]["parts"][1]["status"], "stale");
+        assert_eq!(
+            snap["bom"]["parts"][1]["stale_reason"],
+            "Mated part 'plate' was unfrozen for revision"
+        );
+
+        let snap = store.remove_mate("bom", 4, &mate_id).await.unwrap();
+        assert_eq!(snap["revision"], 5);
+        assert!(snap["bom"]["mates"].as_array().unwrap().is_empty());
+
+        let reloaded = store.read("bom").await.unwrap();
+        let bom = reloaded.bom.as_ref().unwrap();
+        assert_eq!(bom.parts[0].material.as_deref(), Some("6061-T6"));
+        assert_eq!(bom.parts[1].status, PartStatus::Stale);
+        assert_eq!(reloaded.snapshot()["revision"], 5);
+
+        assert!(store.freeze_part("bom", 0, "plate").await.is_err());
+        assert!(store.freeze_part("bom", 5, "ghost").await.is_err());
+        assert_eq!(store.read("bom").await.unwrap().revision, 5);
     }
 }

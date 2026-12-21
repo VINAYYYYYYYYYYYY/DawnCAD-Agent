@@ -11,6 +11,7 @@ import { ArrowUpFromLine, Box, Boxes, ChevronRight, CircleDot, Combine, Move, Pe
 import { Button } from '../shared/Button';
 import { Input } from '../shared/Input';
 import { LazyBoundary } from '../shared/LazyBoundary';
+import { BomPanel } from './BomPanel';
 const View3D = lazy(async () => ({ default: (await import('./View3D')).View3D }));
 import '../../styles/model-tree.css';
 
@@ -94,6 +95,7 @@ export function ModelTree({ design, workspaceId, onRevisePart }: { design: Desig
   const selection = useSelection((s) => s.selection);
   const select = useSelection((s) => s.select);
   const snapshot = useWorkspaces((s) => workspaceId ? s.byId[workspaceId] : undefined);
+  const componentNames = root.children.filter((n) => n.kind === 'component').map((n) => n.label);
   const [values, setValues] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<DesignResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,6 +148,7 @@ export function ModelTree({ design, workspaceId, onRevisePart }: { design: Desig
     setError(null);
   };
   return <div className="model-tree">
+    <BomPanel snapshot={snapshot} designId={design.design_id} components={componentNames} onRevisePart={onRevisePart} />
     <div className="model-tree__search">
       <Search size={14} strokeWidth={1.5} aria-hidden="true" />
       <Input type="search" aria-label="Search model" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search parts and features" />

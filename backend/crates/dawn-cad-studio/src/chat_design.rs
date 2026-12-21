@@ -322,8 +322,7 @@ pub fn design_reply_text(parsed: &ParsedIntent) -> String {
 #[must_use]
 pub fn design_prompt(prompt: &str, schema_text: &str) -> String {
     format!(
-        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\nUser request:\n{prompt}",
-        crate::calc::CALC_INSTRUCTION
+        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\nUser request:\n{prompt}"
     )
 }
 
@@ -380,9 +379,8 @@ pub fn design_prompt_with_base(
     match base {
         None => design_prompt(prompt, schema_text),
         Some(base) => format!(
-            "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\n{}\n\nUser request:\n{prompt}",
-            base.section(),
-            crate::calc::CALC_INSTRUCTION
+            "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\nUser request:\n{prompt}",
+            base.section()
         ),
     }
 }
@@ -460,8 +458,7 @@ pub fn repair_prompt_with_base(
     let base_section = base_section(base);
     let previous_section = previous_design_json_section(previous);
     format!(
-        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}\n\n{}\n\n{base_section}{previous_section}\n\nYour previous reply could not be validated as a DesignIntent: {error}{schema_section}\n\nReturn exactly one fenced ```json block containing a corrected DesignIntent for the same request. Keep every value the user stated and do not invent a value the user did not state. If a required value is missing, reply in prose with the missing values instead.\n\nUser request:\n{prompt}",
-        crate::calc::CALC_INSTRUCTION
+        "{DESIGN_INTENT_INSTRUCTION}\n\nDesignIntent JSON Schema:\n{schema_text}{base_section}{previous_section}\n\nYour previous reply could not be validated as a DesignIntent: {error}{schema_section}\n\nReturn exactly one fenced ```json block containing a corrected DesignIntent for the same request. Keep every value the user stated and do not invent a value the user did not state. If a required value is missing, reply in prose with the missing values instead.\n\nUser request:\n{prompt}"
     )
 }
 
@@ -1971,6 +1968,21 @@ impl CallPurpose {
 /// # Errors
 ///
 /// Returns the provider or backend failure that stopped the turn.
+fn insert_section_before_request(prompt: &str, section: &str) -> String {
+    let split_at = [
+        "\n\nCURRENT DESIGN:\n",
+        "\n\nCONVERSATION HISTORY",
+        crate::context::REQUEST_MARKER,
+    ]
+    .iter()
+    .filter_map(|marker| prompt.rfind(marker))
+    .min();
+    match split_at {
+        Some(at) => format!("{}\n\n{}{}", &prompt[..at], section, &prompt[at..]),
+        None => format!("{prompt}\n\n{section}"),
+    }
+}
+
 pub async fn remote_design_turn_with_history<F, Fut>(
     backend: &dyn GeometryBackend,
     prompt: &str,
@@ -1999,12 +2011,11 @@ where
         .collect();
     texts.push(prompt);
     if let Some(reference) = assembly::mechanism_reference(&texts) {
-        first_prompt = format!("{first_prompt}\n\n{reference}");
+        first_prompt = insert_section_before_request(&first_prompt, &reference);
     }
-    first_prompt = format!(
-        "{first_prompt}\n\n{}",
-        crate::clarification::VISUAL_KEY_INSTRUCTION
-    );
+    first_prompt = insert_section_before_request(&first_prompt, crate::calc::CALC_INSTRUCTION);
+    first_prompt =
+        insert_section_before_request(&first_prompt, crate::clarification::VISUAL_KEY_INSTRUCTION);
     let first = call(first_prompt.clone(), CallPurpose::Design)
         .await
         .map_err(DesignTurnError::Provider)?;
