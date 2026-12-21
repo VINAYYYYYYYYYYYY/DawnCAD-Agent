@@ -195,7 +195,14 @@ impl WorkspaceStore {
         {
             return Err(storage_error());
         }
-        if state.model().bom.is_none() {
+        let pending_proposal_owns_bom = state
+            .proposal
+            .as_ref()
+            .is_some_and(|proposal| proposal.status == "pending" && proposal.bom.is_some());
+        if state.model().bom.is_none()
+            && !pending_proposal_owns_bom
+            && state.model().design_id.is_some()
+        {
             if let Some(legacy_bom) = state.bom.clone() {
                 state.states[state.cursor].bom = Some(legacy_bom);
             }
@@ -901,5 +908,44 @@ mod tests {
             PartStatus::Planned
         );
         assert_eq!(loaded.snapshot()["bom"]["parts"][0]["name"], "plate");
+    }
+
+    #[tokio::test]
+    async fn first_proposal_reject_and_undo_to_empty_leave_bom_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(dir.path());
+
+        // Rejecting the very first staged proposal must leave the empty workspace BOM null.
+        let staged = store.stage("fresh", 0, &design(), &script()).await.unwrap();
+        let first_pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        let rejected = store
+            .transact("fresh", 0, "reject", Some(&first_pid))
+            .await
+            .unwrap();
+        assert!(rejected["model"]["design_id"].is_null());
+        assert!(rejected["bom"].is_null(), "rejected first proposal leaked BOM: {rejected}");
+        assert!(store.read("fresh").await.unwrap().model().bom.is_none());
+
+        // Approving a first proposal and undoing back to cursor 0 must also clear the BOM.
+        let rev_after_reject = rejected["revision"].as_u64().unwrap();
+        let staged = store
+            .stage("fresh", rev_after_reject, &design(), &script())
+            .await
+            .unwrap();
+        let second_pid = staged["proposal"]["id"].as_str().unwrap().to_owned();
+        let approved = store
+            .transact("fresh", rev_after_reject, "approve", Some(&second_pid))
+            .await
+            .unwrap();
+        assert_eq!(approved["bom"]["parts"].as_array().unwrap().len(), 1);
+
+        let rev_after_approve = approved["revision"].as_u64().unwrap();
+        let undone = store
+            .transact("fresh", rev_after_approve, "undo", None)
+            .await
+            .unwrap();
+        assert!(undone["model"]["design_id"].is_null());
+        assert!(undone["bom"].is_null(), "undo back to empty workspace leaked BOM: {undone}");
+        assert!(store.read("fresh").await.unwrap().model().bom.is_none());
     }
 }
