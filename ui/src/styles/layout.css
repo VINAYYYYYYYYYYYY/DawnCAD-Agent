@@ -740,29 +740,30 @@
 .banner {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--banner-height);
-  padding: var(--space-2) var(--space-6);
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-5);
   border-bottom: 1px solid var(--divider);
   background: var(--surface-content);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   flex: none;
 }
 
 .banner[data-tone='warning'] {
-  background: var(--warning-tint);
-  border-bottom-color: var(--border-warning);
+  background: color-mix(in srgb, var(--warning) 5%, var(--surface-content));
+  border-bottom-color: color-mix(in srgb, var(--warning) 26%, var(--divider));
 }
 
 .banner[data-tone='error'] {
-  background: var(--danger-tint);
-  border-bottom-color: var(--border-danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface-content));
+  border-bottom-color: color-mix(in srgb, var(--danger) 28%, var(--divider));
 }
 
 .banner[data-tone='info'] {
-  background: var(--info-tint);
-  border-bottom-color: color-mix(in srgb, var(--info) 35%, transparent);
+  background: var(--surface-content);
+  border-bottom-color: var(--divider);
 }
 
 .banner__icon {
@@ -778,7 +779,7 @@
 }
 
 .banner[data-tone='info'] .banner__icon {
-  color: var(--info);
+  color: var(--text-muted);
 }
 
 .banner__message {
@@ -794,12 +795,33 @@
   flex: none;
 }
 
+.banner__actions .btn {
+  height: 24px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: transparent;
+  border: 1px solid var(--border-quiet);
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.banner__actions .btn:hover:not(:disabled) {
+  background: var(--accent-tint);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border-quiet));
+  color: var(--text-primary);
+}
+
 .banner-more {
   display: flex;
   justify-content: flex-end;
   padding: var(--space-1) var(--space-6);
   border-bottom: 1px solid var(--divider);
-  background: var(--surface-result-header);
+  background: var(--surface-content);
 }
 
 .banner-more__button {
