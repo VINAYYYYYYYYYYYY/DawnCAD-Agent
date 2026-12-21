@@ -38,7 +38,10 @@ import type {
   ImportResponse,
   PreviewResponse,
   PrimitiveRequest,
+  SilhouetteContext,
+  SketchPlane,
 } from './api/types';
+import { rescaleSilhouette, traceImageFile } from './lib/silhouetteTracer';
 import { downloadBytes, downloadText, extensionForKind, sanitizeFilename } from './lib/download';
 import {
   expectedArtifactDigest,
@@ -230,8 +233,11 @@ export default function App() {
   const [referenceStepError, setReferenceStepError] = useState<string | null>(null);
   const [attachingDatasheet, setAttachingDatasheet] = useState(false);
   const [datasheetError, setDatasheetError] = useState<string | null>(null);
+  const [attachingSilhouette, setAttachingSilhouette] = useState(false);
+  const [silhouetteError, setSilhouetteError] = useState<string | null>(null);
   const attachRequestToken = useRef(0);
   const attachDatasheetToken = useRef(0);
+  const attachSilhouetteToken = useRef(0);
   const [primitiveHandoff, setPrimitiveHandoff] = useState<{
     kind: 'box' | 'cylinder' | 'sphere';
     parameters: Record<string, number>;
@@ -344,6 +350,9 @@ export default function App() {
   const datasheet = useRouting((state) =>
     activeId ? (state.datasheets[activeId] ?? null) : null,
   );
+  const silhouette = useRouting((state) =>
+    activeId ? (state.silhouettes[activeId] ?? null) : null,
+  );
   const clearAnalysisContext = useRouting((state) => state.clearAnalysisContext);
   const conceptMode = useRouting((state) =>
     activeId ? Boolean(state.conceptModes[activeId]) : false,
@@ -360,6 +369,12 @@ export default function App() {
     attachDatasheetToken.current += 1;
     setAttachingDatasheet(false);
     setDatasheetError(null);
+  }, [activeId]);
+
+  useEffect(() => {
+    attachSilhouetteToken.current += 1;
+    setAttachingSilhouette(false);
+    setSilhouetteError(null);
   }, [activeId]);
 
   const activeTurnConversationId = useChatTurns((state) => state.activeConversationId);
@@ -1113,6 +1128,63 @@ export default function App() {
     if (conversationId) useRouting.getState().clearDatasheet(conversationId);
   };
 
+  const attachSilhouette = async (file: File): Promise<void> => {
+    const targetConversationId = useConversations.getState().activeId;
+    if (!targetConversationId) return;
+    const token = attachSilhouetteToken.current + 1;
+    attachSilhouetteToken.current = token;
+    setAttachingSilhouette(true);
+    setSilhouetteError(null);
+    try {
+      const result = await traceImageFile(file, {
+        filename: file.name,
+        plane: 'XZ',
+        targetWidthMm: 100,
+      });
+      if (attachSilhouetteToken.current !== token) return;
+      if (useConversations.getState().activeId !== targetConversationId) return;
+      useRouting.getState().setSilhouette(targetConversationId, result);
+    } catch (error) {
+      if (attachSilhouetteToken.current !== token) return;
+      setSilhouetteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (attachSilhouetteToken.current === token) setAttachingSilhouette(false);
+    }
+  };
+
+  const clearSilhouette = (): void => {
+    attachSilhouetteToken.current += 1;
+    setAttachingSilhouette(false);
+    setSilhouetteError(null);
+    const conversationId = useConversations.getState().activeId;
+    if (conversationId) useRouting.getState().clearSilhouette(conversationId);
+  };
+
+  const setSilhouetteContext = (next: SilhouetteContext): void => {
+    const conversationId = useConversations.getState().activeId;
+    if (!conversationId) return;
+    setSilhouetteError(null);
+    useRouting.getState().setSilhouette(conversationId, next);
+  };
+
+  const rescaleSilhouetteWidth = (widthMm: number): void => {
+    const conversationId = useConversations.getState().activeId;
+    if (!conversationId) return;
+    const current = useRouting.getState().silhouettes[conversationId];
+    if (!current) return;
+    useRouting.getState().setSilhouette(conversationId, rescaleSilhouette(current, widthMm));
+  };
+
+  const changeSilhouettePlane = (plane: SketchPlane): void => {
+    const conversationId = useConversations.getState().activeId;
+    if (!conversationId) return;
+    const current = useRouting.getState().silhouettes[conversationId];
+    if (!current) return;
+    useRouting
+      .getState()
+      .setSilhouette(conversationId, rescaleSilhouette(current, current.width_mm, plane));
+  };
+
   const dispatchTurn = (conversationId: string): void => {
     void useChatTurns.getState().sendTurn(conversationId);
   };
@@ -1660,6 +1732,14 @@ export default function App() {
     datasheetError,
     onAttachDatasheet: (file) => void attachDatasheet(file),
     onClearDatasheet: clearDatasheet,
+    silhouette,
+    attachingSilhouette,
+    silhouetteError,
+    onAttachSilhouette: (file) => void attachSilhouette(file),
+    onClearSilhouette: clearSilhouette,
+    onSetSilhouette: setSilhouetteContext,
+    onRescaleSilhouette: rescaleSilhouetteWidth,
+    onChangeSilhouettePlane: changeSilhouettePlane,
     analysisContext,
     onClearAnalysisContext: () => {
       if (activeId) clearAnalysisContext(activeId);

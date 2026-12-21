@@ -1,8 +1,32 @@
-import { ArrowUp, Box, Check, Compass, FileText, Info, Paperclip, Square, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Box,
+  Check,
+  Compass,
+  FileText,
+  Image as ImageIcon,
+  Info,
+  Paperclip,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
-import type { AnalysisFeedbackContext, DatasheetContext, ReferenceStepContext } from '../../api/types';
+import type {
+  AnalysisFeedbackContext,
+  DatasheetContext,
+  ReferenceStepContext,
+  SilhouetteContext,
+  SketchPlane,
+} from '../../api/types';
+import {
+  fetchReferenceImageBlob,
+  searchReferenceImages,
+} from '../../api/referenceImages';
+import type { ReferenceImageRecord } from '../../api/referenceImages';
+import { traceImageFile } from '../../lib/silhouetteTracer';
 import { formatCount } from '../../lib/format';
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
@@ -19,6 +43,28 @@ const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\t]/;
 
 export function focusHasControlCharacters(value: string): boolean {
   return CONTROL_CHARACTERS.test(value);
+}
+
+function formatWidthInput(value: number): string {
+  if (!Number.isFinite(value)) return '100';
+  return String(Math.round(value * 100) / 100);
+}
+
+function referenceImageExtension(contentType: string): string {
+  const type = contentType.toLowerCase();
+  if (type.includes('png')) return '.png';
+  if (type.includes('webp')) return '.webp';
+  if (type.includes('svg')) return '.svg';
+  return '.jpg';
+}
+
+function referenceImageFilename(title: string, contentType: string): string {
+  const cleaned = title.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const base = (cleaned || 'reference-image').slice(0, 100);
+  const withExtension = /\.(png|jpe?g|webp|svg)$/i.test(base)
+    ? base
+    : `${base}${referenceImageExtension(contentType)}`;
+  return Array.from(withExtension).slice(0, 128).join('');
 }
 
 export interface ComposerReviseState {
@@ -53,6 +99,14 @@ export interface PromptComposerProps extends ComposerProps {
   onClearDatasheet?(): void;
   analysisContext?: AnalysisFeedbackContext | null;
   onClearAnalysisContext?(): void;
+  silhouette?: SilhouetteContext | null;
+  attachingSilhouette?: boolean;
+  silhouetteError?: string | null;
+  onAttachSilhouette?(file: File): void;
+  onClearSilhouette?(): void;
+  onSetSilhouette?(silhouette: SilhouetteContext): void;
+  onRescaleSilhouette?(widthMm: number): void;
+  onChangeSilhouettePlane?(plane: SketchPlane): void;
   /** Opt-in Concept mode; off by default so Strict Engineering Mode stays default. */
   conceptMode?: boolean;
   onToggleConceptMode?(): void;
@@ -110,12 +164,21 @@ export function PromptComposer({
   onClearDatasheet,
   analysisContext = null,
   onClearAnalysisContext,
+  silhouette = null,
+  attachingSilhouette = false,
+  silhouetteError = null,
+  onAttachSilhouette,
+  onClearSilhouette,
+  onSetSilhouette,
+  onRescaleSilhouette,
+  onChangeSilhouettePlane,
   conceptMode = false,
   onToggleConceptMode,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const stepInputRef = useRef<HTMLInputElement>(null);
   const datasheetInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   // Where the arrows are in the prompt history, and the draft to come back to.
   const recall = useRef<{ index: number; saved: string } | null>(null);
   const showRecalled = (text: string) => {
@@ -130,6 +193,21 @@ export function PromptComposer({
   const counterId = useId();
   const focusId = useId();
   const [focusError, setFocusError] = useState<string | null>(null);
+
+  const [silhouetteWidthText, setSilhouetteWidthText] = useState(() =>
+    formatWidthInput(silhouette?.width_mm ?? 100),
+  );
+  const [refOpen, setRefOpen] = useState(false);
+  const [refQuery, setRefQuery] = useState('');
+  const [refLoading, setRefLoading] = useState(false);
+  const [refTracingUrl, setRefTracingUrl] = useState<string | null>(null);
+  const [refError, setRefError] = useState<string | null>(null);
+  const [refOffline, setRefOffline] = useState(false);
+  const [refSearched, setRefSearched] = useState(false);
+  const [refImages, setRefImages] = useState<ReferenceImageRecord[]>([]);
+  const [refThumbs, setRefThumbs] = useState<Record<string, string>>({});
+  const refAbortRef = useRef<AbortController | null>(null);
+  const refRequestId = useRef(0);
 
   const trimmed = draft.trim();
   const sendShortcut = usePreferences((state) => state.sendShortcut);
@@ -178,6 +256,141 @@ export function PromptComposer({
   useEffect(() => {
     setFocusError(null);
   }, [revise?.designId]);
+
+  useEffect(() => {
+    if (silhouette) setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+  }, [silhouette?.width_mm, silhouette?.filename]);
+
+  useEffect(
+    () => () => {
+      refRequestId.current += 1;
+      refAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  // Load proxied Wikimedia thumbnails as local blob: URLs (CSP forbids direct
+  // foreign img-src requests) and revoke every URL on close/unmount.
+  useEffect(() => {
+    if (!refOpen || refImages.length === 0) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    const created: string[] = [];
+    setRefThumbs({});
+    for (const image of refImages.slice(0, 4)) {
+      void fetchReferenceImageBlob(image.thumb_url, controller.signal)
+        .then((blob) => {
+          if (cancelled) return;
+          if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+          const url = URL.createObjectURL(blob);
+          created.push(url);
+          setRefThumbs((previous) => ({ ...previous, [image.thumb_url]: url }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+      controller.abort();
+      for (const url of created) {
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(url);
+        }
+      }
+    };
+  }, [refOpen, refImages]);
+
+  const closeReferencePanel = (): void => {
+    refRequestId.current += 1;
+    refAbortRef.current?.abort();
+    refAbortRef.current = null;
+    setRefOpen(false);
+    setRefLoading(false);
+    setRefTracingUrl(null);
+    setRefError(null);
+    setRefOffline(false);
+    setRefSearched(false);
+    setRefImages([]);
+    setRefThumbs({});
+    setRefQuery('');
+  };
+
+  const runReferenceSearch = async (rawQuery: string): Promise<void> => {
+    const query = rawQuery.trim();
+    if (query.length === 0) {
+      setRefError('Type a subject to search free Wikimedia reference images.');
+      return;
+    }
+    const requestId = refRequestId.current + 1;
+    refRequestId.current = requestId;
+    refAbortRef.current?.abort();
+    const controller = new AbortController();
+    refAbortRef.current = controller;
+    setRefLoading(true);
+    setRefError(null);
+    setRefOffline(false);
+    setRefSearched(false);
+    setRefTracingUrl(null);
+    setRefImages([]);
+    try {
+      const response = await searchReferenceImages(query, controller.signal);
+      if (refRequestId.current !== requestId) return;
+      setRefImages(response.images.slice(0, 4));
+      setRefOffline(Boolean(response.offline));
+      setRefSearched(true);
+    } catch (error) {
+      if (refRequestId.current !== requestId) return;
+      setRefError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (refRequestId.current === requestId) setRefLoading(false);
+    }
+  };
+
+  const toggleReferencePanel = (): void => {
+    if (refOpen) {
+      closeReferencePanel();
+      return;
+    }
+    refRequestId.current += 1;
+    refAbortRef.current?.abort();
+    refAbortRef.current = null;
+    setRefOpen(true);
+    setRefError(null);
+    setRefOffline(false);
+    setRefSearched(false);
+    setRefTracingUrl(null);
+    setRefImages([]);
+    setRefThumbs({});
+    const promptQuery = draft.trim().slice(0, 256);
+    if (promptQuery.length > 0) {
+      setRefQuery(promptQuery);
+      void runReferenceSearch(promptQuery);
+    } else {
+      setRefQuery('');
+    }
+  };
+
+  const traceReferenceImage = async (image: ReferenceImageRecord): Promise<void> => {
+    if (refTracingUrl !== null) return;
+    const requestId = refRequestId.current;
+    setRefTracingUrl(image.thumb_url);
+    setRefError(null);
+    try {
+      const blob = await fetchReferenceImageBlob(image.thumb_url);
+      if (refRequestId.current !== requestId) return;
+      const traced = await traceImageFile(blob, {
+        filename: referenceImageFilename(image.title, blob.type),
+        plane: silhouette?.plane ?? 'XZ',
+        targetWidthMm: silhouette?.width_mm ?? 100,
+      });
+      if (refRequestId.current !== requestId) return;
+      onSetSilhouette?.(traced);
+      closeReferencePanel();
+    } catch (error) {
+      if (refRequestId.current !== requestId) return;
+      setRefError(error instanceof Error ? error.message : String(error));
+      setRefTracingUrl(null);
+    }
+  };
 
   useEffect(() => {
     const area = textAreaRef.current;
@@ -467,6 +680,84 @@ export function PromptComposer({
           </div>
         ) : null}
 
+        {silhouette ? (
+          <div className="chat-silhouette">
+            <svg
+              className="chat-silhouette__preview"
+              width="40"
+              height="28"
+              viewBox={`0 0 ${Math.max(silhouette.width_mm, 0.01)} ${Math.max(silhouette.height_mm, 0.01)}`}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label={`Traced silhouette preview of ${silhouette.filename}`}
+            >
+              <polygon
+                className="chat-silhouette__polygon"
+                points={silhouette.points
+                  .map(([x, v]) => `${x},${Math.max(silhouette.height_mm - v, 0)}`)
+                  .join(' ')}
+              />
+            </svg>
+            <span className="chat-silhouette__label">Silhouette</span>
+            {' · '}
+            <strong className="chat-silhouette__name">{silhouette.filename}</strong>
+            {' · '}
+            <span className="chat-silhouette__points">{silhouette.points.length} pts</span>
+            <label className="chat-silhouette__width">
+              <input
+                type="number"
+                className="chat-silhouette__width-input"
+                aria-label="Silhouette width in mm"
+                min={0.1}
+                max={5000}
+                step={1}
+                value={silhouetteWidthText}
+                onChange={(event) => {
+                  const raw = event.currentTarget.value;
+                  setSilhouetteWidthText(raw);
+                  if (raw.trim() === '') return;
+                  const nextWidth = Number(raw);
+                  if (Number.isFinite(nextWidth) && nextWidth > 0) {
+                    onRescaleSilhouette?.(nextWidth);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number(silhouetteWidthText);
+                  if (!Number.isFinite(parsed) || parsed <= 0) {
+                    setSilhouetteWidthText(formatWidthInput(silhouette.width_mm));
+                  }
+                }}
+              />
+              <span className="chat-silhouette__unit">mm</span>
+            </label>
+            <select
+              className="chat-silhouette__plane"
+              aria-label="Silhouette plane"
+              value={silhouette.plane}
+              onChange={(event) =>
+                onChangeSilhouettePlane?.(event.currentTarget.value as SketchPlane)
+              }
+            >
+              <option value="XZ">XZ</option>
+              <option value="XY">XY</option>
+              <option value="YZ">YZ</option>
+            </select>
+            <button
+              type="button"
+              className="chat-silhouette__clear"
+              aria-label="Remove traced silhouette"
+              onClick={onClearSilhouette}
+            >
+              <X size={13} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+        {silhouetteError ? (
+          <p className="chat-silhouette__error" role="alert">
+            {silhouetteError}
+          </p>
+        ) : null}
+
         <label className="visually-hidden" htmlFor="composer-input">
           Message Dawn CAD
         </label>
@@ -614,6 +905,41 @@ export function PromptComposer({
                 </button>
               </>
             ) : null}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept=".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml"
+              className="visually-hidden"
+              aria-label="Choose an image file"
+              onChange={(event) => {
+                const input = event.currentTarget;
+                const file = input.files?.[0];
+                if (file) onAttachSilhouette?.(file);
+                input.value = '';
+              }}
+            />
+            <button
+              type="button"
+              className="chat-attach-image"
+              disabled={sending || attachingSilhouette}
+              aria-busy={attachingSilhouette || undefined}
+              title="Trace a blueprint, side view or photo into an exact polygon profile (local, free)"
+              onClick={() => imageInputRef.current?.click()}
+            >
+              <ImageIcon size={13} strokeWidth={1.5} aria-hidden="true" />
+              Attach Image
+            </button>
+            <button
+              type="button"
+              className="chat-attach-find"
+              disabled={sending || refLoading}
+              aria-expanded={refOpen}
+              title="Find a free Wikimedia Commons reference image to trace"
+              onClick={toggleReferencePanel}
+            >
+              <Search size={13} strokeWidth={1.5} aria-hidden="true" />
+              Find Ref
+            </button>
             {onToggleConceptMode ? (
               <button
                 type="button"
@@ -666,6 +992,108 @@ export function PromptComposer({
             )}
           </div>
         </div>
+
+        {refOpen ? (
+          <div className="chat-reference-panel" role="region" aria-label="Wikimedia reference images">
+            <div className="chat-reference-panel__header">
+              <span className="chat-reference-panel__title">Free Wikimedia reference images</span>
+              <button
+                type="button"
+                className="chat-reference-panel__close"
+                aria-label="Close reference images"
+                onClick={closeReferencePanel}
+              >
+                <X size={13} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+            {draft.trim().length === 0 ? (
+              <form
+                className="chat-reference-panel__form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void runReferenceSearch(refQuery);
+                }}
+              >
+                <input
+                  className="chat-reference-panel__query"
+                  type="text"
+                  aria-label="Reference image query"
+                  placeholder="e.g. bicycle side view"
+                  value={refQuery}
+                  onChange={(event) => setRefQuery(event.currentTarget.value)}
+                />
+                <button type="submit" className="chat-reference-panel__search" disabled={refLoading}>
+                  Search
+                </button>
+              </form>
+            ) : null}
+            {refLoading ? (
+              <p className="chat-reference-panel__note" role="status">
+                Searching Wikimedia Commons…
+              </p>
+            ) : null}
+            {refOffline ? (
+              <p className="chat-reference-panel__note" role="status">
+                Reference image search is offline. Connect to the internet to search Wikimedia Commons.
+              </p>
+            ) : null}
+            {refError ? (
+              <p className="chat-reference-panel__error" role="alert">
+                {refError}
+              </p>
+            ) : null}
+            {!refLoading && !refOffline && !refError && refSearched && refImages.length === 0 ? (
+              <p className="chat-reference-panel__note" role="status">
+                No reference images found.
+              </p>
+            ) : null}
+            {refImages.length > 0 ? (
+              <ul className="chat-reference-panel__list">
+                {refImages.map((image) => {
+                  const thumbnail = refThumbs[image.thumb_url];
+                  const tracing = refTracingUrl === image.thumb_url;
+                  return (
+                    <li key={image.thumb_url} className="chat-reference-panel__item">
+                      <button
+                        type="button"
+                        className="chat-reference-result"
+                        disabled={refTracingUrl !== null}
+                        aria-busy={tracing || undefined}
+                        onClick={() => void traceReferenceImage(image)}
+                      >
+                        {thumbnail ? (
+                          <img
+                            className="chat-reference-result__thumb"
+                            src={thumbnail}
+                            alt={image.title}
+                            width={56}
+                            height={40}
+                          />
+                        ) : (
+                          <span
+                            className="chat-reference-result__thumb chat-reference-result__thumb--placeholder"
+                            aria-hidden="true"
+                          >
+                            <ImageIcon size={14} strokeWidth={1.5} />
+                          </span>
+                        )}
+                        <span className="chat-reference-result__body">
+                          <span className="chat-reference-result__title">{image.title}</span>
+                          <span className="chat-reference-result__meta">
+                            {image.width} × {image.height}
+                          </span>
+                        </span>
+                        <span className="chat-reference-result__action">
+                          {tracing ? 'Tracing…' : 'Trace'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
 
         {consentRequired && !consentGranted ? (
           <div className="chat-composer__consent">

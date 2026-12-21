@@ -21,7 +21,7 @@ import { sendChat } from '../api/chat';
 import type { ChatStageEvent } from '../api/chat';
 import { sendWorkspaceChat } from '../api/workspace';
 import { useWorkspaces } from './workspaces';
-import type { AnalysisFeedbackContext, ChatHistoryMessage, ChatRequest, DatasheetContext, DesignResult, ReferenceStepContext } from '../api/types';
+import type { AnalysisFeedbackContext, ChatHistoryMessage, ChatRequest, DatasheetContext, DesignResult, ReferenceStepContext, SilhouetteContext } from '../api/types';
 import type { TurnFailure } from '../components/chat/TurnFailureRow';
 import {
   MAX_HISTORY_MESSAGES,
@@ -53,6 +53,8 @@ export interface TurnRequestContext {
   analysisContext?: AnalysisFeedbackContext | null | undefined;
   /** Per-conversation attached PDF datasheet context, when present. */
   datasheetContext?: DatasheetContext | null | undefined;
+  /** Per-conversation traced 2D silhouette context, when present. */
+  silhouetteContext?: SilhouetteContext | null | undefined;
   /** Opt-in Concept mode for this turn; omitted when off. */
   conceptMode?: boolean | undefined;
 }
@@ -172,6 +174,7 @@ function buildContext(conversationId: string): TurnRequestContext | null {
     referenceStep: routing.referenceSteps[conversationId] ?? null,
     analysisContext: useRouting.getState().analysisContexts[conversationId] ?? null,
     datasheetContext: routing.datasheets[conversationId] ?? null,
+    silhouetteContext: routing.silhouettes[conversationId] ?? null,
     conceptMode: Boolean(routing.conceptModes[conversationId]),
   };
 }
@@ -350,6 +353,11 @@ function requestFrom(
       ? context.datasheetContext
       : (useRouting.getState().datasheets[conversationId] ?? null);
   if (datasheet) request.datasheet_context = datasheet;
+  const silhouette =
+    context.silhouetteContext !== undefined
+      ? context.silhouetteContext
+      : (useRouting.getState().silhouettes[conversationId] ?? null);
+  if (silhouette) request.silhouette_context = silhouette;
   if (context.conceptMode) request.concept_mode = true;
   const reasoning = usePreferences.getState().reasoningEffort;
   if (reasoning !== 'auto') request.reasoning = reasoning;
@@ -652,6 +660,7 @@ export const useChatTurns = create<ChatTurnsState>()((set, get) => ({
       conceptMode: Boolean(liveRouting.conceptModes[conversationId]),
       analysisContext: liveRouting.analysisContexts[conversationId] ?? null,
       datasheetContext: liveRouting.datasheets[conversationId] ?? null,
+      silhouetteContext: liveRouting.silhouettes[conversationId] ?? null,
     };
     // Keep the row when the retry cannot start; dropping it would erase the
     // only visible explanation.

@@ -214,6 +214,8 @@ enum RouteKind {
     Chat,
     Calc,
     Datasheet,
+    ReferenceImages,
+    ReferenceImageProxy,
     Analyze,
     Design,
     Import,
@@ -260,6 +262,8 @@ impl RouteKind {
                 | Self::Preferences
                 | Self::Storage
                 | Self::StoragePrune
+                | Self::ReferenceImages
+                | Self::ReferenceImageProxy
         )
     }
 }
@@ -279,6 +283,8 @@ fn classify(path: &str) -> Option<(RouteKind, Option<String>)> {
         "/api/studio/chat" => RouteKind::Chat,
         "/api/studio/calc" => RouteKind::Calc,
         "/api/studio/datasheet" => RouteKind::Datasheet,
+        "/api/studio/reference-images" => RouteKind::ReferenceImages,
+        "/api/studio/reference-image-proxy" => RouteKind::ReferenceImageProxy,
         "/api/studio/analyze" => RouteKind::Analyze,
         "/api/studio/design" => RouteKind::Design,
         "/api/studio/import" => RouteKind::Import,
@@ -377,6 +383,8 @@ fn allowed_methods(kind: RouteKind) -> &'static [Method] {
         | RouteKind::Manufacturing
         | RouteKind::Artifact
         | RouteKind::StoredDesign
+        | RouteKind::ReferenceImages
+        | RouteKind::ReferenceImageProxy
         | RouteKind::Storage => &[Method::GET],
         RouteKind::Settings | RouteKind::Workspace | RouteKind::OpenDesign => {
             &[Method::GET, Method::POST]
@@ -1360,6 +1368,18 @@ fn percent_decode(path: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+fn query_parameter(query: Option<&str>, name: &str) -> Option<String> {
+    let query = query?;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(&key.replace('+', " "));
+        if key == name {
+            return Some(percent_decode(&value.replace('+', " ")));
+        }
+    }
+    None
+}
+
 fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -1648,6 +1668,8 @@ async fn route(
             .await
         }
         RouteKind::Datasheet => datasheet_route(body, query).await,
+        RouteKind::ReferenceImages => reference_images_route(&state, query).await,
+        RouteKind::ReferenceImageProxy => reference_image_proxy_route(query).await,
         RouteKind::Analyze => {
             with_request(
                 body,
@@ -2993,6 +3015,7 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
             web_reference: web_reference.as_ref(),
             analysis_context: request.analysis_context.as_ref(),
             datasheet_context: request.datasheet_context.as_ref(),
+            silhouette_context: request.silhouette_context.as_ref(),
         };
         let result = chat_design::PROGRESS
             .scope(progress, async {
@@ -3329,6 +3352,101 @@ async fn datasheet_route(body: &[u8], query: Option<&str>) -> OutResponse {
             error.code(),
             error.message(),
             vec![error.detail().to_owned()],
+        )),
+    }
+}
+
+async fn reference_images_route(state: &State, query: Option<&str>) -> OutResponse {
+    let Some(raw_query) = query_parameter(query, "q") else {
+        return sorted(FlatError::new(
+            400,
+            "invalid_query",
+            "the q query parameter is required",
+            vec!["q is required".to_owned()],
+        ));
+    };
+    let query_text = raw_query.trim();
+    if query_text.is_empty() {
+        return sorted(FlatError::new(
+            400,
+            "invalid_query",
+            "the q query parameter is required",
+            Vec::new(),
+        ));
+    }
+    let (environ, stored, _) = match state.environ_and_stored() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!(
+                "unhandled studio failure: {}",
+                error.python_exception_name()
+            );
+            return internal_error();
+        }
+    };
+    let offline =
+        !any_remote_route_available(&environ, &stored) || state.transport_override;
+    if offline {
+        return value_response(serde_json::json!({ "images": [], "offline": true }));
+    }
+    let images = crate::web_reference::lookup_reference_images(query_text).await;
+    value_response(serde_json::json!({ "images": images }))
+}
+
+async fn reference_image_proxy_route(query: Option<&str>) -> OutResponse {
+    let Some(url) = query_parameter(query, "url") else {
+        return sorted(FlatError::new(
+            400,
+            "invalid_image_url",
+            "only https://upload.wikimedia.org/ image URLs are allowed",
+            vec!["url is required".to_owned()],
+        ));
+    };
+    if !crate::web_reference::is_allowed_thumbnail_url(&url) {
+        return sorted(FlatError::new(
+            400,
+            "invalid_image_url",
+            "only https://upload.wikimedia.org/ image URLs are allowed",
+            Vec::new(),
+        ));
+    }
+    match crate::web_reference::fetch_reference_image(&url).await {
+        Ok(image) => OutResponse {
+            status: StatusCode::OK,
+            headers: vec![
+                ("content-type".to_owned(), image.content_type),
+                ("content-length".to_owned(), image.bytes.len().to_string()),
+            ],
+            body: image.bytes,
+            challenge: None,
+            profile: HeaderProfile::Api,
+        },
+        Err(crate::web_reference::ImageFetchError::InvalidUrl) => sorted(FlatError::new(
+            400,
+            "invalid_image_url",
+            "only https://upload.wikimedia.org/ image URLs are allowed",
+            Vec::new(),
+        )),
+        Err(crate::web_reference::ImageFetchError::TooLarge) => sorted(FlatError::new(
+            502,
+            "reference_image_too_large",
+            "the remote reference image exceeds the proxy size limit",
+            vec![format!(
+                "images are capped at {} bytes",
+                crate::web_reference::MAX_IMAGE_BYTES
+            )],
+        )),
+        Err(crate::web_reference::ImageFetchError::UnsupportedType) => sorted(FlatError::new(
+            502,
+            "reference_image_type_unsupported",
+            "the remote image type is not an allowed raster image",
+            vec!["only image/jpeg, image/png and image/webp are allowed".to_owned()],
+        )),
+        Err(crate::web_reference::ImageFetchError::Upstream) => sorted(FlatError::new(
+            502,
+            "reference_image_unavailable",
+            "the remote reference image could not be fetched",
+            Vec::new(),
         )),
     }
 }
@@ -3723,6 +3841,70 @@ mod tests {
         assert_eq!(crate::datasheet::MAX_DATASHEET_BYTES, 10 * 1024 * 1024);
         assert_eq!(allowed_methods(RouteKind::Datasheet), &[Method::POST]);
         assert_eq!(classify("/api/studio/datasheet"), Some((RouteKind::Datasheet, None)));
+    }
+
+    #[test]
+    fn the_reference_image_routes_are_classified_and_bearer_gated() {
+        assert_eq!(
+            classify("/api/studio/reference-images"),
+            Some((RouteKind::ReferenceImages, None))
+        );
+        assert_eq!(
+            classify("/api/studio/reference-image-proxy"),
+            Some((RouteKind::ReferenceImageProxy, None))
+        );
+        assert_eq!(allowed_methods(RouteKind::ReferenceImages), &[Method::GET]);
+        assert_eq!(
+            allowed_methods(RouteKind::ReferenceImageProxy),
+            &[Method::GET]
+        );
+        assert!(RouteKind::ReferenceImages.requires_route_bearer());
+        assert!(RouteKind::ReferenceImageProxy.requires_route_bearer());
+        assert_eq!(
+            query_parameter(Some("q=Mahindra%20Thar+Roxx&x=1"), "q").as_deref(),
+            Some("Mahindra Thar Roxx")
+        );
+        assert_eq!(
+            query_parameter(
+                Some("url=https%3A%2F%2Fupload.wikimedia.org%2Fa%2Fb.jpg"),
+                "url"
+            )
+            .as_deref(),
+            Some("https://upload.wikimedia.org/a/b.jpg")
+        );
+        assert_eq!(query_parameter(None, "q"), None);
+        assert_eq!(query_parameter(Some("other=1"), "q"), None);
+    }
+
+    #[tokio::test]
+    async fn the_reference_image_routes_are_offline_safe_and_reject_external_urls() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = StudioService::new(StudioConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            api_token: Some("a".repeat(32)),
+            environ: Some(HashMap::new()),
+            ..StudioConfig::default()
+        })
+        .unwrap();
+        let response =
+            reference_images_route(&service.state, Some("q=Mahindra%20Thar%20side%20view")).await;
+        assert_eq!(response.status, StatusCode::OK);
+        let document: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(document["images"], serde_json::json!([]));
+        assert_eq!(document["offline"], serde_json::json!(true));
+
+        let missing = reference_images_route(&service.state, None).await;
+        assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+
+        for query in [
+            None,
+            Some("url=https%3A%2F%2Fevil.example%2Fimage.png"),
+            Some("url=http%3A%2F%2Fupload.wikimedia.org%2Fa%2Fb.jpg"),
+            Some("url=https%3A%2F%2Fupload.wikimedia.org.evil.example%2Fa%2Fb.jpg"),
+        ] {
+            let response = reference_image_proxy_route(query).await;
+            assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query:?}");
+        }
     }
 
     #[test]

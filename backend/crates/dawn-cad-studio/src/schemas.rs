@@ -354,6 +354,41 @@ pub struct DatasheetContext {
 
 const DATASHEET_KNOWN_KEYS: &[&str] = &["filename", "page_count", "specs", "excerpt"];
 
+/// A strictly validated traced 2D silhouette attached to a chat turn.
+///
+/// The points are a closed polygon on one sketch plane traced from a reference
+/// image by the engineer. The values are bounded like a ConstructionScript
+/// polygon sketch so the model can drop them straight into a sketch step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SilhouetteContext {
+    pub filename: String,
+    pub plane: String,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub points: Vec<[f64; 2]>,
+}
+
+/// The longest accepted silhouette filename.
+pub const MAX_SILHOUETTE_FILENAME_LENGTH: usize = 128;
+/// The smallest accepted silhouette bounding dimension in millimetres.
+pub const MIN_SILHOUETTE_DIMENSION_MM: f64 = 0.1;
+/// The largest accepted silhouette bounding dimension in millimetres.
+pub const MAX_SILHOUETTE_DIMENSION_MM: f64 = 5_000.0;
+/// The fewest accepted polygon vertices.
+pub const MIN_SILHOUETTE_POINTS: usize = 3;
+/// The most accepted polygon vertices.
+pub const MAX_SILHOUETTE_POINTS: usize = 64;
+/// The largest accepted absolute silhouette coordinate in millimetres.
+pub const MAX_SILHOUETTE_COORDINATE_MM: f64 = 5_000.0;
+/// The smallest accepted spacing between consecutive vertices in millimetres.
+pub const MIN_SILHOUETTE_EDGE_MM: f64 = 0.001;
+/// The smallest accepted enclosed polygon area in square millimetres.
+pub const MIN_SILHOUETTE_AREA_MM2: f64 = 0.001;
+
+const SILHOUETTE_PLANES: &[&str] = &["XY", "XZ", "YZ"];
+const SILHOUETTE_KNOWN_KEYS: &[&str] =
+    &["filename", "plane", "width_mm", "height_mm", "points"];
+
 /// A validated chat request.
 #[derive(Debug)]
 pub struct ChatRequest {
@@ -407,6 +442,8 @@ pub struct ChatRequest {
     pub analysis_context: Option<AnalysisFeedbackContext>,
     /// The locally extracted PDF datasheet attached to this turn, when any.
     pub datasheet_context: Option<DatasheetContext>,
+    /// The traced 2D silhouette polygon attached to this turn, when any.
+    pub silhouette_context: Option<SilhouetteContext>,
 }
 
 /// Whether a design identifier is the sha256 digest the source requires.
@@ -2102,6 +2139,254 @@ fn datasheet_context_field(
     })
 }
 
+fn silhouette_filename(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.silhouette_context.filename";
+    let Some(value) = object.get("filename") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(
+            location.to_owned(),
+            "string_type",
+            "Input should be a valid string",
+        );
+        return None;
+    };
+    let text = strip(raw);
+    let length = text.chars().count();
+    if length == 0 {
+        errors.push(
+            location.to_owned(),
+            "string_too_short",
+            "String should have at least 1 character",
+        );
+        return None;
+    }
+    if length > MAX_SILHOUETTE_FILENAME_LENGTH {
+        errors.push(
+            location.to_owned(),
+            "string_too_long",
+            &format!(
+                "String should have at most {MAX_SILHOUETTE_FILENAME_LENGTH} characters"
+            ),
+        );
+        return None;
+    }
+    if text.chars().any(char::is_control) {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, the filename must not contain control characters",
+        );
+        return None;
+    }
+    Some(text)
+}
+
+fn silhouette_plane(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.silhouette_context.plane";
+    let Some(value) = object.get("plane") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(
+            location.to_owned(),
+            "enum",
+            &enum_message(SILHOUETTE_PLANES),
+        );
+        return None;
+    };
+    let text = strip(raw);
+    if SILHOUETTE_PLANES.contains(&text.as_str()) {
+        Some(text)
+    } else {
+        errors.push(
+            location.to_owned(),
+            "enum",
+            &enum_message(SILHOUETTE_PLANES),
+        );
+        None
+    }
+}
+
+fn silhouette_dimension(
+    object: &Map<String, Value>,
+    key: &str,
+    errors: &mut Errors,
+) -> Option<f64> {
+    let location = format!("body.silhouette_context.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    let Some(number) = value.as_f64() else {
+        errors.push(location, "number_type", "Input should be a valid number");
+        return None;
+    };
+    if !number.is_finite()
+        || number < MIN_SILHOUETTE_DIMENSION_MM
+        || number > MAX_SILHOUETTE_DIMENSION_MM
+    {
+        errors.push(
+            location,
+            "value_error",
+            &format!(
+                "Value error, {key} must be a finite number between 0.1 and 5000"
+            ),
+        );
+        return None;
+    }
+    Some(number)
+}
+
+fn silhouette_points(object: &Map<String, Value>, errors: &mut Errors) -> Option<Vec<[f64; 2]>> {
+    let location = "body.silhouette_context.points";
+    let Some(value) = object.get("points") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::Array(items) = value else {
+        errors.push(
+            location.to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return None;
+    };
+    if items.len() < MIN_SILHOUETTE_POINTS || items.len() > MAX_SILHOUETTE_POINTS {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            &format!(
+                "Value error, a polygon needs {MIN_SILHOUETTE_POINTS} to {MAX_SILHOUETTE_POINTS} points, not {}",
+                items.len()
+            ),
+        );
+        return None;
+    }
+    let mut points = Vec::with_capacity(items.len());
+    let mut valid = true;
+    for (index, item) in items.iter().enumerate() {
+        let item_location = format!("body.silhouette_context.points.{index}");
+        let Value::Array(pair) = item else {
+            errors.push(
+                item_location,
+                "value_error",
+                "Value error, points must be a list of [x, y] pairs",
+            );
+            valid = false;
+            continue;
+        };
+        if pair.len() != 2 {
+            errors.push(
+                item_location,
+                "value_error",
+                "Value error, points must be a list of [x, y] pairs",
+            );
+            valid = false;
+            continue;
+        }
+        let mut point = [0.0_f64; 2];
+        let mut point_valid = true;
+        for (axis, entry) in pair.iter().enumerate() {
+            let field = format!("{item_location}.{axis}");
+            let Some(number) = entry.as_f64() else {
+                errors.push(field, "number_type", "Input should be a valid number");
+                point_valid = false;
+                valid = false;
+                continue;
+            };
+            if !number.is_finite() || number.abs() > MAX_SILHOUETTE_COORDINATE_MM {
+                errors.push(
+                    field,
+                    "value_error",
+                    "Value error, coordinate must be a finite number within ±5000",
+                );
+                point_valid = false;
+                valid = false;
+                continue;
+            }
+            point[axis] = number;
+        }
+        if point_valid {
+            points.push(point);
+        }
+    }
+    if !valid {
+        return None;
+    }
+    for index in 0..points.len() {
+        let here = points[index];
+        let next = points[(index + 1) % points.len()];
+        if (here[0] - next[0]).abs() < MIN_SILHOUETTE_EDGE_MM
+            && (here[1] - next[1]).abs() < MIN_SILHOUETTE_EDGE_MM
+        {
+            errors.push(
+                location.to_owned(),
+                "value_error",
+                "Value error, a polygon must not repeat a point; it closes itself, so leave out the first point at the end",
+            );
+            return None;
+        }
+    }
+    let mut twice_area = 0.0;
+    for index in 0..points.len() {
+        let [u0, v0] = points[index];
+        let [u1, v1] = points[(index + 1) % points.len()];
+        twice_area += u0 * v1 - u1 * v0;
+    }
+    if twice_area.abs() / 2.0 < MIN_SILHOUETTE_AREA_MM2 {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, a polygon must enclose an area",
+        );
+        return None;
+    }
+    Some(points)
+}
+
+fn silhouette_context_field(
+    map: &Map<String, Value>,
+    errors: &mut Errors,
+) -> Option<SilhouetteContext> {
+    let value = map.get("silhouette_context")?;
+    if value.is_null() {
+        return None;
+    }
+    let Value::Object(object) = value else {
+        errors.push(
+            "body.silhouette_context".to_owned(),
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        );
+        return None;
+    };
+    for key in object.keys() {
+        if !SILHOUETTE_KNOWN_KEYS.contains(&key.as_str()) {
+            errors.push(
+                format!("body.silhouette_context.{key}"),
+                "extra_forbidden",
+                "Extra inputs are not permitted",
+            );
+        }
+    }
+    let filename = silhouette_filename(object, errors);
+    let plane = silhouette_plane(object, errors);
+    let width_mm = silhouette_dimension(object, "width_mm", errors);
+    let height_mm = silhouette_dimension(object, "height_mm", errors);
+    let points = silhouette_points(object, errors);
+    Some(SilhouetteContext {
+        filename: filename?,
+        plane: plane?,
+        width_mm: width_mm?,
+        height_mm: height_mm?,
+        points: points?,
+    })
+}
+
 fn matches_pattern(value: &str, pattern: &str) -> bool {
     // Only the fixed Studio patterns are needed here; all of them are simple
     // ASCII classes and anchors.
@@ -2504,6 +2789,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
     let reference_step = reference_step_field(map, &mut errors);
     let analysis_context = analysis_context_field(map, &mut errors);
     let datasheet_context = datasheet_context_field(map, &mut errors);
+    let silhouette_context = silhouette_context_field(map, &mut errors);
     let reasoning = if map.contains_key("reasoning") {
         required_enum(
             map,
@@ -2544,6 +2830,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "reference_step",
             "analysis_context",
             "datasheet_context",
+            "silhouette_context",
         ],
         &mut errors,
     );
@@ -2565,6 +2852,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             reference_step,
             analysis_context,
             datasheet_context,
+            silhouette_context,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
@@ -3774,5 +4062,144 @@ mod tests {
             .datasheet_context
             .is_none()
         );
+    }
+
+    fn valid_silhouette_context() -> Value {
+        serde_json::json!({
+            "filename": "  thar-side.png  ",
+            "plane": " XZ ",
+            "width_mm": 4428.0,
+            "height_mm": 1923.0,
+            "points": [[0, 0], [4428, 0], [4428, 1200], [3000, 1923], [0, 1500]]
+        })
+    }
+
+    fn validate_with_silhouette(context: Value) -> Result<ChatRequest, FlatError> {
+        let mut body = map(r#"{"provider":"local","prompt":"x"}"#);
+        body.insert("silhouette_context".to_owned(), context);
+        validate_chat(&body)
+    }
+
+    #[test]
+    fn silhouette_context_is_optional_and_parsed_strictly() {
+        let default = validate_chat(&map(r#"{"provider":"local","prompt":"x"}"#)).unwrap();
+        assert!(default.silhouette_context.is_none());
+        let null = validate_with_silhouette(Value::Null).unwrap();
+        assert!(null.silhouette_context.is_none());
+
+        let request = validate_with_silhouette(valid_silhouette_context()).unwrap();
+        let context = request.silhouette_context.expect("silhouette context");
+        assert_eq!(context.filename, "thar-side.png");
+        assert_eq!(context.plane, "XZ");
+        assert_eq!(context.width_mm, 4428.0);
+        assert_eq!(context.height_mm, 1923.0);
+        assert_eq!(
+            context.points,
+            vec![
+                [0.0, 0.0],
+                [4428.0, 0.0],
+                [4428.0, 1200.0],
+                [3000.0, 1923.0],
+                [0.0, 1500.0],
+            ]
+        );
+
+        for plane in ["XY", "XZ", "YZ"] {
+            let mut context = valid_silhouette_context();
+            context["plane"] = serde_json::json!(plane);
+            assert!(validate_with_silhouette(context).is_ok(), "plane {plane}");
+        }
+        let mut triangle = valid_silhouette_context();
+        triangle["points"] = serde_json::json!([[0, 0], [10, 0], [0, 10]]);
+        assert!(validate_with_silhouette(triangle).is_ok());
+        let mut max_points = valid_silhouette_context();
+        max_points["points"] = serde_json::json!(
+            (0..MAX_SILHOUETTE_POINTS)
+                .map(|index| {
+                    let angle = 2.0 * std::f64::consts::PI * index as f64
+                        / MAX_SILHOUETTE_POINTS as f64;
+                    serde_json::json!([50.0 * angle.cos(), 50.0 * angle.sin()])
+                })
+                .collect::<Vec<_>>()
+        );
+        assert!(validate_with_silhouette(max_points).is_ok());
+    }
+
+    #[test]
+    fn silhouette_context_rejects_invalid_fields_and_polygons() {
+        for patch in [
+            serde_json::json!({"filename": ""}),
+            serde_json::json!({"filename": "x".repeat(MAX_SILHOUETTE_FILENAME_LENGTH + 1)}),
+            serde_json::json!({"filename": "bad\nname"}),
+            serde_json::json!({"filename": "bad\tname"}),
+            serde_json::json!({"filename": 7}),
+            serde_json::json!({"plane": "xz"}),
+            serde_json::json!({"plane": "AB"}),
+            serde_json::json!({"plane": null}),
+            serde_json::json!({"width_mm": 0.0}),
+            serde_json::json!({"width_mm": 0.05}),
+            serde_json::json!({"width_mm": 5000.1}),
+            serde_json::json!({"width_mm": "wide"}),
+            serde_json::json!({"height_mm": -1.0}),
+            serde_json::json!({"height_mm": MAX_SILHOUETTE_DIMENSION_MM + 0.1}),
+            serde_json::json!({"height_mm": null}),
+        ] {
+            let mut context = valid_silhouette_context();
+            for (key, value) in patch.as_object().unwrap() {
+                context[key] = value.clone();
+            }
+            assert!(
+                validate_with_silhouette(context).is_err(),
+                "patch {patch}"
+            );
+        }
+
+        let too_many_points: Vec<[f64; 2]> = (0..=MAX_SILHOUETTE_POINTS)
+            .map(|index| {
+                let angle = 2.0 * std::f64::consts::PI * index as f64
+                    / (MAX_SILHOUETTE_POINTS + 1) as f64;
+                [50.0 * angle.cos(), 50.0 * angle.sin()]
+            })
+            .collect();
+        for points in [
+            serde_json::json!([[0, 0], [10, 0]]),
+            serde_json::to_value(&too_many_points).unwrap(),
+            serde_json::json!([[0, 0], [5000.0, 0], [5000.1, 10]]),
+            serde_json::json!([[0, 0], [10, "0"], [10, 10]]),
+            serde_json::json!([[0, 0], [10], [10, 10]]),
+            serde_json::json!("not a list"),
+            serde_json::json!([[0, 0], [0, 0], [10, 10]]),
+            serde_json::json!([[0, 0], [10, 0], [0, 0]]),
+            serde_json::json!([[0, 0], [10, 0], [20, 0]]),
+        ] {
+            let mut context = valid_silhouette_context();
+            context["points"] = points;
+            assert!(
+                validate_with_silhouette(context.clone()).is_err(),
+                "points {:?}",
+                context["points"]
+            );
+        }
+
+        // A sub-0.001 mm^2 sliver encloses no real area.
+        let mut sliver = valid_silhouette_context();
+        sliver["points"] = serde_json::json!([[0, 0], [0.02, 0], [0, 0.02]]);
+        assert!(validate_with_silhouette(sliver).is_err());
+
+        // Two vertices closer than 0.001 mm on both axes repeat a point.
+        let mut repeated = valid_silhouette_context();
+        repeated["points"] = serde_json::json!([[0, 0], [0.0005, 0.0005], [10, 0], [0, 10]]);
+        assert!(validate_with_silhouette(repeated).is_err());
+
+        let mut extra = valid_silhouette_context();
+        extra["unexpected"] = serde_json::json!(1);
+        let error = validate_with_silhouette(extra).unwrap_err();
+        assert!(
+            error.details.iter().any(|detail| detail
+                == "body.silhouette_context.unexpected: extra_forbidden: Extra inputs are not permitted"),
+            "{:?}",
+            error.details
+        );
+        assert!(validate_with_silhouette(serde_json::json!("not an object")).is_err());
     }
 }

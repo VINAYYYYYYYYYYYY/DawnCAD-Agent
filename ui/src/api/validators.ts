@@ -82,6 +82,8 @@ import type {
   PrimitiveRequest,
   ProviderOption,
   ProviderRecord,
+  ReferenceImageRecord,
+  ReferenceImagesResponse,
   ReferenceStepContext,
   ReferenceStepCylinder,
   ReferenceStepPlane,
@@ -89,6 +91,7 @@ import type {
   SectionLoop,
   SectionResponse,
   SettingsResponse,
+  SilhouetteContext,
   WorkerState,
   DesignViewParts,
 } from './types';
@@ -762,6 +765,149 @@ export function assertDatasheetContext(
   path = 'datasheet_context',
 ): DatasheetContext {
   return parseDatasheetRecord(value, path, true);
+}
+
+/* ------------------------------------------------ reference images / silhouette */
+
+const SILHOUETTE_PLANES = ['XY', 'XZ', 'YZ'] as const;
+const MAX_SILHOUETTE_FILENAME_LENGTH = 128;
+const MIN_SILHOUETTE_DIMENSION_MM = 0.1;
+const MAX_SILHOUETTE_DIMENSION_MM = 5_000;
+const MIN_SILHOUETTE_POINTS = 3;
+const MAX_SILHOUETTE_POINTS = 64;
+const MAX_SILHOUETTE_COORDINATE_MM = 5_000;
+const MIN_SILHOUETTE_EDGE_MM = 0.001;
+const MIN_SILHOUETTE_AREA_MM2 = 0.001;
+const SILHOUETTE_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const ALLOWED_WIKIMEDIA_IMAGE_PREFIX = 'https://upload.wikimedia.org/';
+
+/**
+ * Validate one proxied Wikimedia reference image record. The thumbnail URL is
+ * restricted to the same allowlist the backend proxy enforces.
+ */
+function parseReferenceImageRecord(value: unknown, path: string): ReferenceImageRecord {
+  const record = asObject(value, path);
+  const title = requireString(record, 'title', path);
+  if (title.trim().length === 0) fail(`${path}.title`, 'expected a non-empty string');
+  const thumb_url = requireString(record, 'thumb_url', path);
+  if (!thumb_url.startsWith(ALLOWED_WIKIMEDIA_IMAGE_PREFIX)) {
+    fail(`${path}.thumb_url`, 'expected an upload.wikimedia.org URL');
+  }
+  const source_url = requireString(record, 'source_url', path);
+  if (source_url.trim().length === 0) fail(`${path}.source_url`, 'expected a non-empty string');
+  const width = requireInteger(record, 'width', path);
+  if (width < 0) fail(`${path}.width`, 'expected a non-negative integer');
+  const height = requireInteger(record, 'height', path);
+  if (height < 0) fail(`${path}.height`, 'expected a non-negative integer');
+  return { title, thumb_url, source_url, width, height };
+}
+
+/** Parse the `GET /api/studio/reference-images` response payload. */
+export function parseReferenceImagesResponse(value: unknown): ReferenceImagesResponse {
+  const path = 'reference_images';
+  const record = asObject(value, path);
+  const images = asArray(field(record, 'images', path), `${path}.images`).map(
+    (entry, index) => parseReferenceImageRecord(entry, `${path}.images[${index}]`),
+  );
+  const response: ReferenceImagesResponse = { images };
+  const offline = field(record, 'offline', path);
+  if (offline !== undefined && offline !== null) {
+    if (typeof offline !== 'boolean') fail(`${path}.offline`, 'expected a boolean or null');
+    response.offline = offline;
+  }
+  return response;
+}
+
+/**
+ * Validate a traced 2D silhouette polygon before it is sent to chat. Mirrors
+ * the Rust `schemas.rs` bounds exactly: 3..=64 finite points within ±5000 mm,
+ * consecutive vertices at least 0.001 mm apart, non-zero enclosed area, and
+ * bounding dimensions in 0.1..=5000 mm.
+ */
+export function assertSilhouetteContext(
+  value: unknown,
+  path = 'silhouette_context',
+): SilhouetteContext {
+  const record = asObject(value, path);
+  const known = new Set(['filename', 'plane', 'width_mm', 'height_mm', 'points']);
+  for (const key of Object.keys(record)) {
+    if (!known.has(key)) fail(`${path}.${key}`, 'unknown field');
+  }
+  const rawFilename = field(record, 'filename', path);
+  if (typeof rawFilename !== 'string') {
+    fail(`${path}.filename`, 'expected a non-empty string');
+  }
+  const filename = rawFilename.trim();
+  if (filename.length === 0) {
+    fail(`${path}.filename`, 'expected a non-empty string');
+  }
+  if (Array.from(filename).length > MAX_SILHOUETTE_FILENAME_LENGTH) {
+    fail(
+      `${path}.filename`,
+      `expected at most ${MAX_SILHOUETTE_FILENAME_LENGTH} characters`,
+    );
+  }
+  if (SILHOUETTE_CONTROL_CHARS.test(filename)) {
+    fail(`${path}.filename`, 'must not contain control characters');
+  }
+  const rawPlane = field(record, 'plane', path);
+  if (typeof rawPlane !== 'string') {
+    fail(`${path}.plane`, 'expected one of XY, XZ, YZ');
+  }
+  const plane = enumString(rawPlane.trim(), SILHOUETTE_PLANES, `${path}.plane`);
+  const dimension = (key: 'width_mm' | 'height_mm'): number => {
+    const raw = field(record, key, path);
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      fail(`${path}.${key}`, 'expected a finite number');
+    }
+    if (raw < MIN_SILHOUETTE_DIMENSION_MM || raw > MAX_SILHOUETTE_DIMENSION_MM) {
+      fail(`${path}.${key}`, 'expected a finite number between 0.1 and 5000');
+    }
+    return raw;
+  };
+  const width_mm = dimension('width_mm');
+  const height_mm = dimension('height_mm');
+  const rawPoints = field(record, 'points', path);
+  if (!Array.isArray(rawPoints)) fail(`${path}.points`, 'expected an array');
+  if (rawPoints.length < MIN_SILHOUETTE_POINTS || rawPoints.length > MAX_SILHOUETTE_POINTS) {
+    fail(
+      `${path}.points`,
+      `expected ${MIN_SILHOUETTE_POINTS} to ${MAX_SILHOUETTE_POINTS} points, not ${rawPoints.length}`,
+    );
+  }
+  const points: [number, number][] = rawPoints.map((entry, index) => {
+    const entryPath = `${path}.points[${index}]`;
+    const point = pair(entry, entryPath);
+    for (const coordinate of point) {
+      if (Math.abs(coordinate) > MAX_SILHOUETTE_COORDINATE_MM) {
+        fail(entryPath, 'expected coordinates within ±5000 mm');
+      }
+    }
+    return point;
+  });
+  for (let index = 0; index < points.length; index += 1) {
+    const here = points[index]!;
+    const next = points[(index + 1) % points.length]!;
+    if (
+      Math.abs(here[0] - next[0]) < MIN_SILHOUETTE_EDGE_MM &&
+      Math.abs(here[1] - next[1]) < MIN_SILHOUETTE_EDGE_MM
+    ) {
+      fail(
+        `${path}.points`,
+        'a polygon must not repeat a point; it closes itself, so leave out the first point at the end',
+      );
+    }
+  }
+  let twiceArea = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const [u0, v0] = points[index]!;
+    const [u1, v1] = points[(index + 1) % points.length]!;
+    twiceArea += u0 * v1 - u1 * v0;
+  }
+  if (Math.abs(twiceArea) / 2 < MIN_SILHOUETTE_AREA_MM2) {
+    fail(`${path}.points`, 'a polygon must enclose an area');
+  }
+  return { filename, plane, width_mm, height_mm, points };
 }
 
 /* -------------------------------------------------------------------- chat */
@@ -1716,6 +1862,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'concept_mode',
     'analysis_context',
     'datasheet_context',
+    'silhouette_context',
   ]);
   for (const key of Object.keys(request)) {
     if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
@@ -1773,6 +1920,9 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   }
   if (request.datasheet_context !== undefined && request.datasheet_context !== null) {
     payload.datasheet_context = assertDatasheetContext(request.datasheet_context);
+  }
+  if (request.silhouette_context !== undefined && request.silhouette_context !== null) {
+    payload.silhouette_context = assertSilhouetteContext(request.silhouette_context);
   }
   return payload;
 }

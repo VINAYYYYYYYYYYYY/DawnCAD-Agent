@@ -293,6 +293,35 @@ export interface DatasheetContext {
   excerpt?: string | null | undefined;
 }
 
+/** The sketch planes a traced 2D silhouette profile can live on. */
+export type SketchPlane = 'XY' | 'XZ' | 'YZ';
+
+/**
+ * A traced 2D silhouette polygon attached to a chat turn. Matches the Rust
+ * `SilhouetteContext` in `schemas.rs` 1:1.
+ */
+export interface SilhouetteContext {
+  filename: string;
+  plane: SketchPlane;
+  width_mm: number;
+  height_mm: number;
+  points: [number, number][];
+}
+
+/** One free Wikimedia reference image record returned by the studio route. */
+export interface ReferenceImageRecord {
+  title: string;
+  thumb_url: string;
+  source_url: string;
+  width: number;
+  height: number;
+}
+
+export interface ReferenceImagesResponse {
+  images: ReferenceImageRecord[];
+  offline?: boolean;
+}
+
 export interface ChatRequest {
   reasoning?: ReasoningEffort;
   provider: string;
@@ -316,6 +345,8 @@ export interface ChatRequest {
   analysis_context?: AnalysisFeedbackContext | undefined;
   /** Specs extracted from an attached local PDF datasheet, when present. */
   datasheet_context?: DatasheetContext | undefined;
+  /** Traced 2D silhouette polygon attached to this turn, when present. */
+  silhouette_context?: SilhouetteContext | undefined;
 }
 
 export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }

@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 
 import { usePreferences } from '../../state/preferences';
+import { fetchReferenceImageBlob, searchReferenceImages } from '../../api/referenceImages';
+import { traceImageFile } from '../../lib/silhouetteTracer';
 import { PromptComposer } from './PromptComposer';
 import {
   COMPOSER_PROPS,
@@ -12,6 +14,20 @@ import {
   makeModel,
   makeProvider,
 } from './chatTestFixtures';
+
+vi.mock('../../api/referenceImages', () => ({
+  searchReferenceImages: vi.fn(),
+  fetchReferenceImageBlob: vi.fn(),
+}));
+
+vi.mock('../../lib/silhouetteTracer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/silhouetteTracer')>();
+  return { ...actual, traceImageFile: vi.fn() };
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('PromptComposer', () => {
   it('walks back and forward through earlier prompts with the arrows', async () => {
@@ -564,5 +580,166 @@ describe('PromptComposer', () => {
     expect(onAttachDatasheet).toHaveBeenCalledTimes(1);
     expect(onAttachDatasheet.mock.calls[0]?.[0]?.name).toBe('skf-6204.pdf');
     expect(input.value).toBe('');
+  });
+
+  it('renders the traced silhouette chip with SVG preview, vertex count, width/plane controls and clear', async () => {
+    const user = userEvent.setup();
+    const onClearSilhouette = vi.fn();
+    const onRescaleSilhouette = vi.fn();
+    const onChangeSilhouettePlane = vi.fn();
+    const points: [number, number][] = [
+      [0, 0],
+      [25, 0],
+      [50, 0],
+      [50, 12.5],
+      [50, 25],
+      [25, 25],
+      [0, 25],
+      [0, 12.5],
+    ];
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        silhouette={{
+          filename: 'bracket.png',
+          plane: 'XZ',
+          width_mm: 100,
+          height_mm: 50,
+          points,
+        }}
+        onClearSilhouette={onClearSilhouette}
+        onRescaleSilhouette={onRescaleSilhouette}
+        onChangeSilhouettePlane={onChangeSilhouettePlane}
+      />,
+    );
+
+    const chip = document.querySelector('.chat-silhouette');
+    expect(chip).not.toBeNull();
+    expect(chip).toHaveTextContent('Silhouette · bracket.png · 8 pts');
+    const svg = chip!.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute('width', '40');
+    expect(svg).toHaveAttribute('height', '28');
+    const polygon = chip!.querySelector('svg polygon');
+    expect(polygon).not.toBeNull();
+    expect(polygon!.getAttribute('points')?.trim().split(/\s+/)).toHaveLength(8);
+
+    const widthInput = screen.getByLabelText('Silhouette width in mm') as HTMLInputElement;
+    expect(widthInput.value).toBe('100');
+    fireEvent.change(widthInput, { target: { value: '250' } });
+    expect(onRescaleSilhouette).toHaveBeenCalledWith(250);
+
+    const planeSelect = screen.getByLabelText('Silhouette plane') as HTMLSelectElement;
+    expect(planeSelect.value).toBe('XZ');
+    fireEvent.change(planeSelect, { target: { value: 'XY' } });
+    expect(onChangeSilhouettePlane).toHaveBeenCalledWith('XY');
+
+    await user.click(screen.getByRole('button', { name: 'Remove traced silhouette' }));
+    expect(onClearSilhouette).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders an inline alert for an image trace error', () => {
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        silhouetteError="Could not detect a clear foreground silhouette in this image."
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not detect a clear foreground silhouette in this image.',
+    );
+  });
+
+  it('opens the image file picker and forwards the chosen image file', async () => {
+    const user = userEvent.setup();
+    const onAttachSilhouette = vi.fn();
+    render(
+      <PromptComposer {...COMPOSER_PROPS} onAttachSilhouette={onAttachSilhouette} />,
+    );
+
+    const input = screen.getByLabelText('Choose an image file') as HTMLInputElement;
+    expect(input).toHaveAttribute(
+      'accept',
+      '.png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml',
+    );
+    const clickSpy = vi.spyOn(input, 'click');
+    await user.click(screen.getByRole('button', { name: /Attach Image/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const file = new File(['png-bytes'], 'blueprint.png', { type: 'image/png' });
+    await user.upload(input, file);
+    expect(onAttachSilhouette).toHaveBeenCalledTimes(1);
+    expect(onAttachSilhouette.mock.calls[0]?.[0]?.name).toBe('blueprint.png');
+    expect(input.value).toBe('');
+  });
+
+  it('searches free Wikimedia reference images and traces a chosen result', async () => {
+    const user = userEvent.setup();
+    const onSetSilhouette = vi.fn();
+    vi.mocked(searchReferenceImages).mockResolvedValue({
+      images: [
+        {
+          title: 'Bicycle side view',
+          thumb_url: 'https://upload.wikimedia.org/thumb.jpg',
+          source_url: 'https://commons.wikimedia.org/wiki/File:Bicycle.jpg',
+          width: 512,
+          height: 288,
+        },
+      ],
+    });
+    vi.mocked(fetchReferenceImageBlob).mockResolvedValue(
+      new Blob(['img'], { type: 'image/png' }),
+    );
+    vi.mocked(traceImageFile).mockResolvedValue({
+      filename: 'Bicycle side view.png',
+      plane: 'XZ',
+      width_mm: 100,
+      height_mm: 56.25,
+      points: [
+        [0, 0],
+        [100, 0],
+        [100, 56.25],
+      ],
+    });
+
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        draft="bicycle"
+        onSetSilhouette={onSetSilhouette}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Find Ref' }));
+    expect(searchReferenceImages).toHaveBeenCalledWith('bicycle', expect.anything());
+    expect(await screen.findByText('Bicycle side view')).toBeInTheDocument();
+    expect(screen.getByText('512 × 288')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Trace/ }));
+    expect(fetchReferenceImageBlob).toHaveBeenCalledWith(
+      'https://upload.wikimedia.org/thumb.jpg',
+    );
+    await waitFor(() =>
+      expect(onSetSilhouette).toHaveBeenCalledWith(
+        expect.objectContaining({ filename: 'Bicycle side view.png', plane: 'XZ' }),
+      ),
+    );
+  });
+
+  it('shows a clean inline message when reference search is offline or finds nothing', async () => {
+    const user = userEvent.setup();
+    vi.mocked(searchReferenceImages).mockResolvedValue({ images: [], offline: true });
+    const { unmount } = render(
+      <PromptComposer {...COMPOSER_PROPS} draft="car side view" />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Find Ref' }));
+    expect(
+      await screen.findByText(/Reference image search is offline/),
+    ).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(searchReferenceImages).mockResolvedValue({ images: [] });
+    render(<PromptComposer {...COMPOSER_PROPS} draft="nothing to find" />);
+    await user.click(screen.getByRole('button', { name: 'Find Ref' }));
+    expect(await screen.findByText('No reference images found.')).toBeInTheDocument();
   });
 });

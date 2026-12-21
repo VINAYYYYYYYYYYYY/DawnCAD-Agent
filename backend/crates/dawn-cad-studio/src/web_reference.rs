@@ -1,12 +1,16 @@
 //! Allowlisted public-reference lookup for opt-in Concept Mode.
 //!
 //! Concept Mode may ask the model to start from published overall dimensions
-//! of a real product. The only network destination is Wikipedia's public
-//! MediaWiki API (`https://en.wikipedia.org/w/api.php`); user text is only
-//! ever placed in that request's search/title query parameters and can never
-//! select another host. Requests refuse redirects, time out after four
-//! seconds each and stop reading a response after 128 KiB. Every failure
-//! returns `None`: reference lookup can never fail a chat turn.
+//! of a real product, and the reference-image panel may fetch free Wikimedia
+//! thumbnails for tracing. The only network destinations are Wikipedia's
+//! public MediaWiki API hosts (`https://en.wikipedia.org/w/api.php` and
+//! `https://commons.wikimedia.org/w/api.php`) and their image host
+//! (`https://upload.wikimedia.org/`); user text is only ever placed in those
+//! requests' query parameters and can never select another host. Requests
+//! refuse redirects, time out after four or five seconds each, and stop
+//! reading a response after 128 KiB of JSON or 2 MiB of image bytes. Every
+//! failure returns an empty result: reference lookup can never fail a chat
+//! turn.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -20,8 +24,26 @@ pub const USER_AGENT: &str = "DawnCAD/0.1 (engineering-reference-lookup)";
 /// The hard timeout of one Wikipedia HTTP request.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// The hard timeout of one Wikimedia thumbnail proxy request.
+pub const IMAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The largest response body accepted from Wikipedia, in bytes (128 KiB).
 pub const MAX_BODY_BYTES: usize = 128 * 1024;
+
+/// The largest thumbnail image body accepted by the proxy, in bytes (2 MiB).
+pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+
+/// The largest number of verified reference images returned by one lookup.
+pub const MAX_REFERENCE_IMAGES: usize = 4;
+
+/// The only host prefix a proxyable Wikimedia thumbnail may start with.
+pub const ALLOWED_IMAGE_PREFIX: &str = "https://upload.wikimedia.org/";
+
+/// The longest thumbnail or source URL accepted.
+pub const MAX_IMAGE_URL_CHARS: usize = 2_048;
+
+/// The image content types the thumbnail proxy may return.
+const ALLOWED_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/png", "image/webp"];
 
 /// The largest number of infobox dimension rows carried in one reference.
 pub const MAX_DIMENSION_ENTRIES: usize = 12;
@@ -36,6 +58,37 @@ pub const MAX_TITLE_CHARS: usize = 128;
 pub const MAX_SUMMARY_CHARS: usize = 400;
 
 const API_ENDPOINT: &str = "https://en.wikipedia.org/w/api.php";
+const COMMONS_API_ENDPOINT: &str = "https://commons.wikimedia.org/w/api.php";
+
+/// One verified free Wikimedia thumbnail record for the reference-image panel.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ReferenceImage {
+    pub title: String,
+    pub thumb_url: String,
+    pub source_url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The bytes and allowlisted media type of one proxied thumbnail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FetchedImage {
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Why a Wikimedia thumbnail proxy fetch failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFetchError {
+    /// The URL is not on the allowlisted Wikimedia upload host.
+    InvalidUrl,
+    /// The upstream request failed, timed out or answered non-2xx.
+    Upstream,
+    /// The image exceeded [`MAX_IMAGE_BYTES`].
+    TooLarge,
+    /// The upstream media type is not in [`ALLOWED_IMAGE_TYPES`].
+    UnsupportedType,
+}
 
 /// Public published dimensions fetched for one opt-in Concept Mode turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,6 +414,358 @@ pub async fn lookup_reference(prompt: &str) -> Option<WebReference> {
         source_url,
         dimensions,
         summary,
+    })
+}
+
+/// Whether a URL names a Wikimedia upload thumbnail the proxy may fetch.
+///
+/// The URL must start with the fixed `https://upload.wikimedia.org/` prefix
+/// and carry a non-empty path with no whitespace, control characters or
+/// backslashes. No other host is ever allowed.
+#[must_use]
+pub fn is_allowed_thumbnail_url(url: &str) -> bool {
+    if url.is_empty() || url.len() > MAX_IMAGE_URL_CHARS {
+        return false;
+    }
+    if url.chars().any(|character| character.is_control() || character.is_whitespace()) {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix(ALLOWED_IMAGE_PREFIX) else {
+        return false;
+    };
+    !rest.is_empty() && !rest.starts_with('/') && !rest.contains('\\')
+}
+
+/// The allowlisted image content type of a response header, when it matches.
+///
+/// Only `image/jpeg`, `image/png` and `image/webp` are accepted, ignoring
+/// parameters and ASCII case.
+#[must_use]
+pub fn allowed_image_content_type(value: &str) -> Option<&'static str> {
+    let media = value
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    ALLOWED_IMAGE_TYPES
+        .iter()
+        .copied()
+        .find(|candidate| media.as_str() == *candidate)
+}
+
+fn reference_client(timeout: Duration) -> Option<reqwest::Client> {
+    crate::tls::configure_roots(
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(timeout)
+            .user_agent(USER_AGENT),
+    )
+    .ok()?
+    .build()
+    .ok()
+}
+
+fn sanitize_image_query(query: &str) -> Option<String> {
+    let text = collapse_whitespace(query);
+    if text.is_empty() {
+        return None;
+    }
+    let bounded: String = text.chars().take(80).collect();
+    let bounded = collapse_whitespace(&bounded);
+    if bounded.chars().count() < 2 {
+        return None;
+    }
+    Some(bounded)
+}
+
+fn bounded_image_title(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let title: String = trimmed.chars().take(MAX_TITLE_CHARS).collect();
+    let title = title.trim().to_owned();
+    if title.is_empty() {
+        None
+    } else {
+        Some(title)
+    }
+}
+
+fn image_dimension(value: Option<&Value>) -> Option<u32> {
+    let number = value?.as_u64()?;
+    if number == 0 || number > 100_000 {
+        return None;
+    }
+    u32::try_from(number).ok()
+}
+
+fn external_url_allowed(url: &str, prefix: &str) -> bool {
+    !url.is_empty()
+        && url.len() <= MAX_IMAGE_URL_CHARS
+        && !url.chars().any(|character| character.is_control() || character.is_whitespace())
+        && url.starts_with(prefix)
+}
+
+/// Parse Wikipedia `prop=pageimages` results into verified thumbnail records.
+///
+/// Every candidate must carry a bounded title, a thumbnail dimension pair and
+/// a thumbnail URL on `https://upload.wikimedia.org/`; anything else is
+/// dropped. At most [`MAX_REFERENCE_IMAGES`] records are returned in search
+/// order.
+#[must_use]
+pub fn parse_pageimages_response(document: &Value) -> Vec<ReferenceImage> {
+    let Some(pages) = document
+        .pointer("/query/pages")
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(u64, ReferenceImage)> = Vec::new();
+    for page in pages.values() {
+        let Some(title) = page
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(bounded_image_title)
+        else {
+            continue;
+        };
+        let Some(thumbnail) = page.get("thumbnail") else {
+            continue;
+        };
+        let Some(thumb_url) = thumbnail.get("source").and_then(Value::as_str) else {
+            continue;
+        };
+        if !is_allowed_thumbnail_url(thumb_url) {
+            continue;
+        }
+        let Some(width) = image_dimension(thumbnail.get("width")) else {
+            continue;
+        };
+        let Some(height) = image_dimension(thumbnail.get("height")) else {
+            continue;
+        };
+        let source_url = format!(
+            "https://en.wikipedia.org/wiki/{}",
+            percent_encode_article_title(&title)
+        );
+        rows.push((
+            page.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX),
+            ReferenceImage {
+                title,
+                thumb_url: thumb_url.to_owned(),
+                source_url,
+                width,
+                height,
+            },
+        ));
+    }
+    rows.sort_by_key(|(index, _)| *index);
+    rows.into_iter()
+        .map(|(_, image)| image)
+        .take(MAX_REFERENCE_IMAGES)
+        .collect()
+}
+
+/// Parse Wikimedia Commons `prop=imageinfo` search results into thumbnail
+/// records.
+///
+/// The file title keeps its text without the `File:` namespace, the source
+/// link points at the Commons file page and only `upload.wikimedia.org`
+/// thumbnails are accepted.
+#[must_use]
+pub fn parse_commons_imageinfo_response(document: &Value) -> Vec<ReferenceImage> {
+    let Some(pages) = document
+        .pointer("/query/pages")
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(u64, ReferenceImage)> = Vec::new();
+    for page in pages.values() {
+        let Some(raw_title) = page
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(bounded_image_title)
+        else {
+            continue;
+        };
+        let Some(info) = page
+            .get("imageinfo")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+        else {
+            continue;
+        };
+        let Some(thumb_url) = info.get("thumburl").and_then(Value::as_str) else {
+            continue;
+        };
+        if !is_allowed_thumbnail_url(thumb_url) {
+            continue;
+        }
+        let Some(width) = image_dimension(
+            info.get("thumbwidth").or_else(|| info.get("width")),
+        ) else {
+            continue;
+        };
+        let Some(height) = image_dimension(
+            info.get("thumbheight").or_else(|| info.get("height")),
+        ) else {
+            continue;
+        };
+        let title = raw_title
+            .strip_prefix("File:")
+            .unwrap_or(&raw_title)
+            .trim()
+            .to_owned();
+        if title.is_empty() {
+            continue;
+        }
+        let source_prefix = "https://commons.wikimedia.org/wiki/File:";
+        let source_url = info
+            .get("descriptionurl")
+            .and_then(Value::as_str)
+            .filter(|url| external_url_allowed(url, source_prefix))
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let file_title = if raw_title.starts_with("File:") {
+                    raw_title.clone()
+                } else {
+                    format!("File:{raw_title}")
+                };
+                format!(
+                    "https://commons.wikimedia.org/wiki/{}",
+                    percent_encode_article_title(&file_title)
+                )
+            });
+        rows.push((
+            page.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX),
+            ReferenceImage {
+                title,
+                thumb_url: thumb_url.to_owned(),
+                source_url,
+                width,
+                height,
+            },
+        ));
+    }
+    rows.sort_by_key(|(index, _)| *index);
+    rows.into_iter()
+        .map(|(_, image)| image)
+        .take(MAX_REFERENCE_IMAGES)
+        .collect()
+}
+
+/// Look up up to [`MAX_REFERENCE_IMAGES`] free Wikimedia reference images for
+/// a query.
+///
+/// The English Wikipedia page-image API and the Commons side/orthographic
+/// search are queried in parallel against fixed endpoints, with no redirects,
+/// a four-second timeout each and the 128 KiB JSON cap. Every failure or
+/// disallowed thumbnail yields an empty list, never an error.
+pub async fn lookup_reference_images(query: &str) -> Vec<ReferenceImage> {
+    let Some(query) = sanitize_image_query(query) else {
+        return Vec::new();
+    };
+    let Some(client) = reference_client(REQUEST_TIMEOUT) else {
+        return Vec::new();
+    };
+    let wikipedia_url = format!(
+        "{API_ENDPOINT}?action=query&generator=search&gsrsearch={}&gsrnamespace=0&gsrlimit={MAX_REFERENCE_IMAGES}&prop=pageimages&piprop=thumbnail&pithumbsize=512&pilimit={MAX_REFERENCE_IMAGES}&format=json&redirects=1",
+        percent_encode_query(&query)
+    );
+    let commons_search = format!("{query} side view orthographic");
+    let commons_url = format!(
+        "{COMMONS_API_ENDPOINT}?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit={MAX_REFERENCE_IMAGES}&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=512&format=json",
+        percent_encode_query(&commons_search)
+    );
+    let (wikipedia, commons) = tokio::join!(
+        fetch_json(&client, &wikipedia_url),
+        fetch_json(&client, &commons_url)
+    );
+    let mut candidates = Vec::new();
+    if let Some(document) = wikipedia {
+        candidates.extend(parse_pageimages_response(&document));
+    }
+    if let Some(document) = commons {
+        candidates.extend(parse_commons_imageinfo_response(&document));
+    }
+    let mut images: Vec<ReferenceImage> = Vec::new();
+    for image in candidates {
+        if images.len() >= MAX_REFERENCE_IMAGES {
+            break;
+        }
+        if images
+            .iter()
+            .any(|existing| existing.thumb_url == image.thumb_url)
+        {
+            continue;
+        }
+        images.push(image);
+    }
+    images
+}
+
+/// Fetch one allowlisted Wikimedia thumbnail through the bounded proxy.
+///
+/// The URL must start with [`ALLOWED_IMAGE_PREFIX`]. Redirects are refused,
+/// the timeout is [`IMAGE_REQUEST_TIMEOUT`], the body is capped at
+/// [`MAX_IMAGE_BYTES`] and only `image/jpeg`, `image/png` or `image/webp`
+/// responses are accepted.
+///
+/// # Errors
+///
+/// Returns [`ImageFetchError`] for a disallowed URL, an upstream failure, an
+/// oversized image or a disallowed content type.
+pub async fn fetch_reference_image(url: &str) -> Result<FetchedImage, ImageFetchError> {
+    if !is_allowed_thumbnail_url(url) {
+        return Err(ImageFetchError::InvalidUrl);
+    }
+    let client = reference_client(IMAGE_REQUEST_TIMEOUT).ok_or(ImageFetchError::Upstream)?;
+    let mut response = tokio::time::timeout(
+        IMAGE_REQUEST_TIMEOUT,
+        client
+            .get(url)
+            .header("accept", "image/jpeg, image/png, image/webp")
+            .send(),
+    )
+    .await
+    .map_err(|_| ImageFetchError::Upstream)?
+    .map_err(|_| ImageFetchError::Upstream)?;
+    if !response.status().is_success() {
+        return Err(ImageFetchError::Upstream);
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_IMAGE_BYTES as u64)
+    {
+        return Err(ImageFetchError::TooLarge);
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(allowed_image_content_type)
+        .ok_or(ImageFetchError::UnsupportedType)?;
+    let mut bytes = Vec::new();
+    loop {
+        let next = match tokio::time::timeout(IMAGE_REQUEST_TIMEOUT, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(Ok(None)) => break,
+            _ => return Err(ImageFetchError::Upstream),
+        };
+        if bytes.len().saturating_add(next.len()) > MAX_IMAGE_BYTES {
+            return Err(ImageFetchError::TooLarge);
+        }
+        bytes.extend_from_slice(&next);
+    }
+    if bytes.is_empty() {
+        return Err(ImageFetchError::Upstream);
+    }
+    Ok(FetchedImage {
+        content_type: content_type.to_owned(),
+        bytes,
     })
 }
 
@@ -710,5 +1115,242 @@ mod tests {
             "Mahindra_Thar_Roxx"
         );
         assert_eq!(percent_encode_query("a&b=c"), "a%26b%3Dc");
+    }
+
+    #[test]
+    fn thumbnail_urls_are_allowlisted_to_the_wikimedia_upload_host() {
+        assert!(is_allowed_thumbnail_url(
+            "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Car.jpg/512px-Car.jpg"
+        ));
+        for rejected in [
+            "",
+            "http://upload.wikimedia.org/wikipedia/commons/a/ab/Car.jpg",
+            "https://commons.wikimedia.org/wiki/File:Car.jpg",
+            "https://upload.wikimedia.org.evil.example/wikipedia/Car.jpg",
+            "https://upload.wikimedia.org@evil.example/wikipedia/Car.jpg",
+            "https://upload.wikimedia.org/",
+            "https://upload.wikimedia.org//wikipedia/Car.jpg",
+            "https://upload.wikimedia.org/wikipedia/Car.jpg?x=1 2",
+            "https://upload.wikimedia.org/wikipedia/Car\n.jpg",
+            "https://upload.wikimedia.org/wikipedia/a\\b.jpg",
+            "https://evil.example/https://upload.wikimedia.org/wikipedia/Car.jpg",
+        ] {
+            assert!(!is_allowed_thumbnail_url(rejected), "{rejected:?}");
+        }
+        let too_long = format!(
+            "{ALLOWED_IMAGE_PREFIX}{}",
+            "a".repeat(MAX_IMAGE_URL_CHARS)
+        );
+        assert!(!is_allowed_thumbnail_url(&too_long));
+    }
+
+    #[test]
+    fn image_content_types_are_allowlisted() {
+        assert_eq!(allowed_image_content_type("image/jpeg"), Some("image/jpeg"));
+        assert_eq!(
+            allowed_image_content_type("IMAGE/PNG; charset=binary"),
+            Some("image/png")
+        );
+        assert_eq!(
+            allowed_image_content_type(" image/webp "),
+            Some("image/webp")
+        );
+        for rejected in [
+            "",
+            "image/svg+xml",
+            "image/gif",
+            "image/jpg",
+            "text/html",
+            "application/octet-stream",
+        ] {
+            assert_eq!(allowed_image_content_type(rejected), None, "{rejected:?}");
+        }
+    }
+
+    #[test]
+    fn pageimages_response_parses_only_verified_wikimedia_thumbnails() {
+        let document: Value = serde_json::from_str(
+            r#"{
+                "query": {
+                    "pages": {
+                        "20": {
+                            "pageid": 20,
+                            "title": "Mahindra Thar Roxx",
+                            "index": 2,
+                            "thumbnail": {
+                                "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Thar.jpg/512px-Thar.jpg",
+                                "width": 512,
+                                "height": 288
+                            }
+                        },
+                        "10": {
+                            "pageid": 10,
+                            "title": "Mahindra Thar",
+                            "index": 1,
+                            "thumbnail": {
+                                "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Mahindra_Thar.jpg/512px-Mahindra_Thar.jpg",
+                                "width": 512,
+                                "height": 341
+                            }
+                        },
+                        "30": {
+                            "pageid": 30,
+                            "title": "Evil image",
+                            "index": 3,
+                            "thumbnail": {
+                                "source": "https://evil.example/image.jpg",
+                                "width": 512,
+                                "height": 288
+                            }
+                        },
+                        "40": {
+                            "pageid": 40,
+                            "title": "No thumbnail"
+                        },
+                        "50": {
+                            "pageid": 50,
+                            "title": "Missing dimensions",
+                            "thumbnail": {
+                                "source": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c1/X.jpg/512px-X.jpg"
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let images = parse_pageimages_response(&document);
+        assert_eq!(images.len(), 2, "{images:?}");
+        assert_eq!(images[0].title, "Mahindra Thar");
+        assert_eq!(images[0].width, 512);
+        assert_eq!(images[0].height, 341);
+        assert_eq!(
+            images[0].source_url,
+            "https://en.wikipedia.org/wiki/Mahindra_Thar"
+        );
+        assert!(is_allowed_thumbnail_url(&images[0].thumb_url));
+        assert_eq!(images[1].title, "Mahindra Thar Roxx");
+    }
+
+    #[test]
+    fn commons_imageinfo_response_parses_verified_thumbnails_and_source_links() {
+        let document: Value = serde_json::from_str(
+            r#"{
+                "query": {
+                    "pages": {
+                        "1": {
+                            "pageid": 1,
+                            "ns": 6,
+                            "title": "File:Thar side view.jpg",
+                            "index": 1,
+                            "imageinfo": [{
+                                "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d1/Thar_side_view.jpg/512px-Thar_side_view.jpg",
+                                "thumbwidth": 512,
+                                "thumbheight": 288,
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Thar_side_view.jpg"
+                            }]
+                        },
+                        "2": {
+                            "pageid": 2,
+                            "ns": 6,
+                            "title": "File:Rear view.png",
+                            "index": 2,
+                            "imageinfo": [{
+                                "thumburl": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e2/Rear_view.png/512px-Rear_view.png",
+                                "thumbwidth": 512,
+                                "thumbheight": 256
+                            }]
+                        },
+                        "3": {
+                            "pageid": 3,
+                            "ns": 6,
+                            "title": "File:Bad host.jpg",
+                            "index": 3,
+                            "imageinfo": [{
+                                "thumburl": "https://upload.wikimedia.org.evil.example/thumb/bad.jpg",
+                                "thumbwidth": 512,
+                                "thumbheight": 256,
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Bad_host.jpg"
+                            }]
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let images = parse_commons_imageinfo_response(&document);
+        assert_eq!(images.len(), 2, "{images:?}");
+        assert_eq!(images[0].title, "Thar side view.jpg");
+        assert_eq!(images[0].width, 512);
+        assert_eq!(images[0].height, 288);
+        assert_eq!(
+            images[0].source_url,
+            "https://commons.wikimedia.org/wiki/File:Thar_side_view.jpg"
+        );
+        assert!(is_allowed_thumbnail_url(&images[0].thumb_url));
+        assert_eq!(images[1].title, "Rear view.png");
+        assert_eq!(
+            images[1].source_url,
+            "https://commons.wikimedia.org/wiki/File:Rear_view.png"
+        );
+    }
+
+    #[test]
+    fn image_parsers_cap_results_and_ignore_empty_documents() {
+        let mut pages = serde_json::Map::new();
+        for index in 1..=6 {
+            pages.insert(
+                index.to_string(),
+                serde_json::json!({
+                    "title": format!("File:Car {index}.jpg"),
+                    "index": 7 - index,
+                    "imageinfo": [{
+                        "thumburl": format!("https://upload.wikimedia.org/wikipedia/commons/thumb/{index}.jpg"),
+                        "thumbwidth": 512,
+                        "thumbheight": 288
+                    }]
+                }),
+            );
+        }
+        let document = serde_json::json!({"query": {"pages": pages}});
+        let images = parse_commons_imageinfo_response(&document);
+        assert_eq!(images.len(), MAX_REFERENCE_IMAGES);
+        assert_eq!(images[0].title, "Car 6.jpg");
+        assert!(parse_pageimages_response(&Value::Null).is_empty());
+        assert!(parse_commons_imageinfo_response(&Value::Null).is_empty());
+        assert!(parse_commons_imageinfo_response(&serde_json::json!({"query": {}})).is_empty());
+    }
+
+    #[tokio::test]
+    async fn proxy_rejects_non_wikimedia_urls_before_any_request() {
+        for url in [
+            "https://evil.example/image.png",
+            "http://upload.wikimedia.org/wikipedia/commons/a/ab/Car.jpg",
+            "https://upload.wikimedia.org.evil.example/image.png",
+            "",
+        ] {
+            assert_eq!(
+                fetch_reference_image(url).await,
+                Err(ImageFetchError::InvalidUrl),
+                "{url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn image_query_is_bounded_and_rejects_blank_text() {
+        assert_eq!(
+            sanitize_image_query("  Mahindra   Thar   side view  "),
+            Some("Mahindra Thar side view".to_owned())
+        );
+        assert_eq!(sanitize_image_query("   "), None);
+        assert_eq!(sanitize_image_query("x"), None);
+        assert_eq!(
+            sanitize_image_query(&"x".repeat(200))
+                .expect("long query")
+                .chars()
+                .count(),
+            80
+        );
     }
 }

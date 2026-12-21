@@ -9,7 +9,12 @@
 
 import { create } from 'zustand';
 
-import type { AnalysisFeedbackContext, DatasheetContext, ReferenceStepContext } from '../api/types';
+import type {
+  AnalysisFeedbackContext,
+  DatasheetContext,
+  ReferenceStepContext,
+  SilhouetteContext,
+} from '../api/types';
 import { isCadProviderId } from '../lib/ids';
 import { isLocalProviderId } from '../lib/providerNames';
 
@@ -29,6 +34,8 @@ export interface RoutingState {
   analysisContexts: Record<string, AnalysisFeedbackContext>;
   /** Attached local PDF datasheet context, keyed by conversation. */
   datasheets: Record<string, DatasheetContext>;
+  /** Attached traced 2D silhouette polygon context, keyed by conversation. */
+  silhouettes: Record<string, SilhouetteContext>;
   /** Opt-in Concept mode per conversation; absent means strict mode (off). */
   conceptModes: Record<string, boolean>;
   setParts(parts: string[]): void;
@@ -46,6 +53,8 @@ export interface RoutingState {
   clearAnalysisContext(conversationId: string): void;
   setDatasheet(conversationId: string, datasheet: DatasheetContext): void;
   clearDatasheet(conversationId: string): void;
+  setSilhouette(conversationId: string, silhouette: SilhouetteContext): void;
+  clearSilhouette(conversationId: string): void;
   setConceptMode(conversationId: string, enabled: boolean): void;
   toggleConceptMode(conversationId: string): void;
   clearEdit(): void;
@@ -63,6 +72,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
   referenceSteps: {},
   analysisContexts: {},
   datasheets: {},
+  silhouettes: {},
   conceptModes: {},
   setParts: (parts) => set({ parts }),
 
@@ -136,6 +146,19 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       return { datasheets };
     }),
 
+  setSilhouette: (conversationId, silhouette) =>
+    set((state) => ({
+      silhouettes: { ...state.silhouettes, [conversationId]: silhouette },
+    })),
+
+  clearSilhouette: (conversationId) =>
+    set((state) => {
+      if (!(conversationId in state.silhouettes)) return {};
+      const silhouettes = { ...state.silhouettes };
+      delete silhouettes[conversationId];
+      return { silhouettes };
+    }),
+
   setConceptMode: (conversationId, enabled) =>
     set((state) => {
       if (enabled) {
@@ -172,6 +195,7 @@ export const useRouting = create<RoutingState>()((set, get) => ({
       referenceSteps: {},
       analysisContexts: {},
       datasheets: {},
+      silhouettes: {},
       conceptModes: {},
     }),
 }));
