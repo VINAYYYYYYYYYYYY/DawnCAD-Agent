@@ -5,3 +5,6 @@ coverage/
 
 packaging/stage/
 packaging/release/
+
+src-tauri/target/
+src-tauri/gen/

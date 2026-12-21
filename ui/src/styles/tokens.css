@@ -207,6 +207,11 @@
   --accent-text: var(--sunrise);
   --accent-tint: color-mix(in srgb, var(--sunrise) 9%, transparent);
   --accent-tint-strong: color-mix(in srgb, var(--sunrise) 16%, transparent);
+  --accent-glow: color-mix(in srgb, var(--sunrise) 28%, transparent);
+  --accent-glow-strong: color-mix(in srgb, var(--sunrise) 45%, transparent);
+  --success-glow: color-mix(in srgb, var(--stamp) 30%, transparent);
+  --info-glow: color-mix(in srgb, var(--prussian) 28%, transparent);
+  --warning-glow: color-mix(in srgb, var(--amber) 28%, transparent);
   --selection-bg: color-mix(in srgb, var(--sunrise) 22%, transparent);
   --selection-text: var(--ink);
   --row-active-bar: var(--sunrise);

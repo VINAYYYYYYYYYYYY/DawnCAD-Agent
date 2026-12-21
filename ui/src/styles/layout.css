@@ -67,6 +67,14 @@
   background: transparent;
   line-height: 1;
   user-select: none;
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    filter var(--motion-fast) var(--ease-standard);
+}
+
+.app-mark:hover {
+  filter: drop-shadow(0 0 6px var(--accent-glow));
+  transform: translateY(-0.5px);
 }
 
 .app-mark--lg {
@@ -155,13 +163,15 @@
   line-height: var(--leading-sm);
   font-weight: 500;
   transition:
+    border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-instant) var(--ease-standard);
 }
 
 .sidebar__new-chat:hover {
-  background: color-mix(in srgb, var(--surface-composer) 50%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text-primary);
 }
 
@@ -178,7 +188,13 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent-text);
-  transition: color var(--motion-fast) var(--ease-standard);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard);
+}
+
+.sidebar__new-chat:hover .sidebar__nav-icon {
+  transform: rotate(90deg);
 }
 
 .sidebar__new-chat > span:nth-child(2) {
@@ -327,6 +343,7 @@
   color: var(--text-secondary);
   text-align: left;
   transition:
+    border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-instant) var(--ease-standard);
@@ -342,8 +359,23 @@
 }
 
 .conversation-row[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--border-quiet));
   background: var(--surface-composer);
   color: var(--text-primary);
+}
+
+.conversation-row[data-active='true']::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 2px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-full);
+  background: var(--row-active-bar);
+  box-shadow: 0 0 8px var(--accent-glow-strong);
+  pointer-events: none;
 }
 
 .conversation-row[data-search-active='true'] {
@@ -377,6 +409,7 @@
 
 .conversation-row[data-active='true'] .conversation-row__dot {
   display: block;
+  box-shadow: 0 0 8px var(--accent-glow-strong);
 }
 
 .conversation-row__main {
@@ -516,6 +549,7 @@
 }
 
 .sidebar__nav-row[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
   background: var(--surface-sidebar-active);
   color: var(--text-primary);
 }
@@ -525,11 +559,14 @@
   width: 16px;
   height: 16px;
   color: var(--text-muted);
-  transition: color var(--motion-fast) var(--ease-standard);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard);
 }
 
 .sidebar__nav-row:hover .sidebar__nav-icon {
-  color: var(--text-primary);
+  color: var(--accent-text);
+  transform: translateX(1px);
 }
 
 .sidebar__nav-row[aria-current='page'] .sidebar__nav-icon {
@@ -873,7 +910,7 @@
 
 .statusbar__connection:hover {
   background: var(--row-hover);
-  color: var(--text-primary);
+  color: var(--accent-text);
 }
 
 .statusbar__dot {
@@ -888,6 +925,7 @@
 
 .statusbar__dot[data-state='connected'] {
   background: var(--success);
+  box-shadow: 0 0 6px var(--success-glow);
 }
 
 /* Pulsing halo ring around the live emerald dot (animate-ping parity). */
@@ -948,6 +986,11 @@
 
 .statusbar__builds {
   color: var(--text-primary);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.statusbar__builds:hover {
+  color: var(--accent-text);
 }
 
 .statusbar__lock {

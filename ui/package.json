@@ -11,7 +11,9 @@
     "test": "vitest run",
     "preview": "vite preview",
     "desktop": "node shell/dev.cjs",
+    "desktop:tauri": "cargo run --manifest-path src-tauri/Cargo.toml",
     "desktop:pack": "node packaging/linux/pack.mjs",
+    "desktop:pack:tauri": "node packaging/linux/pack-tauri.mjs",
     "test:shell": "node --test shell/test",
     "test:e2e": "node e2e/run-local-acceptance.mjs"
   },

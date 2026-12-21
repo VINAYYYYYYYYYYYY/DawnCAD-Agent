@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allow the Dawn CAD Studio loopback UI to use core Tauri APIs and the two narrow Dawn CAD bridge commands.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-dawncad-get-connection",
+    "allow-dawncad-get-backend-log"
+  ]
+}

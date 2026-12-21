@@ -44,8 +44,10 @@
   box-shadow: var(--shadow-control);
 }
 
-.btn--primary:hover:not(:disabled) {
+.btn--primary:hover:not(:disabled):not(:active) {
   background: var(--accent-hover);
+  box-shadow: 0 4px 14px -2px var(--accent-glow), var(--shadow-control);
+  transform: translateY(-0.5px);
 }
 
 .btn--primary:active:not(:disabled) {
@@ -60,7 +62,7 @@
 }
 
 .btn--secondary:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong));
   background: color-mix(in srgb, var(--surface-card) 92%, var(--ink));
 }
 
