@@ -327,10 +327,15 @@ unsafe extern "C" {
         out: *mut *mut c_void,
         error: *mut FfiError,
     ) -> i32;
-    #[allow(dead_code)]
     pub(crate) fn dawn_cad_fillet_all_edges(
         handle: *const c_void,
         radius: f64,
+        out: *mut *mut c_void,
+        error: *mut FfiError,
+    ) -> i32;
+    pub(crate) fn dawn_cad_chamfer_all_edges(
+        handle: *const c_void,
+        distance: f64,
         out: *mut *mut c_void,
         error: *mut FfiError,
     ) -> i32;

@@ -22,7 +22,18 @@ const MAX_ASSEMBLY_STEPS: usize = 128;
 const MAX_DIMENSION_MM: f64 = 5_000.0;
 const MIN_DIMENSION_MM: f64 = 0.001;
 const FULL_TURN: f64 = 360.0;
-const COMPONENT_OPS: [&str; 6] = ["sketch", "extrude", "revolve", "pocket", "helix", "coil"];
+const COMPONENT_OPS: [&str; 10] = [
+    "sketch",
+    "extrude",
+    "revolve",
+    "pocket",
+    "helix",
+    "coil",
+    "fillet",
+    "chamfer",
+    "counterbore",
+    "slot",
+];
 const ASSEMBLY_OPS: [&str; 3] = ["place", "fuse", "compound"];
 const PLANES: [&str; 3] = ["XY", "XZ", "YZ"];
 const PROFILE_ALIASES: [(&str, &str); 15] = [
@@ -508,6 +519,32 @@ fn validate_step(
                 issues.push(issue(location, message));
             }
         }
+        "fillet" => {
+            if length.is_none() {
+                issues.push(issue(
+                    location,
+                    "fillet requires a length (the fillet radius)",
+                ));
+            }
+        }
+        "chamfer" => {
+            if length.is_none() {
+                issues.push(issue(
+                    location,
+                    "chamfer requires a length (the chamfer distance)",
+                ));
+            }
+        }
+        "counterbore" => {
+            if let Some(message) = counterbore_error(diameter, width, height, length) {
+                issues.push(issue(location, message));
+            }
+        }
+        "slot" => {
+            if let Some(message) = slot_error(width, length, angle) {
+                issues.push(issue(location, message));
+            }
+        }
         _ => {}
     }
     if issues.is_empty() && reversed == Some(true) && op_value != "extrude" {
@@ -582,6 +619,48 @@ fn coil_error(
     }
 }
 
+fn counterbore_error(
+    diameter: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    length: Option<f64>,
+) -> Option<&'static str> {
+    if diameter.is_none() {
+        return Some("counterbore requires a diameter (the pilot hole diameter)");
+    }
+    let Some(width) = width else {
+        return Some("counterbore requires a width (the counterbore diameter)");
+    };
+    let Some(height) = height else {
+        return Some("counterbore requires a height (the counterbore depth)");
+    };
+    if width <= diameter.unwrap_or(0.0) {
+        return Some("a counterbore's width must be larger than its diameter");
+    }
+    if let Some(length) = length {
+        if length <= height {
+            return Some("a counterbore's pilot length must be larger than its counterbore height");
+        }
+    }
+    None
+}
+
+fn slot_error(width: Option<f64>, length: Option<f64>, angle: Option<f64>) -> Option<&'static str> {
+    let Some(width) = width else {
+        return Some("slot requires a width");
+    };
+    let Some(length) = length else {
+        return Some("slot requires a length");
+    };
+    if length <= width {
+        return Some("a slot's length must be larger than its width");
+    }
+    if angle.is_some_and(|value| value > FULL_TURN) {
+        return Some("slot angle must be in (0, 360]");
+    }
+    None
+}
+
 fn sequence_error(steps: &[StepData]) -> Option<&'static str> {
     let mut pending = false;
     let mut solid = false;
@@ -606,6 +685,38 @@ fn sequence_error(steps: &[StepData]) -> Option<&'static str> {
                     return Some("a sketch must be consumed before a coil");
                 }
                 solid = true;
+            }
+            "fillet" => {
+                if !solid {
+                    return Some("a fillet must follow a solid");
+                }
+                if pending {
+                    return Some("a sketch must be consumed before a fillet");
+                }
+            }
+            "chamfer" => {
+                if !solid {
+                    return Some("a chamfer must follow a solid");
+                }
+                if pending {
+                    return Some("a sketch must be consumed before a chamfer");
+                }
+            }
+            "counterbore" => {
+                if !solid {
+                    return Some("a counterbore must follow a solid");
+                }
+                if pending {
+                    return Some("a sketch must be consumed before a counterbore");
+                }
+            }
+            "slot" => {
+                if !solid {
+                    return Some("a slot must follow a solid");
+                }
+                if pending {
+                    return Some("a sketch must be consumed before a slot");
+                }
             }
             "pocket" => {
                 if !solid {
@@ -1082,5 +1193,74 @@ pub(crate) fn validate_script(
                 format!("the construction contract refused a validated script: {error}"),
             )],
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::DesignIntent;
+
+    fn parse_steps(steps: &str) -> Result<DesignIntent, String> {
+        let payload = format!(
+            r#"{{"script":{{"summary":"geometry","components":[{{"name":"part","steps":[{steps}]}}]}}}}"#
+        );
+        DesignIntent::from_json_str(&payload).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn geometry_ops_validate_in_design_intent() {
+        let intent = parse_steps(
+            r#"{"op":"sketch","profile":"rectangle","width":20,"height":20},
+               {"op":"extrude","length":10},
+               {"op":"fillet","length":1},
+               {"op":"chamfer","length":0.5},
+               {"op":"counterbore","diameter":4,"width":8,"height":3,"length":8},
+               {"op":"slot","width":4,"length":10,"height":2,"angle":90}"#,
+        )
+        .expect("geometry ops are valid");
+        let script = intent.script().expect("script");
+        assert_eq!(script.components()[0].steps().len(), 6);
+
+        let cases = [
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"fillet"}"#,
+                "fillet requires a length (the fillet radius)",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"chamfer"}"#,
+                "chamfer requires a length (the chamfer distance)",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"counterbore","width":8,"height":3}"#,
+                "counterbore requires a diameter (the pilot hole diameter)",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"counterbore","diameter":4,"width":8,"height":3,"length":3}"#,
+                "a counterbore's pilot length must be larger than its counterbore height",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"slot","width":4,"length":4}"#,
+                "a slot's length must be larger than its width",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"slot","width":4,"length":10,"angle":361}"#,
+                "slot angle must be in (0, 360]",
+            ),
+            (
+                r#"{"op":"fillet","length":1}"#,
+                "a fillet must follow a solid",
+            ),
+            (
+                r#"{"op":"sketch","width":10,"height":10},{"op":"extrude","length":5},{"op":"sketch","width":2,"height":2},{"op":"slot","width":4,"length":10}"#,
+                "a sketch must be consumed before a slot",
+            ),
+        ];
+        for (steps, expected) in cases {
+            let message = parse_steps(steps).expect_err("must be refused");
+            assert!(
+                message.contains(expected),
+                "expected {expected:?} in {message:?}"
+            );
+        }
     }
 }

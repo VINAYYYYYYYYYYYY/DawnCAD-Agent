@@ -1,7 +1,8 @@
-import { ArrowUp, Check, Info, Square, X } from 'lucide-react';
+import { ArrowUp, Box, Check, Info, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, isDesignId } from '../../lib/ids';
+import type { ReferenceStepContext } from '../../api/types';
 import { formatCount } from '../../lib/format';
 import { providerDisplayName } from '../../lib/providerNames';
 import { usePreferences } from '../../state/preferences';
@@ -40,6 +41,11 @@ export interface PromptComposerProps extends ComposerProps {
   cadPickerOpenToken?: number | undefined;
   /** The user's earlier prompts, oldest first, for the up and down arrows. */
   history?: readonly string[];
+  referenceStep?: ReferenceStepContext | null;
+  attachingStep?: boolean;
+  referenceStepError?: string | null;
+  onAttachReferenceStep?(file: File): void;
+  onClearReferenceStep?(): void;
 }
 
 /**
@@ -82,8 +88,14 @@ export function PromptComposer({
   onOpenProviderSettings,
   cadPickerOpenToken,
   history = [],
+  referenceStep = null,
+  attachingStep = false,
+  referenceStepError = null,
+  onAttachReferenceStep,
+  onClearReferenceStep,
 }: PromptComposerProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const stepInputRef = useRef<HTMLInputElement>(null);
   // Where the arrows are in the prompt history, and the draft to come back to.
   const recall = useRef<{ index: number; saved: string } | null>(null);
   const showRecalled = (text: string) => {
@@ -302,6 +314,34 @@ export function PromptComposer({
           </div>
         ) : null}
 
+        {referenceStep ? (
+          <div className="chat-ref-step">
+            <Box size={14} strokeWidth={1.5} className="chat-ref-step__icon" aria-hidden="true" />
+            <span className="chat-ref-step__label">Reference STEP</span>
+            <strong className="chat-ref-step__name">{referenceStep.filename}</strong>
+            <span className="chat-ref-step__dims">
+              {referenceStep.size_mm[0].toFixed(1)} × {referenceStep.size_mm[1].toFixed(1)} ×{' '}
+              {referenceStep.size_mm[2].toFixed(1)} mm
+            </span>
+            <span className="chat-ref-step__solids">
+              {referenceStep.solids} {referenceStep.solids === 1 ? 'solid' : 'solids'}
+            </span>
+            <button
+              type="button"
+              className="chat-ref-step__clear"
+              aria-label="Remove reference STEP"
+              onClick={onClearReferenceStep}
+            >
+              <X size={13} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+        {referenceStepError ? (
+          <p className="chat-ref-step__error" role="alert">
+            {referenceStepError}
+          </p>
+        ) : null}
+
         <label className="visually-hidden" htmlFor="composer-input">
           Message Dawn CAD
         </label>
@@ -393,6 +433,34 @@ export function PromptComposer({
               disabled={sending}
               openToken={cadPickerOpenToken}
             />
+            {onAttachReferenceStep ? (
+              <>
+                <input
+                  ref={stepInputRef}
+                  type="file"
+                  accept=".step,.stp"
+                  className="visually-hidden"
+                  aria-label="Choose a reference STEP file"
+                  onChange={(event) => {
+                    const input = event.currentTarget;
+                    const file = input.files?.[0];
+                    if (file) onAttachReferenceStep(file);
+                    input.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="chat-attach-step"
+                  disabled={sending || attachingStep || offline}
+                  aria-busy={attachingStep || undefined}
+                  title="Attach a reference STEP file to design around"
+                  onClick={() => stepInputRef.current?.click()}
+                >
+                  <Paperclip size={13} strokeWidth={1.5} aria-hidden="true" />
+                  Attach STEP
+                </button>
+              </>
+            ) : null}
 
           </div>
           <div className="chat-composer__right">

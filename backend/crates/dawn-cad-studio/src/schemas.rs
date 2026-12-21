@@ -211,6 +211,34 @@ pub struct ChatHistoryMessage {
     pub content: String,
 }
 
+/// The OCCT-measured geometry of an imported reference STEP part.
+///
+/// The measurements come from `/api/studio/import` and are untrusted
+/// reference data at the model boundary: they tell the design agent the real
+/// bounding box, size, centroid, volume and solid count of a vendor part so
+/// it can design mating geometry around real coordinates. The raw metadata is
+/// never journalled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceStepContext {
+    pub filename: String,
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+    pub size_mm: [f64; 3],
+    pub centroid_mm: Option<[f64; 3]>,
+    pub volume_mm3: Option<f64>,
+    pub solids: u64,
+    pub notes: Option<String>,
+}
+
+/// The longest accepted reference STEP filename.
+pub const MAX_REFERENCE_FILENAME_LENGTH: usize = 128;
+/// The longest accepted reference STEP note.
+pub const MAX_REFERENCE_NOTES_LENGTH: usize = 512;
+/// The largest accepted absolute coordinate of a reference STEP measurement.
+pub const MAX_REFERENCE_COORDINATE_MM: f64 = 100_000.0;
+/// The largest accepted solid count of a reference STEP measurement.
+pub const MAX_REFERENCE_SOLIDS: u64 = 100_000;
+
 /// A validated chat request.
 #[derive(Debug)]
 pub struct ChatRequest {
@@ -254,6 +282,9 @@ pub struct ChatRequest {
     /// It is sent only to a remote model dispatch; the local
     /// helper keeps using the latest prompt alone.
     pub history: Vec<ChatHistoryMessage>,
+    /// The OCCT-measured geometry of an imported reference STEP part, when
+    /// the turn is designed around one.
+    pub reference_step: Option<ReferenceStepContext>,
 }
 
 /// Whether a design identifier is the sha256 digest the source requires.
@@ -802,6 +833,279 @@ fn history_field(map: &Map<String, Value>, errors: &mut Errors) -> Vec<ChatHisto
     history
 }
 
+fn parse_reference_vec3(
+    value: &Value,
+    location: &str,
+    non_negative: bool,
+    errors: &mut Errors,
+) -> Option<[f64; 3]> {
+    let Value::Array(items) = value else {
+        errors.push(
+            location.to_owned(),
+            "list_type",
+            "Input should be a valid list",
+        );
+        return None;
+    };
+    if items.len() != 3 {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, expected exactly 3 numbers",
+        );
+        return None;
+    }
+    let mut result = [0.0; 3];
+    for (index, item) in items.iter().enumerate() {
+        let field = format!("{location}.{index}");
+        let Some(number) = item.as_f64() else {
+            errors.push(
+                field,
+                "number_type",
+                "Input should be a valid number",
+            );
+            return None;
+        };
+        if !number.is_finite() || number.abs() > MAX_REFERENCE_COORDINATE_MM {
+            errors.push(
+                field,
+                "value_error",
+                "Value error, value must be a finite number within the coordinate bound",
+            );
+            return None;
+        }
+        if non_negative && number < 0.0 {
+            errors.push(
+                field,
+                "value_error",
+                "Value error, value must be non-negative",
+            );
+            return None;
+        }
+        result[index] = number;
+    }
+    Some(result)
+}
+
+fn reference_vec3(
+    object: &Map<String, Value>,
+    key: &str,
+    non_negative: bool,
+    errors: &mut Errors,
+) -> Option<[f64; 3]> {
+    let location = format!("body.reference_step.{key}");
+    let Some(value) = object.get(key) else {
+        errors.push(location, "missing", "Field required");
+        return None;
+    };
+    parse_reference_vec3(value, &location, non_negative, errors)
+}
+
+fn optional_reference_vec3(
+    object: &Map<String, Value>,
+    key: &str,
+    errors: &mut Errors,
+) -> Option<[f64; 3]> {
+    match object.get(key) {
+        None | Some(Value::Null) => None,
+        Some(value) => parse_reference_vec3(
+            value,
+            &format!("body.reference_step.{key}"),
+            false,
+            errors,
+        ),
+    }
+}
+
+fn reference_filename(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.reference_step.filename";
+    let Some(value) = object.get("filename") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Value::String(raw) = value else {
+        errors.push(
+            location.to_owned(),
+            "string_type",
+            "Input should be a valid string",
+        );
+        return None;
+    };
+    let text = strip(raw);
+    let length = text.chars().count();
+    if length == 0 {
+        errors.push(
+            location.to_owned(),
+            "string_too_short",
+            "String should have at least 1 character",
+        );
+        return None;
+    }
+    if length > MAX_REFERENCE_FILENAME_LENGTH {
+        errors.push(
+            location.to_owned(),
+            "string_too_long",
+            &format!("String should have at most {MAX_REFERENCE_FILENAME_LENGTH} characters"),
+        );
+        return None;
+    }
+    if text.chars().any(|character| character.is_ascii_control()) {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            "Value error, the filename must not contain ASCII control characters",
+        );
+        return None;
+    }
+    Some(text)
+}
+
+fn reference_notes(object: &Map<String, Value>, errors: &mut Errors) -> Option<String> {
+    let location = "body.reference_step.notes";
+    match object.get("notes") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let text = strip(raw);
+            if text.is_empty() {
+                return None;
+            }
+            if text.chars().count() > MAX_REFERENCE_NOTES_LENGTH {
+                errors.push(
+                    location.to_owned(),
+                    "string_too_long",
+                    &format!(
+                        "String should have at most {MAX_REFERENCE_NOTES_LENGTH} characters"
+                    ),
+                );
+                return None;
+            }
+            if text
+                .chars()
+                .any(|character| character.is_control() && character != '\n')
+            {
+                errors.push(
+                    location.to_owned(),
+                    "value_error",
+                    "Value error, notes must not contain control characters other than newline",
+                );
+                return None;
+            }
+            Some(text)
+        }
+        Some(_) => {
+            errors.push(
+                location.to_owned(),
+                "string_type",
+                "Input should be a valid string",
+            );
+            None
+        }
+    }
+}
+
+fn reference_volume(object: &Map<String, Value>, errors: &mut Errors) -> Option<f64> {
+    let location = "body.reference_step.volume_mm3";
+    match object.get("volume_mm3") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let Some(number) = value.as_f64() else {
+                errors.push(
+                    location.to_owned(),
+                    "number_type",
+                    "Input should be a valid number",
+                );
+                return None;
+            };
+            if !number.is_finite() || number < 0.0 {
+                errors.push(
+                    location.to_owned(),
+                    "value_error",
+                    "Value error, volume must be a finite non-negative number",
+                );
+                return None;
+            }
+            Some(number)
+        }
+    }
+}
+
+fn reference_solids(object: &Map<String, Value>, errors: &mut Errors) -> Option<u64> {
+    let location = "body.reference_step.solids";
+    let Some(value) = object.get("solids") else {
+        errors.push(location.to_owned(), "missing", "Field required");
+        return None;
+    };
+    let Some(number) = value.as_u64() else {
+        errors.push(
+            location.to_owned(),
+            "int_type",
+            "Input should be a valid integer",
+        );
+        return None;
+    };
+    if number > MAX_REFERENCE_SOLIDS {
+        errors.push(
+            location.to_owned(),
+            "value_error",
+            &format!("Value error, solids must be at most {MAX_REFERENCE_SOLIDS}"),
+        );
+        return None;
+    }
+    Some(number)
+}
+
+fn reference_step_field(map: &Map<String, Value>, errors: &mut Errors) -> Option<ReferenceStepContext> {
+    let value = map.get("reference_step")?;
+    if value.is_null() {
+        return None;
+    }
+    let Value::Object(object) = value else {
+        errors.push(
+            "body.reference_step".to_owned(),
+            "model_attributes_type",
+            "Input should be a valid dictionary or object to extract fields from",
+        );
+        return None;
+    };
+    let known = [
+        "filename",
+        "min_mm",
+        "max_mm",
+        "size_mm",
+        "centroid_mm",
+        "volume_mm3",
+        "solids",
+        "notes",
+    ];
+    for key in object.keys() {
+        if !known.contains(&key.as_str()) {
+            errors.push(
+                format!("body.reference_step.{key}"),
+                "extra_forbidden",
+                "Extra inputs are not permitted",
+            );
+        }
+    }
+    let filename = reference_filename(object, errors);
+    let min_mm = reference_vec3(object, "min_mm", false, errors);
+    let max_mm = reference_vec3(object, "max_mm", false, errors);
+    let size_mm = reference_vec3(object, "size_mm", true, errors);
+    let centroid_mm = optional_reference_vec3(object, "centroid_mm", errors);
+    let volume_mm3 = reference_volume(object, errors);
+    let solids = reference_solids(object, errors);
+    let notes = reference_notes(object, errors);
+    Some(ReferenceStepContext {
+        filename: filename?,
+        min_mm: min_mm?,
+        max_mm: max_mm?,
+        size_mm: size_mm?,
+        centroid_mm,
+        volume_mm3,
+        solids: solids?,
+        notes,
+    })
+}
+
 fn matches_pattern(value: &str, pattern: &str) -> bool {
     // Only the fixed Studio patterns are needed here; all of them are simple
     // ASCII classes and anchors.
@@ -1183,6 +1487,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
         );
     }
     let history = history_field(map, &mut errors);
+    let reference_step = reference_step_field(map, &mut errors);
     let reasoning = if map.contains_key("reasoning") {
         required_enum(
             map,
@@ -1219,6 +1524,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             "retry_parts",
             "history",
             "reasoning",
+            "reference_step",
         ],
         &mut errors,
     );
@@ -1236,6 +1542,7 @@ pub fn validate_chat(map: &Map<String, Value>) -> Result<ChatRequest, FlatError>
             parts,
             retry_parts,
             history,
+            reference_step,
         }),
         (_, _, Some(details)) => Err(invalid(details)),
         _ => Err(invalid(vec![])),
@@ -1684,5 +1991,144 @@ mod tests {
             Err(RequestParseError::InvalidJson(offset)) => assert_eq!(offset, 15),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn reference_step_is_optional_and_parsed_strictly() {
+        let request = validate_chat(&map(r#"{"provider":"local","prompt":"x"}"#)).unwrap();
+        assert!(request.reference_step.is_none());
+        let request = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","reference_step":null}"#,
+        ))
+        .unwrap();
+        assert!(request.reference_step.is_none());
+
+        let request = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","reference_step":{"filename":" nema17-motor.step ","min_mm":[-21,-21,0],"max_mm":[21,21,48],"size_mm":[42,42,48],"centroid_mm":[0,0,24],"volume_mm3":79840.5,"solids":1,"notes":"  mount with M3 screws\nkeep clear  "}}"#,
+        ))
+        .unwrap();
+        let context = request.reference_step.unwrap();
+        assert_eq!(
+            context,
+            ReferenceStepContext {
+                filename: "nema17-motor.step".to_owned(),
+                min_mm: [-21.0, -21.0, 0.0],
+                max_mm: [21.0, 21.0, 48.0],
+                size_mm: [42.0, 42.0, 48.0],
+                centroid_mm: Some([0.0, 0.0, 24.0]),
+                volume_mm3: Some(79840.5),
+                solids: 1,
+                notes: Some("mount with M3 screws\nkeep clear".to_owned()),
+            }
+        );
+
+        let request = validate_chat(&map(
+            r#"{"provider":"local","prompt":"x","reference_step":{"filename":"part.step","min_mm":[0,0,0],"max_mm":[1,1,1],"size_mm":[1,1,1],"centroid_mm":null,"volume_mm3":null,"solids":0,"notes":"   "}}"#,
+        ))
+        .unwrap();
+        let context = request.reference_step.unwrap();
+        assert_eq!(context.centroid_mm, None);
+        assert_eq!(context.volume_mm3, None);
+        assert_eq!(context.notes, None);
+        assert_eq!(context.solids, 0);
+    }
+
+    #[test]
+    fn reference_step_rejects_invalid_geometry_and_metadata() {
+        let base = serde_json::json!({
+            "provider": "local",
+            "prompt": "x",
+            "reference_step": {
+                "filename": "part.step",
+                "min_mm": [0, 0, 0],
+                "max_mm": [1, 1, 1],
+                "size_mm": [1, 1, 1],
+                "solids": 1
+            }
+        });
+        let check = |value: Value| validate_chat(value.as_object().unwrap());
+        let mutated = |set: &dyn Fn(&mut Value)| {
+            let mut value = base.clone();
+            set(&mut value["reference_step"]);
+            check(value)
+        };
+
+        let non_finite = parse_json_body(
+            br#"{"provider":"local","prompt":"x","reference_step":{"filename":"part.step","min_mm":[NaN,0,0],"max_mm":[1,1,1],"size_mm":[1,1,1],"solids":1}}"#,
+            Some("application/json"),
+        )
+        .unwrap();
+        assert!(validate_chat(&non_finite).is_err());
+
+        assert!(mutated(&|step| {
+            step["max_mm"] = serde_json::json!([100000.5, 1, 1]);
+        })
+        .is_err());
+        assert!(mutated(&|step| {
+            step["size_mm"] = serde_json::json!([1, -1, 1]);
+        })
+        .is_err());
+        assert!(mutated(&|step| {
+            step["volume_mm3"] = serde_json::json!(-1.0);
+        })
+        .is_err());
+        for solids in [-1_i64, 1_000_001] {
+            assert!(
+                mutated(&|step| {
+                    step["solids"] = serde_json::json!(solids);
+                })
+                .is_err(),
+                "solids {solids}"
+            );
+        }
+        assert!(mutated(&|step| {
+            step["solids"] = serde_json::json!(1.5);
+        })
+        .is_err());
+
+        for filename in ["", "bad\tname.step", "bad\nname.step"] {
+            assert!(
+                mutated(&|step| {
+                    step["filename"] = serde_json::json!(filename);
+                })
+                .is_err(),
+                "filename {filename:?}"
+            );
+        }
+        let long_filename = "x".repeat(MAX_REFERENCE_FILENAME_LENGTH + 1);
+        assert!(
+            mutated(&|step| {
+                step["filename"] = serde_json::json!(long_filename);
+            })
+            .is_err()
+        );
+
+        let long_notes = "n".repeat(MAX_REFERENCE_NOTES_LENGTH + 1);
+        assert!(
+            mutated(&|step| {
+                step["notes"] = serde_json::json!(long_notes);
+            })
+            .is_err()
+        );
+        assert!(mutated(&|step| {
+            step["notes"] = serde_json::json!("bad\tnote");
+        })
+        .is_err());
+
+        let error = mutated(&|step| {
+            step["unknown"] = serde_json::json!(true);
+        })
+        .unwrap_err();
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.contains("body.reference_step.unknown: extra_forbidden")),
+            "{:?}",
+            error.details
+        );
+
+        let not_object = map(r#"{"provider":"local","prompt":"x","reference_step":"nope"}"#);
+        assert!(validate_chat(&not_object).is_err());
     }
 }

@@ -2978,12 +2978,13 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                     .await
                 } else if let (Some(parts), Some(base)) = (&request.parts, &base) {
                     if parts.is_empty() {
-                        chat_design::remote_design_turn_with_history(
+                        chat_design::remote_design_turn_with_context(
                             backend.as_ref(),
                             &request.prompt,
                             request.cad_provider.as_deref(),
                             Some(base),
                             &request.history,
+                            request.reference_step.as_ref(),
                             call,
                         )
                         .await
@@ -2999,12 +3000,13 @@ async fn chat_route(state: Arc<State>, request: ChatRequest) -> OutResponse {
                         .await
                     }
                 } else {
-                    chat_design::remote_design_turn_with_history(
+                    chat_design::remote_design_turn_with_context(
                         backend.as_ref(),
                         &request.prompt,
                         request.cad_provider.as_deref(),
                         base.as_ref(),
                         &request.history,
+                        request.reference_step.as_ref(),
                         call,
                     )
                     .await

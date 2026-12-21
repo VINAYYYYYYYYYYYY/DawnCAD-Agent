@@ -7,7 +7,7 @@ import { useSelection } from '../../state/selection';
 import { useWorkspaces } from '../../state/workspaces';
 import { useDesigns } from '../../state/designs';
 import { describeFeature } from '../chat/WorkspaceControls';
-import { ArrowUpFromLine, Box, Boxes, ChevronRight, CircleDot, Combine, Move, PenLine, RotateCw, Search, Spline, Square } from 'lucide-react';
+import { ArrowUpFromLine, Box, Boxes, ChevronRight, CircleDot, Combine, Move, PenLine, RectangleHorizontal, RotateCw, Search, Spline, Square } from 'lucide-react';
 import { Button } from '../shared/Button';
 import { Input } from '../shared/Input';
 import { LazyBoundary } from '../shared/LazyBoundary';
@@ -61,6 +61,10 @@ const OPERATION_FIELDS: Record<string, readonly string[]> = {
   revolve: ['angle'],
   helix: ['diameter', 'pitch', 'length'],
   coil: ['diameter', 'width', 'pitch', 'length'],
+  fillet: ['length'],
+  chamfer: ['length'],
+  counterbore: ['plane', 'diameter', 'width', 'height', 'length', 'x', 'y'],
+  slot: ['plane', 'width', 'length', 'height', 'angle', 'x', 'y'],
   place: ['component', 'x', 'y', 'z', 'rx', 'ry', 'rz'],
   fuse: ['components'],
   compound: ['components'],
@@ -77,7 +81,7 @@ function iconFor(node: Node) {
   if (node.kind === 'assembly') return Boxes;
   if (node.kind === 'component') return Box;
   const op = typeof node.parameters?.op === 'string' ? node.parameters.op : '';
-  return { sketch: PenLine, extrude: ArrowUpFromLine, pocket: CircleDot, revolve: RotateCw, helix: Spline, coil: Spline, place: Move, fuse: Combine }[op] ?? Square;
+  return { sketch: PenLine, extrude: ArrowUpFromLine, pocket: CircleDot, revolve: RotateCw, helix: Spline, coil: Spline, fillet: Spline, chamfer: Square, counterbore: CircleDot, slot: RectangleHorizontal, place: Move, fuse: Combine }[op] ?? Square;
 }
 
 export function parameterError(key: string, value: string): string | null {

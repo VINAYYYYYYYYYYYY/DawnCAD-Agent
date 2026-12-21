@@ -116,6 +116,7 @@ export function WorkspaceControls({ id, sending, onPreview, onCommitted }: {
 
 const OPERATION_LABELS: Record<string, string> = {
   sketch: 'Sketch', extrude: 'Extrude', revolve: 'Revolve', pocket: 'Pocket', helix: 'Thread', coil: 'Coil spring',
+  fillet: 'Fillet', chamfer: 'Chamfer', counterbore: 'Counterbore', slot: 'Slot',
 };
 
 /** One plain line per operation, in the units an engineer reads. */
@@ -135,6 +136,12 @@ export function describeFeature(operation: string, parameters: Record<string, un
   if (operation === 'revolve') return `Revolve ${n('angle') ?? '360'}°`;
   if (operation === 'helix' && n('diameter') && n('pitch')) return `Thread ⌀${n('diameter')} × ${n('pitch')} pitch`;
   if (operation === 'coil' && n('diameter') && n('width') && n('pitch') && n('length')) return `Coil spring ⌀${n('diameter')}, ${n('width')} wire, ${n('pitch')} pitch, ${n('length')} long`;
+  if (operation === 'fillet' && n('length')) return `Fillet R${n('length')} mm`;
+  if (operation === 'chamfer' && n('length')) return `Chamfer ${n('length')} × 45°`;
+  if (operation === 'counterbore' && n('width') && n('diameter') && n('height')) {
+    return `Counterbore Ø${n('width')} / Ø${n('diameter')} × ${n('height')} mm`;
+  }
+  if (operation === 'slot' && n('width') && n('length')) return `Slot ${n('width')} × ${n('length')} mm`;
   return label;
 }
 

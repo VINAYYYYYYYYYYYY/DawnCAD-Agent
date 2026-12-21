@@ -49,7 +49,10 @@ from OCP.BRepBuilderAPI import (  # type: ignore[import-untyped]
     BRepBuilderAPI_TransitionMode,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer  # type: ignore[import-untyped]
-from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet  # type: ignore[import-untyped]
+from OCP.BRepFilletAPI import (  # type: ignore[import-untyped]
+    BRepFilletAPI_MakeChamfer,
+    BRepFilletAPI_MakeFillet,
+)
 from OCP.BRepGProp import BRepGProp  # type: ignore[import-untyped]
 from OCP.BRepLib import BRepLib  # type: ignore[import-untyped]
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell  # type: ignore[import-untyped]
@@ -98,7 +101,18 @@ from dawn_cad_agent.contracts.construction import (
 #: still refusing a runaway compile.
 DEFAULT_COMPILE_TIMEOUT_SECONDS: Final[float] = 60.0
 SUPPORTED_COMPONENT_OPS: Final[frozenset[str]] = frozenset(
-    {"sketch", "extrude", "revolve", "pocket", "helix", "coil"}
+    {
+        "sketch",
+        "extrude",
+        "revolve",
+        "pocket",
+        "helix",
+        "coil",
+        "fillet",
+        "chamfer",
+        "counterbore",
+        "slot",
+    }
 )
 SUPPORTED_ASSEMBLY_OPS: Final[frozenset[str]] = frozenset({"place", "fuse"})
 UNSUPPORTED_PREFIX: Final[str] = "unsupported by the Studio OCP compiler v1: "
@@ -327,6 +341,68 @@ def _build_component(
                 )
             pending = None
             continue
+        if step.op == "fillet":
+            if pending is not None:
+                raise ConstructionError(
+                    f"fillet in component {component.name!r} follows an unused sketch"
+                )
+            if shape is None:
+                raise ConstructionError(
+                    f"fillet in component {component.name!r} has no preceding solid"
+                )
+            if step.length is None:
+                raise ConstructionError(
+                    f"fillet in component {component.name!r} requires a length"
+                )
+            shape = fillet_all_edges(shape, step.length, component.name)
+            continue
+        if step.op == "chamfer":
+            if pending is not None:
+                raise ConstructionError(
+                    f"chamfer in component {component.name!r} follows an unused sketch"
+                )
+            if shape is None:
+                raise ConstructionError(
+                    f"chamfer in component {component.name!r} has no preceding solid"
+                )
+            if step.length is None:
+                raise ConstructionError(
+                    f"chamfer in component {component.name!r} requires a length"
+                )
+            shape = _chamfer_all_edges(shape, step.length, component.name)
+            continue
+        if step.op == "counterbore":
+            if pending is not None:
+                raise ConstructionError(
+                    f"counterbore in component {component.name!r} follows an unused sketch"
+                )
+            if shape is None:
+                raise ConstructionError(
+                    f"counterbore in component {component.name!r} has no preceding solid"
+                )
+            shape, removed = _counterbore_cut(shape, step, component.name)
+            if not removed:
+                warnings.append(
+                    f"component {component.name!r}: counterbore at step index {index} on "
+                    f"{step.plane} removed no material"
+                )
+            continue
+        if step.op == "slot":
+            if pending is not None:
+                raise ConstructionError(
+                    f"slot in component {component.name!r} follows an unused sketch"
+                )
+            if shape is None:
+                raise ConstructionError(
+                    f"slot in component {component.name!r} has no preceding solid"
+                )
+            shape, removed = _slot_cut(shape, step, component.name)
+            if not removed:
+                warnings.append(
+                    f"component {component.name!r}: slot at step index {index} on "
+                    f"{step.plane} removed no material"
+                )
+            continue
         raise ConstructionError(f"{UNSUPPORTED_PREFIX}{step.op}")
 
     if shape is None:
@@ -531,6 +607,241 @@ def _cross_cut(
     return result, removed
 
 
+def _normal_extents(
+    shape: TopoDS_Shape,
+    normal: tuple[float, float, float],
+    label: str,
+) -> tuple[float, float]:
+    """Return the current solid's projection range along ``normal``."""
+    box = _optimal_box(shape)
+    if box is None:
+        raise ConstructionError(f"the {label} cannot measure the current solid")
+    minimum, maximum = box
+    low = math.inf
+    high = -math.inf
+    for x in (minimum[0], maximum[0]):
+        for y in (minimum[1], maximum[1]):
+            for z in (minimum[2], maximum[2]):
+                projected = x * normal[0] + y * normal[1] + z * normal[2]
+                low = min(low, projected)
+                high = max(high, projected)
+    return low, high
+
+
+def _shifted_world(
+    plane: str,
+    u: float,
+    v: float,
+    offset: float,
+    normal: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    point = _to_world(plane, u, v)
+    return (
+        point[0] + normal[0] * offset,
+        point[1] + normal[1] * offset,
+        point[2] + normal[2] * offset,
+    )
+
+
+def _shifted_circle_face(
+    plane: str,
+    u: float,
+    v: float,
+    radius: float,
+    offset: float,
+) -> TopoDS_Shape:
+    normal = _plane_normal(plane)
+    centre = _shifted_world(plane, u, v, offset, normal)
+    axis = gp_Ax2(gp_Pnt(centre[0], centre[1], centre[2]), gp_Dir(normal[0], normal[1], normal[2]))
+    circle = gp_Circ(axis, radius)
+    edge_builder = BRepBuilderAPI_MakeEdge(circle)
+    if not edge_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the circle edge")
+    wire_builder = BRepBuilderAPI_MakeWire(edge_builder.Edge())
+    if not wire_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the circle wire")
+    face_builder = BRepBuilderAPI_MakeFace(wire_builder.Wire())
+    if not face_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the circle face")
+    face: TopoDS_Shape = face_builder.Face()
+    return face
+
+
+def _shifted_polygon_face(
+    plane: str,
+    vertices: Sequence[tuple[float, float]],
+    offset: float,
+) -> TopoDS_Shape:
+    normal = _plane_normal(plane)
+    polygon = BRepBuilderAPI_MakePolygon()
+    for u, v in vertices:
+        point = _shifted_world(plane, u, v, offset, normal)
+        polygon.Add(gp_Pnt(point[0], point[1], point[2]))
+    polygon.Close()
+    if not polygon.IsDone():
+        raise ConstructionError("the geometry kernel could not close the rectangle")
+    face_builder = BRepBuilderAPI_MakeFace(polygon.Wire())
+    if not face_builder.IsDone():
+        raise ConstructionError("the geometry kernel could not build the rectangle face")
+    face: TopoDS_Shape = face_builder.Face()
+    return face
+
+
+def _cut_solid(
+    shape: TopoDS_Shape,
+    cutter: TopoDS_Shape,
+    component_name: str,
+) -> TopoDS_Shape:
+    operation = BRepAlgoAPI_Cut(shape, cutter)
+    if not operation.IsDone():
+        raise ConstructionError(f"the geometry kernel could not cut component {component_name!r}")
+    result: TopoDS_Shape = operation.Shape()
+    if result.IsNull():
+        raise ConstructionError(
+            f"the geometry kernel produced an empty cut in component {component_name!r}"
+        )
+    after = _volume(result)
+    if after <= _ZERO_VOLUME_MM3:
+        raise ConstructionError(f"the cut in component {component_name!r} removed the whole solid")
+    _require_publishable(result, f"cut component {component_name!r}")
+    return result
+
+
+def _counterbore_cut(
+    shape: TopoDS_Shape,
+    step: ComponentStep,
+    component_name: str,
+) -> tuple[TopoDS_Shape, bool]:
+    """Cut a stepped counterbore from the plane's positive-normal top face."""
+    if step.diameter is None or step.width is None or step.height is None:
+        raise ConstructionError(
+            f"counterbore in component {component_name!r} requires diameter, width and height"
+        )
+    if step.width <= step.diameter:
+        raise ConstructionError(
+            f"counterbore in component {component_name!r} requires a width larger than its diameter"
+        )
+    if step.length is not None and step.length <= step.height:
+        raise ConstructionError(
+            f"counterbore in component {component_name!r} requires a pilot length "
+            "larger than its height"
+        )
+    plane = step.plane
+    normal = _plane_normal(plane)
+    minimum, maximum = _normal_extents(shape, normal, "counterbore")
+    overhang = 0.5
+    before = _volume(shape)
+
+    head_face = _shifted_circle_face(
+        plane, step.x, step.y, step.width / 2.0, maximum - step.height
+    )
+    head_cutter = _prism(head_face, normal, step.height + overhang)
+    result = _cut_solid(shape, head_cutter, component_name)
+
+    if step.length is not None:
+        pilot_face = _shifted_circle_face(
+            plane, step.x, step.y, step.diameter / 2.0, maximum - step.length
+        )
+        pilot_cutter = _prism(pilot_face, normal, step.length + overhang)
+    else:
+        start = minimum - THROUGH_ALL_MARGIN_MM
+        end = maximum + THROUGH_ALL_MARGIN_MM
+        pilot_face = _shifted_circle_face(
+            plane, step.x, step.y, step.diameter / 2.0, start
+        )
+        pilot_cutter = _prism(pilot_face, normal, end - start)
+    result = _cut_solid(result, pilot_cutter, component_name)
+
+    after = _volume(result)
+    removed = before - after > max(_ZERO_VOLUME_MM3, before * 1e-12)
+    return result, removed
+
+
+def _slot_cut(
+    shape: TopoDS_Shape,
+    step: ComponentStep,
+    component_name: str,
+) -> tuple[TopoDS_Shape, bool]:
+    """Cut a rounded-end slot from the plane's positive-normal top face."""
+    if step.width is None or step.length is None:
+        raise ConstructionError(
+            f"slot in component {component_name!r} requires width and length"
+        )
+    if step.length <= step.width:
+        raise ConstructionError(
+            f"slot in component {component_name!r} requires a length larger than its width"
+        )
+    angle = 0.0 if step.angle is None else step.angle
+    if angle > 360.0:
+        raise ConstructionError(
+            f"slot in component {component_name!r} requires an angle in (0, 360]"
+        )
+    plane = step.plane
+    normal = _plane_normal(plane)
+    minimum, maximum = _normal_extents(shape, normal, "slot")
+    overhang = 0.5
+    if step.height is not None:
+        start = maximum - step.height
+        span = step.height + overhang
+    else:
+        start = minimum - THROUGH_ALL_MARGIN_MM
+        end = maximum + THROUGH_ALL_MARGIN_MM
+        span = end - start
+
+    half_span = (step.length - step.width) / 2.0
+    radians = math.radians(angle)
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    axis = (cos_a, sin_a)
+    across = (-sin_a, cos_a)
+    cx, cy = step.x, step.y
+    half_width = step.width / 2.0
+    corners = (
+        (
+            cx + half_span * axis[0] + half_width * across[0],
+            cy + half_span * axis[1] + half_width * across[1],
+        ),
+        (
+            cx - half_span * axis[0] + half_width * across[0],
+            cy - half_span * axis[1] + half_width * across[1],
+        ),
+        (
+            cx - half_span * axis[0] - half_width * across[0],
+            cy - half_span * axis[1] - half_width * across[1],
+        ),
+        (
+            cx + half_span * axis[0] - half_width * across[0],
+            cy + half_span * axis[1] - half_width * across[1],
+        ),
+    )
+    rectangle_face = _shifted_polygon_face(plane, corners, start)
+    rectangle_solid = _prism(rectangle_face, normal, span)
+
+    first_face = _shifted_circle_face(
+        plane,
+        cx - half_span * axis[0],
+        cy - half_span * axis[1],
+        half_width,
+        start,
+    )
+    first_solid = _prism(first_face, normal, span)
+    second_face = _shifted_circle_face(
+        plane,
+        cx + half_span * axis[0],
+        cy + half_span * axis[1],
+        half_width,
+        start,
+    )
+    second_solid = _prism(second_face, normal, span)
+
+    cutter = _fuse(_fuse(rectangle_solid, first_solid, component_name), second_solid, component_name)
+    before = _volume(shape)
+    result = _cut_solid(shape, cutter, component_name)
+    after = _volume(result)
+    removed = before - after > max(_ZERO_VOLUME_MM3, before * 1e-12)
+    return result, removed
+
+
 def _profile_u_range(sketch: ComponentStep) -> tuple[float, float]:
     if sketch.profile == "rectangle":
         return sketch.x, sketch.x + (sketch.width or 0.0)
@@ -664,6 +975,38 @@ def fillet_all_edges(
     result: TopoDS_Shape = fillet.Shape()
     if result.IsNull():
         raise ConstructionError(f"the geometry kernel produced an empty fillet for {label}")
+    return result
+
+
+def _chamfer_all_edges(
+    shape: TopoDS_Shape,
+    distance: float,
+    component_name: str,
+) -> TopoDS_Shape:
+    """Bevel every edge of ``shape`` with the same symmetric distance."""
+    if not math.isfinite(distance) or distance <= 0.0:
+        raise ConstructionError("the chamfer distance must be a positive finite number")
+    chamfer = BRepFilletAPI_MakeChamfer(shape)
+    edge_count = 0
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
+    while explorer.More():
+        chamfer.Add(distance, TopoDS.Edge(explorer.Current()))
+        edge_count += 1
+        explorer.Next()
+    if edge_count == 0:
+        raise ConstructionError(
+            f"the geometry kernel found no edges to chamfer on {component_name!r}"
+        )
+    chamfer.Build()
+    if not chamfer.IsDone():
+        raise ConstructionError(
+            f"the geometry kernel could not chamfer {component_name!r}"
+        )
+    result: TopoDS_Shape = chamfer.Shape()
+    if result.IsNull():
+        raise ConstructionError(
+            f"the geometry kernel produced an empty chamfer for {component_name!r}"
+        )
     return result
 
 

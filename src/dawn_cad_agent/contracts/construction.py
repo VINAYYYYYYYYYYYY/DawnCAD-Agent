@@ -48,7 +48,18 @@ _FULL_TURN: Final[float] = 360.0
 _NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
 COMPONENT_OPS: Final[frozenset[str]] = frozenset(
-    {"sketch", "extrude", "revolve", "pocket", "helix", "coil"}
+    {
+        "sketch",
+        "extrude",
+        "revolve",
+        "pocket",
+        "helix",
+        "coil",
+        "fillet",
+        "chamfer",
+        "counterbore",
+        "slot",
+    }
 )
 ASSEMBLY_OPS: Final[frozenset[str]] = frozenset({"place", "fuse", "compound"})
 ANALYSIS_OPS: Final[frozenset[str]] = frozenset(
@@ -265,6 +276,14 @@ class ComponentStep(_ScriptModel):
             _require(self.length, "helix requires a length")
         elif self.op == "coil":
             _check_coil(self)
+        elif self.op == "fillet":
+            _require(self.length, "fillet requires a length (the fillet radius)")
+        elif self.op == "chamfer":
+            _require(self.length, "chamfer requires a length (the chamfer distance)")
+        elif self.op == "counterbore":
+            _check_counterbore(self)
+        elif self.op == "slot":
+            _check_slot(self)
         if self.reversed and self.op != "extrude":
             raise ValueError("reversed is only meaningful on extrude")
         if self.points is not None and self.op != "sketch":
@@ -288,6 +307,34 @@ def _check_coil(step: ComponentStep) -> None:
         raise ValueError("a coil's pitch must be larger than its wire width")
     if length < pitch + width:
         raise ValueError("a coil's length must be at least one pitch plus the wire width")
+
+
+def _check_counterbore(step: ComponentStep) -> None:
+    """A counterbore: a pilot hole with a wider recess from the top face."""
+    _require(step.diameter, "counterbore requires a diameter (the pilot hole diameter)")
+    _require(step.width, "counterbore requires a width (the counterbore diameter)")
+    _require(step.height, "counterbore requires a height (the counterbore depth)")
+    diameter = step.diameter or 0.0
+    width = step.width or 0.0
+    height = step.height or 0.0
+    if width <= diameter:
+        raise ValueError("a counterbore's width must be larger than its diameter")
+    if step.length is not None and step.length <= height:
+        raise ValueError(
+            "a counterbore's pilot length must be larger than its counterbore height"
+        )
+
+
+def _check_slot(step: ComponentStep) -> None:
+    """A rounded-end slot: width across the ends, length end to end."""
+    _require(step.width, "slot requires a width")
+    _require(step.length, "slot requires a length")
+    width = step.width or 0.0
+    length = step.length or 0.0
+    if length <= width:
+        raise ValueError("a slot's length must be larger than its width")
+    if step.angle is not None and step.angle > _FULL_TURN:
+        raise ValueError("slot angle must be in (0, 360]")
 
 
 def _polygon_points(value: object) -> tuple[tuple[float, float], ...]:
@@ -439,6 +486,12 @@ class ComponentScript(_ScriptModel):
                 if pending:
                     raise ValueError("a sketch must be consumed before a coil")
                 solid = True
+                continue
+            if step.op in {"fillet", "chamfer", "counterbore", "slot"}:
+                if not solid:
+                    raise ValueError(f"a {step.op} must follow a solid")
+                if pending:
+                    raise ValueError(f"a sketch must be consumed before a {step.op}")
                 continue
             if step.op == "pocket":
                 if not solid:

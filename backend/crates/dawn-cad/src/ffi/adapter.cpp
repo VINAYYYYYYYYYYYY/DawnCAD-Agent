@@ -30,6 +30,7 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLib.hxx>
@@ -1193,6 +1194,52 @@ int32_t impl_dawn_cad_fillet_all_edges(const void* handle, double radius, void**
     }
 }
 
+int32_t impl_dawn_cad_chamfer_all_edges(const void* handle, double distance, void** out,
+                                        DawnCadError* error) noexcept {
+    clear_error(error);
+    if (handle == nullptr || out == nullptr || !std::isfinite(distance) || distance <= 0.0) {
+        set_error(error, kInvalidArgument, "arguments");
+        return kInvalidArgument;
+    }
+    try {
+        const TopoDS_Shape& source = *as_shape(handle);
+        if (source.IsNull()) {
+            set_error(error, kInvalidArgument, "null shape");
+            return kInvalidArgument;
+        }
+        BRepFilletAPI_MakeChamfer chamfer(source);
+        int64_t edge_count = 0;
+        TopExp_Explorer explorer(source, TopAbs_EDGE);
+        while (explorer.More()) {
+            chamfer.Add(distance, TopoDS::Edge(explorer.Current()));
+            ++edge_count;
+            explorer.Next();
+        }
+        if (edge_count == 0) {
+            return kNotDone;
+        }
+        chamfer.Build();
+        if (!chamfer.IsDone()) {
+            return kNotDone;
+        }
+        const TopoDS_Shape result = chamfer.Shape();
+        if (result.IsNull()) {
+            return kNullResult;
+        }
+        *out = new_shape(result);
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
+    }
+}
+
 int32_t impl_dawn_cad_compound(const void* const* shapes, size_t count, void** out,
                       DawnCadError* error) noexcept {
     clear_error(error);
@@ -2298,6 +2345,10 @@ int32_t dawn_cad_boolean_common(const void* left, const void* right, void** out,
 int32_t dawn_cad_fillet_all_edges(const void* handle, double radius, void** out,
                               DawnCadError* error) noexcept {
     return impl_dawn_cad_fillet_all_edges(handle, radius, out, error);
+}
+int32_t dawn_cad_chamfer_all_edges(const void* handle, double distance, void** out,
+                              DawnCadError* error) noexcept {
+    return impl_dawn_cad_chamfer_all_edges(handle, distance, out, error);
 }
 int32_t dawn_cad_compound(const void* const* shapes, size_t count, void** out,
                       DawnCadError* error) noexcept {

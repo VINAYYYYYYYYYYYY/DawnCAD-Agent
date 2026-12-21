@@ -232,6 +232,17 @@ export interface ChatHistoryMessage {
 
 export type ReasoningEffort = 'auto' | 'off' | 'low' | 'medium' | 'high';
 
+export interface ReferenceStepContext {
+  filename: string;
+  min_mm: [number, number, number];
+  max_mm: [number, number, number];
+  size_mm: [number, number, number];
+  centroid_mm?: [number, number, number] | null | undefined;
+  volume_mm3?: number | null | undefined;
+  solids: number;
+  notes?: string | null | undefined;
+}
+
 export interface ChatRequest {
   reasoning?: ReasoningEffort;
   provider: string;
@@ -247,6 +258,8 @@ export interface ChatRequest {
   focus?: string;
   /** Optional bounded suffix of completed exchanges from this conversation. */
   history?: ChatHistoryMessage[];
+  /** Optional OCCT-measured geometry of an imported reference STEP part. */
+  reference_step?: ReferenceStepContext | undefined;
 }
 
 export interface Suggestion { part: string; change: string; reason: string; source: 'fit' | 'model' }
@@ -519,6 +532,9 @@ export interface ImportResponse {
   volume_mm3?: number | null;
   surface_area_mm2?: number | null;
   centroid_mm?: [number, number, number] | null;
+  min_mm?: [number, number, number] | null | undefined;
+  max_mm?: [number, number, number] | null | undefined;
+  size_mm?: [number, number, number] | null | undefined;
   warnings: string[];
 }
 

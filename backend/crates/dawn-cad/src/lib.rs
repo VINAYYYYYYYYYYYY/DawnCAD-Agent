@@ -90,8 +90,18 @@ impl CancelCheck for std::sync::atomic::AtomicBool {
 }
 
 /// Component operations the native OCCT compiler can lower.
-pub const SUPPORTED_COMPONENT_OPS: [&str; 6] =
-    ["sketch", "extrude", "revolve", "pocket", "helix", "coil"];
+pub const SUPPORTED_COMPONENT_OPS: [&str; 10] = [
+    "sketch",
+    "extrude",
+    "revolve",
+    "pocket",
+    "helix",
+    "coil",
+    "fillet",
+    "chamfer",
+    "counterbore",
+    "slot",
+];
 /// Assembly operations the v1 compiler can lower.
 pub const SUPPORTED_ASSEMBLY_OPS: [&str; 2] = ["place", "fuse"];
 /// The exact refusal prefix for every unsupported operation.

@@ -79,6 +79,7 @@ import type {
   PrimitiveRequest,
   ProviderOption,
   ProviderRecord,
+  ReferenceStepContext,
   SectionBounds2D,
   SectionLoop,
   SectionResponse,
@@ -1089,6 +1090,9 @@ export function parseImportResponse(value: unknown): ImportResponse {
   const view = asObject(field(record, 'view', path), `${path}.view`);
   const digest = requireString(record, 'step_sha256', path);
   if (!isDesignId(digest)) fail(`${path}.step_sha256`, 'expected a sha256 digest');
+  const minMm = optionalTriple(record, 'min_mm', path);
+  const maxMm = optionalTriple(record, 'max_mm', path);
+  const sizeMm = optionalTriple(record, 'size_mm', path);
   return {
     view: {
       positions: numberArray(field(view, 'positions', `${path}.view`), `${path}.view.positions`),
@@ -1102,6 +1106,9 @@ export function parseImportResponse(value: unknown): ImportResponse {
     volume_mm3: optionalNumber(record, 'volume_mm3', path),
     surface_area_mm2: optionalNumber(record, 'surface_area_mm2', path),
     centroid_mm: record['centroid_mm'] == null ? null : triple(record['centroid_mm'], `${path}.centroid_mm`),
+    ...(minMm !== null ? { min_mm: minMm } : {}),
+    ...(maxMm !== null ? { max_mm: maxMm } : {}),
+    ...(sizeMm !== null ? { size_mm: sizeMm } : {}),
     warnings: stringArray(field(record, 'warnings', path), `${path}.warnings`),
   };
 }
@@ -1224,6 +1231,96 @@ export function assertChatHistory(value: unknown): ChatHistoryMessage[] {
   });
 }
 
+/** Validate the optional OCCT-measured reference STEP context before sending. */
+export function assertReferenceStep(value: unknown, path = 'reference_step'): ReferenceStepContext {
+  const record = asObject(value, path);
+  const known = new Set([
+    'filename',
+    'min_mm',
+    'max_mm',
+    'size_mm',
+    'centroid_mm',
+    'volume_mm3',
+    'solids',
+    'notes',
+  ]);
+  for (const key of Object.keys(record)) {
+    if (!known.has(key)) fail(`${path}.${key}`, 'unknown field');
+  }
+  const filename = record['filename'];
+  if (typeof filename !== 'string') fail(`${path}.filename`, 'expected a non-empty string');
+  const trimmedFilename = filename.trim();
+  if (trimmedFilename.length === 0) fail(`${path}.filename`, 'expected a non-empty string');
+  if (Array.from(trimmedFilename).length > 128) {
+    fail(`${path}.filename`, 'expected at most 128 characters');
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(filename)) {
+    fail(`${path}.filename`, 'must not contain control characters');
+  }
+  const coordinate = (
+    entry: unknown,
+    entryPath: string,
+    nonNegative: boolean,
+  ): [number, number, number] => {
+    const parsed = triple(entry, entryPath);
+    for (const value of parsed) {
+      if (!Number.isFinite(value) || Math.abs(value) > 100_000) {
+        fail(entryPath, 'expected finite coordinates within ±100,000 mm');
+      }
+      if (nonNegative && value < 0) fail(entryPath, 'expected non-negative numbers');
+    }
+    return parsed;
+  };
+  const min_mm = coordinate(record['min_mm'], `${path}.min_mm`, false);
+  const max_mm = coordinate(record['max_mm'], `${path}.max_mm`, false);
+  const size_mm = coordinate(record['size_mm'], `${path}.size_mm`, true);
+  const solids = record['solids'];
+  if (typeof solids !== 'number' || !Number.isInteger(solids) || solids < 0) {
+    fail(`${path}.solids`, 'expected a non-negative integer');
+  }
+  if (solids > 100_000) fail(`${path}.solids`, 'expected at most 100000 solids');
+  let centroid_mm: [number, number, number] | null | undefined;
+  if (record['centroid_mm'] !== undefined) {
+    const raw = record['centroid_mm'];
+    centroid_mm = raw === null ? null : coordinate(raw, `${path}.centroid_mm`, false);
+  }
+  let volume_mm3: number | null | undefined;
+  if (record['volume_mm3'] !== undefined) {
+    const raw = record['volume_mm3'];
+    if (raw === null) volume_mm3 = null;
+    else if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+      fail(`${path}.volume_mm3`, 'expected a finite non-negative number');
+    } else volume_mm3 = raw;
+  }
+  let notes: string | null | undefined;
+  if (record['notes'] !== undefined) {
+    const raw = record['notes'];
+    if (raw === null) notes = null;
+    else if (typeof raw !== 'string') fail(`${path}.notes`, 'expected a string or null');
+    else {
+      if (Array.from(raw.trim()).length > 512) {
+        fail(`${path}.notes`, 'expected at most 512 characters');
+      }
+      // eslint-disable-next-line no-control-regex
+      if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(raw)) {
+        fail(`${path}.notes`, 'must not contain control characters other than newline');
+      }
+      notes = raw;
+    }
+  }
+  return {
+    filename,
+    min_mm,
+    max_mm,
+    size_mm,
+    solids,
+    ...(centroid_mm !== undefined ? { centroid_mm } : {}),
+    ...(volume_mm3 !== undefined ? { volume_mm3 } : {}),
+    ...(notes !== undefined ? { notes } : {}),
+  };
+}
+
 /** Validate and normalize one `POST /chat` request before it is sent. */
 export function assertChatRequest(request: ChatRequest): ChatRequest {
   const allowed = new Set([
@@ -1239,6 +1336,7 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
     'focus',
     'history',
     'reasoning',
+    'reference_step',
   ]);
   for (const key of Object.keys(request)) {
     if (!allowed.has(key)) invalid(`unknown chat request field '${key}'`);
@@ -1281,6 +1379,9 @@ export function assertChatRequest(request: ChatRequest): ChatRequest {
   if (request.history !== undefined) {
     const history = assertChatHistory(request.history);
     if (history.length > 0) payload.history = history;
+  }
+  if (request.reference_step !== undefined && request.reference_step !== null) {
+    payload.reference_step = assertReferenceStep(request.reference_step);
   }
   return payload;
 }

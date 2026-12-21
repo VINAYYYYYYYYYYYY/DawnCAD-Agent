@@ -315,7 +315,6 @@ pub fn shape_distance(left: &Shape, right: &Shape) -> Result<f64, CompileError> 
 }
 
 /// Round every edge of `shape` with the same radius.
-#[allow(dead_code)]
 pub fn fillet_all_edges(shape: &Shape, radius: f64, label: &str) -> Result<Shape, CompileError> {
     if !radius.is_finite() || radius <= 0.0 {
         return Err(CompileError::invariant(
@@ -334,6 +333,30 @@ pub fn fillet_all_edges(shape: &Shape, radius: f64, label: &str) -> Result<Shape
         ))),
         ffi::NULL_RESULT => Err(CompileError::invariant(format!(
             "the geometry kernel produced an empty fillet for {label}"
+        ))),
+        status => Err(status_error(status, &error)),
+    }
+}
+
+/// Bevel every edge of `shape` with the same symmetric distance.
+pub fn chamfer_all_edges(shape: &Shape, distance: f64, label: &str) -> Result<Shape, CompileError> {
+    if !distance.is_finite() || distance <= 0.0 {
+        return Err(CompileError::invariant(
+            "the chamfer distance must be a positive finite number",
+        ));
+    }
+    let mut raw = std::ptr::null_mut();
+    let mut error = FfiError::default();
+    // SAFETY: shape is live; the distance is finite; the out-pointers are valid.
+    let status =
+        unsafe { ffi::dawn_cad_chamfer_all_edges(shape.as_ptr(), distance, &mut raw, &mut error) };
+    match status {
+        ffi::OK => owned_shape(raw, status, &error),
+        ffi::NOT_DONE => Err(CompileError::invariant(format!(
+            "the geometry kernel could not chamfer {label}"
+        ))),
+        ffi::NULL_RESULT => Err(CompileError::invariant(format!(
+            "the geometry kernel produced an empty chamfer for {label}"
         ))),
         status => Err(status_error(status, &error)),
     }
@@ -562,6 +585,96 @@ fn build_component(
                 shape = Some(result);
                 pending = None;
             }
+            "fillet" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "fillet in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let Some(current) = shape.as_ref() else {
+                    return Err(CompileError::invariant(format!(
+                        "fillet in component '{}' has no preceding solid",
+                        component.name()
+                    )));
+                };
+                let Some(radius) = step.length() else {
+                    return Err(CompileError::invariant(format!(
+                        "fillet in component '{}' requires a length",
+                        component.name()
+                    )));
+                };
+                shape = Some(fillet_all_edges(current, radius, component.name())?);
+            }
+            "chamfer" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "chamfer in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let Some(current) = shape.as_ref() else {
+                    return Err(CompileError::invariant(format!(
+                        "chamfer in component '{}' has no preceding solid",
+                        component.name()
+                    )));
+                };
+                let Some(distance) = step.length() else {
+                    return Err(CompileError::invariant(format!(
+                        "chamfer in component '{}' requires a length",
+                        component.name()
+                    )));
+                };
+                shape = Some(chamfer_all_edges(current, distance, component.name())?);
+            }
+            "counterbore" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "counterbore in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let Some(current) = shape.as_ref() else {
+                    return Err(CompileError::invariant(format!(
+                        "counterbore in component '{}' has no preceding solid",
+                        component.name()
+                    )));
+                };
+                let (result, removed) = counterbore_cut(current, step, component.name())?;
+                if !removed {
+                    warnings.push(format!(
+                        "component '{}': counterbore at step index {} on {} removed no material",
+                        component.name(),
+                        index,
+                        step.plane()
+                    ));
+                }
+                shape = Some(result);
+            }
+            "slot" => {
+                if pending.is_some() {
+                    return Err(CompileError::invariant(format!(
+                        "slot in component '{}' follows an unused sketch",
+                        component.name()
+                    )));
+                }
+                let Some(current) = shape.as_ref() else {
+                    return Err(CompileError::invariant(format!(
+                        "slot in component '{}' has no preceding solid",
+                        component.name()
+                    )));
+                };
+                let (result, removed) = slot_cut(current, step, component.name())?;
+                if !removed {
+                    warnings.push(format!(
+                        "component '{}': slot at step index {} on {} removed no material",
+                        component.name(),
+                        index,
+                        step.plane()
+                    ));
+                }
+                shape = Some(result);
+            }
             other => return Err(CompileError::unsupported(other)),
         }
     }
@@ -688,6 +801,253 @@ fn cross_cut(
     }
     let removed = before - after > (ZERO_VOLUME_MM3).max(before * 1e-12);
     require_publishable(&result, &format!("cut component '{component_name}'"))?;
+    Ok((result, removed))
+}
+
+/// The range of the current solid projected onto the plane normal.
+fn normal_extents(
+    shape: &Shape,
+    normal: [f64; 3],
+    label: &str,
+) -> Result<(f64, f64), CompileError> {
+    let Some(bounds) = measure::optimal_box(shape).map_err(wrap_kernel)? else {
+        return Err(CompileError::invariant(format!(
+            "the {label} cannot measure the current solid"
+        )));
+    };
+    let minimum = bounds.min_mm;
+    let maximum = bounds.max_mm;
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for x in [minimum[0], maximum[0]] {
+        for y in [minimum[1], maximum[1]] {
+            for z in [minimum[2], maximum[2]] {
+                let projected = x * normal[0] + y * normal[1] + z * normal[2];
+                low = low.min(projected);
+                high = high.max(projected);
+            }
+        }
+    }
+    Ok((low, high))
+}
+
+/// A point in the sketch plane shifted along the plane normal.
+fn shifted_world(
+    plane: &str,
+    u: f64,
+    v: f64,
+    offset: f64,
+    normal: [f64; 3],
+) -> Result<[f64; 3], CompileError> {
+    let point = to_world(plane, u, v)?;
+    Ok([
+        point[0] + normal[0] * offset,
+        point[1] + normal[1] * offset,
+        point[2] + normal[2] * offset,
+    ])
+}
+
+fn shifted_circle_face(
+    plane: &str,
+    u: f64,
+    v: f64,
+    radius: f64,
+    offset: f64,
+    normal: [f64; 3],
+) -> Result<Shape, CompileError> {
+    let centre = shifted_world(plane, u, v, offset, normal)?;
+    circle_face(centre, normal, radius)
+}
+
+fn shifted_polygon_face(
+    plane: &str,
+    vertices: &[[f64; 2]],
+    offset: f64,
+    normal: [f64; 3],
+) -> Result<Shape, CompileError> {
+    let mut points = Vec::with_capacity(vertices.len());
+    for [u, v] in vertices {
+        points.push(shifted_world(plane, *u, *v, offset, normal)?);
+    }
+    polygon_face(&points)
+}
+
+fn subtract_tool(shape: &Shape, tool: &Shape, component_name: &str) -> Result<Shape, CompileError> {
+    let result = boolean_cut(shape, tool, component_name)?;
+    let after = measure::volume(&result).map_err(wrap_kernel)?;
+    if after <= ZERO_VOLUME_MM3 {
+        return Err(CompileError::invariant(format!(
+            "the cut in component '{component_name}' removed the whole solid"
+        )));
+    }
+    require_publishable(&result, &format!("cut component '{component_name}'"))?;
+    Ok(result)
+}
+
+/// Cut a stepped counterbore from the plane's positive-normal top face.
+fn counterbore_cut(
+    shape: &Shape,
+    step: &ComponentStep,
+    component_name: &str,
+) -> Result<(Shape, bool), CompileError> {
+    let (Some(diameter), Some(width), Some(height)) =
+        (step.diameter(), step.width(), step.height())
+    else {
+        return Err(CompileError::invariant(format!(
+            "counterbore in component '{component_name}' requires diameter, width and height"
+        )));
+    };
+    if width <= diameter {
+        return Err(CompileError::invariant(format!(
+            "counterbore in component '{component_name}' requires a width larger than its diameter"
+        )));
+    }
+    if let Some(length) = step.length() {
+        if length <= height {
+            return Err(CompileError::invariant(format!(
+                "counterbore in component '{component_name}' requires a pilot length larger than its height"
+            )));
+        }
+    }
+    let plane = step.plane();
+    let normal = plane_normal(plane)?;
+    let (minimum, maximum) = normal_extents(shape, normal, "counterbore")?;
+    let overhang = 0.5;
+    let before = measure::volume(shape).map_err(wrap_kernel)?;
+
+    let head_face = shifted_circle_face(
+        plane,
+        step.x(),
+        step.y(),
+        width / 2.0,
+        maximum - height,
+        normal,
+    )?;
+    let head_cutter = prism(&head_face, normal, height + overhang)?;
+    let result = subtract_tool(shape, &head_cutter, component_name)?;
+
+    let result = if let Some(length) = step.length() {
+        let face = shifted_circle_face(
+            plane,
+            step.x(),
+            step.y(),
+            diameter / 2.0,
+            maximum - length,
+            normal,
+        )?;
+        let cutter = prism(&face, normal, length + overhang)?;
+        subtract_tool(&result, &cutter, component_name)?
+    } else {
+        let start = minimum - THROUGH_ALL_MARGIN_MM;
+        let end = maximum + THROUGH_ALL_MARGIN_MM;
+        let face = shifted_circle_face(plane, step.x(), step.y(), diameter / 2.0, start, normal)?;
+        let cutter = prism(&face, normal, end - start)?;
+        subtract_tool(&result, &cutter, component_name)?
+    };
+
+    let after = measure::volume(&result).map_err(wrap_kernel)?;
+    let removed = before - after > ZERO_VOLUME_MM3.max(before * 1e-12);
+    Ok((result, removed))
+}
+
+/// Cut a rounded-end slot from the plane's positive-normal top face.
+fn slot_cut(
+    shape: &Shape,
+    step: &ComponentStep,
+    component_name: &str,
+) -> Result<(Shape, bool), CompileError> {
+    let (Some(width), Some(length)) = (step.width(), step.length()) else {
+        return Err(CompileError::invariant(format!(
+            "slot in component '{component_name}' requires width and length"
+        )));
+    };
+    if length <= width {
+        return Err(CompileError::invariant(format!(
+            "slot in component '{component_name}' requires a length larger than its width"
+        )));
+    }
+    let angle = step.angle().unwrap_or(0.0);
+    if angle > 360.0 {
+        return Err(CompileError::invariant(format!(
+            "slot in component '{component_name}' requires an angle in (0, 360]"
+        )));
+    }
+    let plane = step.plane();
+    let normal = plane_normal(plane)?;
+    let (minimum, maximum) = normal_extents(shape, normal, "slot")?;
+    let overhang = 0.5;
+    let (start, span) = if let Some(height) = step.height() {
+        (maximum - height, height + overhang)
+    } else {
+        let start = minimum - THROUGH_ALL_MARGIN_MM;
+        let end = maximum + THROUGH_ALL_MARGIN_MM;
+        (start, end - start)
+    };
+
+    let half_span = (length - width) / 2.0;
+    let radians = angle.to_radians();
+    let (sin_a, cos_a) = radians.sin_cos();
+    let axis = [cos_a, sin_a];
+    let across = [-sin_a, cos_a];
+    let centre = [step.x(), step.y()];
+    let half_width = width / 2.0;
+    let corners = [
+        [
+            centre[0] + half_span * axis[0] + half_width * across[0],
+            centre[1] + half_span * axis[1] + half_width * across[1],
+        ],
+        [
+            centre[0] - half_span * axis[0] + half_width * across[0],
+            centre[1] - half_span * axis[1] + half_width * across[1],
+        ],
+        [
+            centre[0] - half_span * axis[0] - half_width * across[0],
+            centre[1] - half_span * axis[1] - half_width * across[1],
+        ],
+        [
+            centre[0] + half_span * axis[0] - half_width * across[0],
+            centre[1] + half_span * axis[1] - half_width * across[1],
+        ],
+    ];
+    let rectangle_face = shifted_polygon_face(plane, &corners, start, normal)?;
+    let rectangle_solid = prism(&rectangle_face, normal, span)?;
+
+    let first_centre = [
+        centre[0] - half_span * axis[0],
+        centre[1] - half_span * axis[1],
+    ];
+    let second_centre = [
+        centre[0] + half_span * axis[0],
+        centre[1] + half_span * axis[1],
+    ];
+    let first_face = shifted_circle_face(
+        plane,
+        first_centre[0],
+        first_centre[1],
+        half_width,
+        start,
+        normal,
+    )?;
+    let first_solid = prism(&first_face, normal, span)?;
+    let second_face = shifted_circle_face(
+        plane,
+        second_centre[0],
+        second_centre[1],
+        half_width,
+        start,
+        normal,
+    )?;
+    let second_solid = prism(&second_face, normal, span)?;
+
+    let tool = fuse(
+        &fuse(&rectangle_solid, &first_solid, component_name)?,
+        &second_solid,
+        component_name,
+    )?;
+    let before = measure::volume(shape).map_err(wrap_kernel)?;
+    let result = subtract_tool(shape, &tool, component_name)?;
+    let after = measure::volume(&result).map_err(wrap_kernel)?;
+    let removed = before - after > ZERO_VOLUME_MM3.max(before * 1e-12);
     Ok((result, removed))
 }
 
@@ -1464,5 +1824,98 @@ mod tests {
         )
         .expect_err("cancelled compile must abort");
         assert_eq!(err.kind(), crate::CompileErrorKind::Cancelled);
+    }
+
+    fn plate_script(extra_step: &str) -> String {
+        format!(
+            r#"{{
+                "summary": "geometry plate",
+                "components": [{{
+                    "name": "plate",
+                    "steps": [
+                        {{"op": "sketch", "profile": "rectangle", "plane": "XY", "width": 40.0, "height": 40.0}},
+                        {{"op": "extrude", "length": 10.0}}
+                        {extra_step}
+                    ]
+                }}],
+                "assembly": []
+            }}"#
+        )
+    }
+
+    #[test]
+    fn fillet_and_chamfer_steps_compile_on_a_plate() {
+        let fillet = compile_json_str(
+            &plate_script(r#", {"op": "fillet", "length": 1.0}"#),
+            &CompileOptions::default(),
+        )
+        .expect("fillet should compile");
+        let measured = measure::measure_shape(fillet.shape()).expect("measure fillet");
+        assert!(measured.valid, "fillet shape must be B-Rep valid");
+        assert_eq!(measured.solid_count, 1);
+        assert!(measured.volume_mm3 < 16_000.0);
+
+        let chamfer = compile_json_str(
+            &plate_script(r#", {"op": "chamfer", "length": 1.0}"#),
+            &CompileOptions::default(),
+        )
+        .expect("chamfer should compile");
+        let measured = measure::measure_shape(chamfer.shape()).expect("measure chamfer");
+        assert!(measured.valid, "chamfer shape must be B-Rep valid");
+        assert_eq!(measured.solid_count, 1);
+        assert!(measured.volume_mm3 < 16_000.0);
+    }
+
+    #[test]
+    fn counterbore_step_removes_the_exact_stepped_volume() {
+        let compiled = compile_json_str(
+            &plate_script(
+                r#", {"op": "counterbore", "diameter": 4.0, "width": 8.0, "height": 3.0, "x": 20.0, "y": 20.0}"#,
+            ),
+            &CompileOptions::default(),
+        )
+        .expect("counterbore should compile");
+        let measured = measure::measure_shape(compiled.shape()).expect("measure counterbore");
+        assert!(measured.valid, "counterbore shape must be B-Rep valid");
+        assert_eq!(measured.solid_count, 1);
+        let plain_hole = 16_000.0 - std::f64::consts::PI * 2.0_f64.powi(2) * 10.0;
+        assert!(
+            measured.volume_mm3 < plain_hole,
+            "counterbore {} must remove more than the plain through hole {}",
+            measured.volume_mm3,
+            plain_hole
+        );
+        let expected = 16_000.0
+            - (std::f64::consts::PI * 2.0_f64.powi(2) * 10.0
+                + std::f64::consts::PI * (4.0_f64.powi(2) - 2.0_f64.powi(2)) * 3.0);
+        assert!(
+            (measured.volume_mm3 - expected).abs() < 1e-3,
+            "expected {expected}, got {}",
+            measured.volume_mm3
+        );
+    }
+
+    #[test]
+    fn slot_steps_remove_the_exact_stadium_volume_at_zero_and_ninety_degrees() {
+        let width = 6.0_f64;
+        let length = 16.0_f64;
+        let thickness = 10.0_f64;
+        let area = (length - width) * width + std::f64::consts::PI * (width / 2.0).powi(2);
+        let expected = 16_000.0 - area * thickness;
+        for extra in [
+            r#", {"op": "slot", "width": 6.0, "length": 16.0, "x": 20.0, "y": 20.0}"#,
+            r#", {"op": "slot", "width": 6.0, "length": 16.0, "angle": 90.0, "x": 20.0, "y": 20.0}"#,
+        ] {
+            let compiled = compile_json_str(&plate_script(extra), &CompileOptions::default())
+                .expect("slot should compile");
+            let measured = measure::measure_shape(compiled.shape()).expect("measure slot");
+            assert!(measured.valid, "slot shape must be B-Rep valid");
+            assert_eq!(measured.solid_count, 1);
+            assert!(
+                (measured.volume_mm3 - expected).abs() < 1e-3,
+                "expected {expected}, got {} for {extra}",
+                measured.volume_mm3
+            );
+        }
     }
 }

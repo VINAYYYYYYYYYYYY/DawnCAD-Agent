@@ -309,4 +309,67 @@ describe('PromptComposer', () => {
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(screen.getByText(/No API key is configured for Anthropic/)).toBeInTheDocument();
   });
+
+  it('shows the Reference STEP chip with measured dimensions and clears it', async () => {
+    const user = userEvent.setup();
+    const onClearReferenceStep = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        referenceStep={{
+          filename: 'nema17-motor.step',
+          min_mm: [-21, -21, 0],
+          max_mm: [21, 21, 48],
+          size_mm: [42, 42, 48],
+          centroid_mm: [0, 0, 24],
+          volume_mm3: 79840.5,
+          solids: 1,
+          notes: null,
+        }}
+        onClearReferenceStep={onClearReferenceStep}
+      />,
+    );
+
+    expect(screen.getByText('Reference STEP')).toBeInTheDocument();
+    expect(screen.getByText('nema17-motor.step')).toBeInTheDocument();
+    expect(screen.getByText('42.0 × 42.0 × 48.0 mm')).toBeInTheDocument();
+    expect(screen.getByText('1 solid')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove reference STEP' }));
+    expect(onClearReferenceStep).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders an inline alert for a reference STEP attach error', () => {
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        referenceStepError="The STEP file could not be imported."
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The STEP file could not be imported.',
+    );
+  });
+
+  it('opens the STEP file picker and forwards the chosen file', async () => {
+    const user = userEvent.setup();
+    const onAttachReferenceStep = vi.fn();
+    render(
+      <PromptComposer
+        {...COMPOSER_PROPS}
+        onAttachReferenceStep={onAttachReferenceStep}
+      />,
+    );
+
+    const input = screen.getByLabelText('Choose a reference STEP file') as HTMLInputElement;
+    expect(input).toHaveAttribute('accept', '.step,.stp');
+    const clickSpy = vi.spyOn(input, 'click');
+    await user.click(screen.getByRole('button', { name: /Attach STEP/ }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const file = new File(['ISO-10303-21'], 'motor.step', { type: 'application/step' });
+    await user.upload(input, file);
+    expect(onAttachReferenceStep).toHaveBeenCalledTimes(1);
+    expect(onAttachReferenceStep.mock.calls[0]?.[0]?.name).toBe('motor.step');
+    expect(input.value).toBe('');
+  });
 });
