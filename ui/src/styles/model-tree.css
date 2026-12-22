@@ -77,8 +77,8 @@
 }
 
 .model-tree__item[aria-selected='true'] {
-  background: var(--surface-card);
-  border-color: var(--border-quiet);
+  background: var(--surface-nav-active);
+  border-color: var(--border-nav-active);
   box-shadow: var(--shadow-card);
 }
 
@@ -320,10 +320,11 @@
 }
 
 .bom-panel__mode[data-active='true'] {
-  background: var(--surface-card);
-  border-color: var(--border-quiet);
-  color: var(--text-primary);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  color: var(--text-selected);
   box-shadow: var(--shadow-control);
+  font-weight: 600;
 }
 
 .bom-panel__mode:focus-visible,

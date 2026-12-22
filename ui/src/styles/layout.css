@@ -342,7 +342,8 @@
 }
 
 .conversation-row[data-active='true'] {
-  background: var(--surface-composer);
+  background: var(--surface-nav-active);
+  border-color: var(--border-nav-active);
   color: var(--text-primary);
 }
 
@@ -516,7 +517,8 @@
 }
 
 .sidebar__nav-row[aria-current='page'] {
-  background: var(--surface-sidebar-active);
+  background: var(--surface-nav-active);
+  border-color: var(--border-nav-active);
   color: var(--text-primary);
 }
 

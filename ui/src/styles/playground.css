@@ -284,11 +284,11 @@
 }
 
 .playground-segmented__option[data-active='true'] {
-  background: var(--surface-composer);
-  border-color: transparent;
-  box-shadow: none;
-  color: var(--text-primary);
-  font-weight: 500;
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  box-shadow: var(--shadow-control);
+  color: var(--text-selected);
+  font-weight: 600;
 }
 
 .playground-segmented__option:disabled {

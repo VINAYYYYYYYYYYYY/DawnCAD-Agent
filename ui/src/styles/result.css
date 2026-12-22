@@ -65,8 +65,10 @@
 }
 
 .result-camera__option[data-active='true'] {
-  background: var(--surface-card);
-  color: var(--accent);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  color: var(--text-selected);
+  font-weight: 600;
 }
 
 .result-camera__option:disabled {
@@ -475,10 +477,11 @@
 }
 
 .result-segmented__option[data-active='true'] {
-  color: var(--text-primary);
-  background: var(--surface-card);
-  border-color: var(--border-quiet);
+  color: var(--text-selected);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
   box-shadow: var(--shadow-control);
+  font-weight: 600;
 }
 
 .result-segmented__option:disabled {
@@ -599,7 +602,7 @@
   padding: 0 var(--space-2);
   color: var(--text-muted);
   background: transparent;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -607,6 +610,7 @@
   cursor: pointer;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
 }
 
@@ -616,8 +620,9 @@
 }
 
 .view3d__cube button[data-active='true'] {
-  background: var(--surface-popover);
-  color: var(--accent);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  color: var(--text-selected);
   font-weight: 600;
 }
 
@@ -774,8 +779,8 @@
 }
 
 .view3d__tool[data-active='true'] {
-  background: var(--surface-card);
-  border-color: var(--border-quiet);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
   box-shadow: var(--shadow-control);
   color: var(--accent-text);
 }

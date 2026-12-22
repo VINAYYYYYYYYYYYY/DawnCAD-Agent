@@ -121,10 +121,11 @@
 }
 
 .engineering-tabs button[aria-pressed='true'] {
-  background: var(--surface-card);
-  border-color: var(--border-quiet);
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
   box-shadow: var(--shadow-control);
-  color: var(--text-primary);
+  color: var(--text-selected);
+  font-weight: 600;
 }
 
 .engineering-content {

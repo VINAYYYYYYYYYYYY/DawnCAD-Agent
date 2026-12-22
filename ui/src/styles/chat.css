@@ -2596,8 +2596,8 @@
 }
 
 .chat-option:has(input:checked) {
-  border-color: transparent;
-  background: var(--row-selected);
+  border-color: var(--border-selected);
+  background: var(--surface-selected);
 }
 
 .chat-option__check {
@@ -3130,10 +3130,10 @@
 }
 
 .welcome-rail__item[data-state='current'] {
-  border-color: var(--border-quiet);
-  background: var(--surface-card);
+  border-color: var(--border-selected);
+  background: var(--surface-selected);
   box-shadow: var(--shadow-control);
-  color: var(--text-primary);
+  color: var(--text-selected);
   font-weight: 600;
 }
 

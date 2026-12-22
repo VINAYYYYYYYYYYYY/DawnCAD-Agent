@@ -211,6 +211,17 @@
   --selection-text: var(--ink);
   --row-active-bar: var(--sunrise);
 
+  /* Interactive switch and active selection surfaces (clear contrast in Light & AMOLED Dark). */
+  --switch-track-off: #d4cfc3;
+  --switch-border-off: #beb8aa;
+  --switch-thumb-off: #ffffff;
+  --switch-thumb-on: #ffffff;
+  --surface-selected: #ffffff;
+  --border-selected: color-mix(in srgb, var(--sunrise) 42%, var(--boxwood-border));
+  --text-selected: var(--ink);
+  --surface-nav-active: #ffffff;
+  --border-nav-active: var(--boxwood-border);
+
   --success: var(--stamp);
   --success-tint: color-mix(in srgb, var(--stamp) 11%, transparent);
   --warning: var(--amber);
@@ -328,6 +339,15 @@
   --surface-popover: #0f0f0f;
   --text-muted: #6e6e6e;
   --dot-grid: color-mix(in srgb, var(--hairline) 78%, transparent);
+  --switch-track-off: #222222;
+  --switch-border-off: #424242;
+  --switch-thumb-off: #b5b5b5;
+  --switch-thumb-on: #ffffff;
+  --surface-selected: color-mix(in srgb, var(--sunrise) 18%, #222222);
+  --border-selected: color-mix(in srgb, var(--sunrise) 65%, #3a3a3a);
+  --text-selected: #ffffff;
+  --surface-nav-active: #1c1c1c;
+  --border-nav-active: #323232;
 }
 
 :root[data-theme='light'] {
@@ -337,6 +357,15 @@
   --surface-user-bubble: #efece4;
   --surface-statusbar: #eae6dd;
   --surface-composer: #ffffff;
+  --switch-track-off: #d4cfc3;
+  --switch-border-off: #beb8aa;
+  --switch-thumb-off: #ffffff;
+  --switch-thumb-on: #ffffff;
+  --surface-selected: #ffffff;
+  --border-selected: color-mix(in srgb, var(--sunrise) 42%, #d6d0c3);
+  --text-selected: var(--ink);
+  --surface-nav-active: #ffffff;
+  --border-nav-active: #d6d0c3;
 }
 
 :root[data-density='compact'] {
