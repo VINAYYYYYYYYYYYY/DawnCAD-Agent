@@ -245,12 +245,9 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
     for (const label of [
       'General',
-      'Chat',
-      'Generation',
-      'AI providers',
+      'AI & Models',
       'CAD tools',
-      'Connection',
-      'Data & privacy',
+      'Data & storage',
       'Shortcuts',
       'About',
     ]) {

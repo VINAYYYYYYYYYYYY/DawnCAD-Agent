@@ -1,9 +1,11 @@
 import { useState } from 'react';
 
-import type { Density, ThemePreference } from '../../state/preferences';
+import type { ChatTextSize, Density, SendShortcut, ThemePreference } from '../../state/preferences';
+import { usePreferences } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
 import { Button } from '../shared/Button';
 import { Confirm } from '../shared/Confirm';
+import { Toggle } from '../shared/Toggle';
 import { ChoiceGroup, SettingsGroup, SettingsSectionShell } from './settings-ui';
 
 export interface GeneralSectionProps {
@@ -17,8 +19,6 @@ export interface GeneralSectionProps {
   /** Supplied by the app shell once it owns the start-up preference. */
   startup?: 'new' | 'restore' | undefined;
   onStartupChange?: ((startup: 'new' | 'restore') => void) | undefined;
-  /** Cross-links to the dedicated chat and generation pages. */
-  onOpenSection?: ((section: 'chat' | 'generation') => void) | undefined;
 }
 
 export function GeneralSection({
@@ -31,23 +31,25 @@ export function GeneralSection({
   onResetPreferences,
   startup,
   onStartupChange,
-  onOpenSection,
 }: GeneralSectionProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const sendShortcut = usePreferences((state) => state.sendShortcut);
+  const chatTextSize = usePreferences((state) => state.chatTextSize);
+  const showTimestamps = usePreferences((state) => state.showTimestamps);
+  const setSendShortcut = usePreferences((state) => state.setSendShortcut);
+  const setChatTextSize = usePreferences((state) => state.setChatTextSize);
+  const setShowTimestamps = usePreferences((state) => state.setShowTimestamps);
 
   return (
-    <SettingsSectionShell
-      title="General"
-      description="Appearance, start-up and reset preferences."
-    >
+    <SettingsSectionShell title="General">
       <SettingsGroup title="Appearance">
         <ChoiceGroup
           label="Theme"
           value={theme}
           onChange={onThemeChange}
           options={[
-            { value: 'light', label: 'First Light' },
-            { value: 'dark', label: 'Last Light' },
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' },
             { value: 'system', label: 'System' },
           ]}
         />
@@ -60,39 +62,40 @@ export function GeneralSection({
             { value: 'compact', label: 'Compact' },
           ]}
         />
-        <ChoiceGroup
-          label="Motion"
-          value={motion}
-          onChange={onMotionChange}
-          options={[
-            { value: 'system', label: 'System' },
-            { value: 'reduced', label: 'Reduced' },
-            { value: 'full', label: 'Full' },
-          ]}
-          hint="Your device’s reduced-motion setting is always respected."
+        <Toggle
+          label="Reduce motion"
+          description="Turn off non-essential animations across the workspace."
+          checked={motion === 'reduced'}
+          onCheckedChange={(checked) => onMotionChange(checked ? 'reduced' : 'system')}
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Chat and generation">
-        <p className="settings-section__hint">
-          Sending, message size, auto-scroll and the message animation live in Chat. The waiting-row
-          animation and journal steps live in Generation. Motion above is the master switch for
-          both.
-        </p>
-        {onOpenSection ? (
-          <div className="settings-inline-actions">
-            <Button size="sm" variant="secondary" onClick={() => onOpenSection('chat')}>
-              Open Chat settings
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => onOpenSection('generation')}>
-              Open Generation settings
-            </Button>
-          </div>
-        ) : null}
-      </SettingsGroup>
-
-      {startup !== undefined && onStartupChange ? (
-        <SettingsGroup title="Start-up">
+      <SettingsGroup title="Chat">
+        <ChoiceGroup<SendShortcut>
+          label="Send message with"
+          value={sendShortcut}
+          onChange={setSendShortcut}
+          options={[
+            { value: 'enter', label: 'Enter' },
+            { value: 'mod-enter', label: 'Ctrl / ⌘ + Enter' },
+          ]}
+        />
+        <ChoiceGroup<ChatTextSize>
+          label="Text size"
+          value={chatTextSize}
+          onChange={setChatTextSize}
+          options={[
+            { value: 'small', label: 'Small' },
+            { value: 'default', label: 'Default' },
+            { value: 'large', label: 'Large' },
+          ]}
+        />
+        <Toggle
+          label="Show message times"
+          checked={showTimestamps}
+          onCheckedChange={setShowTimestamps}
+        />
+        {startup !== undefined && onStartupChange ? (
           <ChoiceGroup
             label="When Dawn CAD opens"
             value={startup}
@@ -102,14 +105,14 @@ export function GeneralSection({
               { value: 'restore', label: 'Restore last chat' },
             ]}
           />
-        </SettingsGroup>
-      ) : null}
+        ) : null}
+      </SettingsGroup>
 
-      <SettingsGroup title="Reset preferences">
+      <SettingsGroup title="Reset">
         <div className="settings-static-row">
-          <p className="settings-section__hint">
-            Restore appearance, chat and layout defaults. Conversations and connections are kept.
-          </p>
+          <span className="settings-section__hint">
+            Restore default appearance, chat, and layout settings.
+          </span>
           <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
             Reset preferences
           </Button>

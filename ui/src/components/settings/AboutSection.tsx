@@ -1,6 +1,11 @@
 import type { CadProviderRecord, HealthResponse, ProviderRecord } from '../../api/types';
+import type { Connection } from '../../api/connection';
+import { copyText } from '../../lib/clipboard';
 import { providerReadiness } from '../../lib/providerReadiness';
+import { Badge } from '../shared/Badge';
+import { Button } from '../shared/Button';
 import { CopyButton } from '../shared/CopyButton';
+import { toastError, toastSuccess } from '../shared/Toast';
 import {
   FactList,
   MISSING,
@@ -14,6 +19,12 @@ export interface AboutSectionProps {
   health: HealthResponse | null;
   providers: readonly ProviderRecord[];
   cadProviders: readonly CadProviderRecord[];
+  /** Optional local backend details absorbed from the old Connection tab. */
+  connection?: Connection | null | undefined;
+  bridgeAvailable?: boolean | undefined;
+  onReconnect?: (() => void) | undefined;
+  onDisconnect?: (() => void) | undefined;
+  onRunSetup?: (() => void) | undefined;
   /** Optional: the shell's build date. The build does not report one today. */
   buildDate?: string | null | undefined;
   /** Optional: the last error code, never its message or secret payload. */
@@ -51,24 +62,33 @@ function providerStatus(provider: ProviderRecord): string {
   return providerReadiness(provider).label;
 }
 
+const noop = (): void => undefined;
+
 export function AboutSection({
   appVersion,
   health,
   providers,
   cadProviders,
+  connection = null,
+  bridgeAvailable = false,
+  onReconnect = noop,
+  onDisconnect = noop,
+  onRunSetup = noop,
   buildDate,
   lastErrorCode,
 }: AboutSectionProps) {
   const worker = health?.geometry_worker;
+  const connected = health?.status === 'ok';
+  const cadEngine = worker
+    ? worker.version
+      ? `OpenCascade ${worker.version}${
+          worker.state && worker.state !== 'ready' ? ` · ${worker.state}` : ''
+        }`
+      : `Geometry worker ${worker.state}`
+    : MISSING;
   const facts: Fact[] = [
-    { label: 'App version', value: appVersion },
-    { label: 'Backend version', value: health?.version ?? MISSING },
-    {
-      label: 'Geometry worker',
-      value: worker
-        ? `${worker.state} · version ${worker.version ?? MISSING}`
-        : MISSING,
-    },
+    { label: 'Version', value: appVersion },
+    { label: 'CAD engine', value: cadEngine },
     ...(buildDate ? [{ label: 'Build date', value: buildDate }] : []),
     { label: 'Licence', value: 'MIT OR Apache-2.0', mono: false },
     { label: 'Copyright', value: 'Copyright (c) 2026 Dawn CAD Contributors', mono: false },
@@ -93,17 +113,75 @@ export function AboutSection({
     `last_error=${lastErrorCode ?? MISSING}`,
   ].join('\n');
 
+  const copyDiagnostics = (): void => {
+    void copyText(diagnostics)
+      .then(() => toastSuccess('Copied diagnostics'))
+      .catch((error: unknown) => {
+        toastError(
+          `Copy failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+  };
+
   return (
     <SettingsSectionShell
       title="About"
       description="Local-first mechanical design with the AI and CAD tools you choose."
     >
-      <SettingsGroup title="Versions">
+      <SettingsGroup title="App & Engine">
         <FactList facts={facts} ariaLabel="Version facts" />
       </SettingsGroup>
 
-      <details className="settings-disclosure"><summary>Open-source notices</summary>
-      <SettingsGroup>
+      <div className="settings-connection-card">
+        <div className="settings-connection-card__head">
+          <div className="settings-connection-card__title">
+            <strong>Local backend</strong>
+            <Badge tone={connected ? 'success' : 'warning'}>
+              {connected ? 'Connected' : 'Unreachable'}
+            </Badge>
+          </div>
+          {connected && connection ? (
+            <div className="settings-connection-address">
+              <code>{connection.baseUrl}</code>
+              <CopyButton value={connection.baseUrl} label="server address" />
+            </div>
+          ) : (
+            <p className="settings-section__hint">Reconnect to resume your work.</p>
+          )}
+        </div>
+        <div className="settings-actions">
+          <Button variant="primary" onClick={onReconnect}>
+            Reconnect
+          </Button>
+          {!bridgeAvailable ? (
+            <Button disabled={connection === null} onClick={onDisconnect}>
+              Disconnect
+            </Button>
+          ) : null}
+          <Button variant="ghost" onClick={onRunSetup}>
+            Run setup
+          </Button>
+        </div>
+      </div>
+
+      <SettingsGroup
+        title="Diagnostics"
+        actions={
+          <Button size="sm" variant="ghost" onClick={copyDiagnostics}>
+            Copy diagnostics
+          </Button>
+        }
+      >
+        <details className="settings-disclosure">
+          <summary>View details</summary>
+          <pre className="settings-diagnostics" aria-label="Diagnostics block">
+            {diagnostics}
+          </pre>
+        </details>
+      </SettingsGroup>
+
+      <details className="settings-disclosure">
+        <summary>Open-source notices</summary>
         <div className="settings-notices">
           <ul className="settings-notices__list">
             {NOTICES.map((notice) => (
@@ -118,38 +196,30 @@ export function AboutSection({
           Licence names come from each package&apos;s own metadata. No external links are opened
           from this window.
         </p>
-      </SettingsGroup>
-
       </details>
 
-      <SettingsGroup title="Engineering safety & trademarks">
-        <p className="settings-section__hint">
-          Dawn CAD is provided “AS IS”, without warranty of any kind. AI-generated mechanical
-          designs and build outputs are not certified for safety-critical, load-bearing structural,
-          medical, aerospace, automotive, pressurized, or regulatory-compliance applications. You
-          must independently verify dimensions, tolerances, fits, materials, manufacturability, and
-          structural integrity before fabrication or use.
-        </p>
-        <p className="settings-section__hint">
-          FreeCAD, Open CASCADE Technology (OCCT), Solid Edge, and all third-party AI providers and
-          products named in this application are trademarks or registered trademarks of their
-          respective owners. Dawn CAD is not affiliated with, sponsored by, or endorsed by any of
-          them, and no affiliation or endorsement is implied.
-        </p>
-      </SettingsGroup>
-
-      <SettingsGroup
-        title="Diagnostics"
-        actions={<CopyButton value={diagnostics} label="diagnostics" toastMessage="Copied diagnostics" />}
-      >
-        <p className="settings-section__hint">Copy a connection summary for troubleshooting. Credentials and conversation text are excluded.</p>
-        <details className="settings-disclosure"><summary>View diagnostics</summary>
-        <pre className="settings-diagnostics" aria-label="Diagnostics block">
-          {diagnostics}
-        </pre></details>
-      </SettingsGroup>
-
-
+      <details className="settings-disclosure">
+        <summary>
+          <span role="heading" aria-level={3}>
+            Engineering safety &amp; trademarks
+          </span>
+        </summary>
+        <div className="settings-disclosure__body">
+          <p className="settings-section__hint">
+            Dawn CAD is provided “AS IS”, without warranty of any kind. AI-generated mechanical
+            designs and build outputs are not certified for safety-critical, load-bearing structural,
+            medical, aerospace, automotive, pressurized, or regulatory-compliance applications. You
+            must independently verify dimensions, tolerances, fits, materials, manufacturability, and
+            structural integrity before fabrication or use.
+          </p>
+          <p className="settings-section__hint">
+            FreeCAD, Open CASCADE Technology (OCCT), Solid Edge, and all third-party AI providers and
+            products named in this application are trademarks or registered trademarks of their
+            respective owners. Dawn CAD is not affiliated with, sponsored by, or endorsed by any of
+            them, and no affiliation or endorsement is implied.
+          </p>
+        </div>
+      </details>
     </SettingsSectionShell>
   );
 }

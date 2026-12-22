@@ -475,7 +475,7 @@ export function WelcomeFlow({
                       size="sm"
                       variant="ghost"
                       leadingIcon={<Settings2 size={14} strokeWidth={1.5} />}
-                      onClick={() => onOpenSettings('connection')}
+                      onClick={() => onOpenSettings('about')}
                     >
                       Connection settings
                     </Button>

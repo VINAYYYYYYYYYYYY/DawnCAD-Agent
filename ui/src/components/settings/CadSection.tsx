@@ -9,9 +9,7 @@ import type { FreecadAfterBuild } from '../../state/preferences';
 import { Select } from '../shared/Select';
 import { useRouting } from '../../state/routing';
 import { Badge } from '../shared/Badge';
-import type { BadgeTone } from '../shared/Badge';
 import { Button } from '../shared/Button';
-import { EmptyState } from '../shared/EmptyState';
 import {
   MISSING,
   SettingsGroup,
@@ -39,17 +37,20 @@ function cadTargetMeta(provider: CadProviderRecord | null | undefined): string {
   return provider.available ? 'Ready to build designs' : 'Not available on this device';
 }
 
-function integrationTone(status: string): BadgeTone {
-  if (status === 'available_via_neutral_file') return 'success';
-  if (status === 'native_api_unavailable') return 'warning';
-  return 'neutral';
+/** Keep the backend's reason, but replace internal ADR jargon with plain wording. */
+function cadReasonText(reason: string): string {
+  if (/ADR-0008/i.test(reason)) {
+    if (/this host is linux/i.test(reason)) return 'Requires Windows.';
+    return reason.replace(/\s*;?\s*\bADR-0008\b[^.;]*/gi, '').trim() || 'Not available on this device.';
+  }
+  return reason;
 }
 
-function integrationLabel(status: string): string {
-  if (status === 'available_via_neutral_file') return 'Neutral file';
-  if (status === 'native_api_unavailable') return 'No native API';
-  if (status === 'not_configured') return 'Not configured';
-  return status;
+const PROVIDER_ORDER = ['opencascade', 'freecad'] as const;
+
+function providerRank(id: string): number {
+  const index = PROVIDER_ORDER.indexOf(id as (typeof PROVIDER_ORDER)[number]);
+  return index === -1 ? PROVIDER_ORDER.length : index;
 }
 
 export function CadSection({
@@ -90,14 +91,17 @@ export function CadSection({
     }
     (onCadProviderChange ?? setRoutingCadProvider)(providerId);
   };
+  const orderedProviders = [...cadProviders].sort(
+    (left, right) => providerRank(left.id) - providerRank(right.id),
+  );
   const targets = [
-    { id: '', name: 'No CAD tool (chat only)', available: true, provider: null },
-    ...cadProviders.map((provider) => ({
+    ...orderedProviders.map((provider) => ({
       id: provider.id,
       name: provider.name,
       available: provider.available,
       provider,
     })),
+    { id: '', name: 'No CAD tool (chat only)', available: true, provider: null },
   ];
   const enabledTargets = targets.filter((target) => target.available);
   const currentTarget = targets.find((target) => target.id === (currentCadId ?? ''));
@@ -140,27 +144,25 @@ export function CadSection({
       title="CAD tools"
       description="Choose the tool that builds and measures your parts."
     >
-      <SettingsGroup title="After a FreeCAD build">
-        <Select label="After a FreeCAD build" ariaLabel="After a FreeCAD build" value={afterBuild}
-          onValueChange={(value) => setAfterBuild(value as FreecadAfterBuild)} placeholder="Files only"
-          options={[{ value: 'files', label: 'Files only' }, { value: 'open', label: 'Open in FreeCAD' }, { value: 'live', label: 'Build live in FreeCAD' }]} />
-      </SettingsGroup>
       <SettingsGroup
-        title="Build targets"
+        title="Build engine"
         description="Applies to your next design request."
         actions={
           <div className="settings-probe">
             <Button
               size="sm"
+              variant="secondary"
               leadingIcon={<RefreshCw size={14} strokeWidth={1.5} />}
               loading={cadLoading}
               onClick={onReprobeCad}
             >
-              Re-probe
+              Refresh
             </Button>
-            <span className="settings-probe__time">
-              {probeTime ? `Probed ${formatTimestamp(probeTime)}` : 'Probe time not reported'}
-            </span>
+            {probeTime ? (
+              <span className="settings-probe__time">
+                Updated {formatTimestamp(probeTime)}
+              </span>
+            ) : null}
           </div>
         }
       >
@@ -180,10 +182,9 @@ export function CadSection({
         ) : null}
 
         {!cadLoading && cadProviders.length === 0 && !cadError ? (
-          <EmptyState
-            title="No CAD provider answered"
-            description="The live probe is the authority. Chat still works; builds do not."
-          />
+          <p className="settings-section__hint" role="status">
+            No CAD provider answered. Chat still works; builds do not.
+          </p>
         ) : null}
 
         <div
@@ -191,114 +192,96 @@ export function CadSection({
           role="radiogroup"
           aria-label="CAD build target"
         >
-            {targets.map((target) => {
-              const provider = target.provider;
-              const checked = (currentCadId ?? '') === target.id;
-              const disabled = !target.available;
-              return (
-                <button
-                  key={target.id || 'none'}
-                  ref={(node) => {
-                    if (node) targetRefs.current.set(target.id, node);
-                    else targetRefs.current.delete(target.id);
-                  }}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  className="settings-cad-target"
-                  data-checked={checked ? 'true' : 'false'}
-                  disabled={disabled}
-                  tabIndex={checkedId === target.id ? 0 : -1}
-                  onClick={() => choose(target.id)}
-                  onKeyDown={(event) => onTargetKeyDown(event, target.id)}
-                >
-                  <span className="settings-cad-target__mark" aria-hidden="true">
-                    {checked ? '●' : '○'}
+          {targets.map((target) => {
+            const provider = target.provider;
+            const checked = (currentCadId ?? '') === target.id;
+            const disabled = !target.available;
+            return (
+              <button
+                key={target.id || 'none'}
+                ref={(node) => {
+                  if (node) targetRefs.current.set(target.id, node);
+                  else targetRefs.current.delete(target.id);
+                }}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                className="settings-cad-target"
+                data-checked={checked ? 'true' : 'false'}
+                disabled={disabled}
+                tabIndex={checkedId === target.id ? 0 : -1}
+                onClick={() => choose(target.id)}
+                onKeyDown={(event) => onTargetKeyDown(event, target.id)}
+              >
+                <span className="settings-cad-target__mark" aria-hidden="true">
+                  {checked ? '●' : '○'}
+                </span>
+                <span className="settings-cad-target__body">
+                  <span className="settings-cad-target__title">
+                    <span>{target.name}</span>
                   </span>
-                  <span className="settings-cad-target__body">
-                    <span className="settings-cad-target__title">
-                      <span>{target.name}</span>
-                      {provider ? (
-                        <Badge tone={provider.available ? 'success' : 'warning'}>
-                          {provider.available ? 'Available' : 'Unavailable'}
-                        </Badge>
-                      ) : null}
-                    </span>
-                    <span className="settings-cad-target__meta">
-                      {cadTargetMeta(provider)}
-                    </span>
-                    {provider && !provider.available && provider.reason ? (
-                      <span className="settings-cad-target__reason">{provider.reason}</span>
-                    ) : null}
+                  <span className="settings-cad-target__meta">
+                    {cadTargetMeta(provider)}
                   </span>
-                </button>
-              );
-            })}
+                  {provider && !provider.available && provider.reason ? (
+                    <span className="settings-cad-target__reason">
+                      {cadReasonText(provider.reason)}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
         </div>
-
       </SettingsGroup>
 
-      <details className="settings-disclosure">
-        <summary>File hand-off destinations</summary>
-        <SettingsGroup
-          title="Integrations"
-          description="Neutral-file destinations. A hand-off writes a file and records the integration; it never launches the tool."
-        >
-          {integrations.length === 0 ? (
-            <p className="settings-section__hint">The backend reported no integrations.</p>
-          ) : (
-            <div className="settings-table-scroll">
-              <table className="data-table settings-integrations" aria-label="Integrations">
-                <colgroup>
-                  <col className="settings-integrations__col-name" />
-                  <col className="settings-integrations__col-category" />
-                  <col className="settings-integrations__col-status" />
-                  <col className="settings-integrations__col-notes" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Category / platforms</th>
-                    <th scope="col">Status / capabilities</th>
-                    <th scope="col">Notes</th>
+      <SettingsGroup title="FreeCAD">
+        <Select
+          label="After a FreeCAD build"
+          ariaLabel="After a FreeCAD build"
+          value={afterBuild}
+          onValueChange={(value) => setAfterBuild(value as FreecadAfterBuild)}
+          placeholder="Files only"
+          options={[
+            { value: 'files', label: 'Files only' },
+            { value: 'open', label: 'Open in FreeCAD' },
+            { value: 'live', label: 'Build live in FreeCAD' },
+          ]}
+        />
+      </SettingsGroup>
+
+      {integrations.length > 0 ? (
+        <details className="settings-disclosure">
+          <summary>Export destinations</summary>
+          <div className="settings-table-scroll">
+            <table
+              className="data-table settings-destinations"
+              aria-label="Export destinations"
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Destination</th>
+                  <th scope="col">Formats</th>
+                </tr>
+              </thead>
+              <tbody>
+                {integrations.map((integration) => (
+                  <tr key={integration.id}>
+                    <td>{integration.name}</td>
+                    <td>
+                      {integration.capabilities.length > 0
+                        ? integration.capabilities
+                            .map((capability) => capability.toUpperCase())
+                            .join(' · ')
+                        : MISSING}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {integrations.map((integration) => (
-                    <tr key={integration.id}>
-                      <td>
-                        <div className="settings-integration__name">{integration.name}</div>
-                        <div className="settings-integration__id">{integration.id}</div>
-                      </td>
-                      <td>
-                        <div>{integration.category}</div>
-                        <div className="settings-integration__meta">
-                          {integration.platforms.join(', ') || MISSING}
-                        </div>
-                      </td>
-                      <td>
-                        <Badge tone={integrationTone(integration.status)}>
-                          {integrationLabel(integration.status)}
-                        </Badge>
-                        <div
-                          className="settings-integration__meta"
-                          title={integration.status}
-                        >
-                          {integration.status.replaceAll('_', ' ')}
-                        </div>
-                        <div className="settings-integration__meta">
-                          {integration.capabilities.join(', ') || MISSING}
-                        </div>
-                      </td>
-                      <td className="settings-integration__notes">{integration.notes || MISSING}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </SettingsGroup>
-      </details>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ) : null}
     </SettingsSectionShell>
   );
 }

@@ -1475,7 +1475,7 @@ export default function App() {
           actionLabel="Reconnect"
           onAction={() => void reconnect()}
           secondaryActionLabel="Open settings"
-          onSecondaryAction={() => openSettings('connection')}
+          onSecondaryAction={() => openSettings('about')}
         />
       ),
     });
@@ -1878,7 +1878,7 @@ export default function App() {
         bridgeAvailable={bridgeAvailable}
         onConnect={(baseUrl, token) => useSession.getState().connectWithToken(baseUrl, token)}
         onRetry={() => void useSession.getState().retry()}
-        onOpenSetup={() => setSettingsSection('connection')}
+        onOpenSetup={() => setSettingsSection('about')}
         appVersion={APP_VERSION}
       />
     );
@@ -2162,7 +2162,7 @@ export default function App() {
         runningBuildCount={running}
         designCount={designCount}
         appVersion={APP_VERSION}
-        onOpenConnection={() => openSettings('connection')}
+        onOpenConnection={() => openSettings('about')}
         onRetry={() => void useSession.getState().retry()}
         engine={cadProviders.find((provider) => provider.id === cadProviderId)?.name ?? cadProviderId}
         workspace={workspace}

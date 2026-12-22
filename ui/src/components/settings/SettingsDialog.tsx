@@ -1,5 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
@@ -8,28 +7,18 @@ import type { StoragePruneResult, StorageSnapshot } from '../../api/state';
 import type { CredentialProvider } from '../../api/settings';
 import type { Density, ThemePreference } from '../../state/preferences';
 import type { MotionPreference } from '../../lib/motion';
-import { Button } from '../shared/Button';
 import { Dialog } from '../shared/Dialog';
 import { AboutSection } from './AboutSection';
 import { CadSection } from './CadSection';
-import { ChatSection } from './ChatSection';
-import { ConnectionSection } from './ConnectionSection';
 import { DataSection } from './DataSection';
 import { GeneralSection } from './GeneralSection';
-import { GenerationSection } from './GenerationSection';
 import { ModelsSection } from './ModelsSection';
 import { ShortcutsSection } from './ShortcutsSection';
 import {
-  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
-  matchingSettingsSections,
-  sectionsInGroup,
-  settingsGroupLabel,
-  settingsSectionGroup,
   settingsSectionLabel,
 } from './settings-sections';
 import type { SettingsSection, SettingsSectionEntry } from './settings-sections';
-import { KeyHint } from '../shared/KeyHint';
 import '../../styles/settings.css';
 
 export type { SettingsSection, SettingsSectionEntry };
@@ -107,7 +96,7 @@ export interface SettingsDialogProps {
   providers?: readonly ProviderRecord[] | undefined;
   /** Open and scroll to one provider, e.g. from the composer's “Set up…” row. */
   focusProviderId?: string | null | undefined;
-  /** Additive storage usage and safe artifact pruning for Data & privacy. */
+  /** Additive storage usage and safe artifact pruning for Data & storage. */
   storage?: StorageSnapshot | null | undefined;
   storageLoading?: boolean | undefined;
   storageError?: string | null | undefined;
@@ -180,10 +169,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
   const providers = settings?.providers ?? [];
-  const [search, setSearch] = useState('');
-  const visibleSections = matchingSettingsSections(search);
-
-  useEffect(() => { if (!open) setSearch(''); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -196,24 +181,19 @@ export function SettingsDialog(props: SettingsDialogProps) {
     navRefs.current.get(next)?.focus();
   };
 
-  /** Cross-links inside a section move the rail focus with the content. */
-  const goToSection = (next: SettingsSection): void => {
-    select(next);
-  };
-
   const onNavKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
     current: SettingsSection,
   ): void => {
-    const index = visibleSections.findIndex((entry) => entry.id === current);
+    const index = SETTINGS_SECTIONS.findIndex((entry) => entry.id === current);
     let nextIndex: number | null = null;
-    if (event.key === 'ArrowDown') nextIndex = (index + 1) % visibleSections.length;
+    if (event.key === 'ArrowDown') nextIndex = (index + 1) % SETTINGS_SECTIONS.length;
     else if (event.key === 'ArrowUp') {
-      nextIndex = (index - 1 + visibleSections.length) % visibleSections.length;
+      nextIndex = (index - 1 + SETTINGS_SECTIONS.length) % SETTINGS_SECTIONS.length;
     } else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = visibleSections.length - 1;
+    else if (event.key === 'End') nextIndex = SETTINGS_SECTIONS.length - 1;
     if (nextIndex === null) return;
-    const next = visibleSections[nextIndex];
+    const next = SETTINGS_SECTIONS[nextIndex];
     if (!next) return;
     event.preventDefault();
     select(next.id);
@@ -225,77 +205,34 @@ export function SettingsDialog(props: SettingsDialogProps) {
       onOpenChange={onOpenChange}
       title="Settings"
       className="settings-dialog"
-      description="Tune the workspace, providers and privacy on this device."
-      footer={
-        <div className="settings-footer">
-          <Button variant="primary" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
-          <span className="settings-footer__version">
-            Preferences save on this device
-            <span className="settings-footer__escape">
-              <KeyHint keys="escape" /> to close
-            </span>
-          </span>
-        </div>
-      }
     >
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          <div className="settings-search">
-            <Search size={14} aria-hidden="true" />
-            <input type="search" aria-label="Search settings" placeholder="Search settings…" value={search}
-              onChange={(event) => {
-                const query = event.target.value;
-                setSearch(query);
-                const matches = matchingSettingsSections(query);
-                if (matches.length && !matches.some((entry) => entry.id === section)) {
-                  onSectionChange(matches[0]!.id);
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && search) {
-                  event.preventDefault(); event.stopPropagation(); setSearch('');
-                }
-              }} />
-          </div>
-          {visibleSections.length === 0 ? <p className="settings-search-empty" role="status">No matching settings</p> : null}
           <div className="settings-nav__sections">
-          {SETTINGS_GROUPS.map((group) => {
-            const entries = sectionsInGroup(visibleSections, group.id);
-            if (entries.length === 0) return null;
-            return (
-              <div className="settings-nav__group" role="presentation" key={group.id}>
-                <p className="settings-nav__group-label" aria-hidden="true">
-                  {group.label}
-                </p>
-                {entries.map((entry) => {
-                  const Icon = entry.icon;
-                  const active = section === entry.id;
-                  return (
-                    <button
-                      key={entry.id}
-                      ref={(node) => {
-                        if (node) navRefs.current.set(entry.id, node);
-                        else navRefs.current.delete(entry.id);
-                      }}
-                      type="button"
-                      className="settings-nav__row"
-                      id={`settings-nav-${entry.id}`}
-                      aria-current={active ? 'page' : undefined}
-                      aria-controls={panelId}
-                      tabIndex={active ? 0 : -1}
-                      onClick={() => onSectionChange(entry.id)}
-                      onKeyDown={(event) => onNavKeyDown(event, entry.id)}
-                    >
-                      <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
-                      <span>{entry.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+            {SETTINGS_SECTIONS.map((entry) => {
+              const Icon = entry.icon;
+              const active = section === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  ref={(node) => {
+                    if (node) navRefs.current.set(entry.id, node);
+                    else navRefs.current.delete(entry.id);
+                  }}
+                  type="button"
+                  className="settings-nav__row"
+                  id={`settings-nav-${entry.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  aria-controls={panelId}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => onSectionChange(entry.id)}
+                  onKeyDown={(event) => onNavKeyDown(event, entry.id)}
+                >
+                  <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{entry.label}</span>
+                </button>
+              );
+            })}
           </div>
         </nav>
 
@@ -307,9 +244,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
           aria-label={`${settingsSectionLabel(section)} settings`}
         >
           <div className="settings-panel" key={section}>
-            <p className="settings-panel__eyebrow" aria-hidden="true">
-              {settingsGroupLabel(settingsSectionGroup(section))}
-            </p>
             <span className="visually-hidden" role="status">
               {settingsSectionLabel(section)} settings
             </span>
@@ -324,16 +258,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 onResetPreferences={onResetPreferences}
                 startup={startup}
                 onStartupChange={onStartupChange}
-                onOpenSection={(next) => goToSection(next)}
               />
-            ) : null}
-
-            {section === 'chat' ? (
-              <ChatSection onOpenGeneral={() => goToSection('general')} />
-            ) : null}
-
-            {section === 'generation' ? (
-              <GenerationSection onOpenChat={() => goToSection('chat')} />
             ) : null}
 
             {section === 'models' ? (
@@ -365,17 +290,6 @@ export function SettingsDialog(props: SettingsDialogProps) {
               />
             ) : null}
 
-            {section === 'connection' ? (
-              <ConnectionSection
-                health={health}
-                connection={connection}
-                bridgeAvailable={bridgeAvailable}
-                onReconnect={onReconnect}
-                onDisconnect={onDisconnect}
-                onRunSetup={onRunSetup}
-              />
-            ) : null}
-
             {section === 'data' ? (
               <DataSection
                 conversationCount={conversationCount}
@@ -402,6 +316,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 health={health}
                 providers={liveProviders ?? providers}
                 cadProviders={cadProviders}
+                connection={connection}
+                bridgeAvailable={bridgeAvailable}
+                onReconnect={onReconnect}
+                onDisconnect={onDisconnect}
+                onRunSetup={onRunSetup}
                 buildDate={buildDate}
                 lastErrorCode={lastErrorCode}
               />

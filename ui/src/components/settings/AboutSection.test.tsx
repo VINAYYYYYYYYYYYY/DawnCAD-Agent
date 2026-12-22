@@ -18,6 +18,9 @@ describe('AboutSection notices and safety', () => {
 
     expect(screen.getByText('Copyright (c) 2026 Dawn CAD Contributors')).toBeInTheDocument();
     expect(screen.getByText('MIT OR Apache-2.0')).toBeInTheDocument();
+    expect(screen.getByText('Local backend')).toBeInTheDocument();
+    expect(screen.getByText('Unreachable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy diagnostics' })).toBeInTheDocument();
 
     expect(screen.getByText('Open CASCADE Technology (OCCT 7.9.3)')).toBeInTheDocument();
     expect(screen.getByText('LGPL-2.1-only WITH OCCT-exception-1.0')).toBeInTheDocument();

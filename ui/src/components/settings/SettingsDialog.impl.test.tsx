@@ -276,42 +276,40 @@ function SettingsHarness(): ReactElement {
 }
 
 describe('SettingsDialog appearance and keyboard', () => {
-  it('changes theme, density and motion through their radio groups', async () => {
+  it('changes theme, density and reduce motion', async () => {
     const onThemeChange = vi.fn();
     const onDensityChange = vi.fn();
     const onMotionChange = vi.fn();
     renderSettings({ onThemeChange, onDensityChange, onMotionChange });
 
-    await userEvent.click(screen.getByRole('radio', { name: /Last Light/ }));
+    await userEvent.click(screen.getByRole('radio', { name: /Dark/ }));
     expect(onThemeChange).toHaveBeenCalledWith('dark');
 
     await userEvent.click(screen.getByRole('radio', { name: /Compact/ }));
     expect(onDensityChange).toHaveBeenCalledWith('compact');
 
-    await userEvent.click(screen.getByRole('radio', { name: /Reduced/ }));
+    const motion = screen.getByRole('switch', { name: 'Reduce motion' });
+    expect(motion).not.toBeChecked();
+    await userEvent.click(motion);
     expect(onMotionChange).toHaveBeenCalledWith('reduced');
-
-    expect(
-      screen.getByText(/device’s reduced-motion setting is always respected/i),
-    ).toBeInTheDocument();
   });
 
   it('shows simply Light and Dark while keeping System and the saved ids', async () => {
     renderSettings();
     const theme = screen.getByRole('radiogroup', { name: 'Theme' });
-    expect(within(theme).getByRole('radio', { name: 'First Light' })).toBeInTheDocument();
-    expect(within(theme).getByRole('radio', { name: 'Last Light' })).toBeInTheDocument();
-    expect(within(theme).getByRole('radio', { name: /System/ })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'Light' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
+    expect(within(theme).getByRole('radio', { name: 'System' })).toBeInTheDocument();
     expect(screen.queryByText('Vellum')).toBeNull();
     expect(screen.queryByText('Slate')).toBeNull();
   });
 
-  it('moves through the section nav with the arrow keys', async () => {
+  it('moves through the six-section nav with the arrow keys', async () => {
     render(<SettingsHarness />);
     const general = screen.getByRole('button', { name: 'General' });
     general.focus();
     await userEvent.keyboard('{ArrowDown}');
-    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'AI & Models' })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -322,37 +320,32 @@ describe('SettingsDialog appearance and keyboard', () => {
     );
   });
 
-  it('groups the rail and renders the chat and generation sections', async () => {
-    const { rerender } = render(<SettingsHarness />);
+  it('renders a flat six-tab rail without group dividers, rail search or footer chrome', () => {
+    render(<SettingsHarness />);
     const rail = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(rail).getAllByRole('button')).toHaveLength(6);
+    expect(within(rail).queryByRole('searchbox')).toBeNull();
     for (const label of ['Preferences', 'Workspace', 'System']) {
-      expect(within(rail).getByText(label)).toBeInTheDocument();
+      expect(within(rail).queryByText(label)).toBeNull();
     }
-    rerender(<SettingsDialog {...BASE_PROPS} section="chat" />);
-    expect(screen.getByRole('heading', { name: 'Chat' })).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: /Animate new messages/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Replay' })).toBeInTheDocument();
-    rerender(<SettingsDialog {...BASE_PROPS} section="generation" />);
-    expect(screen.getByRole('heading', { name: 'Generation' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('switch', { name: /Animate the waiting row/ }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(screen.queryByText(/Preferences save on this device/)).toBeNull();
   });
 
-  it('writes the animation switches to the shared preference store', async () => {
+  it('absorbs chat preferences into General and removes animation previews', async () => {
     usePreferences.getState().reset();
-    renderSettings({ section: 'chat' });
-    const chatSwitch = screen.getByRole('switch', { name: /Animate new messages/ });
-    expect(chatSwitch).toBeChecked();
-    await userEvent.click(chatSwitch);
-    expect(usePreferences.getState().chatAnimations).toBe(false);
-    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('off');
-    await userEvent.click(chatSwitch);
-    expect(usePreferences.getState().chatAnimations).toBe(true);
-    expect(document.documentElement.getAttribute('data-chat-animations')).toBe('on');
+    renderSettings();
+    await userEvent.click(screen.getByRole('radio', { name: 'Ctrl / ⌘ + Enter' }));
+    expect(usePreferences.getState().sendShortcut).toBe('mod-enter');
+    await userEvent.click(screen.getByRole('radio', { name: 'Large' }));
+    expect(usePreferences.getState().chatTextSize).toBe('large');
+    const times = screen.getByRole('switch', { name: 'Show message times' });
+    expect(times).not.toBeChecked();
+    await userEvent.click(times);
+    expect(usePreferences.getState().showTimestamps).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
     usePreferences.getState().reset();
   });
-
 
   it('confirms before resetting preferences', async () => {
     const onResetPreferences = vi.fn();
@@ -365,7 +358,7 @@ describe('SettingsDialog appearance and keyboard', () => {
 });
 
 describe('SettingsDialog provider list', () => {
-  it('groups providers and keeps unconfigured ones behind Show all providers', async () => {
+  it('switches between configured and all providers from the top filter', async () => {
     const user = userEvent.setup();
     renderSettings({ section: 'models' });
     expect(screen.getByRole('heading', { name: 'Model labs' })).toBeInTheDocument();
@@ -375,11 +368,27 @@ describe('SettingsDialog provider list', () => {
     expect(providerCard('anthropic')).toBeInTheDocument();
     expect(document.querySelector('[data-provider="opencode_go"]')).toBeNull();
     expect(document.querySelector('[data-provider="bedrock"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Configured' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
 
-    await user.click(screen.getByRole('button', { name: 'Show all providers' }));
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('heading', { name: 'OpenCode' })).toBeInTheDocument();
     expect(providerCard('opencode_go')).toBeInTheDocument();
     expect(providerCard('bedrock')).toBeInTheDocument();
+  });
+
+  it('shows the reasoning effort choice in the same tab', async () => {
+    usePreferences.getState().reset();
+    renderSettings({ section: 'models' });
+    expect(
+      screen.getByText('Auto adapts thinking depth per step; Off skips thinking where supported.'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'High' }));
+    expect(usePreferences.getState().reasoningEffort).toBe('high');
+    usePreferences.getState().reset();
   });
 
   it('filters the provider list by name and environment variable', async () => {
@@ -400,16 +409,14 @@ describe('SettingsDialog provider list', () => {
     expect(screen.getByText(/No provider matches/)).toBeInTheDocument();
   });
 
-  it('shows the env-var hint, key source and Get a key link', () => {
+  it('shows the key source and the inline Get a key link', () => {
     renderSettings({ section: 'models' });
     const anthropic = providerCard('anthropic');
-    expect(within(anthropic).getByText('ANTHROPIC_API_KEY')).toBeInTheDocument();
-    expect(
-      within(anthropic).getByText('Key stored in Studio settings (ANTHROPIC_API_KEY)'),
-    ).toBeInTheDocument();
+    expect(within(anthropic).getByText('Stored locally')).toBeInTheDocument();
     const link = within(anthropic).getByRole('link', { name: /Get a key/ });
     expect(link).toHaveAttribute('href', 'https://console.anthropic.com/settings/keys');
     expect(link).toHaveAttribute('target', '_blank');
+    expect(within(anthropic).getByText(/Saved locally on this device and never shown again/)).toBeInTheDocument();
   });
 
   it('clears the key field immediately and never echoes the secret after save', async () => {
@@ -419,7 +426,7 @@ describe('SettingsDialog provider list', () => {
     const input = within(card).getByLabelText('API key for Anthropic');
     const secret = 'sk-test-secret-value-123';
     await userEvent.type(input, secret);
-    await userEvent.click(within(card).getByRole('button', { name: 'Save key' }));
+    await userEvent.click(within(card).getByRole('button', { name: 'Save' }));
 
     expect(input).toHaveValue('');
     await waitFor(() => expect(onSaveKey).toHaveBeenCalledWith('anthropic', secret));
@@ -442,7 +449,7 @@ describe('SettingsDialog provider list', () => {
     const card = providerCard('anthropic');
     const input = within(card).getByLabelText('API key for Anthropic');
     await userEvent.type(input, secret);
-    await userEvent.click(within(card).getByRole('button', { name: 'Save key' }));
+    await userEvent.click(within(card).getByRole('button', { name: 'Save' }));
 
     expect(input).toHaveValue('');
     await waitFor(() =>
@@ -458,7 +465,7 @@ describe('SettingsDialog provider list', () => {
     const input = within(card).getByLabelText('API key for Anthropic');
     await userEvent.type(input, 'sk-show-me');
     expect(input).toHaveAttribute('type', 'password');
-    await userEvent.click(within(card).getByRole('button', { name: 'Show key' }));
+    await userEvent.click(within(card).getByRole('button', { name: 'Show' }));
     expect(input).toHaveAttribute('type', 'text');
     fireEvent.blur(input);
     expect(input).toHaveAttribute('type', 'password');
@@ -468,22 +475,29 @@ describe('SettingsDialog provider list', () => {
     renderSettings({ section: 'models' });
     const anthropic = providerCard('anthropic');
     const openrouter = providerCard('openrouter');
+    expect(within(anthropic).getByText('Stored locally')).toBeInTheDocument();
     expect(
-      within(anthropic).getByText('Key stored in Studio settings (ANTHROPIC_API_KEY)'),
-    ).toBeInTheDocument();
-    expect(
-      within(openrouter).getByText('Key loaded from the environment (OPENROUTER_API_KEY)'),
+      within(openrouter).getByText('From environment (OPENROUTER_API_KEY)'),
     ).toBeInTheDocument();
     expect(within(openrouter).getByText(/Remove it there to clear it/)).toBeInTheDocument();
-    expect(within(openrouter).getByRole('button', { name: 'Clear key' })).toBeDisabled();
-    expect(within(anthropic).getByRole('button', { name: 'Clear key' })).toBeEnabled();
+    expect(within(openrouter).getByRole('button', { name: 'Clear' })).toBeDisabled();
+    expect(within(anthropic).getByRole('button', { name: 'Clear' })).toBeEnabled();
+  });
+
+  it('shows No API key saved for a source none credential instead of From environment', async () => {
+    renderSettings({ section: 'models' });
+    await userEvent.click(screen.getByRole('button', { name: 'All' }));
+    const opencode = providerCard('opencode_go');
+    expect(within(opencode).getByText('No API key saved')).toBeInTheDocument();
+    expect(within(opencode).queryByText(/From environment/)).toBeNull();
+    expect(within(opencode).queryByText(/Save a key in Settings/)).toBeNull();
   });
 
   it('confirms before clearing a stored key', async () => {
     const onClearKey = vi.fn(async () => undefined);
     renderSettings({ section: 'models', onClearKey });
     const card = providerCard('anthropic');
-    await userEvent.click(within(card).getByRole('button', { name: 'Clear key' }));
+    await userEvent.click(within(card).getByRole('button', { name: 'Clear' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Clear the Anthropic API key?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clear key' }));
     await waitFor(() => expect(onClearKey).toHaveBeenCalledWith('anthropic'));
@@ -492,7 +506,7 @@ describe('SettingsDialog provider list', () => {
   it('saves a provider option through the same settings callback', async () => {
     const onSaveOptions = vi.fn(async () => undefined);
     renderSettings({ section: 'models', onSaveOptions });
-    await userEvent.click(screen.getByRole('button', { name: 'Show all providers' }));
+    await userEvent.click(screen.getByRole('button', { name: 'All' }));
     const card = providerCard('bedrock');
     const region = within(card).getByLabelText('Region for Amazon Bedrock');
     expect(region).toHaveValue('us-east-1');
@@ -521,7 +535,7 @@ describe('SettingsDialog provider list', () => {
     );
   });
 
-  it('never fetches a remote model catalog until the provider consent box is ticked', async () => {
+  it('fetches the remote model catalog directly with one click and shows a concise count', async () => {
     vi.mocked(listModels).mockResolvedValue({
       provider: 'anthropic',
       source: 'network',
@@ -536,19 +550,16 @@ describe('SettingsDialog provider list', () => {
     if (!details) throw new Error('the provider disclosure is missing');
     details.open = true;
     fireEvent(details, new Event('toggle'));
-    const load = within(card).getByRole('button', { name: 'Load models' });
-    expect(load).toBeDisabled();
+    expect(within(card).queryByRole('checkbox')).toBeNull();
+    const fetch = within(card).getByRole('button', { name: 'Fetch models' });
+    expect(fetch).toBeEnabled();
     expect(listModels).not.toHaveBeenCalled();
 
-    await userEvent.click(within(card).getByRole('checkbox'));
-    expect(load).toBeEnabled();
-    await userEvent.click(load);
+    await userEvent.click(fetch);
     await waitFor(() => expect(listModels).toHaveBeenCalledWith('anthropic', true));
-    await waitFor(() =>
-      expect(within(card).getAllByText(/2 models · source network/).length).toBeGreaterThan(0),
-    );
-    expect(within(card).getByText('Claude Test')).toBeInTheDocument();
-    expect(within(card).getByText('claude-test')).toBeInTheDocument();
+    expect(await within(card).findByText('2 models loaded')).toBeInTheDocument();
+    expect(within(card).queryByText('Claude Test')).toBeNull();
+    expect(within(card).queryByText('claude-test')).toBeNull();
   });
 
   it('clears typed key text when the section is closed', async () => {
@@ -580,7 +591,7 @@ describe('SettingsDialog provider list', () => {
 });
 
 describe('SettingsDialog CAD tools', () => {
-  it('re-probes, keeps a stale list, and shows real integration statuses', async () => {
+  it('refreshes, keeps a stale list and shows human-friendly export destinations', async () => {
     const onReprobeCad = vi.fn();
     renderSettings({
       section: 'cad',
@@ -588,19 +599,31 @@ describe('SettingsDialog CAD tools', () => {
       cadError: '503: geometry_worker_unavailable',
       cadProbedAt: '2026-11-03T14:32:00Z',
     });
-    await userEvent.click(screen.getByRole('button', { name: 'Re-probe' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(onReprobeCad).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Stale')).toBeInTheDocument();
     expect(screen.getAllByText('FreeCAD').length).toBeGreaterThan(0);
     expect(screen.getByText('Solid Edge is not installed on this machine.')).toBeInTheDocument();
-    expect(screen.getByText('available via neutral file')).toBeInTheDocument();
-    expect(screen.getByText('native api unavailable')).toBeInTheDocument();
-    expect(screen.getByText('FreeCAD imports STEP and STL natively.')).toBeInTheDocument();
-    expect(screen.getByText(/Probed /)).toBeInTheDocument();
+    expect(screen.getByText('Build engine')).toBeInTheDocument();
+    expect(screen.getByText('After a FreeCAD build')).toBeInTheDocument();
+    expect(screen.getByText(/Updated /)).toBeInTheDocument();
     expect(screen.getByText('Choose the tool that builds and measures your parts.')).toBeInTheDocument();
     expect(screen.getByText('Applies to your next design request.')).toBeInTheDocument();
-    expect(screen.getByText('File hand-off destinations')).toBeInTheDocument();
-    expect(screen.getByText(/Neutral-file destinations\./)).toBeInTheDocument();
+    expect(screen.getByText('Export destinations')).toBeInTheDocument();
+    const destinations = screen.getByRole('table', { name: 'Export destinations' });
+    const freecadRow = within(destinations).getByRole('row', { name: /FreeCAD/ });
+    expect(within(freecadRow).getByText('STEP · STL')).toBeInTheDocument();
+    const solidworksRow = within(destinations).getByRole('row', { name: /SOLIDWORKS/ });
+    expect(within(solidworksRow).getByText('STEP')).toBeInTheDocument();
+    expect(screen.queryByText('available_via_neutral_file')).toBeNull();
+    expect(screen.queryByText('native_api_unavailable')).toBeNull();
+    expect(screen.queryByText('File hand-off destinations')).toBeNull();
+  });
+
+  it('never shows a placeholder probe time when none was reported', () => {
+    renderSettings({ section: 'cad', cadProbedAt: null });
+    expect(screen.queryByText(/Probe time not reported/)).toBeNull();
+    expect(screen.queryByText(/Updated /)).toBeNull();
   });
 
   it('selects a build target only when the app shell supplies the callback', async () => {
@@ -626,28 +649,38 @@ describe('SettingsDialog CAD tools', () => {
   });
 });
 
-describe('SettingsDialog connection and data', () => {
-  it('shows an em dash for every unreported connection fact', () => {
+describe('SettingsDialog local backend and data', () => {
+  it('shows Unreachable and diagnostics em dashes when health is absent', () => {
     renderSettings({
-      section: 'connection',
+      section: 'about',
       health: null,
       connection: null,
       bridgeAvailable: false,
     });
     expect(screen.getByText('Unreachable')).toBeInTheDocument();
-    expect(screen.getByText('In memory only (not displayed)')).toBeInTheDocument();
-    expect(screen.getAllByText('—').length).toBeGreaterThan(2);
     expect(screen.getByRole('button', { name: 'Disconnect' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run setup' })).toBeInTheDocument();
+    const diagnostics = screen.getByLabelText('Diagnostics block').textContent ?? '';
+    expect(diagnostics).toContain('health=—');
+    expect(diagnostics).toContain('worker_version=—');
+    expect(screen.queryByText('In memory only (not displayed)')).toBeNull();
+  });
+
+  it('hides Disconnect when the desktop bridge owns the connection', () => {
+    renderSettings({ section: 'about', bridgeAvailable: true });
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    expect(screen.getByText('Connected')).toBeInTheDocument();
   });
 
   it('invokes reconnect, disconnect and setup actions', async () => {
     const onReconnect = vi.fn();
     const onDisconnect = vi.fn();
     const onRunSetup = vi.fn();
-    renderSettings({ section: 'connection', onReconnect, onDisconnect, onRunSetup });
+    renderSettings({ section: 'about', onReconnect, onDisconnect, onRunSetup });
     await userEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Run setup again' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run setup' }));
     expect(onReconnect).toHaveBeenCalledTimes(1);
     expect(onDisconnect).toHaveBeenCalledTimes(1);
     expect(onRunSetup).toHaveBeenCalledTimes(1);
@@ -664,7 +697,7 @@ describe('SettingsDialog connection and data', () => {
       conversationCount: 3,
       confirmClearHistory: true,
     });
-    await userEvent.click(screen.getByRole('switch', { name: /Keep conversation history/ }));
+    await userEvent.click(screen.getByRole('switch', { name: /Save conversation history/ }));
     expect(onLocalHistoryChange).toHaveBeenCalledWith(false);
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear history (3)' }));
@@ -689,18 +722,28 @@ describe('SettingsDialog connection and data', () => {
 });
 
 describe('SettingsDialog shortcuts and about', () => {
-  it('filters the shortcut table and renders platform key caps', async () => {
+  it('renders only the three compact shortcut groups with platform key caps', () => {
     renderSettings({ section: 'shortcuts', platform: 'other' });
     expect(screen.getAllByText('Ctrl').length).toBeGreaterThan(0);
-    await userEvent.type(screen.getByRole('textbox', { name: 'Search shortcuts' }), 'palette');
+    expect(screen.getByRole('heading', { name: 'Workspace' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Composer' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '3D & Inspector' })).toBeInTheDocument();
     expect(screen.getByText('Open the command palette')).toBeInTheDocument();
-    expect(screen.queryByText('New chat')).toBeNull();
-    await userEvent.clear(screen.getByRole('textbox', { name: 'Search shortcuts' }));
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'Search shortcuts' }),
-      'no-such-shortcut',
-    );
-    expect(screen.getByText(/No shortcuts match/)).toBeInTheDocument();
+    expect(screen.getByText('New chat')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Search shortcuts' })).toBeNull();
+    expect(screen.queryByText('Move focus')).toBeNull();
+    expect(screen.queryByText('Zoom with wheel')).toBeNull();
+    expect(screen.queryByText('2D canvas')).toBeNull();
+  });
+
+  it('reflects the send shortcut preference in the Composer group', () => {
+    usePreferences.getState().reset();
+    usePreferences.getState().setSendShortcut('mod-enter');
+    renderSettings({ section: 'shortcuts', platform: 'other' });
+    const composer = screen.getByRole('table', { name: 'Composer shortcuts' });
+    const sendRow = within(composer).getByRole('row', { name: /Send message/ });
+    expect(within(sendRow).getByText('Ctrl')).toBeInTheDocument();
+    usePreferences.getState().reset();
   });
 
   it('shows honest version facts, notices and a secret-free diagnostics block', () => {
@@ -711,6 +754,8 @@ describe('SettingsDialog shortcuts and about', () => {
     });
     expect(screen.getByText('MIT OR Apache-2.0')).toBeInTheDocument();
     expect(screen.getByText('Three.js')).toBeInTheDocument();
+    expect(screen.getByText('OpenCascade 7.9.3')).toBeInTheDocument();
+    expect(screen.getByText('Local backend')).toBeInTheDocument();
     expect(screen.queryByText('Build date')).toBeNull();
     const diagnostics = screen.getByLabelText('Diagnostics block').textContent ?? '';
     expect(diagnostics).toContain('provider.openai=configured');

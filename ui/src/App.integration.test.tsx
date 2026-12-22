@@ -441,7 +441,7 @@ describe('destructive confirmation ownership', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    await user.click(screen.getByRole('button', { name: 'Data & privacy' }));
+    await user.click(screen.getByRole('button', { name: 'Data & storage' }));
     const clear = await screen.findByRole('button', { name: /Clear history/ });
     await user.click(clear);
     const dialogs = screen.getAllByRole('alertdialog');
@@ -461,7 +461,7 @@ describe('AI providers settings', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    await user.click(screen.getByRole('button', { name: 'AI providers' }));
+    await user.click(screen.getByRole('button', { name: 'AI & Models' }));
     expect(await screen.findByRole('heading', { name: 'Model labs' })).toBeInTheDocument();
     expect(screen.getByText('OpenAI')).toBeInTheDocument();
     expect(screen.queryByText('Show all providers')).toBeNull();
@@ -492,11 +492,11 @@ describe('command palette deep links', () => {
     const search = await screen.findByRole('combobox', {
       name: 'Search commands, conversations and settings',
     });
-    await user.type(search, 'Data & privacy');
-    const option = await screen.findByRole('option', { name: /Data & privacy/ });
+    await user.type(search, 'Data & storage');
+    const option = await screen.findByRole('option', { name: /Data & storage/ });
     await user.click(option);
     expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Data & privacy' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Data & storage' })).toHaveAttribute(
       'aria-current',
       'page',
     );

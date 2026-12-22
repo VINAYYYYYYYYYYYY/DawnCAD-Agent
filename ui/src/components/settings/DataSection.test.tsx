@@ -57,47 +57,32 @@ function baseProps(overrides: Partial<DataSectionProps> = {}): DataSectionProps 
 }
 
 describe('DataSection storage management', () => {
-  it('shows disk usage, breakdown, credential backend and updated data locations', () => {
+  it('shows disk usage, a clean breakdown and the data folder once', () => {
     render(<DataSection {...baseProps({ storage: snapshot() })} />);
 
-    expect(screen.getByRole('heading', { name: 'Storage & credentials' })).toBeInTheDocument();
-    expect(screen.getByText(/Total disk usage:/).textContent).toContain(
-      formatBytes(snapshot().total_bytes),
-    );
-    expect(screen.getByText(/Backend data folder:/).textContent).toContain(
-      snapshot().data_dir,
-    );
+    expect(screen.getByRole('heading', { name: 'Storage' })).toBeInTheDocument();
+    expect(
+      screen.getByText(`${formatBytes(snapshot().total_bytes)} used`),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(snapshot().data_dir)).toHaveLength(1);
 
     const artifactsRow = screen.getByRole('row', { name: /Designs & artifacts/ });
     expect(within(artifactsRow).getByText(formatBytes(1_048_576))).toBeInTheDocument();
     const journalRow = screen.getByRole('row', { name: /Journal/ });
     expect(within(journalRow).getByText(formatBytes(2048))).toBeInTheDocument();
     const conversationsRow = screen.getByRole('row', {
-      name: /Conversations & preferences/,
+      name: /Conversations & settings/,
     });
     expect(within(conversationsRow).getByText(formatBytes(8192 + 1024))).toBeInTheDocument();
     const workspacesRow = screen.getByRole('row', { name: /Workspaces/ });
     expect(within(workspacesRow).getByText(formatBytes(4096))).toBeInTheDocument();
 
-    expect(screen.getByText(/Recorded designs:/).textContent).toContain('7');
-    expect(screen.getByText(/Reclaimable binary artifacts:/).textContent).toContain('2');
-    expect(screen.getByText(/Reclaimable binary artifacts:/).textContent).toContain(
-      formatBytes(524_288),
-    );
-
-    expect(screen.getByText(/OS Keychain \(Linux Secret Service\)/)).toBeInTheDocument();
-    expect(screen.getByText(/OS credential store:/).textContent).toContain('secret_service');
-    expect(screen.getByText(/API keys are kept in the OS Keychain/).textContent).toContain(
-      'studio-settings.json',
-    );
-
-    expect(
-      screen.getByText('OS Keychain (with file fallback in studio-settings.json)'),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Backend data directory (studio-state.sqlite3)')).toHaveLength(2);
+    expect(screen.queryByText('What is stored where')).toBeNull();
+    expect(screen.queryByText('secret_service')).toBeNull();
+    expect(screen.queryByText(/hash-chained session journal/)).toBeNull();
   });
 
-  it('previews and runs artifact pruning with the selected keep-latest count', async () => {
+  it('previews and runs artifact cleanup with the selected keep-latest count', async () => {
     const user = userEvent.setup();
     const storage = snapshot();
     const onPruneStorage = vi
@@ -121,16 +106,16 @@ describe('DataSection storage management', () => {
 
     await user.click(screen.getByRole('button', { name: 'Preview' }));
     await waitFor(() => expect(onPruneStorage).toHaveBeenCalledWith(10, true));
-    const previewLine = await screen.findByText(/Preview: 2 binary artifacts/);
+    const previewLine = await screen.findByText(/Preview: 2 artifacts/);
     expect(previewLine.textContent).toContain(formatBytes(524_288));
     expect(previewLine.textContent).toContain('would be reclaimed');
-    expect(previewLine.textContent).toContain('journal chain preserved');
+    expect(previewLine.textContent).toContain('journal preserved');
 
-    await user.click(screen.getByRole('button', { name: 'Prune artifacts' }));
+    await user.click(screen.getByRole('button', { name: 'Clean up' }));
     await waitFor(() => expect(onPruneStorage).toHaveBeenCalledWith(10, false));
-    const prunedLine = await screen.findByText(/Pruned: 2 binary artifacts/);
-    expect(prunedLine.textContent).toContain('reclaimed');
-    expect(prunedLine.textContent).toContain('3 designs protected');
+    const cleanedLine = await screen.findByText(/Cleaned up: 2 artifacts/);
+    expect(cleanedLine.textContent).toContain('reclaimed');
+    expect(cleanedLine.textContent).toContain('3 designs protected');
   });
 
   it('refreshes storage and shows a storage error without hiding the dialog', async () => {
@@ -142,7 +127,7 @@ describe('DataSection storage management', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Refresh storage' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(onRefreshStorage).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -157,11 +142,22 @@ describe('DataSection storage management', () => {
     expect(screen.getByText('503 client_state_unavailable')).toHaveAttribute('role', 'alert');
   });
 
-  it('shows the reported backend data folder path as read-only when the shell cannot open it', () => {
+  it('shows the data folder path without a dead Open folder button', () => {
     render(<DataSection {...baseProps({ dataFolderPath: '/tmp/dawn-cad-studio' })} />);
-    expect(screen.getByRole('heading', { name: 'Data folder' })).toBeInTheDocument();
+    expect(screen.getByText('Data folder')).toBeInTheDocument();
     expect(screen.getByText('/tmp/dawn-cad-studio')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open data folder' })).toBeDisabled();
-    expect(screen.getByText(/Only the desktop shell can open the folder/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open folder' })).toBeNull();
+  });
+
+  it('offers Open folder only when the desktop shell supplies the callback', async () => {
+    const user = userEvent.setup();
+    const onOpenDataFolder = vi.fn();
+    render(
+      <DataSection
+        {...baseProps({ dataFolderPath: '/tmp/dawn-cad-studio', onOpenDataFolder })}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Open folder' }));
+    expect(onOpenDataFolder).toHaveBeenCalledTimes(1);
   });
 });

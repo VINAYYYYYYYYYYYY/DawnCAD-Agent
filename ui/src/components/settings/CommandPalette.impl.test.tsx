@@ -119,7 +119,7 @@ describe('CommandPalette', () => {
     const { onOpenSettings } = renderPalette({ conversations: [] });
     await userEvent.type(screen.getByRole('combobox'), 'models');
     expect(screen.getByRole('group', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /AI providers/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /AI & Models/ })).toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     expect(onOpenSettings).toHaveBeenCalledWith('models');
   });
