@@ -15,6 +15,8 @@ import { DESIGN_ID, makeDesign } from './result-fixtures';
 const api = vi.hoisted(() => ({
   listAnalysisSolvers: vi.fn(),
   runAnalysis: vi.fn(),
+  getManufacturingScreen: vi.fn(),
+  sendChat: vi.fn(),
 }));
 
 vi.mock('../../api/analysis', async (importOriginal) => {
@@ -23,6 +25,22 @@ vi.mock('../../api/analysis', async (importOriginal) => {
     ...actual,
     listAnalysisSolvers: api.listAnalysisSolvers,
     runAnalysis: api.runAnalysis,
+  };
+});
+
+vi.mock('../../api/design', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/design')>();
+  return {
+    ...actual,
+    getManufacturingScreen: api.getManufacturingScreen,
+  };
+});
+
+vi.mock('../../api/chat', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/chat')>();
+  return {
+    ...actual,
+    sendChat: api.sendChat,
   };
 });
 
@@ -84,6 +102,8 @@ beforeEach(() => {
   useAnalysisOverlay.setState({ activeRun: null, overlayByDesign: {}, history: [] });
   api.listAnalysisSolvers.mockReset();
   api.runAnalysis.mockReset();
+  api.getManufacturingScreen.mockReset();
+  api.sendChat.mockReset();
 });
 
 describe('the Analysis tab', () => {
@@ -472,5 +492,101 @@ describe('the Analysis tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run FEA' }));
     const region2 = await screen.findByRole('region', { name: 'Analysis result' });
     expect(within(region2).getByText('-50.0% stress')).toBeInTheDocument();
+  });
+
+  it('runs the full 6-check Multi-Physics Suite and renders the scorecard', async () => {
+    api.listAnalysisSolvers.mockResolvedValue([READY_SOLVER]);
+    api.runAnalysis
+      .mockResolvedValueOnce(makeResult({ analysis_type: 'static_structural', max_von_mises_mpa: 14.0, safety_factor: 19.7 }))
+      .mockResolvedValueOnce(makeResult({ analysis_type: 'modal', natural_frequency_hz: 3802.4 }))
+      .mockResolvedValueOnce(makeResult({ analysis_type: 'buckling', buckling_load_factor: 295.7, critical_load_n: 147850 }))
+      .mockResolvedValueOnce(makeResult({ analysis_type: 'thermal', max_temp_c: 49.6, delta_t_c: 24.6 }))
+      .mockResolvedValueOnce(makeResult({ analysis_type: 'fatigue', infinite_life: true, fatigue_safety_factor: 28.4 }));
+    api.getManufacturingScreen.mockResolvedValue({
+      design_id: DESIGN_ID,
+      measured_by: 'OpenCascade',
+      size_mm: [60, 45, 40],
+      solid_count: 1,
+      diameter_threshold_mm: 3,
+      cylindrical_faces: 4,
+      faces_below_threshold: 0,
+      smallest_cylinder_diameter_mm: 8,
+      elapsed_ms: 14,
+      stages: [
+        { id: 'brep_load', label: 'Load OCCT B-Rep solid', status: 'done', elapsed_ms: 5, detail: '1 solid' },
+      ],
+    });
+
+    render(<AnalysisTab design={makeDesign()} />);
+    await screen.findByText('CalculiX + Gmsh ready');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run All 6' }));
+
+    const suite = await screen.findByRole('region', { name: 'Multi-physics verification suite' });
+    expect(await within(suite).findByText('6/6 passed')).toBeInTheDocument();
+    expect(within(suite).getByText(/Mode 1 = 3802\.4 Hz/)).toBeInTheDocument();
+    expect(within(suite).getByText(/BLF 295\.70×/)).toBeInTheDocument();
+    expect(within(suite).getByText(/49\.6 °C/)).toBeInTheDocument();
+    expect(within(suite).getByText(/Infinite/)).toBeInTheDocument();
+    expect(within(suite).getByText(/DFM OK/)).toBeInTheDocument();
+  });
+
+  it('runs closed-loop Auto-Repair & Re-Verify on a failing analysis and selects the passing design', async () => {
+    const repairedId = 'b'.repeat(64);
+    const repairedDesign = makeDesign({ design_id: repairedId, label: 'Thickened L-bracket' });
+    useRouting.setState({
+      providerId: 'opencode_go',
+      modelId: 'deepseek-v4.1-flash',
+      consentProviderId: 'opencode_go',
+      cadProviderId: 'opencascade',
+    });
+    api.listAnalysisSolvers.mockResolvedValue([READY_SOLVER]);
+    api.runAnalysis
+      .mockResolvedValueOnce(
+        makeResult({
+          status: 'fail',
+          passed: false,
+          max_von_mises_mpa: 310.0,
+          safety_factor: 0.89,
+          revision_prompt: 'Thicken bracket wall from 6 mm to 10 mm to reach SF >= 2.0.',
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeResult({
+          design_id: repairedId,
+          status: 'pass',
+          passed: true,
+          max_von_mises_mpa: 94.2,
+          safety_factor: 2.93,
+        }),
+      );
+    api.sendChat.mockResolvedValue({
+      text: 'Thickened the bracket wall to 10 mm.',
+      design: repairedDesign,
+      design_id: repairedId,
+      design_requested: true,
+    });
+
+    const onSelectDesign = vi.fn();
+    render(<AnalysisTab design={makeDesign()} onSelectDesign={onSelectDesign} />);
+    await screen.findByText('CalculiX + Gmsh ready');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run FEA' }));
+    const region = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(region).getByText('FAIL')).toBeInTheDocument();
+
+    await userEvent.click(within(region).getByRole('button', { name: 'Auto-Repair & Re-Verify' }));
+
+    const summary = await screen.findByRole('region', { name: 'Auto-repair summary' });
+    expect(within(summary).getByText('REPAIRED · 1R')).toBeInTheDocument();
+    expect(within(summary).getByText(/310\.0 MPa.*94\.2 MPa/)).toBeInTheDocument();
+    expect(onSelectDesign).toHaveBeenCalledWith(repairedId);
+    expect(api.sendChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'opencode_go',
+        base_design_id: DESIGN_ID,
+      }),
+      expect.any(Object),
+    );
   });
 });

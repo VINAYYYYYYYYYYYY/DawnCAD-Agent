@@ -1353,36 +1353,47 @@ bool build_helix_spine(double radius, double z0, double pitch, double height,
 
 int32_t sweep_helix_solid(const TopoDS_Wire& spine, const TopoDS_Wire& profile,
                           void** out, DawnCadError* error) noexcept {
-    if (check_cancelled()) {
-        set_error(error, kCancelled, "cancelled");
-        return kCancelled;
+    try {
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
+        Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
+        BRepOffsetAPI_MakePipeShell pipe(spine);
+        // Keep the profile upright relative to +Z (matching FreeCAD PartDesign::AdditiveHelix).
+        pipe.SetMode(gp_Dir(0.0, 0.0, 1.0));
+        pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
+        pipe.Add(profile, Standard_False, Standard_False);
+        if (!pipe.IsReady()) {
+            return kNotDone;
+        }
+        pipe.Build(indicator->Start());
+        if (check_cancelled()) {
+            set_error(error, kCancelled, "cancelled");
+            return kCancelled;
+        }
+        if (!pipe.IsDone()) {
+            return kNotDone;
+        }
+        if (!pipe.MakeSolid()) {
+            return kNotDone;
+        }
+        const TopoDS_Shape result = pipe.Shape();
+        if (result.IsNull()) {
+            return kNullResult;
+        }
+        *out = new_shape(result);
+        return kOk;
+    } catch (const Standard_Failure& failure) {
+        set_error(error, kException, exception_class(failure));
+        return kException;
+    } catch (const std::exception&) {
+        set_exception(error);
+        return kException;
+    } catch (...) {
+        set_exception(error);
+        return kException;
     }
-    Handle(DawnCadProgressIndicator) indicator = new DawnCadProgressIndicator();
-    BRepOffsetAPI_MakePipeShell pipe(spine);
-    // Keep the profile upright relative to +Z (matching FreeCAD PartDesign::AdditiveHelix).
-    pipe.SetMode(gp_Dir(0.0, 0.0, 1.0));
-    pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
-    pipe.Add(profile, Standard_False, Standard_False);
-    if (!pipe.IsReady()) {
-        return kNotDone;
-    }
-    pipe.Build(indicator->Start());
-    if (check_cancelled()) {
-        set_error(error, kCancelled, "cancelled");
-        return kCancelled;
-    }
-    if (!pipe.IsDone()) {
-        return kNotDone;
-    }
-    if (!pipe.MakeSolid()) {
-        return kNotDone;
-    }
-    const TopoDS_Shape result = pipe.Shape();
-    if (result.IsNull()) {
-        return kNullResult;
-    }
-    *out = new_shape(result);
-    return kOk;
 }
 
 // External rectangular thread helix matching adapters/freecad `_helix`:

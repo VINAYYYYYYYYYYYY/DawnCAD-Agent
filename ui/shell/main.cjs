@@ -326,6 +326,12 @@ function bootstrap() {
     app.quit();
   });
   app.on('before-quit', stopBackend);
+  const handleSignal = () => {
+    stopBackend();
+    app.quit();
+  };
+  process.once('SIGINT', handleSignal);
+  process.once('SIGTERM', handleSignal);
 
   return app.whenReady().then(() => {
     installPermissionPolicy();

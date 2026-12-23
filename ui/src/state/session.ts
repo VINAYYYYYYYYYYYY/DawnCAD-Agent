@@ -298,8 +298,10 @@ function scheduleHealth(delayMs: number): void {
 }
 
 async function healthTick(): Promise<void> {
+  if (!pollerStarted) return;
   const state = useSession.getState();
   if (state.connection) await state.refreshHealth();
+  if (!pollerStarted) return;
   const next = useSession.getState();
   scheduleHealth(next.status === 'connected' ? IDLE_POLL_MS : DISCONNECTED_POLL_MS);
 }

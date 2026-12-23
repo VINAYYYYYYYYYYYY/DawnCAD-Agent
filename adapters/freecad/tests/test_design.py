@@ -535,6 +535,37 @@ def test_a_named_component_failure_names_the_component_and_keeps_the_reason() ->
     assert "the feature did not produce one valid solid" in message
 
 
+def test_a_callable_is_valid_returning_false_fails_the_partdesign_check() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {}))
+    pad = _Pad("Pad")
+    pad.Shape.isValid = lambda: False
+    session.feature = pad
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("partdesign.check", {}))
+    assert str(error.value) == "the feature is not a valid solid"
+
+
+def test_a_second_named_body_clears_the_previous_feature_and_sketch_state() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {"name": "base"}))
+    session.feature = _Pad("Pad")
+    session.sketch = _Sketch("Sketch")
+    session.profile = _Sketch("Profile")
+    session._sketch_plane = "XZ"
+    session._apply(DesignCall("partdesign.body", {"name": "second"}))
+    assert session.feature is None
+    assert session.sketch is None
+    assert session.profile is None
+    assert session._sketch_plane == "XY"
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("partdesign.check", {}))
+    message = str(error.value)
+    assert message == (
+        "component 'second' (partdesign.check): the design did not produce a solid"
+    )
+
+
 def test_an_unnamed_single_part_failure_keeps_the_exact_reason() -> None:
     session = _check_session()
     session._apply(DesignCall("partdesign.body", {}))

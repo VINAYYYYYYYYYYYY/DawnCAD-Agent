@@ -1614,7 +1614,8 @@ async fn route(
             })
             .await;
             match snapshot {
-                Ok(value) => value_response(value),
+                Ok(Ok(value)) => value_response(value),
+                Ok(Err(error)) => sorted(error),
                 Err(_) => internal_error(),
             }
         }
@@ -1637,7 +1638,8 @@ async fn route(
                         state.client_state.checkpoint().await;
                     }
                     match outcome {
-                        Ok(value) => value_response(value),
+                        Ok(Ok(value)) => value_response(value),
+                        Ok(Err(error)) => sorted(error),
                         Err(_) => internal_error(),
                     }
                 },

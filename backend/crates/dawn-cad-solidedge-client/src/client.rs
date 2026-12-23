@@ -240,11 +240,7 @@ impl BridgeClient {
         timeout: f64,
         artifact_timeout: f64,
     ) -> Result<Self, SolidEdgeClientError> {
-        if token.trim().is_empty() {
-            return Err(SolidEdgeClientError::authentication(
-                "the bridge token is empty",
-            ));
-        }
+        let token = auth::validate_token(token.trim())?;
         if !timeout.is_finite()
             || !artifact_timeout.is_finite()
             || timeout <= 0.0
@@ -258,7 +254,7 @@ impl BridgeClient {
         Ok(Self {
             base_url: url.base.clone(),
             url,
-            token: token.trim().to_owned(),
+            token: token.to_owned(),
             timeout: seconds(timeout),
             artifact_timeout: seconds(artifact_timeout),
         })
@@ -644,6 +640,9 @@ fn transport_error(error: &TransportError, ambiguous: bool) -> SolidEdgeClientEr
             SolidEdgeClientError::protocol("the bridge response exceeds the 1 MiB JSON limit")
         }
         TransportError::Refused(reason) => SolidEdgeClientError::artifact(reason.clone()),
+        TransportError::Authentication(reason) => {
+            SolidEdgeClientError::authentication(reason.clone())
+        }
     }
 }
 
@@ -660,6 +659,9 @@ fn stream_error(error: &TransportError) -> SolidEdgeClientError {
             "the bridge declared an artifact larger than the 256 MiB client limit",
         ),
         TransportError::Refused(reason) => SolidEdgeClientError::artifact(reason.clone()),
+        TransportError::Authentication(reason) => {
+            SolidEdgeClientError::authentication(reason.clone())
+        }
     }
 }
 
@@ -798,6 +800,22 @@ mod tests {
         )
         .expect_err("refused");
         assert!(error.message().contains("empty"), "{}", error.message());
+    }
+
+    #[test]
+    fn a_token_with_control_characters_is_refused() {
+        let error = BridgeClient::new(
+            "http://127.0.0.1:8797",
+            "secret-token\r\nX-Injected: yes",
+            DEFAULT_TIMEOUT_SECONDS,
+            DEFAULT_ARTIFACT_TIMEOUT_SECONDS,
+        )
+        .expect_err("refused");
+        assert!(
+            error.message().contains("invalid characters"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]

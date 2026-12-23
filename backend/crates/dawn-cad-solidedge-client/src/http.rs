@@ -17,6 +17,8 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use crate::auth::token_has_invalid_characters;
+
 /// The chunk size used while reading a response body.
 pub(crate) const CHUNK_BYTES: usize = 64 * 1024;
 
@@ -36,6 +38,8 @@ pub(crate) enum TransportError {
     TooLarge,
     /// The caller refused the body it was reading.
     Refused(String),
+    /// The bearer token cannot be sent in an HTTP header.
+    Authentication(String),
 }
 
 /// One request to the bridge.
@@ -125,8 +129,23 @@ impl ResponseHead {
     }
 }
 
+fn validate_request(request: &HttpRequest<'_>) -> Result<(), TransportError> {
+    if request.token.is_empty() {
+        return Err(TransportError::Authentication(
+            "the bearer token is empty".to_owned(),
+        ));
+    }
+    if token_has_invalid_characters(request.token) {
+        return Err(TransportError::Authentication(
+            "the bearer token contains invalid characters".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Send one request and return the head of the response.
 pub(crate) fn send_head(request: &HttpRequest<'_>) -> Result<ResponseHead, TransportError> {
+    validate_request(request)?;
     let deadline = Instant::now() + request.timeout;
     let stream = connect(request, deadline)?;
     let mut stream = stream;
@@ -142,6 +161,7 @@ fn connect(request: &HttpRequest<'_>, deadline: Instant) -> Result<TcpStream, Tr
 }
 
 fn write_request(stream: &mut TcpStream, request: &HttpRequest<'_>) -> Result<(), TransportError> {
+    validate_request(request)?;
     let mut head = String::with_capacity(256);
     head.push_str(request.method);
     head.push(' ');
@@ -278,4 +298,42 @@ fn io_error(error: std::io::Error) -> TransportError {
         return TransportError::Timeout;
     }
     TransportError::Io(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HttpRequest, TransportError, send_head};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn a_token_with_crlf_is_rejected_before_any_http_bytes_are_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let address = listener.local_addr().expect("address");
+        let authority = format!("127.0.0.1:{}", address.port());
+        let request = HttpRequest {
+            method: "GET",
+            target: "/v1/health",
+            authority: &authority,
+            address,
+            token: "secret-token\r\nX-Injected: yes",
+            body: None,
+            content_type: None,
+            accept: None,
+            timeout: Duration::from_secs(1),
+        };
+        let error = send_head(&request).err().expect("refused");
+        match error {
+            TransportError::Authentication(message) => {
+                assert!(message.contains("invalid characters"), "{message}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        match listener.accept() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Ok((_stream, peer)) => panic!("unexpected connection from {peer}"),
+            Err(error) => panic!("unexpected accept error: {error}"),
+        }
+    }
 }

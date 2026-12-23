@@ -3953,29 +3953,28 @@ where
             };
             turn.usage = turn.usage.merge(reply.usage);
             turn.model = Some(reply.model.clone());
-            match author_part(backend, &working_plan, *index, &reply.reply).await {
-                Ok(component) => {
-                    let Some(part_shape) = assembly::part_geometry(&component) else {
-                        continue;
-                    };
-                    working_components[*index] = component;
-                    working_geometry[*index] =
-                        part_shape.rotated(working_plan.parts[*index].rotate);
-                    let name = working_plan.parts[*index].name.clone();
-                    if !repaired_names.contains(&name) {
-                        repaired_names.push(name.clone());
-                    }
-                    report_progress(
-                        "part_rebuilt",
-                        working_components.len(),
-                        total_parts,
-                        Some(&name),
-                        Some("rebuilt after CAD check"),
-                    )
-                    .await;
-                    repaired_this_round += 1;
+            if let Ok(component) =
+                author_part(backend, &working_plan, *index, &reply.reply).await
+            {
+                let Some(part_shape) = assembly::part_geometry(&component) else {
+                    continue;
+                };
+                working_components[*index] = component;
+                working_geometry[*index] =
+                    part_shape.rotated(working_plan.parts[*index].rotate);
+                let name = working_plan.parts[*index].name.clone();
+                if !repaired_names.contains(&name) {
+                    repaired_names.push(name.clone());
                 }
-                Err(_) => {}
+                report_progress(
+                    "part_rebuilt",
+                    working_components.len(),
+                    total_parts,
+                    Some(&name),
+                    Some("rebuilt after CAD check"),
+                )
+                .await;
+                repaired_this_round += 1;
             }
         }
         if repaired_this_round == 0 {
@@ -4146,43 +4145,42 @@ where
         clarification: None,
         calculations: Vec::new(),
     };
-    match finish_design(backend, &intent, context.cad_provider, &mut isolated_turn).await? {
-        BuildOutcome::Built(design) => {
-            for (name, reason) in &dropped {
-                let full_reason = format!(
-                    "{cad_provider} check refused after auto-repair: {reason}"
-                );
-                turn.missing_parts.push(MissingPart {
-                    name: name.clone(),
-                    reason: full_reason.chars().take(300).collect(),
-                });
-            }
-            let repaired_note = if repaired_names.is_empty() {
-                String::new()
-            } else {
-                format!(" Auto-repaired: {}.", repaired_names.join(", "))
-            };
-            let skipped_names = dropped
-                .iter()
-                .map(|(name, _)| name.clone())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let description = format!(
-                "Built {surviving_count} of {total_parts} parts after auto-repair.{repaired_note} Skipped {skipped_names} because {cad_provider}'s validity check still refused {}.",
-                if dropped.len() == 1 { "it" } else { "them" }
+    if let BuildOutcome::Built(design) =
+        finish_design(backend, &intent, context.cad_provider, &mut isolated_turn).await?
+    {
+        for (name, reason) in &dropped {
+            let full_reason = format!(
+                "{cad_provider} check refused after auto-repair: {reason}"
             );
-            *lead = join_text(&[lead, &description]);
-            turn.text = join_text(&[lead, &isolated_turn.text]);
-            turn.design = Some(design.clone());
-            turn.design_id = isolated_turn.design_id.clone();
-            *plan = surviving_plan;
-            *components = surviving_components;
-            *geometry = surviving_geometry;
-            *translations = surviving_translations;
-            *notes = assembly::overlap_notes(plan, geometry, translations);
-            *build = BuildOutcome::Built(design);
+            turn.missing_parts.push(MissingPart {
+                name: name.clone(),
+                reason: full_reason.chars().take(300).collect(),
+            });
         }
-        _ => {}
+        let repaired_note = if repaired_names.is_empty() {
+            String::new()
+        } else {
+            format!(" Auto-repaired: {}.", repaired_names.join(", "))
+        };
+        let skipped_names = dropped
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let description = format!(
+            "Built {surviving_count} of {total_parts} parts after auto-repair.{repaired_note} Skipped {skipped_names} because {cad_provider}'s validity check still refused {}.",
+            if dropped.len() == 1 { "it" } else { "them" }
+        );
+        *lead = join_text(&[lead, &description]);
+        turn.text = join_text(&[lead, &isolated_turn.text]);
+        turn.design = Some(design.clone());
+        turn.design_id = isolated_turn.design_id.clone();
+        *plan = surviving_plan;
+        *components = surviving_components;
+        *geometry = surviving_geometry;
+        *translations = surviving_translations;
+        *notes = assembly::overlap_notes(plan, geometry, translations);
+        *build = BuildOutcome::Built(design);
     }
     Ok(())
 }

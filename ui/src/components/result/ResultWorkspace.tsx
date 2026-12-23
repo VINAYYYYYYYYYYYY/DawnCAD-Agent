@@ -348,6 +348,7 @@ export function ResultWorkspace({
                 <AnalysisTab
                   design={design}
                   onInspect3DHeatmap={() => onTabChange('3d')}
+                  onSelectDesign={onSelectDesign}
                   onSendRevisionPrompt={() => {
                     document.querySelector<HTMLElement>('[data-composer-input]')?.focus();
                   }}

@@ -36,6 +36,7 @@ pub use service::{
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use dawn_cad_design_intent::{DesignIntent, DesignIntentInputError};
 use dawn_cad_process::CancelToken;
@@ -411,19 +412,70 @@ impl GeometryBackend for NativeGeometryBackend {
             let service = Arc::clone(&self.design_service);
             let id = design_id.to_owned();
             let selected = id.clone();
-            match tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let outcome = tokio::task::spawn_blocking(move || {
                 service.manufacturing_screen(&selected, diameter)
             })
-            .await
-            {
+            .await;
+            let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            match outcome {
                 Ok(Ok((measurement, (total, below, minimum)))) => {
                     let size = std::array::from_fn::<_, 3, _>(|i| {
                         measurement.bounds.max_mm[i] - measurement.bounds.min_mm[i]
                     });
+                    let volume_cm3 = measurement.volume_mm3 / 1000.0;
+                    let stages = serde_json::json!([
+                        {
+                            "id": "brep_load",
+                            "label": "Load OCCT B-Rep solid",
+                            "status": "done",
+                            "elapsed_ms": elapsed,
+                            "detail": format!("{} solid(s) loaded", measurement.solid_count)
+                        },
+                        {
+                            "id": "envelope_mass",
+                            "label": "Bounding box & volume check",
+                            "status": "done",
+                            "elapsed_ms": elapsed,
+                            "detail": format!(
+                                "{:.1} × {:.1} × {:.1} mm · {:.2} cm³",
+                                size[0], size[1], size[2], volume_cm3
+                            )
+                        },
+                        {
+                            "id": "cylinder_screen",
+                            "label": "Screen cylindrical faces vs drill Ø",
+                            "status": "done",
+                            "elapsed_ms": elapsed,
+                            "detail": format!(
+                                "{} cylindrical faces; {} below {:.2} mm",
+                                total, below, diameter
+                            )
+                        }
+                    ]);
+                    let revision_prompt = if below > 0 {
+                        Some(format!(
+                            "OCCT DFM screen flagged {below} cylindrical face(s) smaller than {diameter:.2} mm Ø (smallest measured: {:.2} mm). Enlarge undersized holes or cylindrical features to at least {diameter:.2} mm Ø while keeping the overall envelope and mating interfaces intact.",
+                            minimum.unwrap_or(0.0)
+                        ))
+                    } else {
+                        None
+                    };
                     Ok(json_response(
                         200,
-                        &serde_json::json!({"design_id": id, "measured_by": "OpenCascade", "size_mm": size, "solid_count": measurement.solid_count,
-                        "diameter_threshold_mm": diameter, "cylindrical_faces": total, "faces_below_threshold": below, "smallest_cylinder_diameter_mm": minimum}),
+                        &serde_json::json!({
+                            "design_id": id,
+                            "measured_by": "OpenCascade",
+                            "size_mm": size,
+                            "solid_count": measurement.solid_count,
+                            "diameter_threshold_mm": diameter,
+                            "cylindrical_faces": total,
+                            "faces_below_threshold": below,
+                            "smallest_cylinder_diameter_mm": minimum,
+                            "elapsed_ms": elapsed,
+                            "stages": stages,
+                            "revision_prompt": revision_prompt
+                        }),
                     ))
                 }
                 Ok(Err(error)) => Ok(design_failure(&error, Some(id))),

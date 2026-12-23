@@ -15,6 +15,29 @@ pub const MIN_TOKEN_CHARS: usize = 16;
 /// The largest token the bridge accepts.
 pub const MAX_TOKEN_CHARS: usize = 256;
 
+/// Whether a token contains a non-ASCII byte or an ASCII control character.
+///
+/// Rejecting these before the token is interpolated into an HTTP header
+/// prevents CR/LF header injection and NUL truncation.
+pub(crate) fn token_has_invalid_characters(token: &str) -> bool {
+    !token.is_ascii() || token.bytes().any(|byte| byte.is_ascii_control())
+}
+
+/// Validate a bearer token before it is stored or sent.
+pub(crate) fn validate_token(token: &str) -> Result<&str, SolidEdgeClientError> {
+    if token.is_empty() {
+        return Err(SolidEdgeClientError::authentication(
+            "the bridge token is empty",
+        ));
+    }
+    if token_has_invalid_characters(token) {
+        return Err(SolidEdgeClientError::authentication(
+            "the bridge token contains invalid characters",
+        ));
+    }
+    Ok(token)
+}
+
 /// Read the bearer token from a private file.
 ///
 /// The file is read as ASCII, exactly like the Python client, and the token
@@ -42,12 +65,7 @@ pub fn read_token_file(path: &Path) -> Result<String, SolidEdgeClientError> {
             "the bridge token file could not be read",
         ));
     }
-    let token = text.trim();
-    if token.is_empty() {
-        return Err(SolidEdgeClientError::authentication(
-            "the bridge token is empty",
-        ));
-    }
+    let token = validate_token(text.trim())?;
     Ok(token.to_owned())
 }
 
@@ -79,7 +97,7 @@ pub fn token_matches(expected: &str, provided: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_token_file, token_matches};
+    use super::{read_token_file, token_matches, validate_token};
 
     #[test]
     fn a_missing_token_file_is_an_authentication_error() {
@@ -107,6 +125,43 @@ mod tests {
         let path = directory.path().join("bridge.token");
         std::fs::write(&path, "  secret-token  \n").expect("write");
         assert_eq!(read_token_file(&path).expect("token"), "secret-token");
+    }
+
+    #[test]
+    fn tokens_with_control_characters_or_non_ascii_are_rejected() {
+        for bad in [
+            "secret\r\nX-Injected: yes",
+            "secret\nrest",
+            "secret\rrest",
+            "secret\0rest",
+            "secret\trest",
+            "secret\x7frest",
+            "s\u{e9}cret",
+        ] {
+            let error = validate_token(bad).expect_err("refused");
+            assert!(
+                error.message().contains("invalid characters"),
+                "{}",
+                error.message()
+            );
+        }
+        assert_eq!(
+            validate_token("secret-token").expect("valid"),
+            "secret-token"
+        );
+    }
+
+    #[test]
+    fn a_token_file_with_an_embedded_newline_is_refused() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("bridge.token");
+        std::fs::write(&path, "secret-token\r\nX-Injected: yes").expect("write");
+        let error = read_token_file(&path).expect_err("refused");
+        assert!(
+            error.message().contains("invalid characters"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]

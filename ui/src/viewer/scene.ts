@@ -661,6 +661,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       faceMesh = new Mesh(meshGeometry, faceMaterial);
       faceMesh.visible = !analysisActive;
       root.add(faceMesh);
+      applyHighlight();
     }
     buildEdges();
     buildGrid();
@@ -835,6 +836,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
         faceMaterial.dispose();
         faceMaterial = faceMaterialFor(mode);
         faceMesh = new Mesh(meshGeometry, faceMaterial);
+        faceMesh.visible = !analysisActive;
         root.add(faceMesh);
         applyHighlight();
       }

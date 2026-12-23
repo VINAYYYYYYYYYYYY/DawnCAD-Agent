@@ -155,14 +155,18 @@ struct JournalArtifactIndex {
 }
 
 /// Inspect current storage usage and prunable reclaimable space.
-#[must_use]
+/// # Errors
+///
+/// Returns an error when an existing `studio-journal.sqlite3` cannot be
+/// opened or queried, so an unreadable journal is never mistaken for an empty
+/// one.
 pub fn inspect_storage(
     data_dir: &Path,
     quota_bytes: Option<u64>,
     credential_mode: CredentialStoreMode,
     active_credential_backend: ActiveCredentialBackend,
     keep_latest_preview: usize,
-) -> Value {
+) -> Result<Value, FlatError> {
     let journal_bytes = sqlite_family_bytes(&data_dir.join(STUDIO_JOURNAL_DB_NAME));
     let client_state_bytes = sqlite_family_bytes(&data_dir.join(CLIENT_STATE_DB_NAME));
     let settings_bytes = file_len(&data_dir.join(STUDIO_SETTINGS_FILE_NAME))
@@ -179,7 +183,7 @@ pub fn inspect_storage(
         + artifacts_bytes;
 
     let workspace_designs = active_workspace_designs(data_dir);
-    let index = index_journal_artifacts(data_dir);
+    let index = index_journal_artifacts(data_dir).map_err(journal_read_error)?;
     let protected_designs = compute_protected_designs(
         &index.ordered_designs,
         &workspace_designs,
@@ -189,7 +193,7 @@ pub fn inspect_storage(
     let prunable = compute_prunable_blobs(&artifact_files, &index, &protected_designs);
     let prunable_bytes: u64 = prunable.iter().map(|(_, _, size)| *size).sum();
 
-    json!({
+    Ok(json!({
         "data_dir": data_dir.to_string_lossy(),
         "total_bytes": total_bytes,
         "quota_bytes": quota_bytes,
@@ -214,22 +218,27 @@ pub fn inspect_storage(
             "mode": credential_mode.as_str(),
             "active_backend": active_credential_backend.as_str(),
         },
-    })
+    }))
 }
 
 /// Execute (or dry-run) safe binary artifact pruning while keeping the session
 /// journal hash chain 100% intact.
-#[must_use]
+///
+/// # Errors
+///
+/// Returns an error without deleting anything when an existing
+/// `studio-journal.sqlite3` cannot be opened or queried. Pruning must never
+/// proceed with an empty protection set inferred from a broken journal.
 pub fn prune_storage(
     data_dir: &Path,
     request: &PruneRequest,
     quota_bytes: Option<u64>,
     credential_mode: CredentialStoreMode,
     active_credential_backend: ActiveCredentialBackend,
-) -> Value {
+) -> Result<Value, FlatError> {
     let artifact_files = list_artifact_blobs(data_dir);
     let workspace_designs = active_workspace_designs(data_dir);
-    let index = index_journal_artifacts(data_dir);
+    let index = index_journal_artifacts(data_dir).map_err(journal_read_error)?;
     let protected_designs = compute_protected_designs(
         &index.ordered_designs,
         &workspace_designs,
@@ -260,8 +269,8 @@ pub fn prune_storage(
         credential_mode,
         active_credential_backend,
         request.keep_latest,
-    );
-    json!({
+    )?;
+    Ok(json!({
         "dry_run": request.dry_run,
         "keep_latest": request.keep_latest,
         "removed_blobs": removed_blobs,
@@ -269,7 +278,7 @@ pub fn prune_storage(
         "protected_designs": protected_designs.len(),
         "journal_chain_preserved": true,
         "storage": storage,
-    })
+    }))
 }
 
 fn compute_protected_designs(
@@ -400,31 +409,38 @@ fn active_workspace_designs(data_dir: &Path) -> BTreeSet<String> {
     designs
 }
 
-fn index_journal_artifacts(data_dir: &Path) -> JournalArtifactIndex {
+fn journal_read_error(detail: String) -> FlatError {
+    FlatError::new(
+        500,
+        "internal_error",
+        "the studio journal could not be read",
+        vec![detail],
+    )
+}
+
+fn index_journal_artifacts(data_dir: &Path) -> Result<JournalArtifactIndex, String> {
     let mut index = JournalArtifactIndex::default();
     let db_path = data_dir.join(STUDIO_JOURNAL_DB_NAME);
     if !db_path.is_file() {
-        return index;
+        return Ok(index);
     }
-    let Ok(conn) = Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         &db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return index;
-    };
-    let Ok(mut stmt) =
-        conn.prepare("SELECT event_type, payload_json FROM events ORDER BY sequence ASC")
-    else {
-        return index;
-    };
-    let Ok(rows) = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }) else {
-        return index;
-    };
+    )
+    .map_err(|error| format!("the studio journal could not be opened: {error}"))?;
+    let mut stmt =
+        conn.prepare("SELECT event_type, payload_json FROM studio_events ORDER BY sequence ASC")
+            .map_err(|error| format!("the studio journal could not be queried: {error}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| format!("the studio journal could not be queried: {error}"))?;
     let mut design_order: Vec<String> = Vec::new();
-    for row in rows.flatten() {
-        let (event_type, raw_payload) = row;
+    for row in rows {
+        let (event_type, raw_payload) =
+            row.map_err(|error| format!("the studio journal could not be read: {error}"))?;
         let Ok(payload) = serde_json::from_str::<Value>(&raw_payload) else {
             continue;
         };
@@ -483,7 +499,7 @@ fn index_journal_artifacts(data_dir: &Path) -> JournalArtifactIndex {
         }
     }
     index.ordered_designs = design_order;
-    index
+    Ok(index)
 }
 
 #[cfg(test)]
@@ -513,12 +529,12 @@ mod tests {
 
         let conn = Connection::open(dir.path().join(STUDIO_JOURNAL_DB_NAME)).expect("open db");
         conn.execute(
-            "CREATE TABLE events (sequence INTEGER PRIMARY KEY, event_type TEXT, payload_json TEXT)",
+            "CREATE TABLE studio_events (sequence INTEGER PRIMARY KEY, event_type TEXT, payload_json TEXT)",
             [],
         )
         .expect("create");
         conn.execute(
-            "INSERT INTO events VALUES (1, 'artifact.stored', ?1)",
+            "INSERT INTO studio_events VALUES (1, 'artifact.stored', ?1)",
             [
                 json!({"design_id": old_design, "kind": "script", "sha256": old_script})
                     .to_string(),
@@ -526,12 +542,12 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO events VALUES (2, 'artifact.stored', ?1)",
+            "INSERT INTO studio_events VALUES (2, 'artifact.stored', ?1)",
             [json!({"design_id": old_design, "kind": "step", "sha256": old_step}).to_string()],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO events VALUES (3, 'artifact.stored', ?1)",
+            "INSERT INTO studio_events VALUES (3, 'artifact.stored', ?1)",
             [json!({"design_id": new_design, "kind": "step", "sha256": new_step}).to_string()],
         )
         .unwrap();
@@ -548,7 +564,8 @@ mod tests {
             Some(10_000),
             CredentialStoreMode::File,
             ActiveCredentialBackend::File,
-        );
+        )
+        .expect("dry prune");
         assert_eq!(dry["removed_blobs"], json!(2)); // old_step + orphan_blob
         assert_eq!(dry["reclaimed_bytes"], json!(4096 + 1024));
 
@@ -563,7 +580,8 @@ mod tests {
             Some(10_000),
             CredentialStoreMode::File,
             ActiveCredentialBackend::File,
-        );
+        )
+        .expect("prune");
         assert_eq!(pruned["removed_blobs"], json!(2));
         assert_eq!(pruned["reclaimed_bytes"], json!(5120));
         assert!(
@@ -591,4 +609,73 @@ mod tests {
                 .exists()
         );
     }
+    #[test]
+    fn missing_journal_db_still_prunes_and_corrupt_journal_refuses_to_delete_blobs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let orphan_blob = "5".repeat(64);
+        write_blob(dir.path(), &orphan_blob, &[9u8; 512]);
+
+        // A brand-new data dir has no journal yet; pruning proceeds safely.
+        let missing = prune_storage(
+            dir.path(),
+            &PruneRequest {
+                keep_latest: 0,
+                pinned_design_ids: Vec::new(),
+                dry_run: true,
+            },
+            None,
+            CredentialStoreMode::File,
+            ActiveCredentialBackend::File,
+        )
+        .expect("missing journal is allowed");
+        assert_eq!(missing["removed_blobs"], json!(1));
+
+        // A corrupt journal must never be treated as empty: pruning fails and
+        // the blob remains on disk.
+        let journal = dir.path().join(STUDIO_JOURNAL_DB_NAME);
+        fs::write(&journal, b"this is not a sqlite database").expect("write corrupt journal");
+        let error = prune_storage(
+            dir.path(),
+            &PruneRequest {
+                keep_latest: 0,
+                pinned_design_ids: Vec::new(),
+                dry_run: false,
+            },
+            None,
+            CredentialStoreMode::File,
+            ActiveCredentialBackend::File,
+        )
+        .expect_err("corrupt journal must refuse pruning");
+        assert!(
+            error.message.contains("journal"),
+            "unexpected error message: {}",
+            error.message
+        );
+        assert!(dir.path().join("artifacts/objects/55").join(&orphan_blob).exists());
+
+        // A readable SQLite DB without studio_events is also a query error.
+        let _ = fs::remove_file(&journal);
+        let conn = Connection::open(&journal).expect("open sqlite");
+        conn.execute("CREATE TABLE wrong_table (id INTEGER PRIMARY KEY)", [])
+            .expect("create wrong table");
+        drop(conn);
+        let error = prune_storage(
+            dir.path(),
+            &PruneRequest {
+                keep_latest: 0,
+                pinned_design_ids: Vec::new(),
+                dry_run: true,
+            },
+            None,
+            CredentialStoreMode::File,
+            ActiveCredentialBackend::File,
+        )
+        .expect_err("missing studio_events must refuse pruning");
+        assert!(
+            error.details.iter().any(|detail| detail.contains("studio_events")),
+            "unexpected error details: {:?}",
+            error.details
+        );
+    }
+
 }

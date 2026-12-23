@@ -11,6 +11,7 @@ import {
   parseDesignResult,
 } from './validators';
 import type { ArtifactKind, DrawingViewName, SectionPlane } from '../lib/ids';
+import type { AnalysisStageTrace } from './analysis';
 import type { DesignResult, DrawingResponse, SectionResponse } from './types';
 
 /** Reload a preview or approved model from the backend's immutable store. */
@@ -39,6 +40,9 @@ export interface FeatureMeasurement {
 export interface ManufacturingScreen {
   design_id: string; measured_by: 'OpenCascade'; size_mm: [number, number, number]; solid_count: number;
   diameter_threshold_mm: number; cylindrical_faces: number; faces_below_threshold: number; smallest_cylinder_diameter_mm: number | null;
+  elapsed_ms?: number | undefined;
+  stages?: AnalysisStageTrace[] | undefined;
+  revision_prompt?: string | null | undefined;
 }
 
 export function getManufacturingScreen(designId: string, diameter: number, signal?: AbortSignal): Promise<ManufacturingScreen> {

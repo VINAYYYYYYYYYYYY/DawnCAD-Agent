@@ -1681,16 +1681,37 @@ fn object_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-fn fenced_ranges(text: &str) -> Vec<(usize, usize)> {
+#[derive(Clone, Copy)]
+struct FencedRange {
+    full_start: usize,
+    full_end: usize,
+    content_start: usize,
+    content_end: usize,
+}
+
+fn fenced_ranges(text: &str) -> Vec<FencedRange> {
     let bytes = text.as_bytes();
     let mut ranges = Vec::new();
     let mut index = 0usize;
     while let Some(opening) = find_bytes(bytes, b"```", index) {
         let Some(closing) = find_bytes(bytes, b"```", opening + 3) else {
-            ranges.push((opening, bytes.len()));
+            // An unclosed fence runs to the end of the reply. The end is a
+            // valid UTF-8 boundary; never trim three bytes here because the
+            // reply may end with multi-byte characters.
+            ranges.push(FencedRange {
+                full_start: opening,
+                full_end: bytes.len(),
+                content_start: opening + 3,
+                content_end: bytes.len(),
+            });
             break;
         };
-        ranges.push((opening, closing + 3));
+        ranges.push(FencedRange {
+            full_start: opening,
+            full_end: closing + 3,
+            content_start: opening + 3,
+            content_end: closing,
+        });
         index = closing + 3;
     }
     ranges
@@ -1722,18 +1743,18 @@ fn object_contains_forbidden_key(value: &serde_json::Value) -> bool {
 fn candidate_object_texts(reply: &str) -> Vec<String> {
     let mut candidates = Vec::new();
     let fences = fenced_ranges(reply);
-    for &(start, end) in &fences {
-        let content = &reply[start + 3..end.saturating_sub(3).max(start + 3)];
+    for range in &fences {
+        let content = &reply[range.content_start..range.content_end];
         for (object_start, object_end) in object_spans(content) {
             candidates.push(content[object_start..object_end].to_owned());
         }
     }
     let mut in_fence = vec![false; reply.len()];
-    for &(start, end) in &fences {
+    for range in &fences {
         for flag in in_fence
             .iter_mut()
-            .take(end.min(reply.len()))
-            .skip(start.min(reply.len()))
+            .take(range.full_end.min(reply.len()))
+            .skip(range.full_start.min(reply.len()))
         {
             *flag = true;
         }
@@ -1790,11 +1811,13 @@ pub fn strip_calc_json_block(reply: &str) -> String {
     let mut remaining = reply.to_owned();
     // Remove fenced calc blocks first, from the end so offsets stay valid.
     let fences = fenced_ranges(&remaining);
-    for &(start, end) in fences.iter().rev() {
-        let content_end = end.saturating_sub(3).max(start + 3).min(remaining.len());
-        let content = &remaining[(start + 3).min(remaining.len())..content_end];
+    for range in fences.iter().rev() {
+        let content = &remaining[range.content_start..range.content_end];
         if content.contains("\"calc\"") {
-            remaining.replace_range(start..end.min(remaining.len()), "");
+            remaining.replace_range(
+                range.full_start..range.full_end.min(remaining.len()),
+                "",
+            );
         }
     }
     // Remove any bare top-level object carrying a calc key.
@@ -2935,6 +2958,25 @@ mod tests {
             None
         );
         assert_eq!(extract_calc_request("no json here"), None);
+    }
+
+    #[test]
+    fn unclosed_fence_ending_in_multibyte_utf8_never_panics() {
+        let fenced = "Temperature 25 °C — 10×20\n```json\n{\"calc\":{\"kind\":\"material_lookup\",\"material\":\"6061-T6\"}}\nEnds 25 °C — 10×20";
+        assert_eq!(
+            extract_calc_request(fenced),
+            Some(CalcRequest::MaterialLookup {
+                material: "6061-T6".to_owned(),
+            })
+        );
+        assert_eq!(
+            strip_calc_json_block(fenced),
+            "Temperature 25 °C — 10×20"
+        );
+
+        let no_objects = "prefix\n```text\n25 °C — 10×20";
+        assert_eq!(extract_calc_request(no_objects), None);
+        assert_eq!(strip_calc_json_block(no_objects), "prefix\n```text\n25 °C — 10×20");
     }
 
     #[test]

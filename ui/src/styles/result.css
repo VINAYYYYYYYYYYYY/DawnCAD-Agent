@@ -2423,6 +2423,132 @@
   overflow-wrap: anywhere;
 }
 
+/* Multi-physics 6-check verification suite scorecard */
+.analysis-suite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.analysis-suite__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.analysis-suite__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.analysis-suite__row {
+  display: grid;
+  grid-template-columns: 16px 88px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 5px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.analysis-suite__row:hover {
+  background: var(--row-hover);
+  border-color: var(--border-input-control);
+  color: var(--text-primary);
+}
+
+.analysis-suite__row[data-state='running'] {
+  color: var(--text-primary);
+  background: var(--surface-input-control);
+  border-color: var(--border-input-control);
+}
+
+.analysis-suite__row[data-state='pass'] .analysis-suite__icon {
+  color: var(--badge-success-text);
+}
+
+.analysis-suite__row[data-state='fail'] .analysis-suite__icon,
+.analysis-suite__row[data-state='error'] .analysis-suite__icon {
+  color: var(--danger);
+}
+
+.analysis-suite__row[data-state='running'] .analysis-suite__icon {
+  color: var(--accent);
+}
+
+.analysis-suite__label {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.analysis-suite__metric {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* Closed-loop Auto-Repair & Re-Verify pipeline summary card */
+.analysis-repair-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.analysis-repair-card[data-outcome='pass'] {
+  border-color: var(--badge-success-border);
+}
+
+.analysis-repair-card[data-outcome='fail'] {
+  border-color: var(--border-warning);
+}
+
+.analysis-repair-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.analysis-repair-card__summary {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+
+.analysis-repair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 /* 3D viewport floating FEA heatmap colorbar legend */
 .view3d__heatmap-legend {
   position: absolute;

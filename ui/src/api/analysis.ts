@@ -478,6 +478,10 @@ export function assertAnalysisRunRequest(request: AnalysisRunRequest): AnalysisR
     payload.heat_load_w = request.heat_load_w;
   }
   if (request.max_temp_c !== undefined && Number.isFinite(request.max_temp_c)) {
+    const ambient = payload.ambient_temp_c ?? 25;
+    if (request.max_temp_c <= ambient) {
+      invalidRequest('max_temp_c must be greater than ambient_temp_c');
+    }
     payload.max_temp_c = request.max_temp_c;
   }
   if (request.stress_ratio_r !== undefined && Number.isFinite(request.stress_ratio_r)) {

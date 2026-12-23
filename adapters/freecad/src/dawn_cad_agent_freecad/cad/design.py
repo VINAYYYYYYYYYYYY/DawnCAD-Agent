@@ -184,7 +184,7 @@ def run(
                 "redesign_trace": cast("list[JSONValue]", session.redesign[:MAX_TRACE]),
                 "stage": "solid",
                 "tool_trace": cast("list[JSONValue]", session.trace[:MAX_TRACE]),
-                "valid": bool(getattr(shape, "isValid", False)),
+                "valid": _shape_is_valid(shape),
                 "warnings": cast("list[JSONValue]", session.display_warnings()),
                 "ineffective_cuts": session.ineffective_cuts,
             }
@@ -430,6 +430,12 @@ class _Session:
             self._bodies[self._component] = body
         else:
             self._component = ""
+        # A new component body must not inherit the previous body's solid,
+        # sketch, profile or sketch plane.
+        self.feature = None
+        self.sketch = None
+        self.profile = None
+        self._sketch_plane = "XY"
         _recompute(self.document)
         self.body = body
         self._remember(body)
@@ -713,7 +719,7 @@ class _Session:
     def check(self, arguments: Mapping[str, object]) -> None:
         del arguments
         shape = _solid_shape(self.feature)
-        if not bool(getattr(shape, "isValid", False)):
+        if not _shape_is_valid(shape):
             raise FreeCADOperationError("the feature is not a valid solid")
 
     def part_fuse(self, arguments: Mapping[str, object]) -> None:
@@ -1132,6 +1138,14 @@ def _exported_shape(target: FreeCADObject) -> FreeCADObject:
     if shape_type == "Compound" and count >= 1:
         return shape
     raise FreeCADOperationError("the design did not produce one valid solid")
+
+
+def _shape_is_valid(shape: FreeCADObject) -> bool:
+    """Return a shape's validity, whether ``isValid`` is a method or a bool."""
+    raw = getattr(shape, "isValid", False)
+    if callable(raw):
+        return bool(raw())
+    return bool(raw)
 
 
 def _solid_shape(feature: FreeCADObject | None) -> FreeCADObject:
