@@ -1544,22 +1544,38 @@ pub fn measured_summary(design: &Value) -> String {
     }
 }
 
-/// Join the reply parts the way the source joins them.
+/// The character ceiling of one reply text, matching the source.
+pub const MAX_RESPONSE_TEXT_CHARS: usize = 4_096;
+
+/// The most trailing status/error text `join_text` reserves at the end.
+const MAX_JOIN_TEXT_TAIL_CHARS: usize = 1_200;
+
+/// Join the reply parts the way the source joins them, preserving the
+/// trailing status/error when the leading prose is long.
 #[must_use]
 pub fn join_text(parts: &[&str]) -> String {
-    let joined = parts
+    let non_empty: Vec<&str> = parts
         .iter()
-        .filter_map(|part| {
-            let trimmed = part.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    joined.chars().take(4_096).collect()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let joined = non_empty.join(" ");
+    if joined.chars().count() <= MAX_RESPONSE_TEXT_CHARS {
+        return joined;
+    }
+    if non_empty.len() < 2 {
+        return joined.chars().take(MAX_RESPONSE_TEXT_CHARS).collect();
+    }
+    let last = non_empty[non_empty.len() - 1];
+    let tail: String = last.chars().take(MAX_JOIN_TEXT_TAIL_CHARS).collect();
+    let tail_len = tail.chars().count();
+    let lead = non_empty[..non_empty.len() - 1].join(" ");
+    let separator = " … ";
+    let room = MAX_RESPONSE_TEXT_CHARS
+        .saturating_sub(tail_len)
+        .saturating_sub(separator.chars().count());
+    let head: String = lead.chars().take(room).collect();
+    format!("{head}{separator}{tail}")
 }
 
 /// One CAD provider row, as the front door can prove it.
@@ -3653,7 +3669,7 @@ where
     // The full plan is what is stored with the design, so its missing parts
     // can be retried; placement and the build use the parts that were made.
     let full_plan = assembly::plan_json(&plan);
-    let plan = placed_plan;
+    let mut plan = placed_plan;
 
     let mut geometry = Vec::with_capacity(count);
     for (part, component) in plan.parts.iter().zip(&components) {
@@ -3666,8 +3682,8 @@ where
         }
     }
     report_progress("placing", components.len(), count, None, None).await;
-    let geometry = assembly::oriented(&plan, &geometry);
-    let translations = assembly::layout(&plan, &geometry);
+    let mut geometry = assembly::oriented(&plan, &geometry);
+    let mut translations = assembly::layout(&plan, &geometry);
     for (part, at) in plan.parts.iter().zip(&translations) {
         report_progress(
             "part_placed",
@@ -3678,7 +3694,7 @@ where
         )
         .await;
     }
-    let notes = assembly::overlap_notes(&plan, &geometry, &translations);
+    let mut notes = assembly::overlap_notes(&plan, &geometry, &translations);
     let intent_value = assembly::assembled_intent(&plan, &components, &translations);
     let intent = match validate_reply(backend, &intent_value.to_string()).await {
         Ok(intent) => intent,
@@ -3707,7 +3723,7 @@ where
                 .join(", ")
         )
     };
-    let lead = join_text(&[&prose, &built]);
+    let mut lead = join_text(&[&prose, &built]);
     let mut turn = DesignTurn {
         text: lead.clone(),
         design: None,
@@ -3732,7 +3748,31 @@ where
         context.cad_provider,
     )
     .await;
-    let build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
+    let mut build = finish_design(backend, &intent, context.cad_provider, &mut turn).await?;
+    if let BuildOutcome::Refused(failure) = &build {
+        if failure.is_script_refusal()
+            && context.cad_provider.is_some()
+            && !components.is_empty()
+        {
+            let failure = failure.clone();
+            repair_refused_assembly(
+                backend,
+                &context,
+                &failure,
+                count,
+                &mut turn,
+                call,
+                &mut plan,
+                &mut components,
+                &mut geometry,
+                &mut translations,
+                &mut notes,
+                &mut lead,
+                &mut build,
+            )
+            .await?;
+        }
+    }
     if matches!(build, BuildOutcome::Built(_))
         && !notes.is_empty()
         && context.started.elapsed().as_secs() <= ASSEMBLY_REVIEW_DEADLINE_SECONDS
@@ -3749,6 +3789,402 @@ where
     }
     report_progress("done", components.len(), count, None, None).await;
     Ok(turn)
+}
+
+/// How many builds of a refused assembly may be attempted to repair its
+/// failing part(s) before isolating them.
+pub const MAX_ASSEMBLY_BUILD_REPAIR_ROUNDS: usize = 2;
+
+/// The provider refusal with every detail row, for diagnostics and probing.
+fn failure_reason_text(failure: &DesignFailure) -> String {
+    if failure.details.is_empty() {
+        failure.message.clone()
+    } else {
+        format!("{} ({})", failure.message, failure.details.join("; "))
+    }
+}
+
+/// Whether `token` appears in `text` as a whole name token.
+fn contains_whole_token(text: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let is_word = |character: char| character.is_ascii_alphanumeric() || character == '_' || character == '-';
+    text.match_indices(token).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + token.len()..].chars().next();
+        !before.is_some_and(is_word) && !after.is_some_and(is_word)
+    })
+}
+
+/// The planned component indexes a CAD refusal names explicitly.
+fn identify_failing_components(plan: &AssemblyPlan, reason: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut rest = reason;
+    while let Some(at) = rest.find("component '") {
+        let after = &rest[at + "component '".len()..];
+        let Some(end) = after.find('\'') else {
+            break;
+        };
+        let name = &after[..end];
+        if let Some(index) = plan.parts.iter().position(|part| part.name == name) {
+            if !found.contains(&index) {
+                found.push(index);
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    if !found.is_empty() {
+        return found;
+    }
+    for (index, part) in plan.parts.iter().enumerate() {
+        if contains_whole_token(reason, &part.name) && !found.contains(&index) {
+            found.push(index);
+        }
+    }
+    found
+}
+
+/// Build each part alone to find every component the CAD provider refuses.
+async fn probe_failing_components(
+    backend: &dyn GeometryBackend,
+    plan: &AssemblyPlan,
+    components: &[Value],
+    cad_provider: &str,
+) -> Result<Vec<(usize, String)>, DesignTurnError> {
+    let mut failing = Vec::new();
+    for (index, component) in components.iter().enumerate() {
+        let intent = assembly::single_component_intent(plan, index, component);
+        match compile_design(backend, &intent, cad_provider)
+            .await
+            .map_err(DesignTurnError::Backend)?
+        {
+            Ok(_) => {}
+            Err(failure) => failing.push((index, failure_reason_text(&failure))),
+        }
+    }
+    Ok(failing)
+}
+
+/// Repair the failing part(s) of a refused multi-part assembly and rebuild,
+/// then isolate any part that still fails so the valid parts are delivered.
+#[allow(clippy::too_many_arguments)]
+async fn repair_refused_assembly<F, Fut>(
+    backend: &dyn GeometryBackend,
+    context: &AssemblyTurn<'_>,
+    failure: &DesignFailure,
+    total_parts: usize,
+    turn: &mut DesignTurn,
+    call: &mut F,
+    plan: &mut AssemblyPlan,
+    components: &mut Vec<Value>,
+    geometry: &mut Vec<assembly::PartGeometry>,
+    translations: &mut Vec<[f64; 3]>,
+    notes: &mut Vec<String>,
+    lead: &mut String,
+    build: &mut BuildOutcome,
+) -> Result<(), DesignTurnError>
+where
+    F: FnMut(String, CallPurpose) -> Fut,
+    Fut: Future<Output = Result<ChatOutcome, ProviderFailure>>,
+{
+    let Some(cad_provider) = context.cad_provider else {
+        return Ok(());
+    };
+    let working_plan = plan.clone();
+    let mut working_components = components.clone();
+    let mut working_geometry = geometry.clone();
+    let mut repaired_names: Vec<String> = Vec::new();
+    let mut current_failure = failure.clone();
+
+    for _round in 1..=MAX_ASSEMBLY_BUILD_REPAIR_ROUNDS {
+        if context.started.elapsed().as_secs()
+            >= crate::providers::design_turn_budget_seconds().saturating_sub(45)
+        {
+            break;
+        }
+        let reason = failure_reason_text(&current_failure);
+        let mut failing: Vec<(usize, String)> = identify_failing_components(&working_plan, &reason)
+            .into_iter()
+            .map(|index| (index, reason.clone()))
+            .collect();
+        if failing.is_empty() {
+            failing =
+                probe_failing_components(backend, &working_plan, &working_components, cad_provider)
+                    .await?;
+        }
+        failing.truncate(assembly::MAX_SELF_CHECK_FIXES);
+        if failing.is_empty() {
+            break;
+        }
+        let mut futures = Vec::new();
+        for (index, part_reason) in &failing {
+            let name = working_plan.parts[*index].name.clone();
+            report_progress(
+                "part_check",
+                working_components.len(),
+                total_parts,
+                Some(&name),
+                Some(&format!("{cad_provider} check failed — auto-repairing")),
+            )
+            .await;
+            let problem = format!(
+                "{cad_provider} refused this part during geometry verification: {part_reason}. \
+                 Repair ONLY this part so it compiles cleanly as ONE valid connected solid in {cad_provider}: \
+                 avoid pockets/cuts that split the solid into disconnected pieces, avoid zero-thickness or \
+                 self-intersecting sketches, keep fillets smaller than wall thickness, and keep the overall \
+                 dimensions matching the assembly plan."
+            );
+            let previous = serde_json::json!({"component": working_components[*index]}).to_string();
+            let question = assembly::part_repair_prompt(
+                &working_plan,
+                *index,
+                context.prompt,
+                &problem,
+                &previous,
+            );
+            futures.push(call(question, CallPurpose::PartRepair));
+        }
+        let replies = join_all(futures).await;
+        let mut repaired_this_round = 0_usize;
+        for ((index, _), reply) in failing.iter().zip(replies) {
+            let Ok(reply) = reply else {
+                continue;
+            };
+            turn.usage = turn.usage.merge(reply.usage);
+            turn.model = Some(reply.model.clone());
+            match author_part(backend, &working_plan, *index, &reply.reply).await {
+                Ok(component) => {
+                    let Some(part_shape) = assembly::part_geometry(&component) else {
+                        continue;
+                    };
+                    working_components[*index] = component;
+                    working_geometry[*index] =
+                        part_shape.rotated(working_plan.parts[*index].rotate);
+                    let name = working_plan.parts[*index].name.clone();
+                    if !repaired_names.contains(&name) {
+                        repaired_names.push(name.clone());
+                    }
+                    report_progress(
+                        "part_rebuilt",
+                        working_components.len(),
+                        total_parts,
+                        Some(&name),
+                        Some("rebuilt after CAD check"),
+                    )
+                    .await;
+                    repaired_this_round += 1;
+                }
+                Err(_) => {}
+            }
+        }
+        if repaired_this_round == 0 {
+            break;
+        }
+        let working_translations = assembly::layout(&working_plan, &working_geometry);
+        let next_intent_value = assembly::assembled_intent(
+            &working_plan,
+            &working_components,
+            &working_translations,
+        );
+        let Ok(next_intent) = validate_reply(backend, &next_intent_value.to_string()).await else {
+            break;
+        };
+        report_progress(
+            "building",
+            working_components.len(),
+            total_parts,
+            None,
+            Some(cad_provider),
+        )
+        .await;
+        let mut retry_turn = DesignTurn {
+            text: String::new(),
+            design: None,
+            design_id: None,
+            design_requested: true,
+            missing: Vec::new(),
+            model: turn.model.clone(),
+            usage: ChatUsage::NONE,
+            suggestions: Vec::new(),
+            missing_parts: Vec::new(),
+            plan: None,
+            clarification: None,
+            calculations: Vec::new(),
+        };
+        match finish_design(backend, &next_intent, context.cad_provider, &mut retry_turn).await? {
+            BuildOutcome::Built(design) => {
+                let note = format!(
+                    "Auto-repaired {} after {cad_provider} geometry check.",
+                    repaired_names.join(", ")
+                );
+                *lead = join_text(&[lead, &note]);
+                turn.text = join_text(&[lead, &retry_turn.text]);
+                turn.design = Some(design.clone());
+                turn.design_id = retry_turn.design_id.clone();
+                *plan = working_plan;
+                *components = working_components;
+                *geometry = working_geometry;
+                *translations = working_translations;
+                *notes = assembly::overlap_notes(plan, geometry, translations);
+                *build = BuildOutcome::Built(design);
+                return Ok(());
+            }
+            BuildOutcome::Refused(next_failure) if next_failure.is_script_refusal() => {
+                current_failure = next_failure;
+            }
+            _ => break,
+        }
+    }
+
+    // Graceful isolation fallback: keep every part the provider accepts and
+    // skip only the part(s) its strict validity check still refuses.
+    if working_components.len() < 2 {
+        return Ok(());
+    }
+    let failing =
+        probe_failing_components(backend, &working_plan, &working_components, cad_provider).await?;
+    if failing.is_empty() || failing.len() >= working_components.len() {
+        return Ok(());
+    }
+    let mut dropped: Vec<(String, String)> = Vec::new();
+    let mut surviving_parts = Vec::new();
+    let mut surviving_components = Vec::new();
+    let mut surviving_geometry = Vec::new();
+    for (index, (part, component)) in working_plan
+        .parts
+        .iter()
+        .zip(&working_components)
+        .enumerate()
+    {
+        if let Some((_, reason)) = failing.iter().find(|(failed, _)| *failed == index) {
+            dropped.push((part.name.clone(), reason.clone()));
+            continue;
+        }
+        let Some(shape) = assembly::part_geometry(component) else {
+            dropped.push((
+                part.name.clone(),
+                "the part had no measurable solid to place".to_owned(),
+            ));
+            continue;
+        };
+        surviving_parts.push(part.clone());
+        surviving_components.push(component.clone());
+        surviving_geometry.push(shape);
+    }
+    if dropped.is_empty() || surviving_components.is_empty() {
+        return Ok(());
+    }
+    let surviving_names: Vec<String> =
+        surviving_parts.iter().map(|part| part.name.clone()).collect();
+    for part in &mut surviving_parts {
+        let parent_missing = match &part.place {
+            assembly::Placement::At(_) => false,
+            assembly::Placement::In { parent, .. }
+            | assembly::Placement::On { parent, .. } => !surviving_names.contains(parent),
+        };
+        if parent_missing {
+            part.place = assembly::Placement::At([0.0, 0.0, 0.0]);
+        }
+    }
+    let surviving_fuse: Vec<Vec<String>> = working_plan
+        .fuse
+        .iter()
+        .filter_map(|group| {
+            let kept: Vec<String> = group
+                .iter()
+                .filter(|name| surviving_names.contains(name))
+                .cloned()
+                .collect();
+            (kept.len() >= 2).then_some(kept)
+        })
+        .collect();
+    let mut surviving_plan = working_plan.clone();
+    surviving_plan.parts = surviving_parts;
+    surviving_plan.fuse = surviving_fuse;
+    let surviving_geometry = assembly::oriented(&surviving_plan, &surviving_geometry);
+    let surviving_translations = assembly::layout(&surviving_plan, &surviving_geometry);
+    let intent_value = assembly::assembled_intent(
+        &surviving_plan,
+        &surviving_components,
+        &surviving_translations,
+    );
+    let Ok(intent) = validate_reply(backend, &intent_value.to_string()).await else {
+        return Ok(());
+    };
+    let surviving_count = surviving_components.len();
+    for (name, reason) in &dropped {
+        let concise: String = reason.chars().take(180).collect();
+        report_progress(
+            "part_failed",
+            surviving_count,
+            total_parts,
+            Some(name),
+            Some(&format!("skipped: {concise}")),
+        )
+        .await;
+    }
+    report_progress(
+        "building",
+        surviving_count,
+        total_parts,
+        None,
+        Some(cad_provider),
+    )
+    .await;
+    let mut isolated_turn = DesignTurn {
+        text: String::new(),
+        design: None,
+        design_id: None,
+        design_requested: true,
+        missing: Vec::new(),
+        model: turn.model.clone(),
+        usage: ChatUsage::NONE,
+        suggestions: Vec::new(),
+        missing_parts: Vec::new(),
+        plan: None,
+        clarification: None,
+        calculations: Vec::new(),
+    };
+    match finish_design(backend, &intent, context.cad_provider, &mut isolated_turn).await? {
+        BuildOutcome::Built(design) => {
+            for (name, reason) in &dropped {
+                let full_reason = format!(
+                    "{cad_provider} check refused after auto-repair: {reason}"
+                );
+                turn.missing_parts.push(MissingPart {
+                    name: name.clone(),
+                    reason: full_reason.chars().take(300).collect(),
+                });
+            }
+            let repaired_note = if repaired_names.is_empty() {
+                String::new()
+            } else {
+                format!(" Auto-repaired: {}.", repaired_names.join(", "))
+            };
+            let skipped_names = dropped
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let description = format!(
+                "Built {surviving_count} of {total_parts} parts after auto-repair.{repaired_note} Skipped {skipped_names} because {cad_provider}'s validity check still refused {}.",
+                if dropped.len() == 1 { "it" } else { "them" }
+            );
+            *lead = join_text(&[lead, &description]);
+            turn.text = join_text(&[lead, &isolated_turn.text]);
+            turn.design = Some(design.clone());
+            turn.design_id = isolated_turn.design_id.clone();
+            *plan = surviving_plan;
+            *components = surviving_components;
+            *geometry = surviving_geometry;
+            *translations = surviving_translations;
+            *notes = assembly::overlap_notes(plan, geometry, translations);
+            *build = BuildOutcome::Built(design);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The latest turn time at which the self-check may start: its review call,
@@ -5899,5 +6335,285 @@ mod tests {
         assert!(silhouette_at < base_at, "{prompt}");
         assert!(base_at < feature_at, "{prompt}");
         assert!(feature_at < request_at, "{prompt}");
+    }
+
+    #[test]
+    fn join_text_preserves_a_trailing_status_when_the_leading_prose_is_long() {
+        let prose = "The concept SUV body has estimated proportions. ".repeat(91);
+        assert!(prose.chars().count() > MAX_RESPONSE_TEXT_CHARS);
+        let status = "The design could not be built: design_rejected: FreeCADOperationError: component 'grille' (partdesign.check): the feature did not produce one valid solid.";
+        assert!(status.chars().count() < 180);
+        let joined = join_text(&[&prose, status]);
+        assert!(
+            joined.chars().count() <= MAX_RESPONSE_TEXT_CHARS,
+            "the joined text is {} characters",
+            joined.chars().count()
+        );
+        assert!(joined.ends_with(status), "{joined}");
+        assert!(joined.contains(" … "), "{joined}");
+        assert_eq!(joined.chars().count(), MAX_RESPONSE_TEXT_CHARS);
+        assert!(joined.starts_with("The concept SUV body has estimated proportions."), "{joined}");
+        assert_eq!(join_text(&["a", "", " b "]), "a b");
+    }
+
+    #[derive(Default)]
+    struct AssemblyCadStub {
+        refuse_first_full: bool,
+        refuse_full_len: Option<usize>,
+        individual_fail: Vec<&'static str>,
+        full_calls: std::sync::atomic::AtomicUsize,
+        design_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    fn stub_json(status: u16, body: Value) -> crate::geometry_backend::WorkerResponse {
+        crate::geometry_backend::WorkerResponse {
+            status,
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: serde_json::to_vec(&body).unwrap(),
+        }
+    }
+
+    impl GeometryBackend for AssemblyCadStub {
+        fn intent_validate<'a>(
+            &'a self,
+            body: &'a [u8],
+            _content_type: Option<&'a str>,
+        ) -> crate::geometry_backend::BackendFuture<
+            'a,
+            Result<crate::geometry_backend::WorkerResponse, BackendError>,
+        > {
+            Box::pin(async move {
+                let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                let text = request["text"].as_str().unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(text).ok().or_else(|| {
+                    extract_design_json_block(text)
+                        .and_then(|block| serde_json::from_str::<Value>(&block).ok())
+                });
+                match parsed.filter(|value| value.get("script").is_some_and(Value::is_object)) {
+                    Some(intent) => Ok(stub_json(200, serde_json::json!({"intent": intent}))),
+                    None => Ok(stub_json(
+                        422,
+                        serde_json::json!({
+                            "code": "invalid_request",
+                            "message": "the request body or parameters are invalid",
+                            "details": ["script: Field required"],
+                        }),
+                    )),
+                }
+            })
+        }
+
+        fn design<'a>(
+            &'a self,
+            body: &'a [u8],
+            _content_type: Option<&'a str>,
+        ) -> crate::geometry_backend::BackendFuture<
+            'a,
+            Result<crate::geometry_backend::WorkerResponse, BackendError>,
+        > {
+            Box::pin(async move {
+                let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                let provider = request["provider"]
+                    .as_str()
+                    .unwrap_or("freecad")
+                    .to_owned();
+                let script = request["script"].clone();
+                let components = script["components"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let names: Vec<String> = components
+                    .iter()
+                    .filter_map(|component| {
+                        component
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .collect();
+                let count = components.len();
+                let design_calls = self
+                    .design_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1;
+                let refuse = if count == 1 {
+                    names.first().is_some_and(|name| {
+                        self.individual_fail
+                            .iter()
+                            .any(|failed| name == failed)
+                    })
+                } else if let Some(len) = self.refuse_full_len {
+                    count == len
+                } else if self.refuse_first_full {
+                    self.full_calls
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        == 0
+                } else {
+                    false
+                };
+                if refuse {
+                    let failing = self.individual_fail.first().copied().unwrap_or("grille");
+                    return Ok(stub_json(
+                        422,
+                        serde_json::json!({
+                            "code": "design_rejected",
+                            "message": "the design could not be compiled or measured",
+                            "details": [format!(
+                                "FreeCADOperationError: component '{failing}' (partdesign.check): the feature did not produce one valid solid"
+                            )],
+                        }),
+                    ));
+                }
+                Ok(stub_json(
+                    200,
+                    serde_json::json!({
+                        "design_id": format!("{design_calls:064x}"),
+                        "label": "stub assembly",
+                        "provider": provider,
+                        "verified": true,
+                        "measured_by": "Stub",
+                        "measured": {
+                            "volume_mm3": 100.0 + count as f64,
+                            "surface_area_mm2": 200.0,
+                            "size_mm": [50.0, 10.0, 5.0],
+                        },
+                        "script": script,
+                        "checks": [],
+                        "warnings": [],
+                    }),
+                ))
+            })
+        }
+    }
+
+    fn stub_component(name: &str) -> Value {
+        serde_json::json!({
+            "name": name,
+            "steps": [
+                {"op": "sketch", "plane": "XY", "profile": "rectangle", "width": 10, "height": 10},
+                {"op": "extrude", "length": 5},
+            ],
+        })
+    }
+
+    fn stub_plan() -> AssemblyPlan {
+        assembly::parse_plan(&serde_json::json!({
+            "summary": "concept SUV",
+            "parts": [
+                {"name": "body", "spec": "body shell", "place": {"at": [0, 0, 0]}},
+                {"name": "grille", "spec": "grille panel", "place": {"at": [20, 0, 0]}},
+                {"name": "bumper", "spec": "bumper beam", "place": {"at": [40, 0, 0]}}
+            ]
+        }))
+        .expect("a valid assembly plan")
+    }
+
+    async fn run_stub_assembly(
+        backend: &AssemblyCadStub,
+        calls: &mut Vec<(String, CallPurpose)>,
+    ) -> Result<DesignTurn, DesignTurnError> {
+        let plan = stub_plan();
+        let prefilled = ["body", "grille", "bumper"]
+            .into_iter()
+            .map(|name| Some(stub_component(name)))
+            .collect();
+        let first = ChatOutcome::new(
+            "Here is the concept SUV plan.".to_owned(),
+            "mock-plan".to_owned(),
+            false,
+        );
+        let context = AssemblyTurn {
+            prompt: "build a concept SUV",
+            cad_provider: Some("freecad"),
+            first_prompt: "build a concept SUV",
+            started: Instant::now(),
+            prefilled: Some(prefilled),
+        };
+        let mut call = |prompt: String, purpose: CallPurpose| {
+            calls.push((prompt, purpose));
+            let reply = format!(
+                "```json\n{}\n```",
+                serde_json::json!({"component": stub_component("grille")})
+            );
+            async move {
+                Ok::<ChatOutcome, ProviderFailure>(ChatOutcome::new(
+                    reply,
+                    "mock-repair".to_owned(),
+                    false,
+                ))
+            }
+        };
+        assembly_design_turn(backend, context, &first, ChatUsage::NONE, Ok(plan), &mut call).await
+    }
+
+    #[tokio::test]
+    async fn a_refused_assembly_auto_repairs_only_the_named_component_and_rebuilds() {
+        let backend = AssemblyCadStub {
+            refuse_first_full: true,
+            individual_fail: vec!["grille"],
+            ..AssemblyCadStub::default()
+        };
+        let mut calls = Vec::new();
+        let turn = run_stub_assembly(&backend, &mut calls)
+            .await
+            .expect("the assembly turn completes");
+        assert!(turn.design.is_some(), "{}", turn.text);
+        assert!(turn.text.contains("Auto-repaired"), "{}", turn.text);
+        assert!(turn.text.contains("grille"), "{}", turn.text);
+        assert!(turn.missing_parts.is_empty(), "{:?}", turn.missing_parts);
+        assert_eq!(calls.len(), 1, "only the failing component is repaired");
+        assert_eq!(calls[0].1, CallPurpose::PartRepair);
+        assert!(
+            calls[0].0.contains("BUILD THIS PART NOW: grille"),
+            "{}",
+            calls[0].0
+        );
+        assert!(!calls[0].0.contains("BUILD THIS PART NOW: body"));
+        assert!(!calls[0].0.contains("BUILD THIS PART NOW: bumper"));
+        assert_eq!(
+            backend
+                .full_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "the initial refusal and the rebuilt assembly"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_part_still_refused_after_repair_is_isolated_into_missing_parts() {
+        let backend = AssemblyCadStub {
+            refuse_full_len: Some(3),
+            individual_fail: vec!["grille"],
+            ..AssemblyCadStub::default()
+        };
+        let mut calls = Vec::new();
+        let turn = run_stub_assembly(&backend, &mut calls)
+            .await
+            .expect("the assembly turn completes");
+        assert!(turn.design.is_some(), "{}", turn.text);
+        assert_eq!(turn.missing_parts.len(), 1, "{:?}", turn.missing_parts);
+        assert_eq!(turn.missing_parts[0].name, "grille");
+        assert!(
+            turn.missing_parts[0].reason.contains("freecad"),
+            "{}",
+            turn.missing_parts[0].reason
+        );
+        assert!(
+            turn.text.contains("Built 2 of 3 parts after auto-repair"),
+            "{}",
+            turn.text
+        );
+        assert!(turn.text.contains("grille"), "{}", turn.text);
+        assert_eq!(
+            calls.len(),
+            MAX_ASSEMBLY_BUILD_REPAIR_ROUNDS,
+            "both repair rounds ran before isolation"
+        );
+        assert!(calls
+            .iter()
+            .all(|(_, purpose)| *purpose == CallPurpose::PartRepair));
+        assert!(calls
+            .iter()
+            .all(|(prompt, _)| prompt.contains("BUILD THIS PART NOW: grille")));
     }
 }

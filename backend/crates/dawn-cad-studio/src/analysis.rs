@@ -24,6 +24,22 @@ pub const SOLVER_UNAVAILABLE_REASON: &str = "gmsh and ccx executables were not f
 
 const STAGE_TIMEOUT: Duration = Duration::from_secs(60);
 const VALID_FACES: [&str; 6] = ["min_x", "max_x", "min_y", "max_y", "min_z", "max_z"];
+const STAGE_DEFINITIONS: [(&str, &str); 5] = [
+    ("step_load", "Load STEP artifact"),
+    ("gmsh_mesh", "Gmsh tetrahedral mesh"),
+    ("boundary_setup", "Boundary condition setup"),
+    ("calculix_solve", "CalculiX solve"),
+    ("post_process", "Post-processing"),
+];
+const VALID_ANALYSIS_TYPES: [&str; 5] = [
+    "static_structural",
+    "modal",
+    "buckling",
+    "thermal",
+    "fatigue",
+];
+const MAX_SURFACE_TRIANGLES: usize = 30_000;
+const SOLVER_LOG_LIMIT: usize = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnalysisSolverRecord {
@@ -40,10 +56,15 @@ pub struct AnalysisSolverRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisRunRequest {
     pub design_id: String,
+    #[serde(default = "default_analysis_type")]
+    pub analysis_type: String,
     #[serde(default = "default_material")]
     pub material: String,
+    #[serde(default = "default_fixed_face")]
     pub fixed_face: String,
+    #[serde(default = "default_load_face")]
     pub load_face: String,
+    #[serde(default = "default_load_n")]
     pub load_n: f64,
     #[serde(default = "default_load_dir")]
     pub load_direction: [f64; 3],
@@ -51,10 +72,47 @@ pub struct AnalysisRunRequest {
     pub target_safety_factor: f64,
     #[serde(default)]
     pub mesh_size_mm: Option<f64>,
+    /// Modal: number of eigenmodes to extract, default 6 and clamped to 1..=12.
+    #[serde(default)]
+    pub num_modes: Option<u32>,
+    /// Modal: optional operating frequency for the 25% resonance avoidance check.
+    #[serde(default)]
+    pub operating_freq_hz: Option<f64>,
+    /// Thermal: fixed-face temperature in degrees Celsius, default 25.0.
+    #[serde(default)]
+    pub ambient_temp_c: Option<f64>,
+    /// Thermal: heat input on load_face in watts, default 15.0.
+    #[serde(default)]
+    pub heat_load_w: Option<f64>,
+    /// Thermal: optional pass/fail ceiling; defaults to material service temperature.
+    #[serde(default)]
+    pub max_temp_c: Option<f64>,
+    /// Fatigue: stress ratio sigma_min / sigma_max, default 0.0, clamped -1.0..=0.9.
+    #[serde(default)]
+    pub stress_ratio_r: Option<f64>,
+    /// Fatigue: target design life in cycles, default 1_000_000.
+    #[serde(default)]
+    pub target_cycles: Option<u64>,
+}
+
+fn default_analysis_type() -> String {
+    "static_structural".to_owned()
 }
 
 fn default_material() -> String {
     "6061-T6".to_owned()
+}
+
+fn default_fixed_face() -> String {
+    "min_z".to_owned()
+}
+
+fn default_load_face() -> String {
+    "max_z".to_owned()
+}
+
+fn default_load_n() -> f64 {
+    0.0
 }
 
 fn default_load_dir() -> [f64; 3] {
@@ -65,11 +123,45 @@ fn default_target_sf() -> f64 {
     2.0
 }
 
+/// One timed stage of the local analysis pipeline shown to the UI.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnalysisStageTrace {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+    pub elapsed_ms: u64,
+    pub detail: String,
+}
+
+/// One natural frequency extracted from a CalculiX eigenmode solve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModalModeRecord {
+    pub mode: u32,
+    pub frequency_hz: f64,
+}
+
+/// Exterior-surface scalar contour field for 3D visualisation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnalysisSurfaceField {
+    pub field_name: String,
+    pub unit: String,
+    pub min_value: f64,
+    pub max_value: f64,
+    pub peak_location_mm: [f64; 3],
+    pub positions: Vec<f32>,
+    pub indices: Vec<u32>,
+    pub values: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displacements: Option<Vec<f32>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisRunResult {
     pub solver: String,
     pub solver_version: Option<String>,
     pub design_id: String,
+    #[serde(default = "default_analysis_type")]
+    pub analysis_type: String,
     pub material: String,
     pub status: String,
     pub passed: bool,
@@ -86,6 +178,42 @@ pub struct AnalysisRunResult {
     pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_prompt: Option<String>,
+    #[serde(default)]
+    pub stages: Vec<AnalysisStageTrace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solver_log_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_location_mm: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_node_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_node_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<AnalysisSurfaceField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<ModalModeRecord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_frequency_hz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buckling_load_factor: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_load_n: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_temp_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_temp_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delta_t_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_temp_limit_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fatigue_safety_factor: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endurance_limit_mpa: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_cycles: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub infinite_life: Option<bool>,
 }
 
 /// Material properties resolved through the shared handbook table.
@@ -95,6 +223,32 @@ pub struct MaterialProperties {
     pub e_mpa: f64,
     pub nu: f64,
     pub yield_mpa: f64,
+    pub density_g_cm3: f64,
+    pub uts_mpa: f64,
+    pub k_w_mk: f64,
+    pub max_service_temp_c: f64,
+}
+
+/// Result of the Goodman/Basquin high-cycle fatigue assessment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FatigueAssessment {
+    pub sigma_max_mpa: f64,
+    pub sigma_min_mpa: f64,
+    pub sigma_amplitude_mpa: f64,
+    pub sigma_mean_mpa: f64,
+    pub equivalent_reversed_mpa: f64,
+    pub endurance_limit_mpa: f64,
+    pub fatigue_safety_factor: f64,
+    pub estimated_cycles: Option<u64>,
+    pub infinite_life: bool,
+}
+
+/// Full nodal result fields extracted from a CalculiX `.frd` file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrdFields {
+    pub displacements: HashMap<u64, [f64; 3]>,
+    pub stresses: HashMap<u64, f64>,
+    pub temperatures: HashMap<u64, f64>,
 }
 
 /// A request that passed every validation check, with a normalised load
@@ -102,6 +256,7 @@ pub struct MaterialProperties {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ValidatedAnalysisRequest {
     pub design_id: String,
+    pub analysis_type: String,
     pub material: MaterialProperties,
     pub fixed_face: String,
     pub load_face: String,
@@ -109,12 +264,45 @@ pub struct ValidatedAnalysisRequest {
     pub load_direction: [f64; 3],
     pub target_safety_factor: f64,
     pub mesh_size_mm: Option<f64>,
+    pub num_modes: u32,
+    pub operating_freq_hz: Option<f64>,
+    pub ambient_temp_c: f64,
+    pub heat_load_w: f64,
+    pub max_temp_c: Option<f64>,
+    pub stress_ratio_r: f64,
+    pub target_cycles: u64,
 }
 
 #[derive(Clone, Debug)]
 struct ResolvedSolvers {
     gmsh: PathBuf,
     ccx: PathBuf,
+}
+
+fn thermal_properties(canonical: &str) -> (f64, f64) {
+    match canonical {
+        "6061-T6" => (167.0, 150.0),
+        "7075-T6" => (130.0, 120.0),
+        "1018" => (51.9, 400.0),
+        "4140" => (42.6, 450.0),
+        "304" => (16.2, 800.0),
+        "316L" => (16.3, 800.0),
+        "C93200" => (59.0, 230.0),
+        "Ti-6Al-4V" => (6.7, 400.0),
+        "PLA" => (0.13, 55.0),
+        "PETG" => (0.19, 70.0),
+        "ABS" => (0.17, 85.0),
+        "PA12" => (0.25, 100.0),
+        "POM" => (0.31, 90.0),
+        _ => (50.0, 150.0),
+    }
+}
+
+fn is_aluminium_or_polymer(canonical: &str) -> bool {
+    matches!(
+        canonical,
+        "6061-T6" | "7075-T6" | "PLA" | "PETG" | "ABS" | "PA12" | "POM"
+    )
 }
 
 fn material_properties(name: &str) -> Result<MaterialProperties, String> {
@@ -140,12 +328,23 @@ fn material_properties(name: &str) -> Result<MaterialProperties, String> {
     let yield_mpa: f64 = value("Yield strength")
         .and_then(|text| text.parse().ok())
         .ok_or_else(|| "the material lookup returned no yield strength".to_owned())?;
+    let density_g_cm3: f64 = value("Density")
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| "the material lookup returned no density".to_owned())?;
+    let uts_mpa: f64 = value("Ultimate tensile strength")
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| "the material lookup returned no ultimate tensile strength".to_owned())?;
+    let (k_w_mk, max_service_temp_c) = thermal_properties(canonical);
     let e_mpa = e_gpa * 1000.0;
     if !e_mpa.is_finite()
         || e_mpa <= 0.0
         || !nu.is_finite()
         || !yield_mpa.is_finite()
         || yield_mpa <= 0.0
+        || !density_g_cm3.is_finite()
+        || density_g_cm3 <= 0.0
+        || !uts_mpa.is_finite()
+        || uts_mpa <= 0.0
     {
         return Err(format!("material '{name}' has unusable elastic properties"));
     }
@@ -154,6 +353,10 @@ fn material_properties(name: &str) -> Result<MaterialProperties, String> {
         e_mpa,
         nu,
         yield_mpa,
+        density_g_cm3,
+        uts_mpa,
+        k_w_mk,
+        max_service_temp_c,
     })
 }
 
@@ -169,33 +372,54 @@ pub fn validate_run_request(
     if !crate::schemas::valid_design_id(&request.design_id) {
         return Err("design_id must be a 64-character lowercase sha256 hex digest".to_owned());
     }
+    let analysis_type = request.analysis_type.trim();
+    if !VALID_ANALYSIS_TYPES.contains(&analysis_type) {
+        return Err(format!(
+            "analysis_type must be one of {}",
+            VALID_ANALYSIS_TYPES.join(", ")
+        ));
+    }
     if !VALID_FACES.contains(&request.fixed_face.as_str()) {
         return Err(format!(
             "fixed_face must be one of {}",
             VALID_FACES.join(", ")
         ));
     }
-    if !VALID_FACES.contains(&request.load_face.as_str()) {
-        return Err(format!(
-            "load_face must be one of {}",
-            VALID_FACES.join(", ")
-        ));
-    }
-    if request.fixed_face == request.load_face {
-        return Err("fixed_face and load_face must be different boundary faces".to_owned());
-    }
-    if !request.load_n.is_finite() || request.load_n <= 0.0 || request.load_n > 1e7 {
-        return Err("load_n must be a finite positive force no greater than 1e7 N".to_owned());
+    let modal = analysis_type == "modal";
+    let thermal = analysis_type == "thermal";
+    if !modal {
+        if !VALID_FACES.contains(&request.load_face.as_str()) {
+            return Err(format!(
+                "load_face must be one of {}",
+                VALID_FACES.join(", ")
+            ));
+        }
+        if request.fixed_face == request.load_face {
+            return Err("fixed_face and load_face must be different boundary faces".to_owned());
+        }
     }
     let direction = request.load_direction;
-    if direction.iter().any(|component| !component.is_finite()) {
-        return Err("load_direction components must be finite numbers".to_owned());
-    }
-    let norm =
-        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
-            .sqrt();
-    if !norm.is_finite() || norm <= 0.0 {
-        return Err("load_direction must be a non-zero finite vector".to_owned());
+    let mut norm = 0.0;
+    if !modal && !thermal {
+        if !request.load_n.is_finite() || request.load_n <= 0.0 || request.load_n > 1e7 {
+            return Err("load_n must be a finite positive force no greater than 1e7 N".to_owned());
+        }
+        if direction.iter().any(|component| !component.is_finite()) {
+            return Err("load_direction components must be finite numbers".to_owned());
+        }
+        norm =
+            (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+                .sqrt();
+        if !norm.is_finite() || norm <= 0.0 {
+            return Err("load_direction must be a non-zero finite vector".to_owned());
+        }
+    } else if direction.iter().all(|component| component.is_finite()) {
+        norm =
+            (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+                .sqrt();
+        if !norm.is_finite() {
+            norm = 0.0;
+        }
     }
     if !request.target_safety_factor.is_finite()
         || !(0.5..=20.0).contains(&request.target_safety_factor)
@@ -209,20 +433,74 @@ pub fn validate_run_request(
             );
         }
     }
+    let num_modes = request.num_modes.unwrap_or(6).clamp(1, 12);
+    if let Some(frequency) = request.operating_freq_hz {
+        if !frequency.is_finite() || frequency < 0.0 {
+            return Err("operating_freq_hz must be a finite non-negative frequency".to_owned());
+        }
+    }
+    let ambient_temp_c = request.ambient_temp_c.unwrap_or(25.0);
+    let heat_load_w = request.heat_load_w.unwrap_or(15.0);
+    if thermal {
+        if !ambient_temp_c.is_finite() || !(-200.0..=1500.0).contains(&ambient_temp_c) {
+            return Err("ambient_temp_c must be between -200.0 and 1500.0 °C".to_owned());
+        }
+        if !heat_load_w.is_finite() || !(0.001..=1_000_000.0).contains(&heat_load_w) {
+            return Err("heat_load_w must be between 0.001 and 1000000.0 W".to_owned());
+        }
+        if let Some(limit) = request.max_temp_c {
+            if !limit.is_finite() || !(-100.0..=3000.0).contains(&limit) {
+                return Err("max_temp_c must be between -100.0 and 3000.0 °C".to_owned());
+            }
+            if limit <= ambient_temp_c {
+                return Err("max_temp_c must be greater than ambient_temp_c".to_owned());
+            }
+        }
+    } else if let Some(limit) = request.max_temp_c {
+        if !limit.is_finite() || !(-100.0..=3000.0).contains(&limit) {
+            return Err("max_temp_c must be between -100.0 and 3000.0 °C".to_owned());
+        }
+    }
+    let stress_ratio_r = match request.stress_ratio_r {
+        Some(value) => {
+            if !value.is_finite() {
+                return Err("stress_ratio_r must be a finite number".to_owned());
+            }
+            value.clamp(-1.0, 0.9)
+        }
+        None => 0.0,
+    };
+    let target_cycles = request.target_cycles.unwrap_or(1_000_000);
+    if target_cycles == 0 {
+        return Err("target_cycles must be at least 1".to_owned());
+    }
     let material = material_properties(&request.material)?;
+    let normalized_direction = if norm > 0.0 {
+        [
+            direction[0] / norm,
+            direction[1] / norm,
+            direction[2] / norm,
+        ]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
     Ok(ValidatedAnalysisRequest {
         design_id: request.design_id.clone(),
+        analysis_type: analysis_type.to_owned(),
         material,
         fixed_face: request.fixed_face.clone(),
         load_face: request.load_face.clone(),
         load_n: request.load_n,
-        load_direction: [
-            direction[0] / norm,
-            direction[1] / norm,
-            direction[2] / norm,
-        ],
+        load_direction: normalized_direction,
         target_safety_factor: request.target_safety_factor,
         mesh_size_mm: request.mesh_size_mm,
+        num_modes,
+        operating_freq_hz: request.operating_freq_hz,
+        ambient_temp_c,
+        heat_load_w,
+        max_temp_c: request.max_temp_c,
+        stress_ratio_r,
+        target_cycles,
     })
 }
 
@@ -332,6 +610,10 @@ async fn solver_version_string(paths: &ResolvedSolvers) -> Option<String> {
 }
 
 async fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRecord {
+    let capabilities = VALID_ANALYSIS_TYPES
+        .iter()
+        .map(|mode| (*mode).to_owned())
+        .collect();
     match paths {
         Some(paths) => AnalysisSolverRecord {
             id: ANALYSIS_SOLVER_ID.to_owned(),
@@ -339,7 +621,7 @@ async fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRe
             available: true,
             version: solver_version_string(&paths).await,
             reason: None,
-            capabilities: vec!["static_structural".to_owned()],
+            capabilities,
         },
         None => AnalysisSolverRecord {
             id: ANALYSIS_SOLVER_ID.to_owned(),
@@ -347,7 +629,7 @@ async fn build_solver_record(paths: Option<ResolvedSolvers>) -> AnalysisSolverRe
             available: false,
             version: None,
             reason: Some(SOLVER_UNAVAILABLE_REASON.to_owned()),
-            capabilities: vec!["static_structural".to_owned()],
+            capabilities,
         },
     }
 }
@@ -789,20 +1071,15 @@ pub fn build_calculix_deck(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_calculix_deck_from_parsed(
+fn write_deck_header_and_mesh(
+    deck: &mut String,
+    heading: &str,
     nodes: &[(u64, [f64; 3])],
     element_blocks: &[GmshElementBlock],
-    fixed_nodes: &[u64],
-    load_nodes: &[u64],
-    load_n: f64,
-    dir: [f64; 3],
-    youngs_mpa: f64,
-    poisson: f64,
-) -> String {
-    let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
-    let mut deck = String::new();
-    deck.push_str("*HEADING\nDawn CAD CalculiX static structural analysis\n");
+) {
+    deck.push_str("*HEADING\n");
+    deck.push_str(heading);
+    deck.push('\n');
     if !nodes.is_empty() {
         deck.push_str("*NODE\n");
         for (id, [x, y, z]) in nodes {
@@ -822,6 +1099,72 @@ fn build_calculix_deck_from_parsed(
             deck.push('\n');
         }
     }
+}
+
+fn unit_vector(dir: [f64; 3]) -> (f64, [f64; 3]) {
+    let norm = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if norm.is_finite() && norm > 0.0 {
+        (norm, [dir[0] / norm, dir[1] / norm, dir[2] / norm])
+    } else {
+        (0.0, [0.0, 0.0, 0.0])
+    }
+}
+
+fn write_cload_block(deck: &mut String, load_nodes: &[u64], load_n: f64, unit: [f64; 3]) {
+    if load_nodes.is_empty() {
+        return;
+    }
+    let per_node = load_n / load_nodes.len() as f64;
+    deck.push_str("*CLOAD\n");
+    for node in load_nodes {
+        for (index, component) in unit.iter().enumerate() {
+            let force = per_node * component;
+            if force.abs() > 1e-15 {
+                let _ = writeln!(deck, "{node}, {}, {force:.9e}", index + 1);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_calculix_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    load_n: f64,
+    dir: [f64; 3],
+    youngs_mpa: f64,
+    poisson: f64,
+) -> String {
+    build_static_deck_from_parsed(
+        nodes,
+        element_blocks,
+        fixed_nodes,
+        load_nodes,
+        load_n,
+        dir,
+        youngs_mpa,
+        poisson,
+        "Dawn CAD CalculiX static structural analysis",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_static_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    load_n: f64,
+    dir: [f64; 3],
+    youngs_mpa: f64,
+    poisson: f64,
+    heading: &str,
+) -> String {
+    let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
+    let mut deck = String::new();
+    write_deck_header_and_mesh(&mut deck, heading, nodes, element_blocks);
     deck.push_str("*MATERIAL, NAME=DAWNMAT\n*ELASTIC\n");
     let _ = writeln!(deck, "{youngs_mpa:.6e}, {poisson:.6e}");
     deck.push_str("*SOLID SECTION, ELSET=EALL, MATERIAL=DAWNMAT\n");
@@ -831,30 +1174,203 @@ fn build_calculix_deck_from_parsed(
             let _ = writeln!(deck, "{node}, 1, 3, 0.0");
         }
     }
-    let norm = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-    let unit = if norm.is_finite() && norm > 0.0 {
-        [dir[0] / norm, dir[1] / norm, dir[2] / norm]
-    } else {
-        [0.0, 0.0, 0.0]
-    };
-    let per_node = if load_nodes.is_empty() {
-        0.0
-    } else {
-        load_n / load_nodes.len() as f64
-    };
+    let (norm, unit) = unit_vector(dir);
     deck.push_str("*STEP\n*STATIC\n");
     if !load_nodes.is_empty() && norm > 0.0 && load_n != 0.0 {
-        deck.push_str("*CLOAD\n");
-        for node in load_nodes {
-            for (index, component) in unit.iter().enumerate() {
-                let force = per_node * component;
-                if force.abs() > 1e-15 {
-                    let _ = writeln!(deck, "{node}, {}, {force:.9e}", index + 1);
-                }
-            }
-        }
+        write_cload_block(&mut deck, &load_nodes, load_n, unit);
     }
     deck.push_str("*NODE FILE\nU\n*EL FILE\nS\n*END STEP\n");
+    deck
+}
+
+/// Build a CalculiX modal (`*FREQUENCY`) deck in the mm/N/MPa unit system.
+///
+/// `density_g_cm3` is converted to tonne/mm³ for consistency with
+/// `mm`, `N`, `s` and `MPa`.
+#[must_use]
+pub fn build_calculix_modal_deck(
+    mesh_inp: &str,
+    fixed_nodes: &[u64],
+    num_modes: u32,
+    youngs_mpa: f64,
+    poisson: f64,
+    density_g_cm3: f64,
+) -> String {
+    let nodes = parse_gmsh_inp_nodes(mesh_inp);
+    let element_blocks = parse_gmsh_inp_elements(mesh_inp);
+    build_modal_deck_from_parsed(
+        &nodes,
+        &element_blocks,
+        fixed_nodes,
+        num_modes,
+        youngs_mpa,
+        poisson,
+        density_g_cm3,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_modal_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    num_modes: u32,
+    youngs_mpa: f64,
+    poisson: f64,
+    density_g_cm3: f64,
+) -> String {
+    let density_tonne_mm3 = density_g_cm3 * 1e-9;
+    let mut deck = String::new();
+    write_deck_header_and_mesh(
+        &mut deck,
+        "Dawn CAD CalculiX modal analysis",
+        nodes,
+        element_blocks,
+    );
+    deck.push_str("*MATERIAL, NAME=DAWNMAT\n*ELASTIC\n");
+    let _ = writeln!(deck, "{youngs_mpa:.6e}, {poisson:.6e}");
+    deck.push_str("*DENSITY\n");
+    let _ = writeln!(deck, "{density_tonne_mm3:.6e}");
+    deck.push_str("*SOLID SECTION, ELSET=EALL, MATERIAL=DAWNMAT\n");
+    if !fixed_nodes.is_empty() {
+        deck.push_str("*BOUNDARY\n");
+        for node in fixed_nodes {
+            let _ = writeln!(deck, "{node}, 1, 3, 0.0");
+        }
+    }
+    deck.push_str("*STEP\n*FREQUENCY\n");
+    let _ = writeln!(deck, "{num_modes}");
+    deck.push_str("*NODE FILE\nU\n*END STEP\n");
+    deck
+}
+
+/// Build a CalculiX linear buckling (`*BUCKLE`) deck in the mm/N/MPa system.
+///
+/// The reference `*CLOAD` is placed inside the `*BUCKLE` step so CalculiX
+/// scales it by the extracted buckling load factor.
+#[must_use]
+pub fn build_calculix_buckling_deck(
+    mesh_inp: &str,
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    load_n: f64,
+    dir: [f64; 3],
+    youngs_mpa: f64,
+    poisson: f64,
+) -> String {
+    let nodes = parse_gmsh_inp_nodes(mesh_inp);
+    let element_blocks = parse_gmsh_inp_elements(mesh_inp);
+    build_buckling_deck_from_parsed(
+        &nodes,
+        &element_blocks,
+        fixed_nodes,
+        load_nodes,
+        load_n,
+        dir,
+        youngs_mpa,
+        poisson,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_buckling_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    load_n: f64,
+    dir: [f64; 3],
+    youngs_mpa: f64,
+    poisson: f64,
+) -> String {
+    let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
+    let mut deck = String::new();
+    write_deck_header_and_mesh(
+        &mut deck,
+        "Dawn CAD CalculiX linear buckling analysis",
+        nodes,
+        element_blocks,
+    );
+    deck.push_str("*MATERIAL, NAME=DAWNMAT\n*ELASTIC\n");
+    let _ = writeln!(deck, "{youngs_mpa:.6e}, {poisson:.6e}");
+    deck.push_str("*SOLID SECTION, ELSET=EALL, MATERIAL=DAWNMAT\n");
+    if !fixed_nodes.is_empty() {
+        deck.push_str("*BOUNDARY\n");
+        for node in fixed_nodes {
+            let _ = writeln!(deck, "{node}, 1, 3, 0.0");
+        }
+    }
+    let (norm, unit) = unit_vector(dir);
+    deck.push_str("*STEP\n*BUCKLE\n3\n");
+    if !load_nodes.is_empty() && norm > 0.0 && load_n != 0.0 {
+        write_cload_block(&mut deck, &load_nodes, load_n, unit);
+    }
+    deck.push_str("*NODE FILE\nU\n*END STEP\n");
+    deck
+}
+
+/// Build a CalculiX steady-state heat-transfer (`*HEAT TRANSFER`) deck.
+///
+/// `heat_load_w` is converted to milliwatts (`*CFLUX` uses mW in the
+/// mm/N/s unit system, where W/(m·K) is numerically equal to mW/(mm·K)).
+#[must_use]
+pub fn build_calculix_thermal_deck(
+    mesh_inp: &str,
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    ambient_temp_c: f64,
+    heat_load_w: f64,
+    conductivity_w_mk: f64,
+) -> String {
+    let nodes = parse_gmsh_inp_nodes(mesh_inp);
+    let element_blocks = parse_gmsh_inp_elements(mesh_inp);
+    build_thermal_deck_from_parsed(
+        &nodes,
+        &element_blocks,
+        fixed_nodes,
+        load_nodes,
+        ambient_temp_c,
+        heat_load_w,
+        conductivity_w_mk,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_thermal_deck_from_parsed(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    fixed_nodes: &[u64],
+    load_nodes: &[u64],
+    ambient_temp_c: f64,
+    heat_load_w: f64,
+    conductivity_w_mk: f64,
+) -> String {
+    let load_nodes = free_load_nodes(fixed_nodes, load_nodes);
+    let mut deck = String::new();
+    write_deck_header_and_mesh(
+        &mut deck,
+        "Dawn CAD CalculiX steady-state thermal analysis",
+        nodes,
+        element_blocks,
+    );
+    deck.push_str("*MATERIAL, NAME=DAWNMAT\n*CONDUCTIVITY\n");
+    let _ = writeln!(deck, "{conductivity_w_mk:.6e}");
+    deck.push_str("*SOLID SECTION, ELSET=EALL, MATERIAL=DAWNMAT\n");
+    if !fixed_nodes.is_empty() {
+        deck.push_str("*BOUNDARY\n");
+        for node in fixed_nodes {
+            let _ = writeln!(deck, "{node}, 11, 11, {ambient_temp_c:.6e}");
+        }
+    }
+    deck.push_str("*STEP\n*HEAT TRANSFER, STEADY STATE\n");
+    if !load_nodes.is_empty() {
+        let per_node_mw = heat_load_w * 1000.0 / load_nodes.len() as f64;
+        deck.push_str("*CFLUX\n");
+        for node in &load_nodes {
+            let _ = writeln!(deck, "{node}, 11, {per_node_mw:.9e}");
+        }
+    }
+    deck.push_str("*NODE FILE\nNT\n*END STEP\n");
     deck
 }
 
@@ -916,7 +1432,7 @@ fn parse_frd_floats(text: &str) -> Vec<f64> {
     values
 }
 
-fn parse_frd_nodal_values(rest: &str) -> Option<Vec<f64>> {
+fn parse_frd_nodal_record(rest: &str) -> Option<(u64, Vec<f64>)> {
     let trimmed = rest.trim_start();
     let id_length = trimmed
         .bytes()
@@ -925,7 +1441,8 @@ fn parse_frd_nodal_values(rest: &str) -> Option<Vec<f64>> {
     if id_length == 0 {
         return None;
     }
-    Some(parse_frd_floats(&trimmed[id_length..]))
+    let id = trimmed[..id_length].parse::<u64>().ok()?;
+    Some((id, parse_frd_floats(&trimmed[id_length..])))
 }
 
 fn von_mises_mpa(sxx: f64, syy: f64, szz: f64, sxy: f64, syz: f64, szx: f64) -> f64 {
@@ -941,28 +1458,47 @@ enum FrdBlock {
     None,
     Disp,
     Stress,
+    Temp,
 }
 
-/// Parse peak displacement (mm) and peak Von Mises stress (MPa) from a real
-/// CalculiX ASCII `.frd` result file.
+/// Parse full nodal displacement, Von Mises stress and temperature maps from a
+/// real CalculiX ASCII `.frd` result file.
+///
+/// For multi-mode modal/buckling result files only the first result block of
+/// each kind is retained, which is the first eigenmode.
 ///
 /// # Errors
 ///
-/// Returns a message when the file has no nodal DISP or STRESS records.
-pub fn parse_frd_results(frd: &str) -> Result<(f64, f64), String> {
+/// Returns a message when the file has no recognised nodal result records.
+pub fn parse_frd_fields(frd: &str) -> Result<FrdFields, String> {
     let mut block = FrdBlock::None;
-    let mut max_displacement: Option<f64> = None;
-    let mut max_stress: Option<f64> = None;
+    let mut disp_locked = false;
+    let mut stress_locked = false;
+    let mut temp_locked = false;
+    let mut fields = FrdFields::default();
     for raw in frd.lines() {
         let trimmed = raw.trim_start();
         if let Some(rest) = trimmed.strip_prefix("-4") {
             if rest.is_empty() || rest.chars().next().is_some_and(char::is_whitespace) {
                 let name = rest.split_whitespace().next().unwrap_or("");
                 block = match name.to_ascii_uppercase().as_str() {
-                    "DISP" => FrdBlock::Disp,
-                    "STRESS" => FrdBlock::Stress,
+                    "DISP" if !disp_locked => FrdBlock::Disp,
+                    "STRESS" if !stress_locked => FrdBlock::Stress,
+                    "NDTEMP" if !temp_locked => FrdBlock::Temp,
                     _ => FrdBlock::None,
                 };
+                continue;
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix("-3") {
+            if rest.trim().is_empty() {
+                match block {
+                    FrdBlock::None => {}
+                    FrdBlock::Disp => disp_locked = true,
+                    FrdBlock::Stress => stress_locked = true,
+                    FrdBlock::Temp => temp_locked = true,
+                }
+                block = FrdBlock::None;
                 continue;
             }
         }
@@ -977,40 +1513,413 @@ pub fn parse_frd_results(frd: &str) -> Result<(f64, f64), String> {
             match block {
                 FrdBlock::None => {}
                 FrdBlock::Disp => {
-                    if let Some(values) = parse_frd_nodal_values(rest)
+                    if let Some((id, values)) = parse_frd_nodal_record(rest)
                         && values.len() >= 3
+                        && values[..3].iter().all(|value| value.is_finite())
                     {
-                        let [dx, dy, dz] = [values[0], values[1], values[2]];
-                        let magnitude = (dx * dx + dy * dy + dz * dz).sqrt();
-                        if magnitude.is_finite() {
-                            max_displacement = Some(
-                                max_displacement
-                                    .map_or(magnitude, |current| current.max(magnitude)),
-                            );
-                        }
+                        fields
+                            .displacements
+                            .insert(id, [values[0], values[1], values[2]]);
                     }
                 }
                 FrdBlock::Stress => {
-                    if let Some(values) = parse_frd_nodal_values(rest)
+                    if let Some((id, values)) = parse_frd_nodal_record(rest)
                         && values.len() >= 6
                     {
                         let stress = von_mises_mpa(
                             values[0], values[1], values[2], values[3], values[4], values[5],
                         );
                         if stress.is_finite() {
-                            max_stress =
-                                Some(max_stress.map_or(stress, |current| current.max(stress)));
+                            fields.stresses.insert(id, stress);
                         }
+                    }
+                }
+                FrdBlock::Temp => {
+                    if let Some((id, values)) = parse_frd_nodal_record(rest)
+                        && let Some(value) = values.first()
+                        && value.is_finite()
+                    {
+                        fields.temperatures.insert(id, *value);
                     }
                 }
             }
         }
     }
-    let displacement = max_displacement
+    if fields.displacements.is_empty()
+        && fields.stresses.is_empty()
+        && fields.temperatures.is_empty()
+    {
+        return Err("the CalculiX .frd file contains no recognised nodal result records".to_owned());
+    }
+    Ok(fields)
+}
+
+/// Parse peak displacement (mm) and peak Von Mises stress (MPa) from a real
+/// CalculiX ASCII `.frd` result file.
+///
+/// # Errors
+///
+/// Returns a message when the file has no nodal DISP or STRESS records.
+pub fn parse_frd_results(frd: &str) -> Result<(f64, f64), String> {
+    let fields = parse_frd_fields(frd)?;
+    let max_displacement = fields
+        .displacements
+        .values()
+        .map(|[dx, dy, dz]| (dx * dx + dy * dy + dz * dz).sqrt())
+        .filter(|magnitude| magnitude.is_finite())
+        .fold(None, |current: Option<f64>, magnitude| {
+            Some(current.map_or(magnitude, |value| value.max(magnitude)))
+        })
         .ok_or_else(|| "the CalculiX .frd file contains no nodal DISP records".to_owned())?;
-    let stress = max_stress
+    let max_stress = fields
+        .stresses
+        .values()
+        .copied()
+        .filter(|stress| stress.is_finite())
+        .fold(None, |current: Option<f64>, stress| {
+            Some(current.map_or(stress, |value| value.max(stress)))
+        })
         .ok_or_else(|| "the CalculiX .frd file contains no nodal STRESS records".to_owned())?;
-    Ok((displacement, stress))
+    Ok((max_displacement, max_stress))
+}
+
+fn parse_fortran_f64(text: &str) -> Option<f64> {
+    let normalized = text.replace(['D', 'd'], "E");
+    normalized.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+fn compact_upper(line: &str) -> String {
+    line.chars()
+        .filter(|character| !character.is_whitespace())
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// Parse the eigenmode frequencies from a CalculiX `.dat` file.
+///
+/// Column 4 (`CYCLES/TIME`) is the frequency in Hz.
+#[must_use]
+pub fn parse_modal_dat(dat: &str) -> Vec<ModalModeRecord> {
+    let mut modes = Vec::new();
+    let mut in_section = false;
+    let mut started = false;
+    for raw in dat.lines() {
+        if !in_section {
+            if compact_upper(raw) == "EIGENVALUEOUTPUT" {
+                in_section = true;
+            }
+            continue;
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            if started {
+                break;
+            }
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let parsed = if tokens.len() >= 4 {
+            tokens[0]
+                .parse::<u32>()
+                .ok()
+                .zip(parse_fortran_f64(tokens[3]))
+        } else {
+            None
+        };
+        if let Some((mode, frequency_hz)) = parsed {
+            if frequency_hz.is_finite() {
+                if modes
+                    .iter()
+                    .all(|record: &ModalModeRecord| record.mode != mode)
+                {
+                    modes.push(ModalModeRecord { mode, frequency_hz });
+                }
+            }
+            started = true;
+        } else if started {
+            break;
+        }
+    }
+    modes
+}
+
+/// Parse every buckling load factor from a CalculiX `.dat` file.
+#[must_use]
+pub fn parse_buckling_dat(dat: &str) -> Vec<f64> {
+    let mut factors = Vec::new();
+    let mut in_section = false;
+    let mut started = false;
+    for raw in dat.lines() {
+        if !in_section {
+            if compact_upper(raw) == "BUCKLINGFACTOROUTPUT" {
+                in_section = true;
+            }
+            continue;
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            if started {
+                break;
+            }
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let parsed = if tokens.len() >= 2 {
+            tokens[0]
+                .parse::<u32>()
+                .ok()
+                .zip(parse_fortran_f64(tokens[1]))
+        } else {
+            None
+        };
+        if let Some((_, factor)) = parsed {
+            if factor.is_finite() {
+                factors.push(factor);
+            }
+            started = true;
+        } else if started {
+            break;
+        }
+    }
+    factors
+}
+
+/// Evaluate modified Goodman / Basquin high-cycle fatigue from the peak Von
+/// Mises stress returned by the CalculiX static base solve.
+#[must_use]
+pub fn fatigue_assessment(
+    sigma_max_mpa: f64,
+    uts_mpa: f64,
+    stress_ratio_r: f64,
+    is_alu_or_polymer: bool,
+) -> FatigueAssessment {
+    let ratio = stress_ratio_r.clamp(-1.0, 0.9);
+    let sigma_max = sigma_max_mpa.max(0.0);
+    let sigma_min = ratio * sigma_max;
+    let sigma_amplitude = (sigma_max - sigma_min) / 2.0;
+    let sigma_mean = (sigma_max + sigma_min) / 2.0;
+    let positive_mean = sigma_mean.max(0.0);
+    let unmodified_limit = if is_alu_or_polymer {
+        0.35 * uts_mpa
+    } else {
+        (0.5 * uts_mpa).min(700.0)
+    };
+    let endurance_limit = 0.78 * unmodified_limit;
+    let goodman_denominator = sigma_amplitude / endurance_limit + positive_mean / uts_mpa;
+    let fatigue_safety_factor = if goodman_denominator > 0.0 {
+        1.0 / goodman_denominator
+    } else {
+        f64::INFINITY
+    };
+    let (infinite_life, equivalent_reversed, estimated_cycles) = if positive_mean >= uts_mpa {
+        (false, f64::INFINITY, Some(1u64))
+    } else {
+        let reversed = sigma_amplitude / (1.0 - positive_mean / uts_mpa);
+        if reversed <= endurance_limit {
+            (true, reversed, None)
+        } else {
+            let ratio_uts = 0.9 * uts_mpa / endurance_limit;
+            let b = -(1.0 / 3.0) * ratio_uts.log10();
+            let a = (0.9 * uts_mpa).powi(2) / endurance_limit;
+            let raw_cycles = if reversed > 0.0 && b < 0.0 {
+                (reversed / a).powf(1.0 / b)
+            } else {
+                1.0
+            };
+            let cycles = if raw_cycles.is_finite() {
+                raw_cycles.clamp(1.0, 10_000_000.0).round() as u64
+            } else {
+                1
+            };
+            (false, reversed, Some(cycles.clamp(1, 10_000_000)))
+        }
+    };
+    FatigueAssessment {
+        sigma_max_mpa: sigma_max,
+        sigma_min_mpa: sigma_min,
+        sigma_amplitude_mpa: sigma_amplitude,
+        sigma_mean_mpa: sigma_mean,
+        equivalent_reversed_mpa: equivalent_reversed,
+        endurance_limit_mpa: endurance_limit,
+        fatigue_safety_factor,
+        estimated_cycles,
+        infinite_life,
+    }
+}
+
+/// Extract the exterior tetrahedral boundary of the solved solid and build a
+/// compact scalar contour field for 3D visualisation.
+///
+/// # Errors
+///
+/// Returns a message when no exterior tetrahedral surface exists or when the
+/// surface exceeds the 30,000-triangle payload budget.
+pub fn extract_surface_field(
+    nodes: &[(u64, [f64; 3])],
+    element_blocks: &[GmshElementBlock],
+    scalar: &HashMap<u64, f64>,
+    displacements: Option<&HashMap<u64, [f64; 3]>>,
+    field_name: &str,
+    unit: &str,
+) -> Result<AnalysisSurfaceField, String> {
+    struct FaceEntry {
+        triangle: [u64; 3],
+        count: u32,
+    }
+    let node_map: HashMap<u64, [f64; 3]> = nodes.iter().copied().collect();
+    let mut entries: Vec<FaceEntry> = Vec::new();
+    let mut face_lookup: HashMap<[u64; 3], usize> = HashMap::new();
+    for block in element_blocks {
+        if block.element_type != "C3D4" && block.element_type != "C3D10" {
+            continue;
+        }
+        for (_, connectivity) in &block.elements {
+            if connectivity.len() < 4 {
+                continue;
+            }
+            let n = [
+                connectivity[0],
+                connectivity[1],
+                connectivity[2],
+                connectivity[3],
+            ];
+            if n.iter().any(|id| !node_map.contains_key(id)) {
+                continue;
+            }
+            let face_definitions = [
+                ([n[0], n[2], n[1]], n[3]),
+                ([n[0], n[1], n[3]], n[2]),
+                ([n[1], n[2], n[3]], n[0]),
+                ([n[2], n[0], n[3]], n[1]),
+            ];
+            for (triangle, opposite_id) in face_definitions {
+                let face_points = [
+                    node_map[&triangle[0]],
+                    node_map[&triangle[1]],
+                    node_map[&triangle[2]],
+                ];
+                let opposite_point = node_map[&opposite_id];
+                let edge1 = [
+                    face_points[1][0] - face_points[0][0],
+                    face_points[1][1] - face_points[0][1],
+                    face_points[1][2] - face_points[0][2],
+                ];
+                let edge2 = [
+                    face_points[2][0] - face_points[0][0],
+                    face_points[2][1] - face_points[0][1],
+                    face_points[2][2] - face_points[0][2],
+                ];
+                let normal = [
+                    edge1[1] * edge2[2] - edge1[2] * edge2[1],
+                    edge1[2] * edge2[0] - edge1[0] * edge2[2],
+                    edge1[0] * edge2[1] - edge1[1] * edge2[0],
+                ];
+                let to_opposite = [
+                    opposite_point[0] - face_points[0][0],
+                    opposite_point[1] - face_points[0][1],
+                    opposite_point[2] - face_points[0][2],
+                ];
+                let dot = normal[0] * to_opposite[0]
+                    + normal[1] * to_opposite[1]
+                    + normal[2] * to_opposite[2];
+                // Outward normal must point away from the opposite vertex.
+                let oriented = if dot > 0.0 {
+                    [triangle[0], triangle[2], triangle[1]]
+                } else {
+                    triangle
+                };
+                let mut key = triangle;
+                key.sort_unstable();
+                if let Some(&index) = face_lookup.get(&key) {
+                    entries[index].count += 1;
+                } else {
+                    face_lookup.insert(key, entries.len());
+                    entries.push(FaceEntry {
+                        triangle: oriented,
+                        count: 1,
+                    });
+                }
+            }
+        }
+    }
+    let exterior: Vec<[u64; 3]> = entries
+        .into_iter()
+        .filter(|entry| entry.count == 1)
+        .map(|entry| entry.triangle)
+        .collect();
+    if exterior.is_empty() {
+        return Err("the tet mesh has no exterior triangular surface".to_owned());
+    }
+    if exterior.len() > MAX_SURFACE_TRIANGLES {
+        return Err(format!(
+            "exterior surface has {} triangles, above the {MAX_SURFACE_TRIANGLES}-triangle visualisation cap",
+            exterior.len()
+        ));
+    }
+    let mut node_index: HashMap<u64, u32> = HashMap::new();
+    let mut positions: Vec<f32> = Vec::new();
+    let mut values: Vec<f32> = Vec::new();
+    let mut indices: Vec<u32> = Vec::with_capacity(exterior.len() * 3);
+    let mut surface_displacements = displacements.map(|_| Vec::new());
+    let mut min_value = f64::INFINITY;
+    let mut max_value = f64::NEG_INFINITY;
+    let mut peak_node: Option<u64> = None;
+    for triangle in exterior {
+        for node in triangle {
+            let index = if let Some(&existing) = node_index.get(&node) {
+                existing
+            } else {
+                let next = u32::try_from(positions.len() / 3)
+                    .map_err(|_| "surface vertex count exceeds u32 capacity".to_owned())?;
+                let point = node_map.get(&node).copied().unwrap_or([0.0; 3]);
+                positions.extend_from_slice(&[
+                    point[0] as f32,
+                    point[1] as f32,
+                    point[2] as f32,
+                ]);
+                let value = scalar.get(&node).copied().unwrap_or(0.0);
+                values.push(value as f32);
+                if value < min_value {
+                    min_value = value;
+                }
+                if value > max_value {
+                    max_value = value;
+                    peak_node = Some(node);
+                }
+                if let (Some(target), Some(displacement_map)) =
+                    (surface_displacements.as_mut(), displacements)
+                {
+                    let displacement = displacement_map.get(&node).copied().unwrap_or([0.0; 3]);
+                    target.extend_from_slice(&[
+                        displacement[0] as f32,
+                        displacement[1] as f32,
+                        displacement[2] as f32,
+                    ]);
+                }
+                node_index.insert(node, next);
+                next
+            };
+            indices.push(index);
+        }
+    }
+    if !min_value.is_finite() || !max_value.is_finite() {
+        min_value = 0.0;
+        max_value = 0.0;
+    }
+    let peak_location_mm = peak_node
+        .and_then(|node| node_map.get(&node).copied())
+        .unwrap_or([0.0; 3]);
+    Ok(AnalysisSurfaceField {
+        field_name: field_name.to_owned(),
+        unit: unit.to_owned(),
+        min_value,
+        max_value,
+        peak_location_mm,
+        positions,
+        indices,
+        values,
+        displacements: surface_displacements,
+    })
 }
 
 fn face_tolerance(nodes: &[(u64, [f64; 3])]) -> f64 {
@@ -1060,6 +1969,7 @@ fn unsolved_result(
         solver: ANALYSIS_SOLVER_ID.to_owned(),
         solver_version,
         design_id: request.design_id.clone(),
+        analysis_type: request.analysis_type.trim().to_owned(),
         material: material_name.to_owned(),
         status: status.to_owned(),
         passed: false,
@@ -1074,6 +1984,24 @@ fn unsolved_result(
         summary,
         warnings,
         revision_prompt: None,
+        stages: Vec::new(),
+        solver_log_excerpt: None,
+        peak_location_mm: None,
+        fixed_node_count: None,
+        load_node_count: None,
+        field: None,
+        modes: None,
+        natural_frequency_hz: None,
+        buckling_load_factor: None,
+        critical_load_n: None,
+        min_temp_c: None,
+        max_temp_c: None,
+        delta_t_c: None,
+        max_temp_limit_c: None,
+        fatigue_safety_factor: None,
+        endurance_limit_mpa: None,
+        estimated_cycles: None,
+        infinite_life: None,
     }
 }
 
@@ -1083,7 +2011,7 @@ fn unavailable_result(
     elapsed: u64,
 ) -> AnalysisRunResult {
     let reason = SOLVER_UNAVAILABLE_REASON.to_owned();
-    unsolved_result(
+    let mut result = unsolved_result(
         request,
         material_name,
         None,
@@ -1091,7 +2019,21 @@ fn unavailable_result(
         reason.clone(),
         vec![reason],
         elapsed,
-    )
+    );
+    let now = Instant::now();
+    result.stages = STAGE_DEFINITIONS
+        .iter()
+        .map(|(id, label)| {
+            stage_trace(
+                id,
+                label,
+                "skipped",
+                now,
+                "local gmsh and ccx executables are unavailable".to_owned(),
+            )
+        })
+        .collect();
+    result
 }
 
 fn error_result(
@@ -1111,6 +2053,496 @@ fn error_result(
         vec![clean],
         elapsed,
     )
+}
+
+fn stage_trace(
+    id: &str,
+    label: &str,
+    status: &str,
+    started: Instant,
+    detail: String,
+) -> AnalysisStageTrace {
+    AnalysisStageTrace {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        status: status.to_owned(),
+        elapsed_ms: elapsed_ms(started),
+        detail: truncate_message(&detail, 280),
+    }
+}
+
+fn failed_result(
+    request: &AnalysisRunRequest,
+    material_name: &str,
+    version: Option<String>,
+    elapsed: u64,
+    message: &str,
+    stages: Vec<AnalysisStageTrace>,
+    gmsh_log: &str,
+    ccx_log: &str,
+) -> AnalysisRunResult {
+    let mut result = error_result(request, material_name, version, elapsed, message);
+    result.stages = stages;
+    result.solver_log_excerpt = build_solver_log_excerpt(gmsh_log, ccx_log);
+    result
+}
+
+/// Collect the informative Gmsh and CalculiX solver log lines into a compact
+/// excerpt capped at roughly 2,000 characters.
+#[must_use]
+pub fn build_solver_log_excerpt(gmsh_log: &str, ccx_log: &str) -> Option<String> {
+    const KEYWORDS: [&str; 25] = [
+        "nodes",
+        "elements",
+        "3d meshing",
+        "tetrahedrizing",
+        "done meshing order",
+        "volume",
+        "connected component",
+        "calculix",
+        "step",
+        "increment",
+        "eigenvalue",
+        "buckling",
+        "frequency",
+        "factoring",
+        "solving",
+        "total time",
+        "job finished",
+        "heat transfer",
+        "temperature",
+        "number of",
+        "warning",
+        "error",
+        "spooles",
+        "convergence",
+        "iterations",
+    ];
+    let mut kept: Vec<String> = Vec::new();
+    for raw in gmsh_log.lines().chain(ccx_log.lines()) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains("%]") {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if KEYWORDS.iter().any(|keyword| lower.contains(keyword)) {
+            let clipped: String = trimmed.chars().take(220).collect();
+            if kept.last() != Some(&clipped) {
+                kept.push(clipped);
+            }
+        }
+        if kept.len() >= 80 {
+            break;
+        }
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    let joined = kept.join("\n");
+    if joined.chars().count() > SOLVER_LOG_LIMIT {
+        let truncated: String = joined
+            .chars()
+            .take(SOLVER_LOG_LIMIT.saturating_sub(3))
+            .collect();
+        Some(format!("{truncated}..."))
+    } else {
+        Some(joined)
+    }
+}
+
+fn peak_node_position(
+    nodes: &[(u64, [f64; 3])],
+    scalar: &HashMap<u64, f64>,
+) -> Option<[f64; 3]> {
+    let mut best_value = f64::NEG_INFINITY;
+    let mut best_position = None;
+    for (id, position) in nodes {
+        if let Some(&value) = scalar.get(id)
+            && value.is_finite()
+            && value > best_value
+        {
+            best_value = value;
+            best_position = Some(*position);
+        }
+    }
+    best_position
+}
+
+fn displacement_magnitudes(displacements: &HashMap<u64, [f64; 3]>) -> HashMap<u64, f64> {
+    displacements
+        .iter()
+        .map(|(id, [dx, dy, dz])| (*id, (dx * dx + dy * dy + dz * dz).sqrt()))
+        .filter(|(_, magnitude)| magnitude.is_finite())
+        .collect()
+}
+
+fn max_map_value(map: &HashMap<u64, f64>) -> Option<f64> {
+    map.values()
+        .copied()
+        .filter(|value| value.is_finite())
+        .fold(None, |current: Option<f64>, value| {
+            Some(current.map_or(value, |best| best.max(value)))
+        })
+}
+
+fn base_mode_result(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    AnalysisRunResult {
+        solver: ANALYSIS_SOLVER_ID.to_owned(),
+        solver_version: version,
+        design_id: validated.design_id.clone(),
+        analysis_type: validated.analysis_type.clone(),
+        material: material_name,
+        status: "error".to_owned(),
+        passed: false,
+        target_safety_factor: validated.target_safety_factor,
+        max_von_mises_mpa: None,
+        max_displacement_mm: None,
+        safety_factor: None,
+        yield_strength_mpa: Some(validated.material.yield_mpa),
+        node_count: Some(node_count as u64),
+        element_count: Some(element_count),
+        elapsed_ms: elapsed,
+        summary: String::new(),
+        warnings: Vec::new(),
+        revision_prompt: None,
+        stages: Vec::new(),
+        solver_log_excerpt: None,
+        peak_location_mm: None,
+        fixed_node_count: None,
+        load_node_count: None,
+        field: None,
+        modes: None,
+        natural_frequency_hz: None,
+        buckling_load_factor: None,
+        critical_load_n: None,
+        min_temp_c: None,
+        max_temp_c: None,
+        delta_t_c: None,
+        max_temp_limit_c: None,
+        fatigue_safety_factor: None,
+        endurance_limit_mpa: None,
+        estimated_cycles: None,
+        infinite_life: None,
+    }
+}
+
+fn zero_stress_error(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    max_displacement: f64,
+    max_von_mises: f64,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    let diagnostic = format!(
+        "CalculiX returned zero or non-finite peak stress ({max_von_mises} MPa) under a positive load of {} N, indicating a disconnected mesh or over-constrained load boundary",
+        validated.load_n
+    );
+    let mut result = base_mode_result(
+        validated,
+        material_name,
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.status = "error".to_owned();
+    result.max_von_mises_mpa = Some(max_von_mises);
+    result.max_displacement_mm = Some(max_displacement);
+    result.summary = format!(
+        "CalculiX static FEA did not produce a usable stress result: {diagnostic}."
+    );
+    result.warnings.push(diagnostic);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fatigue_result_from_measurements(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    max_displacement: f64,
+    max_von_mises: f64,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    if validated.load_n > 0.0 && (!max_von_mises.is_finite() || max_von_mises <= 0.0) {
+        return zero_stress_error(
+            validated,
+            material_name,
+            version,
+            node_count,
+            element_count,
+            max_displacement,
+            max_von_mises,
+            elapsed,
+        );
+    }
+    let assessment = fatigue_assessment(
+        max_von_mises,
+        validated.material.uts_mpa,
+        validated.stress_ratio_r,
+        is_aluminium_or_polymer(&validated.material.name),
+    );
+    let cycles_ok = assessment
+        .estimated_cycles
+        .is_some_and(|cycles| cycles >= validated.target_cycles);
+    let passed = assessment.infinite_life
+        || (cycles_ok && assessment.fatigue_safety_factor >= validated.target_safety_factor);
+    let status = if passed { "pass" } else { "fail" };
+    let mut result = base_mode_result(
+        validated,
+        material_name.clone(),
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.status = status.to_owned();
+    result.passed = passed;
+    result.max_von_mises_mpa = Some(max_von_mises);
+    result.max_displacement_mm = Some(max_displacement);
+    result.safety_factor = Some(assessment.fatigue_safety_factor);
+    result.fatigue_safety_factor = Some(assessment.fatigue_safety_factor);
+    result.endurance_limit_mpa = Some(assessment.endurance_limit_mpa);
+    result.estimated_cycles = assessment.estimated_cycles;
+    result.infinite_life = Some(assessment.infinite_life);
+    let life_text = if assessment.infinite_life {
+        "infinite life".to_owned()
+    } else {
+        format!(
+            "estimated {} cycles vs target {} cycles",
+            assessment
+                .estimated_cycles
+                .map_or_else(|| "n/a".to_owned(), |cycles| cycles.to_string()),
+            validated.target_cycles
+        )
+    };
+    result.summary = format!(
+        "CalculiX high-cycle fatigue on {} ({} nodes, {} elements): peak Von Mises {:.2} MPa at R={:.2}, alternating {:.2} MPa, mean {:.2} MPa, Goodman fatigue SF {:.2}, endurance limit {:.2} MPa, {} ({status}).",
+        material_name,
+        node_count,
+        element_count,
+        max_von_mises,
+        validated.stress_ratio_r,
+        assessment.sigma_amplitude_mpa,
+        assessment.sigma_mean_mpa,
+        assessment.fatigue_safety_factor,
+        assessment.endurance_limit_mpa,
+        life_text
+    );
+    if !passed {
+        result.revision_prompt = Some(format!(
+            "CalculiX fatigue assessment reported peak Von Mises {:.1} MPa (R={:.2}, Goodman SF {:.2}, {}) below target SF {:.2} and {} cycles. Reduce local stress concentration or choose a higher-strength material.",
+            max_von_mises,
+            validated.stress_ratio_r,
+            assessment.fatigue_safety_factor,
+            life_text,
+            validated.target_safety_factor,
+            validated.target_cycles
+        ));
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn modal_result_from_measurements(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    modes: Vec<ModalModeRecord>,
+    max_displacement: f64,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    let first_frequency = modes.first().map_or(0.0, |mode| mode.frequency_hz);
+    let passed = match validated.operating_freq_hz {
+        Some(operating) => first_frequency > 1.25 * operating,
+        None => !modes.is_empty() && first_frequency > 0.0,
+    };
+    let status = if passed { "pass" } else { "fail" };
+    let mut result = base_mode_result(
+        validated,
+        material_name.clone(),
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.status = status.to_owned();
+    result.passed = passed;
+    result.max_displacement_mm = Some(max_displacement);
+    result.natural_frequency_hz = Some(first_frequency);
+    let mode_text = modes
+        .iter()
+        .take(6)
+        .map(|mode| format!("mode {} {:.2} Hz", mode.mode, mode.frequency_hz))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let resonance_text = match validated.operating_freq_hz {
+        Some(operating) => format!(
+            "; operating frequency {:.2} Hz requires mode 1 > {:.2} Hz (25% margin)",
+            operating,
+            1.25 * operating
+        ),
+        None => String::new(),
+    };
+    result.summary = format!(
+        "CalculiX modal FEA on {} ({} nodes, {} elements): natural frequency {:.2} Hz ({} modes: {}){} ({status}).",
+        material_name, node_count, element_count, first_frequency, modes.len(), mode_text, resonance_text
+    );
+    if !passed && let Some(operating) = validated.operating_freq_hz {
+        result.revision_prompt = Some(format!(
+            "CalculiX modal FEA reported first natural frequency {:.2} Hz, below the {:.2} Hz required to keep a 25% margin above the {:.2} Hz operating frequency. Increase stiffness or reduce mass near the peak mode-shape amplitude.",
+            first_frequency,
+            1.25 * operating,
+            operating
+        ));
+    }
+    result.modes = Some(modes);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn buckling_result_from_measurements(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    factors: &[f64],
+    max_displacement: f64,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    let mut result = base_mode_result(
+        validated,
+        material_name.clone(),
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.max_displacement_mm = Some(max_displacement);
+    let lowest_positive = factors
+        .iter()
+        .copied()
+        .filter(|factor| factor.is_finite() && *factor > 0.0)
+        .reduce(f64::min);
+    if let Some(factor) = lowest_positive {
+        let critical_load_n = factor * validated.load_n;
+        let passed = factor >= validated.target_safety_factor;
+        let status = if passed { "pass" } else { "fail" };
+        result.status = status.to_owned();
+        result.passed = passed;
+        result.buckling_load_factor = Some(factor);
+        result.critical_load_n = Some(critical_load_n);
+        result.safety_factor = Some(factor);
+        result.summary = format!(
+            "CalculiX linear buckling on {} ({} nodes, {} elements): lowest positive buckling load factor {:.3}, critical load {:.2} N under {:.0} N reference load, vs target factor {:.2} ({status}).",
+            material_name,
+            node_count,
+            element_count,
+            factor,
+            critical_load_n,
+            validated.load_n,
+            validated.target_safety_factor
+        );
+        if !passed {
+            result.revision_prompt = Some(format!(
+                "CalculiX buckling FEA reported buckling load factor {:.3} (critical load {:.0} N at {:.0} N applied, below target factor {:.2}). Increase bending stiffness or add lateral bracing to raise the first buckling mode.",
+                factor,
+                critical_load_n,
+                validated.load_n,
+                validated.target_safety_factor
+            ));
+        }
+    } else {
+        result.status = "fail".to_owned();
+        result.passed = false;
+        let warning = "all CalculiX buckling load factors are negative; the applied load puts the structure in tension and no buckling mode occurs in the load direction".to_owned();
+        result.warnings.push(warning.clone());
+        result.summary = format!(
+            "CalculiX linear buckling on {} ({} nodes, {} elements) produced no positive buckling load factor: {warning}.",
+            material_name, node_count, element_count
+        );
+    }
+    result
+}
+
+fn thermal_result_from_measurements(
+    validated: &ValidatedAnalysisRequest,
+    material_name: String,
+    version: Option<String>,
+    node_count: usize,
+    element_count: u64,
+    temperatures: &HashMap<u64, f64>,
+    elapsed: u64,
+) -> AnalysisRunResult {
+    let min_temp = temperatures
+        .values()
+        .copied()
+        .filter(|value| value.is_finite())
+        .reduce(f64::min)
+        .unwrap_or(validated.ambient_temp_c);
+    let max_temp = temperatures
+        .values()
+        .copied()
+        .filter(|value| value.is_finite())
+        .reduce(f64::max)
+        .unwrap_or(validated.ambient_temp_c);
+    let delta_t = max_temp - min_temp;
+    let limit = validated
+        .max_temp_c
+        .unwrap_or(validated.material.max_service_temp_c);
+    let passed = max_temp <= limit;
+    let status = if passed { "pass" } else { "fail" };
+    let mut result = base_mode_result(
+        validated,
+        material_name.clone(),
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.status = status.to_owned();
+    result.passed = passed;
+    result.min_temp_c = Some(min_temp);
+    result.max_temp_c = Some(max_temp);
+    result.delta_t_c = Some(delta_t);
+    result.max_temp_limit_c = Some(limit);
+    result.summary = format!(
+        "CalculiX steady-state thermal FEA on {} ({} nodes, {} elements): temperature {:.2} to {:.2} °C, rise {:.2} °C from {:.2} °C ambient under {:.2} W, limit {:.2} °C ({status}).",
+        material_name,
+        node_count,
+        element_count,
+        min_temp,
+        max_temp,
+        delta_t,
+        validated.ambient_temp_c,
+        validated.heat_load_w,
+        limit
+    );
+    if !passed {
+        result.revision_prompt = Some(format!(
+            "CalculiX thermal FEA reported peak temperature {:.1} °C above the {:.1} °C limit at {:.1} W on the {} face. Increase conduction cross-section, shorten the heat path or add cooling.",
+            max_temp,
+            limit,
+            validated.heat_load_w,
+            validated.load_face
+        ));
+    }
+    result
 }
 
 async fn run_stage(command: &mut AsyncCommand) -> Result<Output, String> {
@@ -1164,44 +2596,78 @@ async fn run_calculix_analysis_inner(
             );
         }
     };
+    let analysis_type = validated.analysis_type.clone();
     let material_name = validated.material.name.clone();
     let Some(solvers) = solvers else {
         return unavailable_result(request, &material_name, elapsed_ms(started));
     };
     let version = solver_version_string(&solvers).await;
-
-    let directory = match tempfile::tempdir() {
-        Ok(directory) => directory,
-        Err(error) => {
-            return error_result(
+    let mut stages: Vec<AnalysisStageTrace> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut gmsh_log = String::new();
+    let mut ccx_log = String::new();
+    macro_rules! fail_stage {
+        ($id:expr, $label:expr, $stage_start:expr, $message:expr) => {{
+            let detail = $message;
+            stages.push(stage_trace(
+                $id,
+                $label,
+                "failed",
+                $stage_start,
+                truncate_message(&detail, 300),
+            ));
+            return failed_result(
                 request,
                 &material_name,
-                version,
+                version.clone(),
                 elapsed_ms(started),
-                &format!("could not create a temporary analysis directory: {error}"),
+                &detail,
+                std::mem::take(&mut stages),
+                &gmsh_log,
+                &ccx_log,
             );
-        }
+        }};
+    }
+
+    let step_started = Instant::now();
+    let directory = match tempfile::tempdir() {
+        Ok(directory) => directory,
+        Err(error) => fail_stage!(
+            "step_load",
+            "Load STEP artifact",
+            step_started,
+            format!("could not create a temporary analysis directory: {error}")
+        ),
     };
     if let Err(error) = std::fs::write(directory.path().join("model.step"), step_bytes) {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!("could not write the STEP model: {error}"),
+        fail_stage!(
+            "step_load",
+            "Load STEP artifact",
+            step_started,
+            format!("could not write the STEP model: {error}")
         );
     }
     let geo_script = build_gmsh_geo_script("model.step");
     if let Err(error) = std::fs::write(directory.path().join("mesh.geo"), geo_script) {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!("could not write the Gmsh geometry wrapper: {error}"),
+        fail_stage!(
+            "step_load",
+            "Load STEP artifact",
+            step_started,
+            format!("could not write the Gmsh geometry wrapper: {error}")
         );
     }
+    stages.push(stage_trace(
+        "step_load",
+        "Load STEP artifact",
+        "done",
+        step_started,
+        format!(
+            "Loaded {} byte STEP artifact and wrote the Gmsh OpenCASCADE wrapper",
+            step_bytes.len()
+        ),
+    ));
 
+    let gmsh_started = Instant::now();
     let mut gmsh = AsyncCommand::new(&solvers.gmsh);
     gmsh.current_dir(directory.path())
         .arg("mesh.geo")
@@ -1225,42 +2691,34 @@ async fn run_calculix_analysis_inner(
     }
     let gmsh_output = match run_stage(&mut gmsh).await {
         Ok(output) => output,
-        Err(error) => {
-            return error_result(
-                request,
-                &material_name,
-                version,
-                elapsed_ms(started),
-                &format!("gmsh {error}"),
-            );
-        }
+        Err(error) => fail_stage!(
+            "gmsh_mesh",
+            "Gmsh tetrahedral mesh",
+            gmsh_started,
+            format!("gmsh {error}")
+        ),
     };
-    if !gmsh_output.status.success() {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &process_failure("gmsh", &gmsh_output),
-        );
-    }
-
-    let gmsh_log = format!(
+    gmsh_log = format!(
         "{}\n{}",
         String::from_utf8_lossy(&gmsh_output.stdout),
         String::from_utf8_lossy(&gmsh_output.stderr)
     );
+    if !gmsh_output.status.success() {
+        fail_stage!(
+            "gmsh_mesh",
+            "Gmsh tetrahedral mesh",
+            gmsh_started,
+            process_failure("gmsh", &gmsh_output)
+        );
+    }
     let mesh_inp = match std::fs::read_to_string(directory.path().join("mesh.inp")) {
         Ok(mesh) => mesh,
-        Err(error) => {
-            return error_result(
-                request,
-                &material_name,
-                version,
-                elapsed_ms(started),
-                &format!("gmsh did not produce mesh.inp: {error}"),
-            );
-        }
+        Err(error) => fail_stage!(
+            "gmsh_mesh",
+            "Gmsh tetrahedral mesh",
+            gmsh_started,
+            format!("gmsh did not produce mesh.inp: {error}")
+        ),
     };
     let nodes = parse_gmsh_inp_nodes(&mesh_inp);
     let element_blocks = parse_gmsh_inp_elements(&mesh_inp);
@@ -1269,86 +2727,126 @@ async fn run_calculix_analysis_inner(
         .map(|block| block.elements.len() as u64)
         .sum();
     if nodes.is_empty() || element_count == 0 {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!(
+        fail_stage!(
+            "gmsh_mesh",
+            "Gmsh tetrahedral mesh",
+            gmsh_started,
+            format!(
                 "gmsh produced no tetrahedral mesh (nodes={}, elements={element_count})",
                 nodes.len()
-            ),
+            )
         );
     }
-    let tolerance = face_tolerance(&nodes);
-    let fixed_nodes = select_face_nodes(&nodes, &validated.fixed_face, tolerance);
-    let load_nodes = select_face_nodes(&nodes, &validated.load_face, tolerance);
-    if fixed_nodes.is_empty() || load_nodes.is_empty() {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!(
-                "could not select boundary nodes on fixed face '{}' ({}) or load face '{}' ({})",
-                validated.fixed_face,
-                fixed_nodes.len(),
-                validated.load_face,
-                load_nodes.len()
-            ),
-        );
-    }
-    let mut load_nodes = free_load_nodes(&fixed_nodes, &load_nodes);
-    if load_nodes.is_empty() {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!(
-                "all nodes on load face '{}' are constrained by fixed_face '{}'; no free loaded nodes remain to apply the load",
-                validated.load_face, validated.fixed_face
-            ),
-        );
-    }
-    let mut warnings = Vec::new();
     if gmsh_volume_count(&gmsh_log).is_some_and(|count| count > 1) {
         warnings.push(
             "Multi-part assembly solved with bonded conformal contact at touching faces."
                 .to_owned(),
         );
     }
-    let component_count =
-        match verify_load_path_connected(&element_blocks, &fixed_nodes, &load_nodes) {
-            Ok(count) => count,
-            Err(detail) => {
-                return error_result(
-                    request,
-                    &material_name,
-                    version,
-                    elapsed_ms(started),
-                    &detail,
-                );
-            }
-        };
+    stages.push(stage_trace(
+        "gmsh_mesh",
+        "Gmsh tetrahedral mesh",
+        "done",
+        gmsh_started,
+        format!("Meshed {} nodes and {element_count} 3D solid elements", nodes.len()),
+    ));
+
+    let boundary_started = Instant::now();
+    let modal = analysis_type == "modal";
+    let tolerance = face_tolerance(&nodes);
+    let fixed_nodes = select_face_nodes(&nodes, &validated.fixed_face, tolerance);
+    if fixed_nodes.is_empty() {
+        fail_stage!(
+            "boundary_setup",
+            "Boundary condition setup",
+            boundary_started,
+            format!(
+                "could not select boundary nodes on fixed face '{}' (0 nodes)",
+                validated.fixed_face
+            )
+        );
+    }
+    let selected_load_nodes = if modal {
+        Vec::new()
+    } else {
+        let selected = select_face_nodes(&nodes, &validated.load_face, tolerance);
+        if selected.is_empty() {
+            fail_stage!(
+                "boundary_setup",
+                "Boundary condition setup",
+                boundary_started,
+                format!(
+                    "could not select boundary nodes on fixed face '{}' ({} nodes) or load face '{}' (0 nodes)",
+                    validated.fixed_face,
+                    fixed_nodes.len(),
+                    validated.load_face
+                )
+            );
+        }
+        selected
+    };
+    let mut load_nodes = if modal {
+        Vec::new()
+    } else {
+        let free = free_load_nodes(&fixed_nodes, &selected_load_nodes);
+        if free.is_empty() {
+            fail_stage!(
+                "boundary_setup",
+                "Boundary condition setup",
+                boundary_started,
+                format!(
+                    "all nodes on load face '{}' are constrained by fixed_face '{}'; no free loaded nodes remain to apply the load",
+                    validated.load_face, validated.fixed_face
+                )
+            );
+        }
+        free
+    };
+    let component_count;
+    let reachable;
+    if modal {
+        let adjacency = element_node_adjacency(&element_blocks);
+        component_count = connected_component_count(&adjacency);
+        reachable = reachable_from_seeds(&fixed_nodes, &adjacency);
+        if reachable.is_empty() {
+            fail_stage!(
+                "boundary_setup",
+                "Boundary condition setup",
+                boundary_started,
+                format!(
+                    "fixed face '{}' nodes are not part of any 3D solid element",
+                    validated.fixed_face
+                )
+            );
+        }
+    } else {
+        component_count =
+            match verify_load_path_connected(&element_blocks, &fixed_nodes, &load_nodes) {
+                Ok(count) => count,
+                Err(detail) => fail_stage!(
+                    "boundary_setup",
+                    "Boundary condition setup",
+                    boundary_started,
+                    detail
+                ),
+            };
+        reachable = reachable_nodes_from_fixed(&element_blocks, &fixed_nodes);
+        load_nodes.retain(|node| reachable.contains(node));
+        if load_nodes.is_empty() {
+            fail_stage!(
+                "boundary_setup",
+                "Boundary condition setup",
+                boundary_started,
+                "the loaded face is not structurally connected to the fixed face; ensure mating parts touch cleanly with no air gap"
+            );
+        }
+    }
     if component_count > 1 {
         warnings.push(
             "assembly contains detached volume(s) not structurally connected to the primary load path"
                 .to_owned(),
         );
     }
-    let reachable = reachable_nodes_from_fixed(&element_blocks, &fixed_nodes);
-    load_nodes.retain(|node| reachable.contains(node));
-    if load_nodes.is_empty() {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            "the loaded face is not structurally connected to the fixed face; ensure mating parts touch cleanly with no air gap",
-        );
-    }
-
     let (solved_nodes, solved_blocks, solved_element_count) = if component_count > 1 {
         let filtered_blocks: Vec<GmshElementBlock> = element_blocks
             .iter()
@@ -1356,7 +2854,9 @@ async fn run_calculix_analysis_inner(
                 let elements: Vec<(u64, Vec<u64>)> = block
                     .elements
                     .iter()
-                    .filter(|(_, conn)| conn.iter().all(|node| reachable.contains(node)))
+                    .filter(|(_, connectivity)| {
+                        connectivity.iter().all(|node| reachable.contains(node))
+                    })
                     .cloned()
                     .collect();
                 if elements.is_empty() {
@@ -1382,27 +2882,92 @@ async fn run_calculix_analysis_inner(
     } else {
         (nodes, element_blocks, element_count)
     };
+    let boundary_detail = if modal {
+        format!(
+            "Clamped {} nodes on fixed face '{}' for free vibration; {} connected component(s)",
+            fixed_nodes.len(),
+            validated.fixed_face,
+            component_count
+        )
+    } else {
+        format!(
+            "Fixed face '{}' ({} nodes), loaded face '{}' ({} free nodes), {} connected component(s)",
+            validated.fixed_face,
+            fixed_nodes.len(),
+            validated.load_face,
+            load_nodes.len(),
+            component_count
+        )
+    };
+    stages.push(stage_trace(
+        "boundary_setup",
+        "Boundary condition setup",
+        "done",
+        boundary_started,
+        boundary_detail,
+    ));
 
-    let deck = build_calculix_deck_from_parsed(
-        &solved_nodes,
-        &solved_blocks,
-        &fixed_nodes,
-        &load_nodes,
-        validated.load_n,
-        validated.load_direction,
-        validated.material.e_mpa,
-        validated.material.nu,
-    );
+    let solve_started = Instant::now();
+    let deck = match analysis_type.as_str() {
+        "modal" => build_modal_deck_from_parsed(
+            &solved_nodes,
+            &solved_blocks,
+            &fixed_nodes,
+            validated.num_modes,
+            validated.material.e_mpa,
+            validated.material.nu,
+            validated.material.density_g_cm3,
+        ),
+        "buckling" => build_buckling_deck_from_parsed(
+            &solved_nodes,
+            &solved_blocks,
+            &fixed_nodes,
+            &load_nodes,
+            validated.load_n,
+            validated.load_direction,
+            validated.material.e_mpa,
+            validated.material.nu,
+        ),
+        "thermal" => build_thermal_deck_from_parsed(
+            &solved_nodes,
+            &solved_blocks,
+            &fixed_nodes,
+            &load_nodes,
+            validated.ambient_temp_c,
+            validated.heat_load_w,
+            validated.material.k_w_mk,
+        ),
+        "fatigue" => build_static_deck_from_parsed(
+            &solved_nodes,
+            &solved_blocks,
+            &fixed_nodes,
+            &load_nodes,
+            validated.load_n,
+            validated.load_direction,
+            validated.material.e_mpa,
+            validated.material.nu,
+            "Dawn CAD CalculiX fatigue base static analysis",
+        ),
+        _ => build_static_deck_from_parsed(
+            &solved_nodes,
+            &solved_blocks,
+            &fixed_nodes,
+            &load_nodes,
+            validated.load_n,
+            validated.load_direction,
+            validated.material.e_mpa,
+            validated.material.nu,
+            "Dawn CAD CalculiX static structural analysis",
+        ),
+    };
     if let Err(error) = std::fs::write(directory.path().join("job.inp"), deck) {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &format!("could not write job.inp: {error}"),
+        fail_stage!(
+            "calculix_solve",
+            "CalculiX solve",
+            solve_started,
+            format!("could not write job.inp: {error}")
         );
     }
-
     let mut ccx = AsyncCommand::new(&solvers.ccx);
     ccx.current_dir(directory.path())
         .arg("-i")
@@ -1411,61 +2976,330 @@ async fn run_calculix_analysis_inner(
         .kill_on_drop(true);
     let ccx_output = match run_stage(&mut ccx).await {
         Ok(output) => output,
-        Err(error) => {
-            return error_result(
-                request,
-                &material_name,
-                version,
-                elapsed_ms(started),
-                &format!("ccx {error}"),
-            );
-        }
+        Err(error) => fail_stage!(
+            "calculix_solve",
+            "CalculiX solve",
+            solve_started,
+            format!("ccx {error}")
+        ),
     };
+    ccx_log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&ccx_output.stdout),
+        String::from_utf8_lossy(&ccx_output.stderr)
+    );
     if !ccx_output.status.success() {
-        return error_result(
-            request,
-            &material_name,
-            version,
-            elapsed_ms(started),
-            &process_failure("ccx", &ccx_output),
+        fail_stage!(
+            "calculix_solve",
+            "CalculiX solve",
+            solve_started,
+            process_failure("ccx", &ccx_output)
         );
     }
     let frd_text = match std::fs::read_to_string(directory.path().join("job.frd")) {
         Ok(text) => text,
-        Err(error) => {
-            return error_result(
-                request,
-                &material_name,
-                version,
-                elapsed_ms(started),
-                &format!("ccx completed without producing job.frd: {error}"),
-            );
-        }
+        Err(error) => fail_stage!(
+            "calculix_solve",
+            "CalculiX solve",
+            solve_started,
+            format!("ccx completed without producing job.frd: {error}")
+        ),
     };
-    let (max_displacement, max_von_mises) = match parse_frd_results(&frd_text) {
-        Ok(pair) => pair,
-        Err(detail) => {
-            return error_result(
-                request,
-                &material_name,
-                version,
-                elapsed_ms(started),
-                &detail,
-            );
+    let dat_text = if analysis_type == "modal" || analysis_type == "buckling" {
+        match std::fs::read_to_string(directory.path().join("job.dat")) {
+            Ok(text) => Some(text),
+            Err(error) => fail_stage!(
+                "calculix_solve",
+                "CalculiX solve",
+                solve_started,
+                format!("ccx completed without producing job.dat: {error}")
+            ),
         }
+    } else {
+        None
     };
+    stages.push(stage_trace(
+        "calculix_solve",
+        "CalculiX solve",
+        "done",
+        solve_started,
+        format!("ccx completed the {analysis_type} solve"),
+    ));
 
-    let mut result = analysis_result_from_measurements(
-        &validated,
-        material_name,
-        version,
-        solved_nodes.len(),
-        solved_element_count,
-        max_displacement,
-        max_von_mises,
-        elapsed_ms(started),
-    );
+    let post_started = Instant::now();
+    let (mut result, peak_location, surface_field) = match analysis_type.as_str() {
+        "modal" => {
+            let modes = parse_modal_dat(dat_text.as_deref().unwrap_or(""));
+            if modes.is_empty() {
+                fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    "CalculiX frequency solve produced no eigenmodes in job.dat"
+                );
+            }
+            let fields = match parse_frd_fields(&frd_text) {
+                Ok(fields) => fields,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            if fields.displacements.is_empty() {
+                fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    "CalculiX modal job.frd contains no nodal DISP mode-shape records"
+                );
+            }
+            let magnitudes = displacement_magnitudes(&fields.displacements);
+            let max_displacement = max_map_value(&magnitudes).unwrap_or(0.0);
+            let peak = peak_node_position(&solved_nodes, &magnitudes);
+            let field = match extract_surface_field(
+                &solved_nodes,
+                &solved_blocks,
+                &magnitudes,
+                Some(&fields.displacements),
+                "Mode 1 Displacement",
+                "mm",
+            ) {
+                Ok(field) => Some(field),
+                Err(error) => {
+                    warnings.push(format!("3D contour field omitted: {error}"));
+                    None
+                }
+            };
+            let result = modal_result_from_measurements(
+                &validated,
+                material_name.clone(),
+                version.clone(),
+                solved_nodes.len(),
+                solved_element_count,
+                modes,
+                max_displacement,
+                elapsed_ms(started),
+            );
+            (result, peak, field)
+        }
+        "buckling" => {
+            let factors = parse_buckling_dat(dat_text.as_deref().unwrap_or(""));
+            if factors.is_empty() {
+                fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    "CalculiX buckling solve produced no load factors in job.dat"
+                );
+            }
+            let fields = match parse_frd_fields(&frd_text) {
+                Ok(fields) => fields,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            if fields.displacements.is_empty() {
+                fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    "CalculiX buckling job.frd contains no nodal DISP mode-shape records"
+                );
+            }
+            let magnitudes = displacement_magnitudes(&fields.displacements);
+            let max_displacement = max_map_value(&magnitudes).unwrap_or(0.0);
+            let peak = peak_node_position(&solved_nodes, &magnitudes);
+            let field = match extract_surface_field(
+                &solved_nodes,
+                &solved_blocks,
+                &magnitudes,
+                Some(&fields.displacements),
+                "Buckling Mode 1",
+                "rel",
+            ) {
+                Ok(field) => Some(field),
+                Err(error) => {
+                    warnings.push(format!("3D contour field omitted: {error}"));
+                    None
+                }
+            };
+            let result = buckling_result_from_measurements(
+                &validated,
+                material_name.clone(),
+                version.clone(),
+                solved_nodes.len(),
+                solved_element_count,
+                &factors,
+                max_displacement,
+                elapsed_ms(started),
+            );
+            (result, peak, field)
+        }
+        "thermal" => {
+            let fields = match parse_frd_fields(&frd_text) {
+                Ok(fields) => fields,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            if fields.temperatures.is_empty() {
+                fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    "CalculiX thermal job.frd contains no nodal NDTEMP records"
+                );
+            }
+            let peak = peak_node_position(&solved_nodes, &fields.temperatures);
+            let field = match extract_surface_field(
+                &solved_nodes,
+                &solved_blocks,
+                &fields.temperatures,
+                None,
+                "Temperature",
+                "°C",
+            ) {
+                Ok(field) => Some(field),
+                Err(error) => {
+                    warnings.push(format!("3D contour field omitted: {error}"));
+                    None
+                }
+            };
+            let result = thermal_result_from_measurements(
+                &validated,
+                material_name.clone(),
+                version.clone(),
+                solved_nodes.len(),
+                solved_element_count,
+                &fields.temperatures,
+                elapsed_ms(started),
+            );
+            (result, peak, field)
+        }
+        "fatigue" => {
+            let fields = match parse_frd_fields(&frd_text) {
+                Ok(fields) => fields,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            let (max_displacement, max_von_mises) = match parse_frd_results(&frd_text) {
+                Ok(pair) => pair,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            let peak = peak_node_position(&solved_nodes, &fields.stresses);
+            let field = match extract_surface_field(
+                &solved_nodes,
+                &solved_blocks,
+                &fields.stresses,
+                Some(&fields.displacements),
+                "Von Mises Stress",
+                "MPa",
+            ) {
+                Ok(field) => Some(field),
+                Err(error) => {
+                    warnings.push(format!("3D contour field omitted: {error}"));
+                    None
+                }
+            };
+            let result = fatigue_result_from_measurements(
+                &validated,
+                material_name.clone(),
+                version.clone(),
+                solved_nodes.len(),
+                solved_element_count,
+                max_displacement,
+                max_von_mises,
+                elapsed_ms(started),
+            );
+            (result, peak, field)
+        }
+        _ => {
+            let fields = match parse_frd_fields(&frd_text) {
+                Ok(fields) => fields,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            let (max_displacement, max_von_mises) = match parse_frd_results(&frd_text) {
+                Ok(pair) => pair,
+                Err(detail) => fail_stage!(
+                    "post_process",
+                    "Post-processing",
+                    post_started,
+                    detail
+                ),
+            };
+            let peak = peak_node_position(&solved_nodes, &fields.stresses);
+            let field = match extract_surface_field(
+                &solved_nodes,
+                &solved_blocks,
+                &fields.stresses,
+                Some(&fields.displacements),
+                "Von Mises Stress",
+                "MPa",
+            ) {
+                Ok(field) => Some(field),
+                Err(error) => {
+                    warnings.push(format!("3D contour field omitted: {error}"));
+                    None
+                }
+            };
+            let result = analysis_result_from_measurements(
+                &validated,
+                material_name.clone(),
+                version.clone(),
+                solved_nodes.len(),
+                solved_element_count,
+                max_displacement,
+                max_von_mises,
+                elapsed_ms(started),
+            );
+            (result, peak, field)
+        }
+    };
     result.warnings.extend(warnings);
+    result.peak_location_mm = peak_location;
+    result.fixed_node_count = Some(fixed_nodes.len() as u64);
+    result.load_node_count = Some(load_nodes.len() as u64);
+    result.field = surface_field;
+    let post_detail = match result.field.as_ref() {
+        Some(field) => format!(
+            "Extracted {} exterior contour ({} triangles, {} vertices)",
+            field.field_name,
+            field.indices.len() / 3,
+            field.positions.len() / 3
+        ),
+        None => "Processed result without a 3D surface contour".to_owned(),
+    };
+    stages.push(stage_trace(
+        "post_process",
+        "Post-processing",
+        "done",
+        post_started,
+        post_detail,
+    ));
+    result.stages = stages;
+    result.solver_log_excerpt = build_solver_log_excerpt(&gmsh_log, &ccx_log);
     result
 }
 
@@ -1482,31 +3316,16 @@ fn analysis_result_from_measurements(
 ) -> AnalysisRunResult {
     let yield_mpa = validated.material.yield_mpa;
     if validated.load_n > 0.0 && (!max_von_mises.is_finite() || max_von_mises <= 0.0) {
-        let diagnostic = format!(
-            "CalculiX returned zero or non-finite peak stress ({max_von_mises} MPa) under a positive load of {} N, indicating a disconnected mesh or over-constrained load boundary",
-            validated.load_n
+        return zero_stress_error(
+            validated,
+            material_name,
+            version,
+            node_count,
+            element_count,
+            max_displacement,
+            max_von_mises,
+            elapsed,
         );
-        return AnalysisRunResult {
-            solver: ANALYSIS_SOLVER_ID.to_owned(),
-            solver_version: version,
-            design_id: validated.design_id.clone(),
-            material: material_name,
-            status: "error".to_owned(),
-            passed: false,
-            target_safety_factor: validated.target_safety_factor,
-            max_von_mises_mpa: Some(max_von_mises),
-            max_displacement_mm: Some(max_displacement),
-            safety_factor: None,
-            yield_strength_mpa: Some(yield_mpa),
-            node_count: Some(node_count as u64),
-            element_count: Some(element_count),
-            elapsed_ms: elapsed,
-            summary: format!(
-                "CalculiX static FEA did not produce a usable stress result: {diagnostic}."
-            ),
-            warnings: vec![diagnostic],
-            revision_prompt: None,
-        };
     }
     let safety_factor = if max_von_mises > 0.0 && max_von_mises.is_finite() {
         let value = yield_mpa / max_von_mises;
@@ -1545,25 +3364,23 @@ fn analysis_result_from_measurements(
         None
     };
 
-    AnalysisRunResult {
-        solver: ANALYSIS_SOLVER_ID.to_owned(),
-        solver_version: version,
-        design_id: validated.design_id.clone(),
-        material: material_name,
-        status: status.to_owned(),
-        passed,
-        target_safety_factor: validated.target_safety_factor,
-        max_von_mises_mpa: Some(max_von_mises),
-        max_displacement_mm: Some(max_displacement),
-        safety_factor,
-        yield_strength_mpa: Some(yield_mpa),
-        node_count: Some(node_count as u64),
-        element_count: Some(element_count),
-        elapsed_ms: elapsed,
-        summary,
-        warnings: Vec::new(),
-        revision_prompt,
-    }
+    let mut result = base_mode_result(
+        validated,
+        material_name,
+        version,
+        node_count,
+        element_count,
+        elapsed,
+    );
+    result.analysis_type = "static_structural".to_owned();
+    result.status = status.to_owned();
+    result.passed = passed;
+    result.max_von_mises_mpa = Some(max_von_mises);
+    result.max_displacement_mm = Some(max_displacement);
+    result.safety_factor = safety_factor;
+    result.summary = summary;
+    result.revision_prompt = revision_prompt;
+    result
 }
 
 #[cfg(test)]
@@ -1614,6 +3431,7 @@ mod tests {
     fn valid_request() -> AnalysisRunRequest {
         AnalysisRunRequest {
             design_id: "a".repeat(64),
+            analysis_type: "static_structural".to_owned(),
             material: "6061-T6".to_owned(),
             fixed_face: "min_z".to_owned(),
             load_face: "max_z".to_owned(),
@@ -1621,6 +3439,13 @@ mod tests {
             load_direction: [0.0, 0.0, -1.0],
             target_safety_factor: 2.0,
             mesh_size_mm: None,
+            num_modes: None,
+            operating_freq_hz: None,
+            ambient_temp_c: None,
+            heat_load_w: None,
+            max_temp_c: None,
+            stress_ratio_r: None,
+            target_cycles: None,
         }
     }
 
@@ -1881,7 +3706,16 @@ mod tests {
         assert!(record.reason.as_deref().is_some_and(|reason| {
             reason.contains("gmsh and ccx") && reason.contains("DAWN_CAD_GMSH_BIN")
         }));
-        assert_eq!(record.capabilities, vec!["static_structural".to_owned()]);
+        assert_eq!(
+            record.capabilities,
+            vec![
+                "static_structural".to_owned(),
+                "modal".to_owned(),
+                "buckling".to_owned(),
+                "thermal".to_owned(),
+                "fatigue".to_owned(),
+            ]
+        );
         let probed = probe_analysis_solvers().await;
         assert_eq!(probed.len(), 1);
         assert_eq!(probed[0].id, "calculix");
@@ -1995,18 +3829,350 @@ mod tests {
             "a".repeat(64)
         );
         let request: AnalysisRunRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(request.analysis_type, "static_structural");
         assert_eq!(request.material, "6061-T6");
         assert_eq!(request.load_direction, [0.0, 0.0, -1.0]);
         assert_eq!(request.target_safety_factor, 2.0);
         assert!(request.mesh_size_mm.is_none());
+        assert!(request.num_modes.is_none());
+        assert!(request.stress_ratio_r.is_none());
 
         let result = unavailable_result(&request, "6061-T6", 0);
         let value = serde_json::to_value(&result).unwrap();
         assert_eq!(value["status"], "solver_unavailable");
         assert_eq!(value["passed"], false);
+        assert_eq!(value["analysis_type"], "static_structural");
         assert_eq!(value["solver_version"], serde_json::Value::Null);
         assert!(value.get("revision_prompt").is_none());
+        assert!(value.get("field").is_none());
         assert!(value["warnings"].is_array());
         assert!(value["max_von_mises_mpa"].is_null());
+        assert_eq!(value["stages"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn modal_deck_and_eigenvalue_parsing() {
+        let deck = build_calculix_modal_deck(MESH, &[1, 2, 4], 6, 68_900.0, 0.33, 2.7);
+        assert!(deck.contains("*MATERIAL, NAME=DAWNMAT\n*ELASTIC\n6.890000e4, 3.300000e-1\n"));
+        assert!(deck.contains("*DENSITY\n2.700000e-9\n"));
+        assert!(deck.contains("*BOUNDARY\n1, 1, 3, 0.0\n2, 1, 3, 0.0\n4, 1, 3, 0.0\n"));
+        assert!(deck.contains("*STEP\n*FREQUENCY\n6\n*NODE FILE\nU\n*END STEP\n"));
+        assert!(!deck.contains("*CLOAD"));
+
+        let dat = "\
+     E I G E N V A L U E   O U T P U T
+
+ MODE NO    EIGENVALUE                       FREQUENCY   
+                                     REAL PART            IMAGINARY PART
+                           (RAD/TIME)      (CYCLES/TIME     (RAD/TIME)
+
+      1   0.4074365E+09   0.2018506E+05   0.3212552E+04   0.0000000E+00
+      2   0.4077127E+09   0.2019190E+05   0.3213640E+04   0.0000000E+00
+      3   0.8416112E+10   0.9173937E+05   0.1460077E+05   0.0000000E+00
+
+     P A R T I C I P A T I O N   F A C T O R S
+
+MODE NO.   X-COMPONENT     Y-COMPONENT     Z-COMPONENT
+      1  -0.2855251E-02  -0.2898561E-03  -0.2301854E-07
+";
+        let modes = parse_modal_dat(dat);
+        assert_eq!(modes.len(), 3);
+        assert_eq!(modes[0], ModalModeRecord { mode: 1, frequency_hz: 3212.552 });
+        assert_eq!(modes[1].mode, 2);
+        assert!((modes[1].frequency_hz - 3213.640).abs() < 1e-6);
+        assert_eq!(modes[2].mode, 3);
+        assert!((modes[2].frequency_hz - 14_600.77).abs() < 1e-2);
+        assert!(parse_modal_dat("").is_empty());
+    }
+
+    #[test]
+    fn buckling_deck_and_factor_parsing() {
+        let deck = build_calculix_buckling_deck(
+            MESH,
+            &[1],
+            &[2, 3],
+            200.0,
+            [0.0, 0.0, -1.0],
+            68_900.0,
+            0.33,
+        );
+        assert!(deck.contains("*STEP\n*BUCKLE\n3\n*CLOAD\n"));
+        let buckle_position = deck.find("*BUCKLE").unwrap();
+        let cload_position = deck.find("*CLOAD").unwrap();
+        let node_file_position = deck.find("*NODE FILE").unwrap();
+        assert!(buckle_position < cload_position);
+        assert!(cload_position < node_file_position);
+        assert!(deck.contains("2, 3, -1.000000000e2"));
+        assert!(deck.contains("3, 3, -1.000000000e2"));
+        assert!(deck.contains("*NODE FILE\nU\n*END STEP\n"));
+
+        let dat = "
+                        S T E P       1
+
+
+     B U C K L I N G   F A C T O R   O U T P U T
+
+ MODE NO       BUCKLING
+                FACTOR
+
+      1   0.5566325E+02
+      2   0.5569247E+02
+      3   0.4013235E+03
+";
+        let factors = parse_buckling_dat(dat);
+        assert_eq!(factors.len(), 3);
+        assert!((factors[0] - 55.66325).abs() < 1e-6);
+        assert!((factors[1] - 55.69247).abs() < 1e-6);
+        assert!((factors[2] - 401.3235).abs() < 1e-6);
+        let lowest_positive = factors
+            .iter()
+            .copied()
+            .filter(|factor| *factor > 0.0)
+            .reduce(f64::min);
+        assert_eq!(lowest_positive, Some(55.66325));
+
+        let negative = "\
+     B U C K L I N G   F A C T O R   O U T P U T
+
+ MODE NO       BUCKLING
+                FACTOR
+
+      1  -1.2500000E+00
+      2  -3.5000000E+00
+";
+        assert_eq!(parse_buckling_dat(negative), vec![-1.25, -3.5]);
+    }
+
+    #[test]
+    fn thermal_deck_and_ndtemperature_parsing() {
+        let deck = build_calculix_thermal_deck(MESH, &[1], &[2, 3], 25.0, 15.0, 167.0);
+        assert!(deck.contains("*MATERIAL, NAME=DAWNMAT\n*CONDUCTIVITY\n1.670000e2\n"));
+        assert!(deck.contains("*BOUNDARY\n1, 11, 11, 2.500000e1\n"));
+        assert!(deck.contains("*STEP\n*HEAT TRANSFER, STEADY STATE\n*CFLUX\n"));
+        assert!(deck.contains("2, 11, 7.500000000e3"));
+        assert!(deck.contains("3, 11, 7.500000000e3"));
+        assert!(deck.contains("*NODE FILE\nNT\n*END STEP\n"));
+        assert!(!deck.contains("*ELASTIC"));
+
+        let frd = "\
+ -4  NDTEMP      1    1
+ -5  T           1    1    0    0
+ -1         1 7.24139E+01
+ -1         2 2.50000E+01
+ -3
+";
+        let fields = parse_frd_fields(frd).unwrap();
+        assert_eq!(fields.temperatures.len(), 2);
+        assert!((fields.temperatures[&1] - 72.4139).abs() < 1e-4);
+        assert!((fields.temperatures[&2] - 25.0).abs() < 1e-9);
+        assert!(fields.displacements.is_empty());
+        assert!(fields.stresses.is_empty());
+        assert!(parse_frd_results(frd).is_err());
+    }
+
+    #[test]
+    fn fatigue_goodman_and_basquin_math() {
+        let uts = 310.0;
+        let endurance = 0.78 * 0.35 * uts;
+        let infinite = fatigue_assessment(10.0, uts, 0.0, true);
+        assert!(infinite.infinite_life);
+        assert!(infinite.estimated_cycles.is_none());
+        assert!((infinite.endurance_limit_mpa - endurance).abs() < 1e-9);
+        assert!((infinite.sigma_min_mpa).abs() < 1e-12);
+        assert!((infinite.sigma_amplitude_mpa - 5.0).abs() < 1e-12);
+        assert!((infinite.sigma_mean_mpa - 5.0).abs() < 1e-12);
+        let expected_sf = 1.0 / (5.0 / endurance + 5.0 / uts);
+        assert!((infinite.fatigue_safety_factor - expected_sf).abs() < 1e-9);
+
+        let finite = fatigue_assessment(150.0, uts, 0.0, true);
+        assert!(!finite.infinite_life);
+        let amplitude = 75.0;
+        let mean = 75.0;
+        let reversed = amplitude / (1.0 - mean / uts);
+        assert!((finite.equivalent_reversed_mpa - reversed).abs() < 1e-9);
+        assert!(reversed > endurance);
+        let b = -(1.0 / 3.0) * (0.9 * uts / endurance).log10();
+        let a = (0.9 * uts).powi(2) / endurance;
+        let expected_cycles = (reversed / a).powf(1.0 / b).clamp(1.0, 10_000_000.0).round() as u64;
+        assert_eq!(finite.estimated_cycles, Some(expected_cycles));
+        assert!(finite.estimated_cycles.unwrap() < 10_000_000);
+
+        let reversed_load = fatigue_assessment(100.0, uts, -1.0, true);
+        assert!((reversed_load.sigma_mean_mpa).abs() < 1e-12);
+        assert!((reversed_load.sigma_min_mpa + 100.0).abs() < 1e-12);
+        assert!((reversed_load.sigma_amplitude_mpa - 100.0).abs() < 1e-12);
+
+        let high_strength_steel = fatigue_assessment(10.0, 2000.0, 0.0, false);
+        assert!((high_strength_steel.endurance_limit_mpa - 0.78 * 700.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn exterior_surface_field_removes_internal_faces_and_keeps_outward_winding() {
+        let mesh = "\
+*NODE
+1, 0, 0, 0
+2, 10, 0, 0
+3, 0, 10, 0
+4, 0, 5, 10
+5, 0, 5, -10
+*ELEMENT, TYPE=C3D4, ELSET=EALL
+1, 1, 2, 3, 4
+2, 1, 3, 2, 5
+*END
+";
+        let nodes = parse_gmsh_inp_nodes(mesh);
+        let blocks = parse_gmsh_inp_elements(mesh);
+        let scalar: HashMap<u64, f64> =
+            [(1, 0.0), (2, 10.0), (3, 20.0), (4, 30.0), (5, 40.0)].into_iter().collect();
+        let displacements: HashMap<u64, [f64; 3]> = [(5, [1.0, 2.0, 3.0])].into_iter().collect();
+        let field = extract_surface_field(
+            &nodes,
+            &blocks,
+            &scalar,
+            Some(&displacements),
+            "Von Mises Stress",
+            "MPa",
+        )
+        .unwrap();
+        // Two tets with one shared internal face produce 6 exterior triangles.
+        assert_eq!(field.indices.len(), 18);
+        assert_eq!(field.positions.len(), 15);
+        assert_eq!(field.values.len(), 5);
+        assert_eq!(field.min_value, 0.0);
+        assert_eq!(field.max_value, 40.0);
+        assert_eq!(field.peak_location_mm, [0.0, 5.0, -10.0]);
+        let deformed = field.displacements.as_ref().unwrap();
+        assert_eq!(deformed.len(), 15);
+        assert!(deformed.iter().any(|value| (*value - 3.0).abs() < 1e-6));
+
+        // Interior point of the bipyramid; every exterior triangle normal must
+        // point away from it.
+        let interior = [2.5_f64, 3.75_f64, 0.0_f64];
+        for triangle in field.indices.chunks_exact(3) {
+            let p = |index: u32| {
+                let offset = index as usize * 3;
+                [
+                    f64::from(field.positions[offset]),
+                    f64::from(field.positions[offset + 1]),
+                    f64::from(field.positions[offset + 2]),
+                ]
+            };
+            let p0 = p(triangle[0]);
+            let p1 = p(triangle[1]);
+            let p2 = p(triangle[2]);
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let normal = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let toward_interior = [
+                interior[0] - p0[0],
+                interior[1] - p0[1],
+                interior[2] - p0[2],
+            ];
+            let dot = normal[0] * toward_interior[0]
+                + normal[1] * toward_interior[1]
+                + normal[2] * toward_interior[2];
+            assert!(dot < 0.0, "triangle {triangle:?} faces inward (dot={dot})");
+        }
+    }
+
+    #[test]
+    fn modal_thermal_and_fatigue_validation_rules() {
+        let mut request = valid_request();
+        request.analysis_type = "modal".to_owned();
+        request.load_face = request.fixed_face.clone();
+        request.load_n = 0.0;
+        request.load_direction = [0.0, 0.0, 0.0];
+        request.num_modes = Some(99);
+        let validated = validate_run_request(&request).unwrap();
+        assert_eq!(validated.num_modes, 12);
+        request.num_modes = Some(0);
+        assert_eq!(validate_run_request(&request).unwrap().num_modes, 1);
+
+        let mut request = valid_request();
+        request.analysis_type = "thermal".to_owned();
+        request.load_n = 0.0;
+        request.load_direction = [0.0, 0.0, 0.0];
+        let validated = validate_run_request(&request).unwrap();
+        assert!((validated.ambient_temp_c - 25.0).abs() < 1e-12);
+        assert!((validated.heat_load_w - 15.0).abs() < 1e-12);
+        assert!(validated.max_temp_c.is_none());
+        request.ambient_temp_c = Some(30.0);
+        request.max_temp_c = Some(30.0);
+        assert!(validate_run_request(&request).is_err());
+        request.max_temp_c = Some(200.0);
+        assert!(validate_run_request(&request).is_ok());
+        request.ambient_temp_c = Some(-250.0);
+        request.max_temp_c = None;
+        assert!(validate_run_request(&request).is_err());
+        request.ambient_temp_c = Some(25.0);
+        request.heat_load_w = Some(0.0);
+        assert!(validate_run_request(&request).is_err());
+
+        let mut request = valid_request();
+        request.analysis_type = "fatigue".to_owned();
+        request.stress_ratio_r = Some(2.0);
+        let validated = validate_run_request(&request).unwrap();
+        assert!((validated.stress_ratio_r - 0.9).abs() < 1e-12);
+        assert_eq!(validated.target_cycles, 1_000_000);
+        request.stress_ratio_r = Some(-3.0);
+        assert!((validate_run_request(&request).unwrap().stress_ratio_r + 1.0).abs() < 1e-12);
+        request.target_cycles = Some(0);
+        assert!(validate_run_request(&request).is_err());
+
+        let mut request = valid_request();
+        request.analysis_type = "vibration".to_owned();
+        assert!(validate_run_request(&request).is_err());
+    }
+
+    #[test]
+    fn stage_traces_record_every_pipeline_stage() {
+        let started = Instant::now();
+        let trace = stage_trace(
+            "gmsh_mesh",
+            "Gmsh tetrahedral mesh",
+            "done",
+            started,
+            "Meshed 10 nodes and 4 elements".to_owned(),
+        );
+        assert_eq!(trace.id, "gmsh_mesh");
+        assert_eq!(trace.label, "Gmsh tetrahedral mesh");
+        assert_eq!(trace.status, "done");
+        assert_eq!(trace.detail, "Meshed 10 nodes and 4 elements");
+
+        let request = valid_request();
+        let result = unavailable_result(&request, "6061-T6", 0);
+        let ids: Vec<&str> = result.stages.iter().map(|stage| stage.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "step_load",
+                "gmsh_mesh",
+                "boundary_setup",
+                "calculix_solve",
+                "post_process",
+            ]
+        );
+        assert!(result.stages.iter().all(|stage| stage.status == "skipped"));
+        assert!(result.stages.iter().all(|stage| !stage.detail.is_empty()));
+    }
+
+    #[test]
+    fn solver_log_excerpt_keeps_key_lines_and_caps_length() {
+        let gmsh = "Info    : Reading 'mesh.geo'\nInfo    : 3D Meshing 1 volume\nInfo    : 1234 nodes and 5678 elements\n";
+        let ccx = "CalculiX Version 2.24\nSTEP 1\nFactoring the system of equations\nJob finished\n";
+        let excerpt = build_solver_log_excerpt(gmsh, ccx).unwrap();
+        assert!(excerpt.contains("3D Meshing 1 volume"));
+        assert!(excerpt.contains("CalculiX Version 2.24"));
+        assert!(excerpt.contains("Job finished"));
+        assert!(!excerpt.contains("Reading"));
+
+        let long_log = "CalculiX step line with enough text to repeat\n".repeat(200);
+        let capped = build_solver_log_excerpt("", &long_log).unwrap();
+        assert!(capped.chars().count() <= SOLVER_LOG_LIMIT);
+        assert!(build_solver_log_excerpt("", "").is_none());
     }
 }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { assertAnalysisRunRequest } from '../../api/analysis';
 import type { AnalysisRunResult, AnalysisSolverRecord } from '../../api/analysis';
+import { useAnalysisOverlay } from '../../state/analysisOverlay';
 import { newConversationRecord, useConversations } from '../../state/conversations';
 import { usePreferences } from '../../state/preferences';
 import { useRouting } from '../../state/routing';
@@ -80,6 +81,7 @@ beforeEach(() => {
   });
   useRouting.getState().reset();
   useToasts.getState().clear();
+  useAnalysisOverlay.setState({ activeRun: null, overlayByDesign: {}, history: [] });
   api.listAnalysisSolvers.mockReset();
   api.runAnalysis.mockReset();
 });
@@ -310,5 +312,165 @@ describe('the Analysis tab', () => {
         target_safety_factor: 2,
       }),
     ).toThrow(/must differ/);
+  });
+
+  it('supports Modal, Buckling, Thermal, and Fatigue modes and isolates results per mode', async () => {
+    api.listAnalysisSolvers.mockResolvedValue([
+      {
+        ...READY_SOLVER,
+        capabilities: ['static_structural', 'modal', 'buckling', 'thermal', 'fatigue'],
+      },
+    ]);
+    api.runAnalysis
+      .mockResolvedValueOnce(
+        makeResult({
+          analysis_type: 'modal',
+          max_von_mises_mpa: null,
+          max_displacement_mm: null,
+          safety_factor: null,
+          natural_frequency_hz: 412.6,
+          modes: [
+            { mode: 1, frequency_hz: 412.6 },
+            { mode: 2, frequency_hz: 918.2 },
+          ],
+          summary: 'CalculiX modal analysis extracted 2 natural modes; Mode 1 = 412.6 Hz.',
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeResult({
+          analysis_type: 'thermal',
+          max_von_mises_mpa: null,
+          max_displacement_mm: null,
+          safety_factor: null,
+          min_temp_c: 25.0,
+          max_temp_c: 68.4,
+          delta_t_c: 43.4,
+          max_temp_limit_c: 150.0,
+          summary: 'CalculiX steady-state thermal solve reached 68.4 °C peak (ΔT 43.4 °C).',
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeResult({
+          analysis_type: 'fatigue',
+          estimated_cycles: 10_000_000,
+          infinite_life: true,
+          fatigue_safety_factor: 2.35,
+          endurance_limit_mpa: 96.5,
+          summary: 'Goodman fatigue screening indicates infinite life.',
+        }),
+      );
+
+    render(<AnalysisTab design={makeDesign()} />);
+    await screen.findByText('CalculiX + Gmsh ready');
+
+    // Switch to Modal
+    await userEvent.click(screen.getByRole('tab', { name: 'Modal' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run Modal' }));
+    expect(api.runAnalysis).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        analysis_type: 'modal',
+        num_modes: 6,
+      }),
+      expect.any(AbortSignal),
+    );
+    const modalRegion = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(modalRegion).getByText('412.60 Hz')).toBeInTheDocument();
+    expect(within(modalRegion).getByText('918.2 Hz')).toBeInTheDocument();
+
+    // Switch to Thermal — Modal result should not leak into Thermal view
+    await userEvent.click(screen.getByRole('tab', { name: 'Thermal' }));
+    expect(screen.queryByRole('region', { name: 'Analysis result' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Run Thermal' }));
+    expect(api.runAnalysis).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        analysis_type: 'thermal',
+        ambient_temp_c: 25,
+        heat_load_w: 15,
+      }),
+      expect.any(AbortSignal),
+    );
+    const thermalRegion = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(thermalRegion).getByText('68.4 °C')).toBeInTheDocument();
+    expect(within(thermalRegion).getByText('43.4 °C')).toBeInTheDocument();
+
+    // Switch to Fatigue
+    await userEvent.click(screen.getByRole('tab', { name: 'Fatigue' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run Fatigue' }));
+    expect(api.runAnalysis).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        analysis_type: 'fatigue',
+        stress_ratio_r: 0,
+        target_cycles: 1_000_000,
+      }),
+      expect.any(AbortSignal),
+    );
+    const fatigueRegion = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(fatigueRegion).getByText('Infinite (> 10⁷)')).toBeInTheDocument();
+    expect(within(fatigueRegion).getByText('2.35')).toBeInTheDocument();
+
+    // Switching back to Modal restores its saved result
+    await userEvent.click(screen.getByRole('tab', { name: 'Modal' }));
+    expect(screen.getByText('412.60 Hz')).toBeInTheDocument();
+  });
+
+  it('renders backend stage traces, solver log, 3D heatmap trigger, and session before/after delta', async () => {
+    api.listAnalysisSolvers.mockResolvedValue([READY_SOLVER]);
+    const field = {
+      field_name: 'Von Mises Stress',
+      unit: 'MPa',
+      min_value: 2.5,
+      max_value: 140.0,
+      peak_location_mm: [12.0, 4.0, 20.0] as [number, number, number],
+      positions: [0, 0, 0, 10, 0, 0, 0, 10, 0],
+      indices: [0, 1, 2],
+      values: [2.5, 65.0, 140.0],
+      displacements: [0, 0, 0, 0.01, 0, -0.05, 0, 0, -0.1],
+    };
+    api.runAnalysis
+      .mockResolvedValueOnce(
+        makeResult({
+          max_von_mises_mpa: 140.0,
+          safety_factor: 1.97,
+          status: 'fail',
+          passed: false,
+          peak_location_mm: [12.0, 4.0, 20.0],
+          stages: [
+            { id: 'gmsh_mesh', label: 'Gmsh C3D10 mesh', status: 'done', elapsed_ms: 210, detail: '4,200 nodes' },
+            { id: 'calculix_solve', label: 'CalculiX ccx solve', status: 'done', elapsed_ms: 680, detail: '*STATIC converged' },
+          ],
+          solver_log_excerpt: 'CalculiX Version 2.24\nJob finished',
+          field,
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeResult({
+          max_von_mises_mpa: 70.0,
+          safety_factor: 3.94,
+          status: 'pass',
+          passed: true,
+          field: { ...field, max_value: 70.0 },
+        }),
+      );
+
+    const onInspect3DHeatmap = vi.fn();
+    render(<AnalysisTab design={makeDesign()} onInspect3DHeatmap={onInspect3DHeatmap} />);
+    await screen.findByText('CalculiX + Gmsh ready');
+
+    // Run 1
+    await userEvent.click(screen.getByRole('button', { name: 'Run FEA' }));
+    const region = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(region).getByText('What ran in the background')).toBeInTheDocument();
+    expect(within(region).getByText('Gmsh C3D10 mesh')).toBeInTheDocument();
+    expect(within(region).getByText('210 ms')).toBeInTheDocument();
+    expect(within(region).getByText('Solver log (Gmsh + CalculiX)')).toBeInTheDocument();
+
+    await userEvent.click(within(region).getByRole('button', { name: 'View 3D Heatmap' }));
+    expect(onInspect3DHeatmap).toHaveBeenCalledTimes(1);
+    expect(useAnalysisOverlay.getState().overlayByDesign[DESIGN_ID]?.visible).toBe(true);
+
+    // Run 2 — verify Before vs After comparison delta appears (-50.0% stress)
+    await userEvent.click(screen.getByRole('button', { name: 'Run FEA' }));
+    const region2 = await screen.findByRole('region', { name: 'Analysis result' });
+    expect(within(region2).getByText('-50.0% stress')).toBeInTheDocument();
   });
 });

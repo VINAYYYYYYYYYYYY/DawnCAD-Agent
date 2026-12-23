@@ -13,7 +13,8 @@ from dawn_cad_agent_freecad.availability import FreeCADAvailability
 from dawn_cad_agent_freecad.cad import design
 from dawn_cad_agent_freecad.cad.decide import decide
 from dawn_cad_agent_freecad.cad.runtime import FREECAD_IMPORT_ORDER, FreeCADModules
-from dawn_cad_agent_freecad.errors import FreeCADInputError
+from dawn_cad_agent_freecad.errors import FreeCADInputError, FreeCADOperationError
+from dawn_cad_agent_freecad.cad.procedure import DesignCall
 
 
 class _Wire:
@@ -499,3 +500,67 @@ def test_a_single_suppressed_cut_uses_the_singular_summary() -> None:
 
     assert session.ineffective_cuts == 15
     assert session.display_warnings()[-1] == "… and 1 more pocket removed no material"
+
+def _check_session() -> design._Session:
+    document = _Document("DawnCAD")
+    return design._Session(
+        FreeCADModules(
+            freecad=_FreeCAD(document),
+            part=_Part(),
+            objects_fem=_Fem(),
+            ccx_tools=None,
+            version="fake",
+            import_root="/opt/freecad/lib",
+            import_order=FREECAD_IMPORT_ORDER,
+            solver_bridge_detail="",
+        ),
+        _Sketcher(),
+        document,
+        "",
+    )
+
+
+def test_a_named_component_failure_names_the_component_and_keeps_the_reason() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {"name": "grille"}))
+    session.feature = _Pad("Pad")
+    session.feature.Shape = _Shape(solid=False)
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("partdesign.check", {}))
+    message = str(error.value)
+    assert message == (
+        "component 'grille' (partdesign.check): "
+        "the feature did not produce one valid solid"
+    )
+    assert "the feature did not produce one valid solid" in message
+
+
+def test_an_unnamed_single_part_failure_keeps_the_exact_reason() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {}))
+    session.feature = _Pad("Pad")
+    session.feature.Shape = _Shape(solid=False)
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("partdesign.check", {}))
+    assert str(error.value) == "the feature did not produce one valid solid"
+
+
+def test_an_unnamed_body_after_a_named_body_clears_the_component_context() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {"name": "grille"}))
+    session._apply(DesignCall("partdesign.body", {}))
+    session.feature = _Pad("Pad")
+    session.feature.Shape = _Shape(solid=False)
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("partdesign.check", {}))
+    assert str(error.value) == "the feature did not produce one valid solid"
+
+
+def test_a_fuse_failure_clears_the_component_context() -> None:
+    session = _check_session()
+    session._apply(DesignCall("partdesign.body", {"name": "grille"}))
+    with pytest.raises(FreeCADOperationError) as error:
+        session._apply(DesignCall("part.fuse", {"components": ["grille", "missing"]}))
+    message = str(error.value)
+    assert not message.startswith("component 'grille'")
+    assert message == "grille has no shape"

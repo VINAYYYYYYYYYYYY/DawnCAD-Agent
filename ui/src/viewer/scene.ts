@@ -42,6 +42,7 @@ import {
 } from 'three';
 import type { Material } from 'three';
 
+import type { AnalysisSurfaceField } from '../api/analysis';
 import type { Bounds } from '../api/types';
 import type { DifferenceMeshes } from '../api/design';
 import type { SectionPlane } from '../lib/ids';
@@ -90,6 +91,11 @@ export interface ViewerOptions {
   onContextLost?: ((message: string) => void) | undefined;
 }
 
+export interface ViewerAnalysisOverlay {
+  field: AnalysisSurfaceField;
+  deformScale: number;
+}
+
 export interface ViewerHandle {
   render(): void;
   fit(): void;
@@ -104,6 +110,8 @@ export interface ViewerHandle {
   /** Tint these triangle ranges (`[first triangle, count]`) as selected. */
   setHighlightRanges?(ranges: readonly (readonly [number, number])[] | null): void;
   setDifferenceMeshes?(meshes: DifferenceMeshes | null): void;
+  /** Render a real CalculiX surface field heatmap + optional deformed shape + peak hotspot pin. */
+  setAnalysisOverlay?(overlay: ViewerAnalysisOverlay | null): void;
   /** The index of the triangle under the pointer, or null. */
   pickTriangle?(clientX: number, clientY: number): number | null;
   setGrid(visible: boolean): void;
@@ -169,6 +177,30 @@ function clearGroup(group: Group): void {
   }
 }
 
+function engineeringColor(t: number): [number, number, number] {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+  const stops: readonly [number, number, number, number][] = [
+    [0.0, 0.12, 0.32, 0.72],
+    [0.25, 0.09, 0.72, 0.84],
+    [0.5, 0.21, 0.78, 0.41],
+    [0.75, 0.96, 0.65, 0.14],
+    [1.0, 0.92, 0.22, 0.2],
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i]!;
+    const b = stops[i + 1]!;
+    if (clamped >= a[0] && clamped <= b[0]) {
+      const f = (clamped - a[0]) / Math.max(1e-9, b[0] - a[0]);
+      return [
+        a[1] + (b[1] - a[1]) * f,
+        a[2] + (b[2] - a[2]) * f,
+        a[3] + (b[3] - a[3]) * f,
+      ];
+    }
+  }
+  return [0.92, 0.22, 0.2];
+}
+
 function finitePoint(value: Point3 | null): Point3 | null {
   if (!value) return null;
   if (![value.x, value.y, value.z].every((entry) => Number.isFinite(entry))) return null;
@@ -220,7 +252,8 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   const sectionGroup = new Group();
   const measureGroup = new Group();
   const differenceGroup = new Group();
-  root.add(gridGroup, axesGroup, sectionGroup, measureGroup, differenceGroup);
+  const analysisGroup = new Group();
+  root.add(gridGroup, axesGroup, sectionGroup, measureGroup, differenceGroup, analysisGroup);
 
   let renderMode = options.renderMode;
   let showGrid = options.grid;
@@ -228,6 +261,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
   let showEdges = options.edges;
   let section = options.section ?? null;
   let differenceActive = false;
+  let analysisActive = false;
 
   let meshGeometry = new BufferGeometry();
   let faceMesh: Mesh | null = null;
@@ -470,7 +504,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       depthTest: true,
     });
     edgeLine = new LineSegments(new EdgesGeometry(meshGeometry, 22), edgeMaterial);
-    edgeLine.visible = showEdges;
+    edgeLine.visible = showEdges && !analysisActive;
     edgeLine.renderOrder = 2;
     root.add(edgeLine);
   }
@@ -625,6 +659,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       faceMaterial.dispose();
       faceMaterial = faceMaterialFor(renderMode);
       faceMesh = new Mesh(meshGeometry, faceMaterial);
+      faceMesh.visible = !analysisActive;
       root.add(faceMesh);
     }
     buildEdges();
@@ -826,6 +861,122 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
       }
       render();
     },
+    setAnalysisOverlay(overlay) {
+      clearGroup(analysisGroup);
+      analysisActive = overlay !== null;
+      if (faceMesh) {
+        faceMesh.visible = !analysisActive;
+      }
+      if (edgeLine) {
+        edgeLine.visible = showEdges && !analysisActive;
+      }
+      if (overlay) {
+        const { field, deformScale } = overlay;
+        const vertexCount = Math.floor(field.positions.length / 3);
+        const positions = new Float32Array(vertexCount * 3);
+        const colors = new Float32Array(vertexCount * 3);
+        const span = Math.max(1e-9, field.max_value - field.min_value);
+        let dispFactor = 0;
+        if (deformScale > 0 && field.displacements && field.displacements.length === field.positions.length) {
+          let maxMag = 0;
+          for (let i = 0; i < vertexCount; i++) {
+            const dx = field.displacements[i * 3] ?? 0;
+            const dy = field.displacements[i * 3 + 1] ?? 0;
+            const dz = field.displacements[i * 3 + 2] ?? 0;
+            const mag = Math.hypot(dx, dy, dz);
+            if (mag > maxMag) maxMag = mag;
+          }
+          if (maxMag > 1e-12) {
+            const targetShift = diagonal * (deformScale >= 2 ? 0.16 : 0.08);
+            dispFactor = targetShift / maxMag;
+          }
+        }
+        let peakIndex = 0;
+        let peakVal = -Infinity;
+        for (let i = 0; i < vertexCount; i++) {
+          const px = field.positions[i * 3] ?? 0;
+          const py = field.positions[i * 3 + 1] ?? 0;
+          const pz = field.positions[i * 3 + 2] ?? 0;
+          const dx = dispFactor > 0 ? (field.displacements?.[i * 3] ?? 0) * dispFactor : 0;
+          const dy = dispFactor > 0 ? (field.displacements?.[i * 3 + 1] ?? 0) * dispFactor : 0;
+          const dz = dispFactor > 0 ? (field.displacements?.[i * 3 + 2] ?? 0) * dispFactor : 0;
+          positions[i * 3] = px + dx;
+          positions[i * 3 + 1] = py + dy;
+          positions[i * 3 + 2] = pz + dz;
+          const value = field.values[i] ?? field.min_value;
+          if (value > peakVal) {
+            peakVal = value;
+            peakIndex = i;
+          }
+          const [r, g, b] = engineeringColor((value - field.min_value) / span);
+          colors[i * 3] = r;
+          colors[i * 3 + 1] = g;
+          colors[i * 3 + 2] = b;
+        }
+        const contourGeo = new BufferGeometry();
+        contourGeo.setAttribute('position', new Float32BufferAttribute(positions, 3));
+        contourGeo.setAttribute('color', new Float32BufferAttribute(colors, 3));
+        contourGeo.setIndex(field.indices);
+        contourGeo.computeVertexNormals();
+        const contourMat = new MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.48,
+          metalness: 0.05,
+          side: DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        });
+        analysisGroup.add(new Mesh(contourGeo, contourMat));
+
+        // Crisp subtle feature edge lines over the contour surface so CAD geometry stays sharp
+        const contourEdges = new LineSegments(
+          new EdgesGeometry(contourGeo, 28),
+          new LineBasicMaterial({
+            color: 0x0a0a0a,
+            transparent: true,
+            opacity: 0.35,
+          }),
+        );
+        contourEdges.renderOrder = 2;
+        analysisGroup.add(contourEdges);
+
+        // Subtle undeformed ghost wireframe reference when deflection is enabled
+        if (dispFactor > 0) {
+          const ghostMat = new LineBasicMaterial({
+            color: tokenColor(canvas, '--construction', 0x6b7280),
+            transparent: true,
+            opacity: 0.28,
+          });
+          analysisGroup.add(new LineSegments(new EdgesGeometry(meshGeometry, 24), ghostMat));
+        }
+
+        // Peak hotspot marker pin (always visible through geometry)
+        const pinX = dispFactor > 0 ? positions[peakIndex * 3]! : field.peak_location_mm[0];
+        const pinY = dispFactor > 0 ? positions[peakIndex * 3 + 1]! : field.peak_location_mm[1];
+        const pinZ = dispFactor > 0 ? positions[peakIndex * 3 + 2]! : field.peak_location_mm[2];
+        const pinRadius = Math.max(0.5, diagonal * 0.016);
+        const pinMesh = new Mesh(
+          new SphereGeometry(pinRadius, 16, 16),
+          new MeshBasicMaterial({ color: 0xffffff, depthTest: false }),
+        );
+        pinMesh.position.set(pinX, pinY, pinZ);
+        pinMesh.renderOrder = 12;
+        const haloMesh = new Mesh(
+          new SphereGeometry(pinRadius * 1.75, 16, 16),
+          new MeshBasicMaterial({
+            color: 0xf07c3e,
+            transparent: true,
+            opacity: 0.5,
+            depthTest: false,
+          }),
+        );
+        haloMesh.position.set(pinX, pinY, pinZ);
+        haloMesh.renderOrder = 11;
+        analysisGroup.add(pinMesh, haloMesh);
+      }
+      render();
+    },
     pickTriangle(clientX, clientY) {
       if (!faceMesh) return null;
       const rect = canvas.getBoundingClientRect();
@@ -862,7 +1013,7 @@ export function createViewerScene(options: ViewerOptions): ViewerHandle {
     },
     setEdges(visible) {
       showEdges = visible;
-      if (edgeLine) edgeLine.visible = visible;
+      if (edgeLine) edgeLine.visible = visible && !analysisActive;
       render();
     },
     setSection(next) {

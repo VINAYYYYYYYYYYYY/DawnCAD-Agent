@@ -351,7 +351,14 @@ class _Session:
         handler = _HANDLERS.get(call.tool)
         if handler is None:
             raise FreeCADOperationError(f"no FreeCAD binding for {call.tool}")
-        handler(self, call.arguments)
+        try:
+            handler(self, call.arguments)
+        except (FreeCADOperationError, FreeCADInputError) as error:
+            message = str(error)
+            component = self._component
+            if component and f"component '{component}'" not in message:
+                raise type(error)(f"component '{component}' ({call.tool}): {message}") from error
+            raise
 
     def _note_analysis_failure(self, tool: str) -> None:
         self._analysis_failed = True
@@ -421,6 +428,8 @@ class _Session:
             self._component = label.strip()
             body.Label = self._component
             self._bodies[self._component] = body
+        else:
+            self._component = ""
         _recompute(self.document)
         self.body = body
         self._remember(body)
@@ -581,6 +590,10 @@ class _Session:
             raise FreeCADInputError("the sketch profile is not a closed wire")
 
     def place(self, arguments: Mapping[str, object]) -> None:
+        named = arguments.get("name")
+        if not isinstance(named, str) or not named.strip():
+            named = arguments.get("component")
+        self._component = named.strip() if isinstance(named, str) and named.strip() else ""
         body = self._named(self._bodies, arguments) or self._require_body()
         placement = body.Placement
         placement.Base = self.modules.freecad.Vector(
@@ -704,6 +717,7 @@ class _Session:
             raise FreeCADOperationError("the feature is not a valid solid")
 
     def part_fuse(self, arguments: Mapping[str, object]) -> None:
+        self._component = ""
         shapes = self._member_shapes(arguments)
         self._mark_joined(arguments)
         fused = shapes[0]
@@ -718,6 +732,7 @@ class _Session:
         self._joined_results.append(self._require_feature())
 
     def part_compound(self, arguments: Mapping[str, object]) -> None:
+        self._component = ""
         shapes = self._member_shapes(arguments)
         self._mark_joined(arguments)
         make = getattr(self.modules.part, "makeCompound", None)

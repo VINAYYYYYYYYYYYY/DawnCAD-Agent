@@ -227,6 +227,14 @@
   --badge-success-bg: var(--success-tint);
   --badge-success-border: color-mix(in srgb, var(--success) 32%, transparent);
   --badge-success-text: var(--success);
+  --heatmap-gradient: linear-gradient(
+    90deg,
+    #1f52b8 0%,
+    #17b8d6 25%,
+    #35c769 50%,
+    #f5a624 75%,
+    #eb3833 100%
+  );
 
   --success: var(--stamp);
   --success-tint: color-mix(in srgb, var(--stamp) 11%, transparent);
@@ -384,6 +392,14 @@
   --badge-success-bg: var(--success-tint);
   --badge-success-border: color-mix(in srgb, var(--success) 32%, transparent);
   --badge-success-text: var(--success);
+  --heatmap-gradient: linear-gradient(
+    90deg,
+    #1f52b8 0%,
+    #17b8d6 25%,
+    #35c769 50%,
+    #f5a624 75%,
+    #eb3833 100%
+  );
 }
 
 :root[data-density='compact'] {

@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react';
 
 import type { AnalysisSolverRecord } from '../../api/analysis';
 import type { HealthResponse, IntegrationRecord } from '../../api/types';
+import { useAnalysisOverlay } from '../../state/analysisOverlay';
 import type { ConnectionStatus } from '../../state/session';
 import { formatCount } from '../../lib/format';
 import { Tooltip } from '../shared/Tooltip';
@@ -42,6 +43,7 @@ export function StatusBar({
   selectionCount = 0,
   turnActive = false,
 }: StatusBarProps) {
+  const activeAnalysisRun = useAnalysisOverlay((state) => state.activeRun);
   const cadReady = health?.design_available ?? health?.geometry_worker?.design_available;
   const availableSolvers = analysisSolvers?.filter((solver) => solver.available) ?? [];
   const hasSolverProbe = analysisSolvers !== undefined && analysisSolvers.length > 0;
@@ -117,6 +119,8 @@ export function StatusBar({
       ) : null}
       <span className="statusbar__spacer" />
       <span className="statusbar__segment statusbar__builds">
+        {activeAnalysisRun ? `Solving ${activeAnalysisRun.label}…` : null}
+        {activeAnalysisRun && (turnActive || runningBuildCount > 0 || designCount > 0) ? ' · ' : null}
         {turnActive ? 'Agent turn active' : null}
         {turnActive && runningBuildCount > 0 ? ' · ' : null}
         {runningBuildCount > 0 ? `${formatCount(runningBuildCount)} ${runningBuildCount === 1 ? 'build' : 'builds'} running` : null}

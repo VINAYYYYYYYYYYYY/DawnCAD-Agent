@@ -1,10 +1,13 @@
 import { useSelection } from '../../state/selection';
+import { useAnalysisOverlay } from '../../state/analysisOverlay';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
+  Activity,
   Axis3D,
   Box,
   ChevronDown,
   Download,
+  EyeOff,
   Grid3x3,
   Maximize,
   RotateCcw,
@@ -17,7 +20,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import type { DesignResult, DesignViewParts } from '../../api/types';
 import type { DifferenceMeshes } from '../../api/design';
-import { formatCount, formatDimension, formatMeasuredBy } from '../../lib/format';
+import { formatCount, formatDimension, formatMeasuredBy, formatNumber } from '../../lib/format';
 import type { SectionPlane } from '../../lib/ids';
 import { cadDisplayName } from '../../lib/providerNames';
 import { Badge } from '../shared/Badge';
@@ -103,6 +106,10 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
     getStandardView,
   );
   const selection = useSelection((state) => state.selection);
+  const analysisOverlay = useAnalysisOverlay((state) => state.overlayByDesign[design.design_id] ?? null);
+  const setOverlayVisible = useAnalysisOverlay((state) => state.setOverlayVisible);
+  const setDeformScale = useAnalysisOverlay((state) => state.setDeformScale);
+  const activeHeatmap = analysisOverlay?.visible ? analysisOverlay : null;
   const selected = selection?.designId === design.design_id && selection.kind === 'component' && selection.id === 'component-0' && Array.isArray(design.script.components) && design.script.components.length === 1;
   const view = design.view;
   const hasMesh = view.positions.length >= 3 && view.indices.length >= 3;
@@ -248,6 +255,13 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
   }, [selected, status, renderMode]);
 
   useEffect(() => { viewerRef.current?.setDifferenceMeshes?.(differenceMeshes); }, [differenceMeshes, status, renderMode]);
+  useEffect(() => {
+    viewerRef.current?.setAnalysisOverlay?.(
+      activeHeatmap
+        ? { field: activeHeatmap.field, deformScale: activeHeatmap.deformScale }
+        : null,
+    );
+  }, [activeHeatmap, status, renderMode]);
   useEffect(() => { if (onFeaturePick) { setMeasureActive(false); clearMeasurement(); } }, [Boolean(onFeaturePick)]);
 
   // A multi-part design carries which part each run of triangles belongs to:
@@ -444,6 +458,61 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
             <span className="view3d__axis view3d__axis--z">Z</span>
           </div>
         ) : null}
+        {activeHeatmap ? (
+          <div
+            className="view3d__heatmap-legend"
+            data-below-section={section ? 'true' : 'false'}
+            role="region"
+            aria-label="FEA contour legend"
+          >
+            <div className="view3d__heatmap-head">
+              <span className="view3d__heatmap-title">
+                <Activity size={12} strokeWidth={1.6} aria-hidden="true" />
+                {activeHeatmap.field.field_name}
+              </span>
+              <button
+                type="button"
+                className="view3d__heatmap-close"
+                title="Hide 3D heatmap"
+                aria-label="Hide 3D heatmap"
+                onClick={() => setOverlayVisible(design.design_id, false)}
+              >
+                <EyeOff size={12} strokeWidth={1.6} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="view3d__heatmap-bar" aria-hidden="true" />
+            <div className="view3d__heatmap-scale mono-small">
+              <span>{formatNumber(activeHeatmap.field.min_value)}</span>
+              <span>
+                {formatNumber((activeHeatmap.field.min_value + activeHeatmap.field.max_value) / 2)}
+              </span>
+              <span>
+                {formatNumber(activeHeatmap.field.max_value)} {activeHeatmap.field.unit}
+              </span>
+            </div>
+            <div className="view3d__heatmap-peak mono-small">
+              Peak @ [{activeHeatmap.field.peak_location_mm.map((v) => v.toFixed(1)).join(', ')}] mm
+            </div>
+            {activeHeatmap.field.displacements ? (
+              <div className="view3d__heatmap-deform" role="group" aria-label="Deformed shape scale">
+                {([
+                  { scale: 0, label: '0×' },
+                  { scale: 1, label: '1× Def' },
+                  { scale: 3, label: '3× Def' },
+                ] as const).map((item) => (
+                  <button
+                    key={item.scale}
+                    type="button"
+                    data-active={activeHeatmap.deformScale === item.scale ? 'true' : 'false'}
+                    onClick={() => setDeformScale(design.design_id, item.scale)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {section ? (
           <div className="view3d__section-badge">
             <span className="view3d__section-swatch" aria-hidden="true" />
@@ -534,6 +603,19 @@ export function View3D({ design, section = null, onOpenExport, differenceMeshes 
           tooltip="Measure two points on the mesh"
           onClick={toggleMeasure}
         />
+        {analysisOverlay ? (
+          <IconButton
+            label={analysisOverlay.visible ? 'Hide FEA heatmap' : 'Show FEA heatmap'}
+            icon={Activity}
+            size="sm"
+            className="view3d__tool"
+            active={analysisOverlay.visible}
+            disabled={disabled}
+            aria-pressed={analysisOverlay.visible}
+            tooltip={analysisOverlay.visible ? 'Hide 3D analysis heatmap' : 'Show 3D analysis heatmap'}
+            onClick={() => setOverlayVisible(design.design_id, !analysisOverlay.visible)}
+          />
+        ) : null}
         {onOpenExport ? (
           <IconButton
             label="Export design"

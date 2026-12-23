@@ -1,5 +1,19 @@
-import { AlertTriangle, CheckCircle2, LoaderCircle, ShieldAlert, Wrench } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Box,
+  CheckCircle2,
+  Circle,
+  Flame,
+  Gauge,
+  Layers,
+  LoaderCircle,
+  Radio,
+  Repeat,
+  ShieldAlert,
+  Wrench,
+} from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 
 import type { AnalysisFeedbackContext, DesignResult } from '../../api/types';
@@ -8,10 +22,14 @@ import type {
   AnalysisRunResult,
   AnalysisRunStatus,
   AnalysisSolverRecord,
+  AnalysisType,
   BoundaryFace,
 } from '../../api/analysis';
+import { getManufacturingScreen } from '../../api/design';
+import type { ManufacturingScreen } from '../../api/design';
 import { formatApiError } from '../../api/errors';
 import { EM_DASH, formatCount, formatDuration, formatNumber } from '../../lib/format';
+import { useAnalysisOverlay } from '../../state/analysisOverlay';
 import { useConversations } from '../../state/conversations';
 import { usePreferences } from '../../state/preferences';
 import { useRouting } from '../../state/routing';
@@ -19,6 +37,60 @@ import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { Input } from '../shared/Input';
 import { toastSuccess } from '../shared/Toast';
+import { BoundaryDiagram } from './BoundaryDiagram';
+
+type TabMode = AnalysisType | 'dfm_mass';
+
+const ANALYSIS_MODES: readonly {
+  id: TabMode;
+  label: string;
+  runLabel: string;
+  description: string;
+  icon: typeof Activity;
+}[] = [
+  {
+    id: 'static_structural',
+    label: 'Structural',
+    runLabel: 'Run FEA',
+    description: 'Static Von Mises stress, deflection, and safety factor (*STATIC).',
+    icon: Activity,
+  },
+  {
+    id: 'modal',
+    label: 'Modal',
+    runLabel: 'Run Modal',
+    description: 'Natural vibration frequencies and resonance avoidance (*FREQUENCY).',
+    icon: Radio,
+  },
+  {
+    id: 'buckling',
+    label: 'Buckling',
+    runLabel: 'Run Buckling',
+    description: 'Linear eigenvalue buckling load factor and collapse force (*BUCKLE).',
+    icon: Layers,
+  },
+  {
+    id: 'thermal',
+    label: 'Thermal',
+    runLabel: 'Run Thermal',
+    description: 'Steady-state 3D heat conduction, peak °C, and ΔT (*HEAT TRANSFER).',
+    icon: Flame,
+  },
+  {
+    id: 'fatigue',
+    label: 'Fatigue',
+    runLabel: 'Run Fatigue',
+    description: 'Goodman / Basquin S-N cyclic endurance life from real CalculiX stress.',
+    icon: Repeat,
+  },
+  {
+    id: 'dfm_mass',
+    label: 'DFM & Mass',
+    runLabel: 'Run DFM Screen',
+    description: 'Exact material mass, bounding envelope, and cylindrical feature screening.',
+    icon: Gauge,
+  },
+];
 
 const MATERIALS = [
   '6061-T6',
@@ -35,6 +107,23 @@ const MATERIALS = [
   'PA12',
   'POM',
 ] as const;
+
+/** Nominal densities (g/cm³) matching backend/crates/dawn-cad-studio/src/calc.rs. */
+const MATERIAL_DENSITY_G_CM3: Record<string, number> = {
+  '6061-T6': 2.7,
+  '7075-T6': 2.81,
+  '1018': 7.87,
+  '4140': 7.85,
+  '304': 8.0,
+  '316L': 8.0,
+  C93200: 8.83,
+  'Ti-6Al-4V': 4.43,
+  PLA: 1.24,
+  PETG: 1.27,
+  ABS: 1.04,
+  PA12: 1.01,
+  POM: 1.41,
+};
 
 const FACE_OPTIONS: readonly { value: BoundaryFace; label: string }[] = [
   { value: 'min_z', label: 'Bottom (-Z)' },
@@ -59,6 +148,20 @@ const DIRECTIONS: readonly {
   { value: '-X', label: '-X', vector: [-1, 0, 0] },
   { value: '+X', label: '+X', vector: [1, 0, 0] },
 ];
+
+const STRESS_RATIOS: readonly { value: string; label: string }[] = [
+  { value: '-1', label: 'R = -1.0 (Fully reversed)' },
+  { value: '0', label: 'R = 0.0 (Pulsating 0 → Peak)' },
+  { value: '0.5', label: 'R = 0.5 (Fluctuating tension)' },
+];
+
+const LIVE_PIPELINE_STEPS = [
+  { id: 'step_load', label: 'Exporting STEP geometry' },
+  { id: 'gmsh_mesh', label: 'Meshing 3D quadratic tetrahedra (Gmsh C3D10)' },
+  { id: 'boundary_setup', label: 'Selecting boundary faces & checking load path' },
+  { id: 'calculix_solve', label: 'Solving finite element equations (CalculiX ccx)' },
+  { id: 'post_process', label: 'Extracting surface contour field & margins' },
+] as const;
 
 const STATUS_LABEL: Record<AnalysisRunStatus, string> = {
   pass: 'PASS',
@@ -88,17 +191,17 @@ function defaultMaterial(
   return ordered.find((option) => normalized.includes(option.toLowerCase())) ?? fallback;
 }
 
-function parseLoad(text: string): number | null {
+function parsePositive(text: string, max: number): number | null {
   if (text.trim().length === 0) return null;
   const value = Number(text);
-  if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) return null;
+  if (!Number.isFinite(value) || value <= 0 || value > max) return null;
   return value;
 }
 
-function parseTargetSf(text: string): number | null {
+function parseRange(text: string, min: number, max: number): number | null {
   if (text.trim().length === 0) return null;
   const value = Number(text);
-  if (!Number.isFinite(value) || value < 0.5 || value > 20) return null;
+  if (!Number.isFinite(value) || value < min || value > max) return null;
   return value;
 }
 
@@ -171,9 +274,36 @@ function passRevisionPrompt(
   loadN: number,
   loadFace: BoundaryFace,
 ): string | null {
-  if (!isSolvedResult(result) || result.status !== 'pass') return null;
+  if (result.status !== 'pass') return null;
+  const kind = result.analysis_type ?? 'static_structural';
+  if (kind === 'modal' && result.natural_frequency_hz !== null && result.natural_frequency_hz !== undefined) {
+    return `CalculiX modal analysis passed (Mode 1 = ${result.natural_frequency_hz.toFixed(1)} Hz on ${result.material}). Optimize mass while preserving stiffness and natural frequency.`;
+  }
+  if (kind === 'buckling' && result.buckling_load_factor !== null && result.buckling_load_factor !== undefined) {
+    return `CalculiX buckling analysis passed (BLF = ${result.buckling_load_factor.toFixed(2)} under ${loadN} N on ${loadFace}). Optimize this design while maintaining BLF >= ${result.target_safety_factor.toFixed(1)}.`;
+  }
+  if (kind === 'thermal' && result.max_temp_c !== null && result.max_temp_c !== undefined) {
+    return `CalculiX steady-state thermal analysis passed (peak ${result.max_temp_c.toFixed(1)} °C, ΔT ${(result.delta_t_c ?? 0).toFixed(1)} °C on ${result.material}). Optimize cooling geometry or mass while keeping temperature within limits.`;
+  }
+  if (!isSolvedResult(result)) return null;
   const target = result.target_safety_factor.toFixed(1);
   return `CalculiX FEA passed (peak Von Mises ${result.max_von_mises_mpa.toFixed(1)} MPa, max displacement ${result.max_displacement_mm.toFixed(3)} mm, SF ${result.safety_factor.toFixed(2)} vs target ${target} under ${loadN} N on ${loadFace}). Optimize this design (for example reduce mass or refine features) while keeping SF >= ${target}.`;
+}
+
+function formatDisplacementMm(value: number | null): string {
+  if (value === null) return EM_DASH;
+  if (value > 0 && value < 0.01) {
+    return `${value < 0.0001 ? value.toExponential(2) : value.toFixed(4)} mm`;
+  }
+  return `${formatNumber(value)} mm`;
+}
+
+function formatCycles(cycles: number | null | undefined, infinite: boolean | null | undefined): string {
+  if (infinite) return 'Infinite (> 10⁷)';
+  if (cycles === null || cycles === undefined) return EM_DASH;
+  if (cycles >= 1_000_000) return `${(cycles / 1_000_000).toFixed(2)}M cycles`;
+  if (cycles >= 1_000) return `${(cycles / 1_000).toFixed(1)}k cycles`;
+  return `${formatCount(cycles)} cycles`;
 }
 
 type SolverProbe =
@@ -183,6 +313,8 @@ type SolverProbe =
 
 export interface AnalysisTabProps {
   design: DesignResult;
+  /** Switches the inspector to the 3D tab with the live CalculiX heatmap visible. */
+  onInspect3DHeatmap?: (() => void) | undefined;
   /**
    * Optional hook for the surrounding workspace. The tab itself seeds the
    * routing edit base and the active conversation draft; this only lets the
@@ -192,11 +324,21 @@ export interface AnalysisTabProps {
   onSendRevisionPrompt?: ((prompt: string) => void) | undefined;
 }
 
-/** Live local FEA: CalculiX + Gmsh static structural analysis. */
-export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) {
+/** Multi-physics local engineering analysis: Structural, Modal, Buckling, Thermal, Fatigue & DFM. */
+export function AnalysisTab({
+  design,
+  onInspect3DHeatmap,
+  onSendRevisionPrompt,
+}: AnalysisTabProps) {
   const baseId = useId();
   const preferredMaterial = usePreferences((state) => state.defaultAnalysisMaterial);
   const preferredSf = usePreferences((state) => state.defaultSafetyFactor);
+  const history = useAnalysisOverlay((state) => state.history);
+  const setActiveRun = useAnalysisOverlay((state) => state.setActiveRun);
+  const recordResult = useAnalysisOverlay((state) => state.recordResult);
+  const setOverlayVisible = useAnalysisOverlay((state) => state.setOverlayVisible);
+
+  const [mode, setMode] = useState<TabMode>('static_structural');
   const [probe, setProbe] = useState<SolverProbe>({ status: 'loading' });
   const [material, setMaterial] = useState<string>(() =>
     defaultMaterial(design.material, preferredMaterial),
@@ -206,11 +348,35 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
   const [loadText, setLoadText] = useState('200');
   const [direction, setDirection] = useState<DirectionValue>('-Z');
   const [targetSfText, setTargetSfText] = useState(() => preferredSf.toFixed(1));
+  /* Modal inputs */
+  const [numModesText, setNumModesText] = useState('6');
+  const [operatingFreqText, setOperatingFreqText] = useState('');
+  /* Thermal inputs */
+  const [ambientTempText, setAmbientTempText] = useState('25');
+  const [heatLoadText, setHeatLoadText] = useState('15');
+  const [maxTempText, setMaxTempText] = useState('');
+  /* Fatigue inputs */
+  const [stressRatioText, setStressRatioText] = useState('0');
+  const [targetCyclesText, setTargetCyclesText] = useState('1000000');
+  /* DFM & Mass inputs */
+  const [minHoleText, setMinHoleText] = useState('3');
+  const [dfmResult, setDfmResult] = useState<ManufacturingScreen | null>(null);
+  const [dfmBusy, setDfmBusy] = useState(false);
+  const [dfmError, setDfmError] = useState<string | null>(null);
+
+  /* Live execution progress */
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<AnalysisRunResult | null>(null);
-  const [lastRunInputs, setLastRunInputs] = useState<AnalysisBoundaryInputs | null>(null);
+  const [liveStageIdx, setLiveStageIdx] = useState(0);
+  const [elapsedLiveMs, setElapsedLiveMs] = useState(0);
+  const [resultsByMode, setResultsByMode] = useState<
+    Partial<Record<AnalysisType, { result: AnalysisRunResult; inputs: AnalysisBoundaryInputs }>>
+  >({});
   const [runError, setRunError] = useState<string | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
+
+  const activeModeRecord = mode === 'dfm_mass' ? undefined : resultsByMode[mode];
+  const result = activeModeRecord?.result ?? null;
+  const lastRunInputs = activeModeRecord?.inputs ?? null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -234,30 +400,74 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     runAbortRef.current?.abort();
     runAbortRef.current = null;
     setRunning(false);
+    setActiveRun(null);
     setMaterial(defaultMaterial(design.material, preferredMaterial));
     setTargetSfText(preferredSf.toFixed(1));
-    setResult(null);
-    setLastRunInputs(null);
+    setResultsByMode({});
     setRunError(null);
-  }, [design.design_id, design.material, preferredMaterial, preferredSf]);
+    setDfmResult(null);
+    setDfmError(null);
+  }, [design.design_id, design.material, preferredMaterial, preferredSf, setActiveRun]);
 
   useEffect(
     () => () => {
       runAbortRef.current?.abort();
+      setActiveRun(null);
     },
-    [],
+    [setActiveRun],
   );
+
+  // Live background pipeline ticker while CalculiX + Gmsh is running
+  useEffect(() => {
+    if (!running) {
+      setLiveStageIdx(0);
+      setElapsedLiveMs(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      const elapsed = Date.now() - started;
+      setElapsedLiveMs(elapsed);
+      if (elapsed < 350) setLiveStageIdx(0);
+      else if (elapsed < 1200) setLiveStageIdx(1);
+      else if (elapsed < 1700) setLiveStageIdx(2);
+      else if (elapsed < 3600) setLiveStageIdx(3);
+      else setLiveStageIdx(4);
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   const solver =
     probe.status === 'ready'
       ? (probe.solvers.find((entry) => entry.id === 'calculix') ?? probe.solvers[0] ?? null)
       : null;
 
-  const loadN = parseLoad(loadText);
-  const targetSf = parseTargetSf(targetSfText);
-  const facesCollide = fixedFace === loadFace;
-  const inputsValid = loadN !== null && targetSf !== null;
-  const canRun = !running && !facesCollide && inputsValid;
+  const activeModeEntry = ANALYSIS_MODES.find((entry) => entry.id === mode) ?? ANALYSIS_MODES[0]!;
+  const loadN = parsePositive(loadText, 10_000_000);
+  const targetSf = parseRange(targetSfText, 0.5, 20);
+  const ambientTemp = parseRange(ambientTempText, -200, 1500);
+  const heatLoadW = parsePositive(heatLoadText, 1_000_000);
+  const maxTempOverride = maxTempText.trim().length === 0 ? undefined : parseRange(maxTempText, -100, 3000);
+  const numModes = parseRange(numModesText, 1, 12);
+  const operatingFreq =
+    operatingFreqText.trim().length === 0 ? undefined : parsePositive(operatingFreqText, 1_000_000);
+  const targetCycles = parsePositive(targetCyclesText, 10_000_000_000);
+
+  const needsLoadFace = mode !== 'modal' && mode !== 'dfm_mass';
+  const needsForce = mode === 'static_structural' || mode === 'buckling' || mode === 'fatigue';
+  const facesCollide = needsLoadFace && fixedFace === loadFace;
+
+  const inputsValid = (() => {
+    if (mode === 'dfm_mass') return true;
+    if (facesCollide) return false;
+    if (needsForce && (loadN === null || targetSf === null)) return false;
+    if (mode === 'modal' && numModes === null) return false;
+    if (mode === 'thermal' && (ambientTemp === null || heatLoadW === null)) return false;
+    if (mode === 'fatigue' && targetCycles === null) return false;
+    return true;
+  })();
+
+  const canRun = !running && inputsValid;
   const directionVector =
     DIRECTIONS.find((entry) => entry.value === direction)?.vector ?? [0, 0, -1];
 
@@ -269,17 +479,30 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
       ? result.revision_prompt
       : null;
 
+  // Previous comparable run in this session for Before vs After engineering delta
+  const previousComparable = useMemo(() => {
+    if (!result || (result.status !== 'pass' && result.status !== 'fail')) return null;
+    const currentType = result.analysis_type ?? (mode === 'dfm_mass' ? 'static_structural' : mode);
+    const others = history.filter(
+      (entry) =>
+        entry.analysisType === currentType &&
+        (entry.result.status === 'pass' || entry.result.status === 'fail') &&
+        entry.result !== result,
+    );
+    return others[0] ?? null;
+  }, [history, result, mode]);
+
   async function runAnalysisNow(): Promise<void> {
-    if (running) return;
+    if (running || mode === 'dfm_mass') return;
     if (facesCollide) {
       setRunError('Fixed face and load face must differ.');
       return;
     }
-    if (loadN === null) {
+    if (needsForce && loadN === null) {
       setRunError('Load magnitude must be a positive number up to 10,000,000 N.');
       return;
     }
-    if (targetSf === null) {
+    if (targetSf === null && needsForce) {
       setRunError('Target safety factor must be between 0.5 and 20.0.');
       return;
     }
@@ -287,32 +510,79 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     runAbortRef.current?.abort();
     runAbortRef.current = controller;
     const targetConversationId = useConversations.getState().activeId;
+    const effectiveLoadN = loadN ?? 200;
+    const effectiveSf = targetSf ?? 2.0;
     const runInputs: AnalysisBoundaryInputs = {
       fixedFace,
       loadFace,
-      loadN,
+      loadN: effectiveLoadN,
       loadDirection: [directionVector[0], directionVector[1], directionVector[2]],
     };
+    const activePhysicsMode: AnalysisType = mode;
     setRunning(true);
     setRunError(null);
-    setResult(null);
-    setLastRunInputs(null);
+    setResultsByMode((prev) => {
+      const next = { ...prev };
+      delete next[activePhysicsMode];
+      return next;
+    });
+    setActiveRun({
+      designId: design.design_id,
+      analysisType: activePhysicsMode,
+      label: `${activeModeEntry.label} FEA`,
+      startedAt: Date.now(),
+    });
     try {
       const response = await runAnalysis(
         {
           design_id: design.design_id,
+          ...(activePhysicsMode !== 'static_structural' ? { analysis_type: activePhysicsMode } : {}),
           material,
           fixed_face: runInputs.fixedFace,
           load_face: runInputs.loadFace,
           load_n: runInputs.loadN,
           load_direction: runInputs.loadDirection,
-          target_safety_factor: targetSf,
+          target_safety_factor: effectiveSf,
+          ...(activePhysicsMode === 'modal' && numModes !== null
+            ? { num_modes: Math.round(numModes) }
+            : {}),
+          ...(activePhysicsMode === 'modal' && operatingFreq
+            ? { operating_freq_hz: operatingFreq }
+            : {}),
+          ...(activePhysicsMode === 'thermal' && ambientTemp !== null
+            ? { ambient_temp_c: ambientTemp }
+            : {}),
+          ...(activePhysicsMode === 'thermal' && heatLoadW !== null
+            ? { heat_load_w: heatLoadW }
+            : {}),
+          ...(activePhysicsMode === 'thermal' &&
+          maxTempOverride !== undefined &&
+          maxTempOverride !== null
+            ? { max_temp_c: maxTempOverride }
+            : {}),
+          ...(activePhysicsMode === 'fatigue'
+            ? { stress_ratio_r: Number(stressRatioText) || 0 }
+            : {}),
+          ...(activePhysicsMode === 'fatigue' && targetCycles !== null
+            ? { target_cycles: Math.round(targetCycles) }
+            : {}),
         },
         controller.signal,
       );
       if (!controller.signal.aborted) {
-        setResult(response);
-        setLastRunInputs(runInputs);
+        setResultsByMode((prev) => ({
+          ...prev,
+          [activePhysicsMode]: { result: response, inputs: runInputs },
+        }));
+        recordResult({
+          designId: design.design_id,
+          designLabel: design.label ?? design.design_id.slice(0, 8),
+          analysisType: activePhysicsMode,
+          result: response,
+          fixedFace: runInputs.fixedFace,
+          loadFace: runInputs.loadFace,
+          loadDirection: runInputs.loadDirection,
+        });
         const ctx = toAnalysisFeedbackContext(response, runInputs);
         if (ctx && targetConversationId && usePreferences.getState().analysisAutoFeedback) {
           useRouting.getState().setAnalysisContext(targetConversationId, ctx);
@@ -324,13 +594,30 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
       if (runAbortRef.current === controller) {
         runAbortRef.current = null;
         if (!controller.signal.aborted) setRunning(false);
+        setActiveRun(null);
       }
+    }
+  }
+
+  async function runDfmScreen(): Promise<void> {
+    if (dfmBusy) return;
+    const threshold = parsePositive(minHoleText, 10_000) ?? 0;
+    setDfmBusy(true);
+    setDfmError(null);
+    try {
+      const screened = await getManufacturingScreen(design.design_id, threshold);
+      setDfmResult(screened);
+    } catch (error: unknown) {
+      setDfmError(formatApiError(error));
+    } finally {
+      setDfmBusy(false);
     }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    void runAnalysisNow();
+    if (mode === 'dfm_mass') void runDfmScreen();
+    else void runAnalysisNow();
   }
 
   function currentFeedbackContext(): AnalysisFeedbackContext | null {
@@ -380,6 +667,67 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     result !== null && result.node_count === null && result.element_count === null
       ? EM_DASH
       : `${formatCount(result?.node_count)} / ${formatCount(result?.element_count)}`;
+
+  // Compute intuitive utilization percentage & gauge tone for visual margin bar
+  const gauge = useMemo(() => {
+    if (!result || (result.status !== 'pass' && result.status !== 'fail')) return null;
+    const kind = result.analysis_type ?? (mode === 'dfm_mass' ? 'static_structural' : mode);
+    if (
+      (kind === 'static_structural' || kind === 'fatigue') &&
+      result.max_von_mises_mpa !== null &&
+      result.yield_strength_mpa !== null &&
+      result.yield_strength_mpa > 0
+    ) {
+      const pct = Math.min(100, Math.max(2, (result.max_von_mises_mpa / result.yield_strength_mpa) * 100));
+      const tone = !result.passed ? 'danger' : pct > 65 ? 'warning' : 'success';
+      return {
+        label: 'Yield stress utilization',
+        readout: `${pct.toFixed(0)}% of ${formatNumber(result.yield_strength_mpa)} MPa yield`,
+        pct,
+        tone,
+      };
+    }
+    if (
+      kind === 'thermal' &&
+      result.max_temp_c !== null &&
+      result.max_temp_c !== undefined &&
+      result.max_temp_limit_c !== null &&
+      result.max_temp_limit_c !== undefined &&
+      result.max_temp_limit_c > 0
+    ) {
+      const pct = Math.min(100, Math.max(4, (result.max_temp_c / result.max_temp_limit_c) * 100));
+      const tone = !result.passed ? 'danger' : pct > 80 ? 'warning' : 'success';
+      return {
+        label: 'Thermal ceiling utilization',
+        readout: `${result.max_temp_c.toFixed(1)} °C / ${result.max_temp_limit_c.toFixed(0)} °C limit`,
+        pct,
+        tone,
+      };
+    }
+    if (kind === 'buckling' && result.buckling_load_factor !== null && result.buckling_load_factor !== undefined) {
+      const ratio = result.buckling_load_factor / Math.max(0.5, result.target_safety_factor);
+      const pct = Math.min(100, Math.max(6, (1 / Math.max(0.01, ratio)) * 100));
+      const tone = !result.passed ? 'danger' : ratio < 1.3 ? 'warning' : 'success';
+      return {
+        label: 'Buckling load ratio',
+        readout: `BLF ${result.buckling_load_factor.toFixed(2)}× vs ${result.target_safety_factor.toFixed(1)}× target`,
+        pct,
+        tone,
+      };
+    }
+    return null;
+  }, [result, mode]);
+
+  // Exact material mass from measured volume & handbook density
+  const volumeCm3 =
+    design.measured.volume_mm3 !== null ? design.measured.volume_mm3 / 1000 : null;
+  const densityGCm3 = MATERIAL_DENSITY_G_CM3[material] ?? 2.7;
+  const estimatedMassG =
+    design.measured.mass_g !== null
+      ? design.measured.mass_g
+      : volumeCm3 !== null
+        ? volumeCm3 * densityGCm3
+        : null;
 
   return (
     <div className="result-scroll result-analysis">
@@ -438,7 +786,9 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
             <>
               <span className="analysis-readiness__title">CalculiX + Gmsh ready</span>
               {solver.version ? (
-                <span className="analysis-readiness__version">version {solver.version}</span>
+                <span className="analysis-readiness__version">
+                  version {solver.version.replace(/\bThis is Version\s+/gi, 'v')}
+                </span>
               ) : null}
             </>
           ) : (
@@ -454,239 +804,767 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
         </div>
       </div>
 
-      <form
-        className="analysis-form"
-        aria-label="Static structural FEA"
-        onSubmit={handleSubmit}
-      >
-        <div className="analysis-form__grid">
-          <div className="field analysis-form__span">
-            <label className="field__label" htmlFor={`${baseId}-material`}>
-              Material
-            </label>
-            <select
-              id={`${baseId}-material`}
-              className="input analysis-form__select"
-              value={material}
-              onChange={(event) => setMaterial(event.target.value)}
+      {/* 6-mode engineering analysis selector */}
+      <div className="analysis-modes" role="tablist" aria-label="Analysis type">
+        {ANALYSIS_MODES.map((entry) => {
+          const Icon = entry.icon;
+          const active = mode === entry.id;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className="analysis-mode-btn"
+              data-active={active ? 'true' : 'false'}
+              title={entry.description}
+              onClick={() => {
+                setMode(entry.id);
+                setRunError(null);
+              }}
             >
-              {MATERIALS.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          </div>
+              <Icon size={12} strokeWidth={1.6} aria-hidden="true" />
+              <span>{entry.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-          <div className="field">
-            <label className="field__label" htmlFor={`${baseId}-fixed-face`}>
-              Fixed face
-            </label>
-            <select
-              id={`${baseId}-fixed-face`}
-              className="input analysis-form__select"
-              value={fixedFace}
-              onChange={(event) => setFixedFace(event.target.value as BoundaryFace)}
-            >
-              {FACE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label className="field__label" htmlFor={`${baseId}-load-face`}>
-              Load face
-            </label>
-            <select
-              id={`${baseId}-load-face`}
-              className="input analysis-form__select"
-              value={loadFace}
-              onChange={(event) => setLoadFace(event.target.value as BoundaryFace)}
-            >
-              {FACE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <Input
-            label="Load magnitude (N)"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="any"
-            mono
-            value={loadText}
-            onChange={(event) => setLoadText(event.target.value)}
-          />
-
-          <div className="field">
-            <label className="field__label" htmlFor={`${baseId}-direction`}>
-              Load direction
-            </label>
-            <select
-              id={`${baseId}-direction`}
-              className="input analysis-form__select"
-              value={direction}
-              onChange={(event) => setDirection(event.target.value as DirectionValue)}
-            >
-              {DIRECTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <Input
-            label="Target safety factor"
-            type="number"
-            inputMode="decimal"
-            min={0.5}
-            max={20}
-            step={0.1}
-            mono
-            value={targetSfText}
-            onChange={(event) => setTargetSfText(event.target.value)}
-          />
-        </div>
-
-        {facesCollide ? (
-          <p className="analysis-form__hint">Fixed face and load face must differ.</p>
-        ) : null}
-        {loadN === null ? (
-          <p className="analysis-form__hint">Load must be a positive number up to 10,000,000 N.</p>
-        ) : null}
-        {targetSf === null ? (
-          <p className="analysis-form__hint">Target safety factor must be between 0.5 and 20.0.</p>
-        ) : null}
-
-        <div className="analysis-form__actions">
-          <Button
-            type="button"
-            variant="primary"
-            loading={running}
-            disabled={!canRun}
-            onClick={() => {
-              void runAnalysisNow();
-            }}
-          >
-            Run FEA
-          </Button>
-          {running ? (
-            <span className="analysis-form__running mono-small" role="status">
-              Solving with CalculiX + Gmsh…
-            </span>
-          ) : null}
-        </div>
-      </form>
-
-      {runError ? (
-        <div className="notice notice--error analysis-run-error" role="alert">
-          <span>{runError}</span>
-        </div>
-      ) : null}
-
-      {result !== null ? (
-        <section className="analysis-result" aria-label="Analysis result">
-          <div className="analysis-result__head">
-            <Badge tone={statusTone(result.status)}>{STATUS_LABEL[result.status]}</Badge>
-            <span className="analysis-result__meta mono-small">
-              {result.solver}
-              {result.solver_version ? ` ${result.solver_version}` : ''} ·{' '}
-              {formatDuration(result.elapsed_ms)}
-            </span>
-          </div>
-
-          <div className="analysis-kpis" aria-label="FEA results">
+      {mode === 'dfm_mass' ? (
+        <section className="analysis-form" aria-label="DFM and mass properties">
+          <div className="analysis-kpis">
             <div className="analysis-kpi">
-              <span className="analysis-kpi__label">Peak Von Mises</span>
+              <span className="analysis-kpi__label">Est. Mass ({material})</span>
               <span className="analysis-kpi__value mono">
-                {result.max_von_mises_mpa === null
+                {estimatedMassG === null
                   ? EM_DASH
-                  : `${formatNumber(result.max_von_mises_mpa)} MPa`}
-              </span>
-            </div>
-            <div className="analysis-kpi">
-              <span className="analysis-kpi__label">Max Displacement</span>
-              <span className="analysis-kpi__value mono">
-                {result.max_displacement_mm === null
-                  ? EM_DASH
-                  : `${formatNumber(result.max_displacement_mm)} mm`}
-              </span>
-            </div>
-            <div className="analysis-kpi">
-              <span className="analysis-kpi__label">Safety Factor</span>
-              <span className="analysis-kpi__value mono">
-                {result.safety_factor === null ? EM_DASH : formatNumber(result.safety_factor)}
+                  : estimatedMassG >= 1000
+                    ? `${(estimatedMassG / 1000).toFixed(3)} kg`
+                    : `${formatNumber(estimatedMassG)} g`}
               </span>
               <span className="analysis-kpi__meta mono-small">
-                vs target {formatNumber(result.target_safety_factor)}
+                ρ = {densityGCm3.toFixed(2)} g/cm³
               </span>
             </div>
             <div className="analysis-kpi">
-              <span className="analysis-kpi__label">Mesh</span>
-              <span className="analysis-kpi__value mono">{meshValue}</span>
+              <span className="analysis-kpi__label">Volume</span>
+              <span className="analysis-kpi__value mono">
+                {volumeCm3 === null ? EM_DASH : `${formatNumber(volumeCm3)} cm³`}
+              </span>
+              <span className="analysis-kpi__meta mono-small">
+                {design.measured.solid_count ?? 1}{' '}
+                {(design.measured.solid_count ?? 1) === 1 ? 'solid' : 'solids'}
+              </span>
             </div>
           </div>
 
-          <p className="analysis-result__summary">{result.summary}</p>
-
-          <div className="analysis-result__block">
-            <div className="panel-section-title">Warnings</div>
-            {result.warnings.length === 0 ? (
-              <p className="analysis-result__muted">No warnings reported.</p>
-            ) : (
-              <ul className="analysis-warnings">
-                {result.warnings.map((warning, index) => (
-                  <li key={`${warning}-${index}`}>
-                    <AlertTriangle size={13} strokeWidth={1.5} aria-hidden="true" />
-                    <span>{warning}</span>
-                  </li>
+          <div className="analysis-form__grid">
+            <div className="field">
+              <label className="field__label" htmlFor={`${baseId}-dfm-material`}>
+                Material
+              </label>
+              <select
+                id={`${baseId}-dfm-material`}
+                className="input analysis-form__select"
+                value={material}
+                onChange={(event) => setMaterial(event.target.value)}
+              >
+                {MATERIALS.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
                 ))}
-              </ul>
-            )}
+              </select>
+            </div>
+            <Input
+              label="Min drill / hole Ø (mm)"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="any"
+              mono
+              value={minHoleText}
+              onChange={(event) => setMinHoleText(event.target.value)}
+            />
           </div>
 
-          {revisionPrompt !== null && onSendRevisionPrompt ? (
-            <div className="analysis-result__fix">
-              <Button
-                variant="primary"
-                leadingIcon={<Wrench size={13} strokeWidth={1.5} aria-hidden="true" />}
-                onClick={() => proposeFix(revisionPrompt)}
-              >
-                Propose CAD Fix in Chat
-              </Button>
-              <p className="analysis-result__fix-note">
-                Fills the chat draft with the FEA revision prompt and selects this design as the
-                edit base. Review the prompt before sending.
-              </p>
+          <div className="analysis-form__actions">
+            <Button
+              type="button"
+              variant="primary"
+              loading={dfmBusy}
+              onClick={() => void runDfmScreen()}
+            >
+              Run DFM Screen
+            </Button>
+          </div>
+
+          {dfmError ? (
+            <div className="notice notice--error" role="alert">
+              <span>{dfmError}</span>
             </div>
           ) : null}
 
-          {result.status === 'pass' && isSolvedResult(result) ? (
-            <div className="analysis-result__fix">
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<CheckCircle2 size={13} strokeWidth={1.5} aria-hidden="true" />}
-                onClick={useFeaDataInChat}
-              >
-                Use FEA Data in Chat
-              </Button>
-              <p className="analysis-result__fix-note">
-                Attaches the measured FEA context to the chat draft so the next revision keeps the
-                same material, boundary conditions and safety factor target.
-              </p>
+          {dfmResult ? (
+            <div className="analysis-result" role="region" aria-label="DFM screen result">
+              <div className="analysis-result__head">
+                <Badge tone={dfmResult.faces_below_threshold === 0 ? 'success' : 'warning'}>
+                  {dfmResult.faces_below_threshold === 0 ? 'DFM OK' : 'CHECK FEATURES'}
+                </Badge>
+                <span className="analysis-result__meta mono-small">
+                  OCCT B-Rep screen · {dfmResult.cylindrical_faces} cylindrical faces
+                </span>
+              </div>
+              <div className="analysis-kpis">
+                <div className="analysis-kpi">
+                  <span className="analysis-kpi__label">Bounding envelope</span>
+                  <span className="analysis-kpi__value mono">
+                    {dfmResult.size_mm.map((v) => v.toFixed(1)).join(' × ')} mm
+                  </span>
+                </div>
+                <div className="analysis-kpi">
+                  <span className="analysis-kpi__label">Smallest cylinder Ø</span>
+                  <span className="analysis-kpi__value mono">
+                    {dfmResult.smallest_cylinder_diameter_mm === null
+                      ? EM_DASH
+                      : `${dfmResult.smallest_cylinder_diameter_mm.toFixed(2)} mm`}
+                  </span>
+                  <span className="analysis-kpi__meta mono-small">
+                    {dfmResult.faces_below_threshold} below {dfmResult.diameter_threshold_mm} mm
+                  </span>
+                </div>
+              </div>
             </div>
           ) : null}
         </section>
-      ) : null}
+      ) : (
+        <>
+          <BoundaryDiagram
+            analysisType={mode}
+            fixedFace={fixedFace}
+            loadFace={loadFace}
+            loadDirection={directionVector}
+            sizeMm={design.measured.size_mm}
+          />
+
+          <form
+            className="analysis-form"
+            aria-label="Static structural FEA"
+            onSubmit={handleSubmit}
+          >
+            <div className="analysis-form__grid">
+              <div className="field analysis-form__span">
+                <label className="field__label" htmlFor={`${baseId}-material`}>
+                  Material
+                </label>
+                <select
+                  id={`${baseId}-material`}
+                  className="input analysis-form__select"
+                  value={material}
+                  onChange={(event) => setMaterial(event.target.value)}
+                >
+                  {MATERIALS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor={`${baseId}-fixed-face`}>
+                  {mode === 'thermal' ? 'Heat-sink face' : 'Fixed face'}
+                </label>
+                <select
+                  id={`${baseId}-fixed-face`}
+                  className="input analysis-form__select"
+                  value={fixedFace}
+                  onChange={(event) => setFixedFace(event.target.value as BoundaryFace)}
+                >
+                  {FACE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {mode !== 'modal' ? (
+                <div className="field">
+                  <label className="field__label" htmlFor={`${baseId}-load-face`}>
+                    {mode === 'thermal' ? 'Heat-input face' : 'Load face'}
+                  </label>
+                  <select
+                    id={`${baseId}-load-face`}
+                    className="input analysis-form__select"
+                    value={loadFace}
+                    onChange={(event) => setLoadFace(event.target.value as BoundaryFace)}
+                  >
+                    {FACE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <Input
+                  label="Modes to extract"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={12}
+                  step={1}
+                  mono
+                  value={numModesText}
+                  onChange={(event) => setNumModesText(event.target.value)}
+                />
+              )}
+
+              {needsForce ? (
+                <>
+                  <Input
+                    label="Load magnitude (N)"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    step="any"
+                    mono
+                    value={loadText}
+                    onChange={(event) => setLoadText(event.target.value)}
+                  />
+
+                  <div className="field">
+                    <label className="field__label" htmlFor={`${baseId}-direction`}>
+                      Load direction
+                    </label>
+                    <select
+                      id={`${baseId}-direction`}
+                      className="input analysis-form__select"
+                      value={direction}
+                      onChange={(event) => setDirection(event.target.value as DirectionValue)}
+                    >
+                      {DIRECTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <Input
+                    label={mode === 'buckling' ? 'Target BLF' : 'Target safety factor'}
+                    type="number"
+                    inputMode="decimal"
+                    min={0.5}
+                    max={20}
+                    step={0.1}
+                    mono
+                    value={targetSfText}
+                    onChange={(event) => setTargetSfText(event.target.value)}
+                  />
+                </>
+              ) : null}
+
+              {mode === 'modal' ? (
+                <Input
+                  label="Operating frequency (Hz, optional)"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="any"
+                  mono
+                  placeholder="e.g. 120"
+                  value={operatingFreqText}
+                  onChange={(event) => setOperatingFreqText(event.target.value)}
+                />
+              ) : null}
+
+              {mode === 'thermal' ? (
+                <>
+                  <Input
+                    label="Sink / ambient temp (°C)"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    mono
+                    value={ambientTempText}
+                    onChange={(event) => setAmbientTempText(event.target.value)}
+                  />
+                  <Input
+                    label="Heat input (W)"
+                    type="number"
+                    inputMode="decimal"
+                    min={0.01}
+                    step="any"
+                    mono
+                    value={heatLoadText}
+                    onChange={(event) => setHeatLoadText(event.target.value)}
+                  />
+                  <Input
+                    label="Max temp limit (°C, optional)"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    mono
+                    placeholder="Material default"
+                    value={maxTempText}
+                    onChange={(event) => setMaxTempText(event.target.value)}
+                  />
+                </>
+              ) : null}
+
+              {mode === 'fatigue' ? (
+                <>
+                  <div className="field">
+                    <label className="field__label" htmlFor={`${baseId}-stress-ratio`}>
+                      Cyclic load ratio (R)
+                    </label>
+                    <select
+                      id={`${baseId}-stress-ratio`}
+                      className="input analysis-form__select"
+                      value={stressRatioText}
+                      onChange={(event) => setStressRatioText(event.target.value)}
+                    >
+                      {STRESS_RATIOS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Input
+                    label="Target cycles"
+                    type="number"
+                    inputMode="numeric"
+                    min={1000}
+                    step={10000}
+                    mono
+                    value={targetCyclesText}
+                    onChange={(event) => setTargetCyclesText(event.target.value)}
+                  />
+                </>
+              ) : null}
+            </div>
+
+            {facesCollide ? (
+              <p className="analysis-form__hint">Fixed face and load face must differ.</p>
+            ) : null}
+            {needsForce && loadN === null ? (
+              <p className="analysis-form__hint">
+                Load must be a positive number up to 10,000,000 N.
+              </p>
+            ) : null}
+            {needsForce && targetSf === null ? (
+              <p className="analysis-form__hint">
+                Target safety factor must be between 0.5 and 20.0.
+              </p>
+            ) : null}
+
+            <div className="analysis-form__actions">
+              <Button
+                type="button"
+                variant="primary"
+                loading={running}
+                disabled={!canRun}
+                onClick={() => {
+                  void runAnalysisNow();
+                }}
+              >
+                {activeModeEntry.runLabel}
+              </Button>
+              {running ? (
+                <span className="analysis-form__running mono-small" role="status">
+                  Solving with CalculiX + Gmsh… {(elapsedLiveMs / 1000).toFixed(1)}s
+                </span>
+              ) : null}
+            </div>
+          </form>
+
+          {/* Live background pipeline progress tracker while solving */}
+          {running ? (
+            <section className="analysis-pipeline" aria-label="Live solver progress">
+              <div className="analysis-pipeline__head">
+                <span>Running {activeModeEntry.label} analysis in background</span>
+                <span className="mono-small">{(elapsedLiveMs / 1000).toFixed(1)} s</span>
+              </div>
+              <ol className="analysis-pipeline__list">
+                {LIVE_PIPELINE_STEPS.map((step, idx) => {
+                  const state =
+                    idx < liveStageIdx ? 'done' : idx === liveStageIdx ? 'active' : 'pending';
+                  return (
+                    <li key={step.id} className="analysis-pipeline__step" data-state={state}>
+                      {state === 'done' ? (
+                        <CheckCircle2 size={13} className="analysis-pipeline__icon" aria-hidden="true" />
+                      ) : state === 'active' ? (
+                        <LoaderCircle
+                          size={13}
+                          className="analysis-pipeline__icon analysis-readiness__spinner"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Circle size={13} className="analysis-pipeline__icon" aria-hidden="true" />
+                      )}
+                      <span>{step.label}</span>
+                      <span className="analysis-pipeline__ms mono-small">
+                        {state === 'active' ? 'running' : state === 'done' ? 'ok' : ''}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ) : null}
+
+          {runError ? (
+            <div className="notice notice--error analysis-run-error" role="alert">
+              <span>{runError}</span>
+            </div>
+          ) : null}
+
+          {result !== null ? (
+            <section className="analysis-result" aria-label="Analysis result">
+              <div className="analysis-result__head">
+                <Badge tone={statusTone(result.status)}>{STATUS_LABEL[result.status]}</Badge>
+                <span className="analysis-result__meta mono-small">
+                  {result.solver}
+                  {result.solver_version
+                    ? ` ${result.solver_version.replace(/\bThis is Version\s+/gi, 'v')}`
+                    : ''}{' '}
+                  · {formatDuration(result.elapsed_ms)}
+                </span>
+                {result.field && onInspect3DHeatmap ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<Box size={13} strokeWidth={1.6} aria-hidden="true" />}
+                    onClick={() => {
+                      setOverlayVisible(design.design_id, true);
+                      onInspect3DHeatmap();
+                    }}
+                  >
+                    View 3D Heatmap
+                  </Button>
+                ) : null}
+              </div>
+
+              {/* Before vs After iteration delta comparison */}
+              {previousComparable &&
+              result.max_von_mises_mpa !== null &&
+              previousComparable.result.max_von_mises_mpa !== null ? (
+                <div className="analysis-delta" role="status">
+                  <span>
+                    vs prior run ({previousComparable.designLabel}):{' '}
+                    <span className="mono">
+                      {previousComparable.result.max_von_mises_mpa.toFixed(1)} →{' '}
+                      {result.max_von_mises_mpa.toFixed(1)} MPa
+                    </span>
+                  </span>
+                  {(() => {
+                    const prev = previousComparable.result.max_von_mises_mpa;
+                    const diffPct = prev > 0 ? ((result.max_von_mises_mpa - prev) / prev) * 100 : 0;
+                    const improved = diffPct <= 0;
+                    return (
+                      <span className={improved ? 'analysis-delta__good' : 'analysis-delta__worse'}>
+                        {diffPct > 0 ? '+' : ''}
+                        {diffPct.toFixed(1)}% stress
+                      </span>
+                    );
+                  })()}
+                </div>
+              ) : null}
+
+              {/* Visual margin / utilization bar */}
+              {gauge ? (
+                <div className="analysis-gauge">
+                  <div className="analysis-gauge__head">
+                    <span>{gauge.label}</span>
+                    <span className="mono-small">{gauge.readout}</span>
+                  </div>
+                  <div className="analysis-gauge__track" aria-hidden="true">
+                    <div
+                      className="analysis-gauge__fill"
+                      data-tone={gauge.tone}
+                      style={{ width: `${gauge.pct.toFixed(1)}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Mode-specific KPI cards */}
+              {(result.analysis_type ?? mode) === 'modal' ? (
+                <>
+                  <div className="analysis-kpis" aria-label="Modal results">
+                    <div className="analysis-kpi">
+                      <span className="analysis-kpi__label">Mode 1 Frequency</span>
+                      <span className="analysis-kpi__value mono">
+                        {result.natural_frequency_hz === null ||
+                        result.natural_frequency_hz === undefined
+                          ? EM_DASH
+                          : `${formatNumber(result.natural_frequency_hz)} Hz`}
+                      </span>
+                    </div>
+                    <div className="analysis-kpi">
+                      <span className="analysis-kpi__label">Mesh</span>
+                      <span className="analysis-kpi__value mono">{meshValue}</span>
+                    </div>
+                  </div>
+                  {result.modes && result.modes.length > 0 ? (
+                    <div className="analysis-modes-chart" aria-label="Extracted vibration modes">
+                      {(() => {
+                        const peakHz = Math.max(
+                          1,
+                          ...result.modes.map((entry) => entry.frequency_hz),
+                        );
+                        return result.modes.map((entry) => (
+                          <div key={entry.mode} className="analysis-mode-bar">
+                            <span className="mono-small">Mode {entry.mode}</span>
+                            <div className="analysis-mode-bar__track">
+                              <div
+                                className="analysis-mode-bar__fill"
+                                style={{
+                                  width: `${Math.max(4, (entry.frequency_hz / peakHz) * 100).toFixed(1)}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="mono-small">{entry.frequency_hz.toFixed(1)} Hz</span>
+                          </div>
+                        ));
+                      })()}
+                    </div>
+                  ) : null}
+                </>
+              ) : (result.analysis_type ?? mode) === 'buckling' ? (
+                <div className="analysis-kpis" aria-label="Buckling results">
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Buckling Factor (BLF)</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.buckling_load_factor === null ||
+                      result.buckling_load_factor === undefined
+                        ? EM_DASH
+                        : `${formatNumber(result.buckling_load_factor)}×`}
+                    </span>
+                    <span className="analysis-kpi__meta mono-small">
+                      vs target {formatNumber(result.target_safety_factor)}×
+                    </span>
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Critical Collapse Load</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.critical_load_n === null || result.critical_load_n === undefined
+                        ? EM_DASH
+                        : `${formatNumber(result.critical_load_n)} N`}
+                    </span>
+                  </div>
+                  <div className="analysis-kpi analysis-form__span">
+                    <span className="analysis-kpi__label">Mesh</span>
+                    <span className="analysis-kpi__value mono">{meshValue}</span>
+                  </div>
+                </div>
+              ) : (result.analysis_type ?? mode) === 'thermal' ? (
+                <div className="analysis-kpis" aria-label="Thermal results">
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Peak Temperature</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.max_temp_c === null || result.max_temp_c === undefined
+                        ? EM_DASH
+                        : `${result.max_temp_c.toFixed(1)} °C`}
+                    </span>
+                    {result.max_temp_limit_c !== null && result.max_temp_limit_c !== undefined ? (
+                      <span className="analysis-kpi__meta mono-small">
+                        limit {result.max_temp_limit_c.toFixed(0)} °C
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Thermal Gradient ΔT</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.delta_t_c === null || result.delta_t_c === undefined
+                        ? EM_DASH
+                        : `${result.delta_t_c.toFixed(1)} °C`}
+                    </span>
+                    {result.min_temp_c !== null && result.min_temp_c !== undefined ? (
+                      <span className="analysis-kpi__meta mono-small">
+                        min {result.min_temp_c.toFixed(1)} °C
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="analysis-kpi analysis-form__span">
+                    <span className="analysis-kpi__label">Mesh</span>
+                    <span className="analysis-kpi__value mono">{meshValue}</span>
+                  </div>
+                </div>
+              ) : (result.analysis_type ?? mode) === 'fatigue' ? (
+                <div className="analysis-kpis" aria-label="Fatigue results">
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Estimated Life</span>
+                    <span className="analysis-kpi__value mono">
+                      {formatCycles(result.estimated_cycles, result.infinite_life)}
+                    </span>
+                    {result.endurance_limit_mpa !== null &&
+                    result.endurance_limit_mpa !== undefined ? (
+                      <span className="analysis-kpi__meta mono-small">
+                        Se = {result.endurance_limit_mpa.toFixed(1)} MPa
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Fatigue Safety Factor</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.fatigue_safety_factor === null ||
+                      result.fatigue_safety_factor === undefined
+                        ? EM_DASH
+                        : formatNumber(result.fatigue_safety_factor)}
+                    </span>
+                    <span className="analysis-kpi__meta mono-small">
+                      vs target {formatNumber(result.target_safety_factor)}
+                    </span>
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Peak Von Mises</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.max_von_mises_mpa === null
+                        ? EM_DASH
+                        : `${formatNumber(result.max_von_mises_mpa)} MPa`}
+                    </span>
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Mesh</span>
+                    <span className="analysis-kpi__value mono">{meshValue}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="analysis-kpis" aria-label="FEA results">
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Peak Von Mises</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.max_von_mises_mpa === null
+                        ? EM_DASH
+                        : `${formatNumber(result.max_von_mises_mpa)} MPa`}
+                    </span>
+                    {result.peak_location_mm ? (
+                      <span className="analysis-kpi__meta mono-small">
+                        @ [{result.peak_location_mm.map((v) => v.toFixed(1)).join(', ')}] mm
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Max Displacement</span>
+                    <span className="analysis-kpi__value mono">
+                      {formatDisplacementMm(result.max_displacement_mm)}
+                    </span>
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Safety Factor</span>
+                    <span className="analysis-kpi__value mono">
+                      {result.safety_factor === null ? EM_DASH : formatNumber(result.safety_factor)}
+                    </span>
+                    <span className="analysis-kpi__meta mono-small">
+                      vs target {formatNumber(result.target_safety_factor)}
+                    </span>
+                  </div>
+                  <div className="analysis-kpi">
+                    <span className="analysis-kpi__label">Mesh</span>
+                    <span className="analysis-kpi__value mono">{meshValue}</span>
+                  </div>
+                </div>
+              )}
+
+              <p className="analysis-result__summary">{result.summary}</p>
+
+              {/* Real backend per-stage execution breakdown */}
+              {result.stages && result.stages.length > 0 ? (
+                <div className="analysis-pipeline" aria-label="Solver execution trace">
+                  <div className="analysis-pipeline__head">
+                    <span>What ran in the background</span>
+                    <span className="mono-small">{formatDuration(result.elapsed_ms)} total</span>
+                  </div>
+                  <ol className="analysis-pipeline__list">
+                    {result.stages.map((stage) => (
+                      <li key={stage.id} className="analysis-pipeline__step" data-state={stage.status}>
+                        {stage.status === 'failed' ? (
+                          <AlertTriangle size={13} className="analysis-pipeline__icon" aria-hidden="true" />
+                        ) : stage.status === 'skipped' ? (
+                          <Circle size={13} className="analysis-pipeline__icon" aria-hidden="true" />
+                        ) : (
+                          <CheckCircle2 size={13} className="analysis-pipeline__icon" aria-hidden="true" />
+                        )}
+                        <div>
+                          <span>{stage.label}</span>
+                          {stage.detail ? (
+                            <span className="analysis-pipeline__detail mono-small">
+                              {stage.detail}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="analysis-pipeline__ms mono-small">
+                          {stage.elapsed_ms} ms
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
+
+              {result.solver_log_excerpt ? (
+                <details className="analysis-log-disclosure">
+                  <summary>Solver log (Gmsh + CalculiX)</summary>
+                  <pre className="analysis-log-pre">{result.solver_log_excerpt}</pre>
+                </details>
+              ) : null}
+
+              <div className="analysis-result__block">
+                <div className="panel-section-title">Warnings</div>
+                {result.warnings.length === 0 ? (
+                  <p className="analysis-result__muted">No warnings reported.</p>
+                ) : (
+                  <ul className="analysis-warnings">
+                    {result.warnings.map((warning, index) => (
+                      <li key={`${warning}-${index}`}>
+                        <AlertTriangle size={13} strokeWidth={1.5} aria-hidden="true" />
+                        <span>{warning}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {revisionPrompt !== null && onSendRevisionPrompt ? (
+                <div className="analysis-result__fix">
+                  <Button
+                    variant="primary"
+                    leadingIcon={<Wrench size={13} strokeWidth={1.5} aria-hidden="true" />}
+                    onClick={() => proposeFix(revisionPrompt)}
+                  >
+                    Propose CAD Fix in Chat
+                  </Button>
+                  <p className="analysis-result__fix-note">
+                    Fills the chat draft with the FEA revision prompt and selects this design as the
+                    edit base. Review the prompt before sending.
+                  </p>
+                </div>
+              ) : null}
+
+              {result.status === 'pass' ? (
+                <div className="analysis-result__fix analysis-result__fix--pass">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<CheckCircle2 size={13} strokeWidth={1.5} aria-hidden="true" />}
+                    onClick={useFeaDataInChat}
+                  >
+                    Use FEA Data in Chat
+                  </Button>
+                  <p className="analysis-result__fix-note">
+                    Attaches the measured FEA context to the chat draft so the next revision keeps
+                    the same material, boundary conditions and safety factor target.
+                  </p>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

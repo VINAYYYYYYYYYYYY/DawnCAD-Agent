@@ -2054,6 +2054,480 @@
   line-height: 1.5;
 }
 
+.analysis-result__fix--pass {
+  border-color: var(--badge-success-border);
+  background: var(--badge-success-bg);
+}
+
+/* 6-mode engineering analysis selector */
+.analysis-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-pill-track);
+}
+
+.analysis-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.analysis-mode-btn:hover {
+  color: var(--text-primary);
+  background: var(--row-hover);
+}
+
+.analysis-mode-btn[data-active='true'] {
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  color: var(--text-selected);
+  font-weight: 600;
+}
+
+/* Interactive isometric boundary condition schematic */
+.analysis-schematic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.analysis-schematic__svg {
+  width: 156px;
+  height: 86px;
+  flex: none;
+}
+
+.analysis-schematic__axes line {
+  stroke: var(--divider);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 2;
+}
+
+.analysis-schematic__axes text {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+.analysis-schematic__face {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  transition: fill var(--motion-fast) var(--ease-standard);
+}
+
+.analysis-schematic__face--neutral {
+  fill: color-mix(in srgb, var(--surface-input-control) 22%, transparent);
+}
+
+.analysis-schematic__face--fixed {
+  fill: color-mix(in srgb, var(--info) 46%, transparent);
+  stroke: var(--info);
+  stroke-width: 1.5;
+}
+
+.analysis-schematic__face--load {
+  fill: color-mix(in srgb, var(--accent) 42%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.analysis-schematic__vector {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.analysis-schematic__arrowhead {
+  fill: var(--accent);
+}
+
+.analysis-schematic__heat path,
+.analysis-schematic__wave {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.analysis-schematic__legend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  color: var(--text-secondary);
+}
+
+.analysis-schematic__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.analysis-schematic__swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.analysis-schematic__swatch--fixed {
+  background: var(--info);
+}
+
+.analysis-schematic__swatch--load {
+  background: var(--accent);
+}
+
+.analysis-schematic__size {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+}
+
+/* Live background pipeline tracker */
+.analysis-pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.analysis-pipeline__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.analysis-pipeline__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.analysis-pipeline__step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.analysis-pipeline__step[data-state='active'] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.analysis-pipeline__step[data-state='done'] {
+  color: var(--text-secondary);
+}
+
+.analysis-pipeline__step[data-state='failed'] {
+  color: var(--danger);
+}
+
+.analysis-pipeline__icon {
+  margin-top: 2px;
+  flex: none;
+}
+
+.analysis-pipeline__step[data-state='done'] .analysis-pipeline__icon {
+  color: var(--badge-success-text);
+}
+
+.analysis-pipeline__step[data-state='active'] .analysis-pipeline__icon {
+  color: var(--accent);
+}
+
+.analysis-pipeline__detail {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+}
+
+.analysis-pipeline__ms {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Utilization / margin gauge bar */
+.analysis-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.analysis-gauge__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.analysis-gauge__track {
+  position: relative;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--slider-track);
+  overflow: hidden;
+}
+
+.analysis-gauge__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  transition: width var(--motion-base) var(--ease-standard);
+}
+
+.analysis-gauge__fill[data-tone='success'] {
+  background: var(--badge-success-text);
+}
+
+.analysis-gauge__fill[data-tone='warning'] {
+  background: var(--warning);
+}
+
+.analysis-gauge__fill[data-tone='danger'] {
+  background: var(--danger);
+}
+
+/* Before vs After comparison strip */
+.analysis-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-input-control);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
+}
+
+.analysis-delta__good {
+  color: var(--badge-success-text);
+  font-weight: 600;
+}
+
+.analysis-delta__worse {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Modal frequency chart */
+.analysis-modes-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.analysis-mode-bar {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 82px;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-2xs);
+}
+
+.analysis-mode-bar__track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--slider-track);
+  overflow: hidden;
+}
+
+.analysis-mode-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+/* Solver log disclosure */
+.analysis-log-disclosure {
+  border-top: 1px solid var(--divider);
+  padding-top: var(--space-3);
+}
+
+.analysis-log-disclosure > summary {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.analysis-log-disclosure > summary:hover {
+  color: var(--text-primary);
+}
+
+.analysis-log-pre {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-pill-track);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 3D viewport floating FEA heatmap colorbar legend */
+.view3d__heatmap-legend {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 192px;
+  max-width: 240px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-popover) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-popover);
+}
+
+.view3d__heatmap-legend[data-below-section='true'] {
+  top: 44px;
+}
+
+.view3d__heatmap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.view3d__heatmap-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-primary);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+.view3d__heatmap-title > svg {
+  color: var(--accent);
+}
+
+.view3d__heatmap-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.view3d__heatmap-close:hover {
+  background: var(--row-hover);
+  color: var(--text-primary);
+}
+
+.view3d__heatmap-bar {
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--heatmap-gradient);
+}
+
+.view3d__heatmap-scale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-secondary);
+}
+
+.view3d__heatmap-peak {
+  color: var(--text-muted);
+}
+
+.view3d__heatmap-deform {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-input-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-pill-track);
+}
+
+.view3d__heatmap-deform button {
+  flex: 1;
+  height: 20px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.view3d__heatmap-deform button[data-active='true'] {
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+  color: var(--text-selected);
+  font-weight: 600;
+}
+
 @container (max-width: 400px) {
   .analysis-form__grid,
   .analysis-kpis {

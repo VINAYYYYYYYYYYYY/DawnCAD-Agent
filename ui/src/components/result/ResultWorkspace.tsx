@@ -347,6 +347,7 @@ export function ResultWorkspace({
               <TabsPrimitive.Content value="analysis" className="result-panel__tab">
                 <AnalysisTab
                   design={design}
+                  onInspect3DHeatmap={() => onTabChange('3d')}
                   onSendRevisionPrompt={() => {
                     document.querySelector<HTMLElement>('[data-composer-input]')?.focus();
                   }}

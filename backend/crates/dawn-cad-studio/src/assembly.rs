@@ -980,6 +980,30 @@ pub fn part_component(reply: &str, name: &str) -> Result<Value, String> {
     Ok(Value::Object(map))
 }
 
+/// The DesignIntent for one part on its own, placed at the origin.
+///
+/// This is the same one-component design the per-part call validates, used
+/// to probe whether a single part still fails a CAD provider's strict check.
+#[must_use]
+pub fn single_component_intent(plan: &AssemblyPlan, index: usize, component: &Value) -> Value {
+    let name = plan
+        .parts
+        .get(index)
+        .map(|part| part.name.as_str())
+        .unwrap_or_default();
+    let summary: String = format!("{name}, a part of: {}", plan.summary)
+        .chars()
+        .take(MAX_PLAN_SUMMARY_CHARS)
+        .collect();
+    json!({
+        "script": {
+            "summary": summary,
+            "components": [component],
+            "assembly": [{"op": "place", "component": name, "x": 0, "y": 0, "z": 0}],
+        }
+    })
+}
+
 /// The DesignIntent text that validates one part on its own.
 #[must_use]
 pub fn part_intent_text(component: &Value, plan: &AssemblyPlan, name: &str) -> String {
