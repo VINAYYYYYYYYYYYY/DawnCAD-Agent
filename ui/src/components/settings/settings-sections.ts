@@ -26,7 +26,7 @@ export interface SettingsSectionEntry {
 export const SETTINGS_SECTIONS: readonly SettingsSectionEntry[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal },
   { id: 'models', label: 'AI & Models', icon: KeyRound },
-  { id: 'cad', label: 'CAD tools', icon: Boxes },
+  { id: 'cad', label: 'CAD & Analysis', icon: Boxes },
   { id: 'data', label: 'Data & storage', icon: Database },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
   { id: 'about', label: 'About', icon: Info },
@@ -37,7 +37,7 @@ const SEARCH_TERMS: Record<SettingsSection, string> = {
     'appearance theme light dark system density compact motion reduce motion animation startup restore reset preferences chat send enter text size timestamps messages history',
   models:
     'ai models providers api keys credentials api-key reasoning effort opencode go zen anthropic openai google gemini xai mistral deepseek moonshot kimi zai zhipu qwen minimax vercel openrouter bedrock aws azure together fireworks groq cerebras ollama lm studio local default model region resource base url',
-  cad: 'cad tools freecad opencascade solid edge solidworks build target build engine integrations step stl export destinations',
+  cad: 'cad analysis fea calculix gmsh solvers closed-loop feedback safety factor material tools freecad opencascade solid edge solidworks ansys abaqus comsol nastran optistruct fusion autocad connectors build target build engine integrations step stl export destinations',
   data: 'data privacy storage local history save export conversations clear delete cleanup prune artifacts folder disk usage',
   shortcuts: 'keyboard shortcuts keys commands hotkeys',
   about: 'about version licence license copyright notices diagnostics connection backend server address reconnect disconnect setup status local backend',

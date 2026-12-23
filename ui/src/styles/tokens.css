@@ -211,16 +211,22 @@
   --selection-text: var(--ink);
   --row-active-bar: var(--sunrise);
 
-  /* Interactive switch and active selection surfaces (clear contrast in Light & AMOLED Dark). */
+  /* Interactive switch, sliders, inputs and active surfaces (clear contrast in Light & AMOLED Dark). */
   --switch-track-off: #d4cfc3;
   --switch-border-off: #beb8aa;
   --switch-thumb-off: #ffffff;
   --switch-thumb-on: #ffffff;
+  --slider-track: #d4cfc3;
+  --surface-input-control: #ffffff;
+  --border-input-control: var(--boxwood-border);
   --surface-selected: #ffffff;
   --border-selected: color-mix(in srgb, var(--sunrise) 42%, var(--boxwood-border));
   --text-selected: var(--ink);
   --surface-nav-active: #ffffff;
   --border-nav-active: var(--boxwood-border);
+  --badge-success-bg: var(--success-tint);
+  --badge-success-border: color-mix(in srgb, var(--success) 32%, transparent);
+  --badge-success-text: var(--success);
 
   --success: var(--stamp);
   --success-tint: color-mix(in srgb, var(--stamp) 11%, transparent);
@@ -343,11 +349,17 @@
   --switch-border-off: #424242;
   --switch-thumb-off: #b5b5b5;
   --switch-thumb-on: #ffffff;
+  --slider-track: #303030;
+  --surface-input-control: #141414;
+  --border-input-control: #2e2e2e;
   --surface-selected: color-mix(in srgb, var(--sunrise) 18%, #222222);
   --border-selected: color-mix(in srgb, var(--sunrise) 65%, #3a3a3a);
   --text-selected: #ffffff;
   --surface-nav-active: #1c1c1c;
   --border-nav-active: #323232;
+  --badge-success-bg: #101714;
+  --badge-success-border: #1e2f27;
+  --badge-success-text: #7dc9a6;
 }
 
 :root[data-theme='light'] {
@@ -361,11 +373,17 @@
   --switch-border-off: #beb8aa;
   --switch-thumb-off: #ffffff;
   --switch-thumb-on: #ffffff;
+  --slider-track: #d4cfc3;
+  --surface-input-control: #ffffff;
+  --border-input-control: #d6d0c3;
   --surface-selected: #ffffff;
   --border-selected: color-mix(in srgb, var(--sunrise) 42%, #d6d0c3);
   --text-selected: var(--ink);
   --surface-nav-active: #ffffff;
   --border-nav-active: #d6d0c3;
+  --badge-success-bg: var(--success-tint);
+  --badge-success-border: color-mix(in srgb, var(--success) 32%, transparent);
+  --badge-success-text: var(--success);
 }
 
 :root[data-density='compact'] {

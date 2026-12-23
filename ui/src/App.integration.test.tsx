@@ -98,6 +98,7 @@ vi.mock('./state/queries', () => {
   return {
     useProvidersQuery: () => query(providers),
     useCadProvidersQuery: () => query(cad),
+    useAnalysisSolversQuery: () => query([]),
     useSettingsQuery: () => query({ credentials: [], providers, offline: true }),
     useIntegrationsQuery: () => query([]),
     useModelsQuery: () => query(modelCatalog),

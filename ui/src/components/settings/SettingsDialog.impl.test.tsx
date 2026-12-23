@@ -647,6 +647,29 @@ describe('SettingsDialog CAD tools', () => {
     expect(useRouting.getState().cadProviderId).toBe('freecad');
     act(() => useRouting.setState({ cadProviderId: null }));
   });
+
+  it('displays local FEA solvers, closed-loop feedback toggle, and connector categories', async () => {
+    const onReprobeAnalysis = vi.fn();
+    renderSettings({
+      section: 'cad',
+      analysisSolvers: [
+        {
+          id: 'calculix',
+          name: 'CalculiX',
+          available: true,
+          version: '2.22',
+          capabilities: ['static_structural', 'von_mises'],
+        },
+      ],
+      onReprobeAnalysis,
+    });
+    expect(screen.getByText('Analysis & closed-loop FEA')).toBeInTheDocument();
+    expect(screen.getByText('CalculiX')).toBeInTheDocument();
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Closed-loop chat feedback' })).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Check solvers' }));
+    expect(onReprobeAnalysis).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('SettingsDialog local backend and data', () => {

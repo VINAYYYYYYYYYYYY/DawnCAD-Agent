@@ -76,6 +76,55 @@ describe('StatusBar', () => {
     expect(screen.queryByText(/Backend/)).toBeNull();
     expect(screen.getByLabelText('No telemetry')).toBeInTheDocument();
   });
+
+  it('shows FEA solver readiness and connector count with click-through to CAD & Analysis settings', () => {
+    const onOpenCadTools = vi.fn();
+    render(
+      <StatusBar
+        status="connected"
+        health={null}
+        runningBuildCount={0}
+        designCount={0}
+        appVersion="0.1.0"
+        onOpenConnection={vi.fn()}
+        onOpenCadTools={onOpenCadTools}
+        analysisSolvers={[
+          {
+            id: 'calculix',
+            name: 'CalculiX',
+            available: true,
+            version: '2.22',
+            capabilities: ['static_structural'],
+          },
+        ]}
+        integrations={[
+          {
+            id: 'solidworks',
+            name: 'SOLIDWORKS',
+            category: 'cad',
+            platforms: ['windows'],
+            status: 'native_api_unavailable',
+            capabilities: ['step'],
+            notes: '',
+          },
+          {
+            id: 'ansys_mechanical',
+            name: 'ANSYS Mechanical',
+            category: 'analysis',
+            platforms: ['windows'],
+            status: 'native_api_unavailable',
+            capabilities: ['step'],
+            notes: '',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('FEA ready')).toBeInTheDocument();
+    expect(screen.getByText('2 connectors')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Analysis solver status/ }));
+    fireEvent.click(screen.getByRole('button', { name: /2 CAD and CAE connectors/ }));
+    expect(onOpenCadTools).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('BootCard', () => {

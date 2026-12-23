@@ -115,7 +115,7 @@ describe('BuildsScreen', () => {
     expect(screen.getByRole('heading', { name: 'Builds' })).toBeInTheDocument();
     expect(screen.getByText('L-bracket 03')).toBeInTheDocument();
     expect(screen.getAllByText('Verified').length).toBeGreaterThan(0);
-    expect(screen.getByText(/source: journal events \+ local design store/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Analyze L-bracket 03' })).toBeInTheDocument();
   });
 
   it('renders the empty state instead of a fake row', () => {
@@ -246,7 +246,7 @@ describe('SettingsDialog', () => {
     for (const label of [
       'General',
       'AI & Models',
-      'CAD tools',
+      'CAD & Analysis',
       'Data & storage',
       'Shortcuts',
       'About',

@@ -7,6 +7,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
+import { listAnalysisSolvers } from '../api/analysis';
+import type { AnalysisSolverRecord } from '../api/analysis';
 import { listCadProviders, listModels, listProviders } from '../api/providers';
 import { listIntegrations } from '../api/integrations';
 import { getSettings } from '../api/settings';
@@ -21,6 +23,7 @@ import { canLoadModelCatalog } from '../lib/modelCatalog';
 export const queryKeys = {
   providers: ['providers'] as const,
   cadProviders: ['providers', 'cad'] as const,
+  analysisSolvers: ['providers', 'analysis'] as const,
   settings: ['settings'] as const,
   integrations: ['integrations'] as const,
   models: (providerId: string, allowRemote: boolean) =>
@@ -86,6 +89,19 @@ export function useIntegrationsQuery(enabled = true) {
     queryFn: ({ signal }) => listIntegrations(signal),
     enabled,
     staleTime: 60_000,
+    retry: false,
+  });
+}
+
+/** Live probe of local FEA solvers (`GET /api/studio/providers/analysis`). */
+export function useAnalysisSolversQuery(
+  enabled = true,
+): UseQueryResult<AnalysisSolverRecord[]> {
+  return useQuery({
+    queryKey: queryKeys.analysisSolvers,
+    queryFn: ({ signal }) => listAnalysisSolvers(signal),
+    enabled,
+    staleTime: 30_000,
     retry: false,
   });
 }

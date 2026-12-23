@@ -58,10 +58,19 @@ export interface PreferencesState {
   freecadAfterBuild: FreecadAfterBuild;
   /** Whether the one-time switch to building live in FreeCAD has run. */
   afterBuildLiveMigrated: boolean;
+  /** Default structural FEA material when a part does not declare one. */
+  defaultAnalysisMaterial: string;
+  /** Default target safety factor for FEA pass/fail checks. */
+  defaultSafetyFactor: number;
+  /** Attach completed FEA metrics to chat revisions for closed-loop redesigns. */
+  analysisAutoFeedback: boolean;
   /** The accepted engineering safety notice version, or null until accepted. */
   safetyDisclaimerVersion: string | null;
   safetyDisclaimerAcceptedAt: string | null;
   setFreecadAfterBuild(value: FreecadAfterBuild): void;
+  setDefaultAnalysisMaterial(material: string): void;
+  setDefaultSafetyFactor(factor: number): void;
+  setAnalysisAutoFeedback(enabled: boolean): void;
   setReasoningEffort(value: ReasoningEffort): void;
   setTheme(theme: ThemePreference): void;
   setDensity(density: Density): void;
@@ -115,6 +124,9 @@ interface PersistedPreferences {
   freecadAfterBuild: FreecadAfterBuild;
   /** Whether the one-time switch to building live in FreeCAD has run. */
   afterBuildLiveMigrated: boolean;
+  defaultAnalysisMaterial: string;
+  defaultSafetyFactor: number;
+  analysisAutoFeedback: boolean;
   safetyDisclaimerVersion: string | null;
   safetyDisclaimerAcceptedAt: string | null;
 }
@@ -141,6 +153,9 @@ const DEFAULTS: PersistedPreferences = {
   showStageLines: true,
   freecadAfterBuild: 'live',
   afterBuildLiveMigrated: true,
+  defaultAnalysisMaterial: '6061-T6',
+  defaultSafetyFactor: 2.0,
+  analysisAutoFeedback: true,
   safetyDisclaimerVersion: null,
   safetyDisclaimerAcceptedAt: null,
 };
@@ -241,6 +256,21 @@ function readPersisted(): PersistedPreferences {
         ? record['autoScroll'] : DEFAULTS.autoScroll,
       showStageLines: typeof record['showStageLines'] === 'boolean'
         ? record['showStageLines'] : DEFAULTS.showStageLines,
+      defaultAnalysisMaterial:
+        typeof record['defaultAnalysisMaterial'] === 'string' && record['defaultAnalysisMaterial'].trim().length > 0
+          ? record['defaultAnalysisMaterial'].trim()
+          : DEFAULTS.defaultAnalysisMaterial,
+      defaultSafetyFactor:
+        typeof record['defaultSafetyFactor'] === 'number' &&
+        Number.isFinite(record['defaultSafetyFactor']) &&
+        record['defaultSafetyFactor'] >= 0.5 &&
+        record['defaultSafetyFactor'] <= 20
+          ? record['defaultSafetyFactor']
+          : DEFAULTS.defaultSafetyFactor,
+      analysisAutoFeedback:
+        typeof record['analysisAutoFeedback'] === 'boolean'
+          ? record['analysisAutoFeedback']
+          : DEFAULTS.analysisAutoFeedback,
       safetyDisclaimerVersion: typeof record['safetyDisclaimerVersion'] === 'string'
         ? record['safetyDisclaimerVersion'] : null,
       safetyDisclaimerAcceptedAt: typeof record['safetyDisclaimerAcceptedAt'] === 'string'
@@ -355,6 +385,9 @@ function persistedFromState(state: PreferencesState): PersistedPreferences {
     generationAnimations: state.generationAnimations,
     autoScroll: state.autoScroll,
     showStageLines: state.showStageLines,
+    defaultAnalysisMaterial: state.defaultAnalysisMaterial,
+    defaultSafetyFactor: state.defaultSafetyFactor,
+    analysisAutoFeedback: state.analysisAutoFeedback,
     safetyDisclaimerVersion: state.safetyDisclaimerVersion,
     safetyDisclaimerAcceptedAt: state.safetyDisclaimerAcceptedAt,
   };
@@ -402,6 +435,9 @@ function hasNonDefaultPreferences(state: PreferencesState): boolean {
     persisted.autoScroll !== DEFAULTS.autoScroll ||
     persisted.showStageLines !== DEFAULTS.showStageLines ||
     persisted.freecadAfterBuild !== DEFAULTS.freecadAfterBuild ||
+    persisted.defaultAnalysisMaterial !== DEFAULTS.defaultAnalysisMaterial ||
+    persisted.defaultSafetyFactor !== DEFAULTS.defaultSafetyFactor ||
+    persisted.analysisAutoFeedback !== DEFAULTS.analysisAutoFeedback ||
     persisted.safetyDisclaimerVersion !== null ||
     persisted.safetyDisclaimerAcceptedAt !== null
   );
@@ -487,6 +523,25 @@ function parseBackendPreferencesPatch(
   if (hasOwn(record, 'showStageLines') && typeof record['showStageLines'] === 'boolean') {
     patch.showStageLines = record['showStageLines'];
   }
+  if (
+    hasOwn(record, 'defaultAnalysisMaterial') &&
+    typeof record['defaultAnalysisMaterial'] === 'string' &&
+    record['defaultAnalysisMaterial'].trim().length > 0
+  ) {
+    patch.defaultAnalysisMaterial = record['defaultAnalysisMaterial'].trim();
+  }
+  if (
+    hasOwn(record, 'defaultSafetyFactor') &&
+    typeof record['defaultSafetyFactor'] === 'number' &&
+    Number.isFinite(record['defaultSafetyFactor']) &&
+    record['defaultSafetyFactor'] >= 0.5 &&
+    record['defaultSafetyFactor'] <= 20
+  ) {
+    patch.defaultSafetyFactor = record['defaultSafetyFactor'];
+  }
+  if (hasOwn(record, 'analysisAutoFeedback') && typeof record['analysisAutoFeedback'] === 'boolean') {
+    patch.analysisAutoFeedback = record['analysisAutoFeedback'];
+  }
   if (hasOwn(record, 'safetyDisclaimerVersion')) {
     const value = record['safetyDisclaimerVersion'];
     if (value === null || typeof value === 'string') {
@@ -509,6 +564,19 @@ export const usePreferences = create<PreferencesState>()((set, get) => ({
   ...initial,
   setReasoningEffort: (reasoningEffort) => { set({ reasoningEffort }); persistCurrent(); },
   setFreecadAfterBuild: (freecadAfterBuild) => { set({ freecadAfterBuild }); persistCurrent(); },
+  setDefaultAnalysisMaterial: (defaultAnalysisMaterial) => {
+    set({ defaultAnalysisMaterial });
+    persistCurrent();
+  },
+  setDefaultSafetyFactor: (defaultSafetyFactor) => {
+    const clamped = Math.min(20, Math.max(0.5, Number(defaultSafetyFactor) || 2.0));
+    set({ defaultSafetyFactor: clamped });
+    persistCurrent();
+  },
+  setAnalysisAutoFeedback: (analysisAutoFeedback) => {
+    set({ analysisAutoFeedback });
+    persistCurrent();
+  },
   setTheme: (theme) => {
     set({ theme });
     persistCurrent();

@@ -2,26 +2,66 @@ import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
+import type { AnalysisSolverRecord } from '../../api/analysis';
 import type { CadProviderRecord, IntegrationRecord } from '../../api/types';
 import { formatTimestamp } from '../../lib/format';
 import { usePreferences } from '../../state/preferences';
 import type { FreecadAfterBuild } from '../../state/preferences';
 import { Select } from '../shared/Select';
+import { Toggle } from '../shared/Toggle';
 import { useRouting } from '../../state/routing';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import {
+  ChoiceGroup,
   MISSING,
   SettingsGroup,
   SettingsNotice,
   SettingsSectionShell,
 } from './settings-ui';
 
+const ANALYSIS_MATERIAL_OPTIONS = [
+  { value: '6061-T6', label: '6061-T6 Aluminium' },
+  { value: '7075-T6', label: '7075-T6 Aluminium' },
+  { value: '4140', label: '4140 Alloy Steel' },
+  { value: '1018', label: '1018 Mild Steel' },
+  { value: '304', label: '304 Stainless Steel' },
+  { value: '316L', label: '316L Stainless Steel' },
+  { value: 'Ti-6Al-4V', label: 'Ti-6Al-4V Titanium' },
+  { value: 'PLA', label: 'PLA (3D Print)' },
+  { value: 'PETG', label: 'PETG (3D Print)' },
+  { value: 'PA12', label: 'PA12 Nylon (SLS)' },
+  { value: 'POM', label: 'POM / Delrin' },
+];
+
+const SAFETY_FACTOR_OPTIONS = [
+  { value: '1.5', label: '1.5×' },
+  { value: '2.0', label: '2.0×' },
+  { value: '2.5', label: '2.5×' },
+  { value: '3.0', label: '3.0×' },
+] as const;
+
+function formatSolverVersion(version: string): string {
+  return version.replace(/\bThis is Version\s+/gi, 'v').trim();
+}
+
+function formatCapabilityLabel(capability: string): string {
+  return capability.replace(/_/g, ' ');
+}
+
+function integrationCategoryLabel(category: string): string {
+  return category === 'analysis' ? 'CAE / FEA' : 'CAD';
+}
+
 export interface CadSectionProps {
   cadProviders: readonly CadProviderRecord[];
   cadLoading: boolean;
   cadError: string | null;
   onReprobeCad(): void;
+  analysisSolvers?: readonly AnalysisSolverRecord[] | undefined;
+  analysisLoading?: boolean | undefined;
+  analysisError?: string | null | undefined;
+  onReprobeAnalysis?: (() => void) | undefined;
   integrations: readonly IntegrationRecord[];
   /** Optional: the session's current CAD target, shared with the composer. */
   cadProviderId?: string | null | undefined;
@@ -58,6 +98,10 @@ export function CadSection({
   cadLoading,
   cadError,
   onReprobeCad,
+  analysisSolvers = [],
+  analysisLoading = false,
+  analysisError = null,
+  onReprobeAnalysis,
   integrations,
   cadProviderId,
   onCadProviderChange,
@@ -65,6 +109,12 @@ export function CadSection({
 }: CadSectionProps) {
   const afterBuild = usePreferences((state) => state.freecadAfterBuild);
   const setAfterBuild = usePreferences((state) => state.setFreecadAfterBuild);
+  const defaultMaterial = usePreferences((state) => state.defaultAnalysisMaterial);
+  const setDefaultMaterial = usePreferences((state) => state.setDefaultAnalysisMaterial);
+  const defaultSafetyFactor = usePreferences((state) => state.defaultSafetyFactor);
+  const setDefaultSafetyFactor = usePreferences((state) => state.setDefaultSafetyFactor);
+  const analysisAutoFeedback = usePreferences((state) => state.analysisAutoFeedback);
+  const setAnalysisAutoFeedback = usePreferences((state) => state.setAnalysisAutoFeedback);
   const [probedAt, setProbedAt] = useState<string | null>(null);
   const [localCadId, setLocalCadId] = useState<string | null>(null);
   const previousLoading = useRef(cadLoading);
@@ -141,7 +191,7 @@ export function CadSection({
 
   return (
     <SettingsSectionShell
-      title="CAD tools"
+      title="CAD & Analysis"
       description="Choose the tool that builds and measures your parts."
     >
       <SettingsGroup
@@ -250,9 +300,99 @@ export function CadSection({
         />
       </SettingsGroup>
 
+      <SettingsGroup
+        title="Analysis & closed-loop FEA"
+        description="Local structural solvers and defaults for design-analysis iterations."
+        actions={
+          onReprobeAnalysis ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<RefreshCw size={14} strokeWidth={1.5} />}
+              loading={analysisLoading}
+              onClick={onReprobeAnalysis}
+            >
+              Check solvers
+            </Button>
+          ) : undefined
+        }
+      >
+        {analysisError ? (
+          <SettingsNotice tone="warning" role="alert">
+            <span>{analysisError}</span>
+          </SettingsNotice>
+        ) : null}
+
+        {analysisSolvers.length > 0 ? (
+          <div className="settings-solvers" aria-label="Local FEA solvers">
+            {analysisSolvers.map((solver) => (
+              <div
+                key={solver.id}
+                className="settings-solver-row"
+                data-available={solver.available ? 'true' : 'false'}
+              >
+                <div className="settings-solver-row__main">
+                  <div className="settings-solver-row__head">
+                    <span className="settings-solver-row__name">{solver.name}</span>
+                    {solver.version ? (
+                      <span className="settings-solver-row__version mono-small">
+                        {formatSolverVersion(solver.version)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="settings-solver-row__meta">
+                    {solver.available
+                      ? solver.capabilities.length > 0
+                        ? solver.capabilities.map(formatCapabilityLabel).join(' · ')
+                        : 'Ready for local structural solves'
+                      : (solver.reason ?? 'Install CalculiX (ccx) and Gmsh to enable local FEA.')}
+                  </div>
+                </div>
+                <Badge tone={solver.available ? 'success' : 'neutral'}>
+                  {solver.available ? 'Ready' : 'Unavailable'}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        ) : analysisLoading ? (
+          <p className="settings-section__hint" role="status">
+            Probing local FEA solvers…
+          </p>
+        ) : null}
+
+        <Select
+          label="Default FEA material"
+          ariaLabel="Default FEA material"
+          value={defaultMaterial}
+          onValueChange={setDefaultMaterial}
+          placeholder="6061-T6 Aluminium"
+          options={ANALYSIS_MATERIAL_OPTIONS}
+        />
+
+        <ChoiceGroup
+          label="Target safety factor"
+          value={
+            SAFETY_FACTOR_OPTIONS.some((opt) => Number(opt.value) === defaultSafetyFactor)
+              ? defaultSafetyFactor.toFixed(1)
+              : '2.0'
+          }
+          onChange={(value) => setDefaultSafetyFactor(Number(value))}
+          options={[...SAFETY_FACTOR_OPTIONS]}
+        />
+
+        <Toggle
+          label="Closed-loop chat feedback"
+          description="Attach completed FEA stress, displacement, and safety factor results to chat revisions."
+          checked={analysisAutoFeedback}
+          onCheckedChange={setAnalysisAutoFeedback}
+        />
+      </SettingsGroup>
+
       {integrations.length > 0 ? (
-        <details className="settings-disclosure">
-          <summary>Export destinations</summary>
+        <SettingsGroup
+          title="Export destinations"
+          description="CAD and CAE software connectors supported for STEP and STL hand-off."
+        >
           <div className="settings-table-scroll">
             <table
               className="data-table settings-destinations"
@@ -261,14 +401,20 @@ export function CadSection({
               <thead>
                 <tr>
                   <th scope="col">Destination</th>
+                  <th scope="col">Type</th>
                   <th scope="col">Formats</th>
                 </tr>
               </thead>
               <tbody>
                 {integrations.map((integration) => (
                   <tr key={integration.id}>
-                    <td>{integration.name}</td>
+                    <td title={integration.notes}>{integration.name}</td>
                     <td>
+                      <Badge tone={integration.category === 'analysis' ? 'info' : 'neutral'}>
+                        {integrationCategoryLabel(integration.category)}
+                      </Badge>
+                    </td>
+                    <td className="mono-small">
                       {integration.capabilities.length > 0
                         ? integration.capabilities
                             .map((capability) => capability.toUpperCase())
@@ -280,7 +426,7 @@ export function CadSection({
               </tbody>
             </table>
           </div>
-        </details>
+        </SettingsGroup>
       ) : null}
     </SettingsSectionShell>
   );

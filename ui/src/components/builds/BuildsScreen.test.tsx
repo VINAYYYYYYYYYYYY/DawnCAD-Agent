@@ -191,16 +191,87 @@ describe('BuildsScreen', () => {
     );
     expect(screen.getByRole('heading', { name: 'Builds' })).toBeInTheDocument();
     expect(screen.getByText(/3 builds/)).toBeInTheDocument();
-    expect(screen.getByText('3.0 s')).toBeInTheDocument();
-    expect(screen.getByText('over 2 builds with start and terminal events')).toBeInTheDocument();
-    expect(
-      screen.getByText('source: journal events + local design store'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Parts built')).toBeInTheDocument();
+    expect(screen.getByText('Analysis engine')).toBeInTheDocument();
+    expect(screen.getByText('Connectors & Fab')).toBeInTheDocument();
     expect(screen.getByText('L-bracket 03')).toBeInTheDocument();
     expect(screen.getByText('Stepped shaft')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Analyze L-bracket 03' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect or export L-bracket 03' })).toBeInTheDocument();
     expect(screen.getAllByText('2/2').length).toBeGreaterThan(0);
     expect(screen.getByText('1 failed of 2')).toBeInTheDocument();
     expect(screen.getAllByText('freecad 1.1.4').length).toBe(2);
+  });
+
+  it('triggers Analyze, Plug-in/Fab, and 3D actions directly on a built part and in the workbench drawer', async () => {
+    const events = [
+      journalEvent(1, 'provider.build.requested', DESIGN_A, { provider: 'freecad', provider_version: '1.1.4' }, 2_000),
+      journalEvent(2, 'design.checked', DESIGN_A, { verified: true, checks: [{ status: 'passed' }] }, 0),
+    ];
+    const onAnalyzeDesign = vi.fn();
+    const onOpenDrawing = vi.fn();
+    const onExportDesign = vi.fn();
+    const onOpenPanel = vi.fn();
+    render(
+      <BuildsScreen
+        {...defaultProps}
+        events={events}
+        designs={{ [DESIGN_A]: makeDesign(DESIGN_A, 'Bearing bracket') }}
+        analysisSolvers={[
+          {
+            id: 'calculix',
+            name: 'CalculiX',
+            available: true,
+            version: '2.22',
+            capabilities: ['static_structural', 'von_mises'],
+          },
+        ]}
+        integrations={[
+          {
+            id: 'ansys_mechanical',
+            name: 'ANSYS Mechanical',
+            category: 'analysis',
+            platforms: ['windows', 'linux'],
+            status: 'native_api_unavailable',
+            capabilities: ['step'],
+            notes: 'Import STEP through SpaceClaim or ANSYS Workbench.',
+          },
+          {
+            id: 'solidworks',
+            name: 'SOLIDWORKS',
+            category: 'cad',
+            platforms: ['windows'],
+            status: 'native_api_unavailable',
+            capabilities: ['step'],
+            notes: 'Hand off STEP into SOLIDWORKS.',
+          },
+        ]}
+        onAnalyzeDesign={onAnalyzeDesign}
+        onOpenDrawing={onOpenDrawing}
+        onExportDesign={onExportDesign}
+        onOpenPanel={onOpenPanel}
+      />,
+    );
+    const user = userEvent.setup();
+    expect(screen.getByText('FEA ready')).toBeInTheDocument();
+    expect(screen.getByText('2 tools')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Analyze Bearing bracket' }));
+    expect(onAnalyzeDesign).toHaveBeenCalledWith(DESIGN_A);
+
+    await user.click(screen.getByRole('button', { name: 'Connect or export Bearing bracket' }));
+    const drawer = screen.getByRole('region', { name: 'Build details for Bearing bracket' });
+    expect(within(drawer).getByText('Engineering plug-ins')).toBeInTheDocument();
+    expect(within(drawer).getByText('CalculiX ready')).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole('button', { name: /Export STEP for ANSYS Mechanical/ }),
+    ).toBeInTheDocument();
+
+    await user.click(within(drawer).getByRole('button', { name: /CNC \(\.STEP\)/ }));
+    expect(onExportDesign).toHaveBeenCalledWith(DESIGN_A, 'step');
+
+    await user.click(within(drawer).getByRole('button', { name: '2D Drawing' }));
+    expect(onOpenDrawing).toHaveBeenCalledWith(DESIGN_A);
   });
 
   it('shows all eight derived statuses, with an em dash and evidence for unknown', () => {

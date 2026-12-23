@@ -1,19 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   Copy,
   Download,
+  Factory,
+  FileCode2,
+  Layers,
   MessageSquare,
   PanelRight,
+  Plug,
   RotateCw,
   X,
   XCircle,
 } from 'lucide-react';
 
+import type { AnalysisSolverRecord } from '../../api/analysis';
 import { getArtifact } from '../../api/design';
 import { formatApiError } from '../../api/errors';
-import type { DesignCheck, DesignResult } from '../../api/types';
+import { exportDesign } from '../../api/export';
+import type { DesignCheck, DesignResult, IntegrationRecord } from '../../api/types';
 import { expectedArtifactDigest, verifyBytesDigest } from '../../lib/artifact-integrity';
 import { downloadBytes, extensionForKind } from '../../lib/download';
 import {
@@ -29,12 +36,13 @@ import {
   formatTimestamp,
 } from '../../lib/format';
 import { shortId } from '../../lib/ids';
-import type { ArtifactKind } from '../../lib/ids';
+import type { ArtifactKind, ExportFormat } from '../../lib/ids';
 import { BUILD_STATUS_LABELS } from '../../state/journal';
 import type { BuildRow, BuildStatus } from '../../state/journal';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { IconButton } from '../shared/IconButton';
+import { Select } from '../shared/Select';
 import { toastError, toastSuccess } from '../shared/Toast';
 import {
   artifactDigestsForDesign,
@@ -81,9 +89,27 @@ export interface BuildDetailDrawerProps {
   row: BuildRow;
   design: DesignResult | null;
   linkedToConversation: boolean;
+  analysisSolvers?: readonly AnalysisSolverRecord[] | undefined;
+  integrations?: readonly IntegrationRecord[] | undefined;
   onOpenPanel(): void;
   onOpenConversation(): void;
+  onAnalyze?: (() => void) | undefined;
+  onOpenDrawing?: (() => void) | undefined;
+  onExportDesign?: ((format: ExportFormat) => void) | undefined;
   onClose(): void;
+}
+
+function slugifyPartName(label: string | null, designId: string): string {
+  const base = (label ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 42);
+  return base.length > 0 ? base : `dawn-cad-${shortId(designId)}`;
+}
+
+function connectorFormatFor(integration: IntegrationRecord): ExportFormat {
+  return integration.capabilities.includes('step') ? 'step' : 'stl';
 }
 
 function checkTone(check: DesignCheck): 'success' | 'danger' | 'neutral' {
@@ -123,19 +149,60 @@ function measuredRows(design: DesignResult) {
   ];
 }
 
-/** The 360 px build detail drawer: real design fields, artifacts and timeline. */
+/** The part workbench drawer: engineering plug-ins, geometry, artifacts, and build history. */
 export function BuildDetailDrawer({
   row,
   design,
   linkedToConversation,
+  analysisSolvers = [],
+  integrations = [],
   onOpenPanel,
   onOpenConversation,
+  onAnalyze,
+  onOpenDrawing,
+  onExportDesign,
   onClose,
 }: BuildDetailDrawerProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const [downloading, setDownloading] = useState<ArtifactKind | null>(null);
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [artifactError, setArtifactError] = useState<string | null>(null);
+  const [pluginError, setPluginError] = useState<string | null>(null);
+  const [selectedConnectorId, setSelectedConnectorId] = useState<string>(
+    () =>
+      integrations.find((item) => item.category === 'analysis')?.id ??
+      integrations[0]?.id ??
+      '',
+  );
   const label = buildLabelOf(row);
+
+  useEffect(() => {
+    if (integrations.length === 0) return;
+    if (integrations.some((item) => item.id === selectedConnectorId)) return;
+    setSelectedConnectorId(
+      integrations.find((item) => item.category === 'analysis')?.id ??
+        integrations[0]?.id ??
+        '',
+    );
+  }, [integrations, selectedConnectorId]);
+
+  const selectedConnector =
+    integrations.find((item) => item.id === selectedConnectorId) ?? integrations[0] ?? null;
+  const availableSolvers = analysisSolvers.filter((solver) => solver.available);
+  const feaReady = availableSolvers.length > 0;
+  const connectorOptions = useMemo(
+    () =>
+      [...integrations]
+        .sort((left, right) => {
+          if (left.category === right.category) return left.name.localeCompare(right.name);
+          return left.category === 'analysis' ? -1 : 1;
+        })
+        .map((item) => ({
+          value: item.id,
+          label: `${item.category === 'analysis' ? 'CAE' : 'CAD'} · ${item.name}`,
+        })),
+    [integrations],
+  );
 
   const artifacts = useMemo<DrawerArtifact[]>(() => {
     const fromJournal = buildArtifactsOf(row);
@@ -189,6 +256,34 @@ export function BuildDetailDrawer({
     }
   };
 
+  const exportForDestination = async (
+    key: string,
+    format: ExportFormat,
+    suffix: string,
+    destinationLabel: string,
+  ): Promise<void> => {
+    setExportingKey(key);
+    setPluginError(null);
+    try {
+      const response = await exportDesign(row.designId, format);
+      const filename = `${slugifyPartName(label, row.designId)}-${suffix}.${format}`;
+      downloadBytes(
+        response.bytes,
+        filename,
+        response.contentType ?? 'application/octet-stream',
+      );
+      toastSuccess(
+        `Exported ${filename} for ${destinationLabel} · ${formatBytes(response.bytes.length)}`,
+      );
+    } catch (error) {
+      const message = formatApiError(error);
+      setPluginError(`${destinationLabel}: ${message}`);
+      toastError('Export failed', message);
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
   return (
     <aside
       className="builds-drawer"
@@ -223,47 +318,172 @@ export function BuildDetailDrawer({
           >
             {status === 'unknown' ? EM_DASH : BUILD_STATUS_LABELS[status]}
           </Badge>
-          <span className="builds-drawer__duration">{duration} total</span>
+          <span className="builds-drawer__duration">
+            {buildProviderOf(row) ?? EM_DASH}
+            {buildProviderVersionOf(row) ? ` ${buildProviderVersionOf(row)}` : ''}
+          </span>
         </div>
 
-        <section className="builds-drawer__section" aria-labelledby="build-facts-heading">
-          <h2 className="builds-drawer__section-title" id="build-facts-heading">
-            Build
+        <section className="builds-drawer__section" aria-labelledby="build-plugins-heading">
+          <h2 className="builds-drawer__section-title" id="build-plugins-heading">
+            Engineering plug-ins
           </h2>
-          <dl className="fact-list">
-            <div className="fact-row">
-              <dt>Provider</dt>
-              <dd>{buildProviderOf(row) ?? EM_DASH}</dd>
+          <div className="builds-plugin-stack">
+            <div className="builds-plugin-card">
+              <div className="builds-plugin-card__head">
+                <span className="builds-plugin-card__title">
+                  <Activity size={14} strokeWidth={1.6} aria-hidden="true" />
+                  Structural FEA
+                </span>
+                <span className="builds-plugin-card__meta mono-small">
+                  {analysisSolvers.length === 0
+                    ? 'CalculiX + Gmsh'
+                    : feaReady
+                      ? 'CalculiX ready'
+                      : 'Solver unavailable'}
+                </span>
+              </div>
+              <p className="builds-plugin-card__desc">
+                Run static Von Mises stress, displacement, and safety-factor analysis and feed
+                results back into chat for closed-loop redesigns.
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                leadingIcon={<Activity size={13} strokeWidth={1.6} />}
+                onClick={onAnalyze ?? onOpenPanel}
+              >
+                Open FEA analysis
+              </Button>
             </div>
-            <div className="fact-row">
-              <dt>Provider version</dt>
-              <dd>{buildProviderVersionOf(row) ?? EM_DASH}</dd>
+
+            {integrations.length > 0 && selectedConnector ? (
+              <div className="builds-plugin-card">
+                <div className="builds-plugin-card__head">
+                  <span className="builds-plugin-card__title">
+                    <Plug size={14} strokeWidth={1.6} aria-hidden="true" />
+                    CAD &amp; CAE connectors
+                  </span>
+                  <span className="builds-plugin-card__meta mono-small">
+                    {selectedConnector.capabilities.map((cap) => cap.toUpperCase()).join(' · ')}
+                  </span>
+                </div>
+                <Select
+                  ariaLabel="Target CAD or CAE connector"
+                  value={selectedConnector.id}
+                  onValueChange={setSelectedConnectorId}
+                  options={connectorOptions}
+                  placeholder="Choose a connector"
+                />
+                <p className="builds-plugin-card__desc">{selectedConnector.notes}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<Download size={13} strokeWidth={1.6} />}
+                  loading={exportingKey === `connector:${selectedConnector.id}`}
+                  disabled={exportingKey !== null && exportingKey !== `connector:${selectedConnector.id}`}
+                  onClick={() =>
+                    void exportForDestination(
+                      `connector:${selectedConnector.id}`,
+                      connectorFormatFor(selectedConnector),
+                      selectedConnector.id,
+                      selectedConnector.name,
+                    )
+                  }
+                >
+                  Export {connectorFormatFor(selectedConnector).toUpperCase()} for{' '}
+                  {selectedConnector.name}
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="builds-plugin-card">
+              <div className="builds-plugin-card__head">
+                <span className="builds-plugin-card__title">
+                  <Factory size={14} strokeWidth={1.6} aria-hidden="true" />
+                  Fabrication &amp; shop hand-off
+                </span>
+                <span className="builds-plugin-card__meta mono-small">CNC · 3D print · 2D</span>
+              </div>
+              <p className="builds-plugin-card__desc">
+                Export verified geometry packages ready for CNC machine shops, additive fabs
+                (Xometry, Protolabs, SendCutSend), or 2D drawings.
+              </p>
+              <div className="builds-fab-actions">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<Download size={13} strokeWidth={1.6} />}
+                  loading={exportingKey === 'fab:step'}
+                  disabled={exportingKey !== null && exportingKey !== 'fab:step'}
+                  onClick={() => {
+                    if (onExportDesign) onExportDesign('step');
+                    else void exportForDestination('fab:step', 'step', 'cnc-fab', 'CNC / Machining');
+                  }}
+                >
+                  CNC (.STEP)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<Layers size={13} strokeWidth={1.6} />}
+                  loading={exportingKey === 'fab:stl'}
+                  disabled={exportingKey !== null && exportingKey !== 'fab:stl'}
+                  onClick={() => {
+                    if (onExportDesign) onExportDesign('stl');
+                    else void exportForDestination('fab:stl', 'stl', '3d-print', '3D Print / Fab');
+                  }}
+                >
+                  3D Print (.STL)
+                </Button>
+                {onOpenDrawing ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    leadingIcon={<FileCode2 size={13} strokeWidth={1.6} />}
+                    onClick={onOpenDrawing}
+                  >
+                    2D Drawing
+                  </Button>
+                ) : null}
+              </div>
             </div>
-            <div className="fact-row">
-              <dt>Checks</dt>
-              <dd>{buildChecksText(row)}</dd>
-            </div>
-            <div className="fact-row">
-              <dt>Started</dt>
-              <dd title={row.startedAt ?? undefined}>{formatTimestamp(row.startedAt)}</dd>
-            </div>
-            <div className="fact-row">
-              <dt>Terminal event</dt>
-              <dd title={row.endedAt ?? undefined}>{formatTimestamp(row.endedAt)}</dd>
-            </div>
-            {design ? (
+          </div>
+          {pluginError ? (
+            <p className="builds-drawer__error" role="alert">
+              {pluginError}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="builds-drawer__section" aria-labelledby="build-measured-heading">
+          <h2 className="builds-drawer__section-title" id="build-measured-heading">
+            Geometry &amp; specs
+          </h2>
+          {design ? (
+            <dl className="fact-list">
+              {measuredRows(design).map((item) => (
+                <div className="fact-row" key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>{item.value}</dd>
+                </div>
+              ))}
+              {design.material ? (
+                <div className="fact-row">
+                  <dt>Material</dt>
+                  <dd>{design.material}</dd>
+                </div>
+              ) : null}
               <div className="fact-row">
                 <dt>Measured by</dt>
                 <dd>{measuredByValue(design.measured_by, design.provider_version)}</dd>
               </div>
-            ) : null}
-            {design ? (
-              <div className="fact-row">
-                <dt>Design state</dt>
-                <dd>{design.verified ? 'verified: true' : 'verified: false'}</dd>
-              </div>
-            ) : null}
-          </dl>
+            </dl>
+          ) : (
+            <p className="builds-drawer__muted">
+              Geometry specs load automatically once the design is fetched in this session.
+            </p>
+          )}
         </section>
 
         <section className="builds-drawer__section" aria-labelledby="build-checks-heading">
@@ -299,27 +519,6 @@ export function BuildDetailDrawer({
               {row.checksTotal === null
                 ? 'No checks were reported for this build.'
                 : `${buildChecksText(row)} reported by the journal; the client did not receive the design result.`}
-            </p>
-          )}
-        </section>
-
-        <section className="builds-drawer__section" aria-labelledby="build-measured-heading">
-          <h2 className="builds-drawer__section-title" id="build-measured-heading">
-            Measured
-          </h2>
-          {design ? (
-            <dl className="fact-list">
-              {measuredRows(design).map((item) => (
-                <div className="fact-row" key={item.label}>
-                  <dt>{item.label}</dt>
-                  <dd>{item.value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="builds-drawer__muted">
-              The design result was not received by this client, so measured values are not
-              available. The journal keeps the build events below.
             </p>
           )}
         </section>
@@ -383,30 +582,58 @@ export function BuildDetailDrawer({
           </section>
         ) : null}
 
-        <section className="builds-drawer__section" aria-labelledby="build-timeline-heading">
-          <h2 className="builds-drawer__section-title" id="build-timeline-heading">
-            Journal timeline
-          </h2>
-          <ol className="builds-timeline">
-            {row.events.map((event) => (
-              <li className="builds-timeline__item" key={event.sequence}>
-                <span className="builds-timeline__dot" aria-hidden="true" />
-                <div className="builds-timeline__content">
-                  <div className="builds-timeline__head">
-                    <span className="mono">{event.event_type}</span>
-                    <span className="mono-small">{formatBuildEventTime(event.occurred_at)}</span>
+        <details className="builds-drawer__disclosure">
+          <summary>
+            Build history &amp; audit trail ({formatCount(row.events.length)} events · {duration})
+          </summary>
+          <div className="builds-drawer__disclosure-body">
+            <dl className="fact-list">
+              <div className="fact-row">
+                <dt>Provider</dt>
+                <dd>{buildProviderOf(row) ?? EM_DASH}</dd>
+              </div>
+              <div className="fact-row">
+                <dt>Provider version</dt>
+                <dd>{buildProviderVersionOf(row) ?? EM_DASH}</dd>
+              </div>
+              <div className="fact-row">
+                <dt>Checks</dt>
+                <dd>{buildChecksText(row)}</dd>
+              </div>
+              <div className="fact-row">
+                <dt>Started</dt>
+                <dd title={row.startedAt ?? undefined}>{formatTimestamp(row.startedAt)}</dd>
+              </div>
+              <div className="fact-row">
+                <dt>Completed</dt>
+                <dd title={row.endedAt ?? undefined}>{formatTimestamp(row.endedAt)}</dd>
+              </div>
+              <div className="fact-row">
+                <dt>Build time</dt>
+                <dd>{duration} total</dd>
+              </div>
+            </dl>
+            <ol className="builds-timeline">
+              {row.events.map((event) => (
+                <li className="builds-timeline__item" key={event.sequence}>
+                  <span className="builds-timeline__dot" aria-hidden="true" />
+                  <div className="builds-timeline__content">
+                    <div className="builds-timeline__head">
+                      <span className="mono">{event.event_type}</span>
+                      <span className="mono-small">{formatBuildEventTime(event.occurred_at)}</span>
+                    </div>
+                    <div className="builds-timeline__meta">
+                      <span>event {formatCount(event.sequence)}</span>
+                      <span className="mono" title={event.event_digest}>
+                        {shortId(event.event_digest)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="builds-timeline__meta">
-                    <span>event {formatCount(event.sequence)}</span>
-                    <span className="mono" title={event.event_digest}>
-                      {shortId(event.event_digest)}
-                    </span>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </details>
       </div>
 
       <footer className="builds-drawer__actions">

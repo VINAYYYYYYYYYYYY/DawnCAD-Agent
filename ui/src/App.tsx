@@ -71,6 +71,7 @@ import { useDesigns } from './state/designs';
 import { deriveBuildRows, startJournalPoller, useJournal, wakeJournal, runningBuildCount } from './state/journal';
 import { useRouting } from './state/routing';
 import {
+  useAnalysisSolversQuery,
   useCadProvidersQuery,
   useIntegrationsQuery,
   useModelsQuery,
@@ -387,10 +388,9 @@ export default function App() {
 
   const providersQuery = useProvidersQuery(boot === 'ready');
   const cadQuery = useCadProvidersQuery(boot === 'ready');
+  const analysisSolversQuery = useAnalysisSolversQuery(boot === 'ready');
   const settingsQuery = useSettingsQuery(settingsOpen || welcomeOpen);
-  const integrationsQuery = useIntegrationsQuery(
-    settingsOpen || (exportOpen && primitiveHandoff !== null),
-  );
+  const integrationsQuery = useIntegrationsQuery(boot === 'ready');
   const consentGranted =
     providerId !== null && !isLocalProviderId(providerId) && consentProviderId === providerId;
   const modelsQuery = useModelsQuery(
@@ -401,7 +401,12 @@ export default function App() {
 
   const providers = providersQuery.data ?? [];
   const cadProviders = cadQuery.data ?? [];
+  const analysisSolvers = analysisSolversQuery.data ?? [];
+  const integrations = integrationsQuery.data ?? [];
   const cadError = cadQuery.error ? formatApiError(cadQuery.error) : null;
+  const analysisError = analysisSolversQuery.error
+    ? formatApiError(analysisSolversQuery.error)
+    : null;
   const settingsError = settingsQuery.error ? formatApiError(settingsQuery.error) : null;
   const modelsError = modelsQuery.error ? formatApiError(modelsQuery.error) : null;
   const selectedProvider =
@@ -701,14 +706,18 @@ export default function App() {
     setManualPanel({ designId, conversationId: null });
   };
 
-  const openBuildPanel = (designId: string): void => {
+  const openBuildTab = (designId: string, tab: ResultTab): void => {
     const owner = items.find((item) => item.designIds.includes(designId));
     if (owner) {
-      openDesignPanel(designId, '3d');
+      openDesignPanel(designId, tab);
       return;
     }
-    setPanelTab('3d');
+    setPanelTab(tab);
     setManualPanel({ designId, conversationId: null });
+  };
+
+  const openBuildPanel = (designId: string): void => {
+    openBuildTab(designId, '3d');
   };
 
   const openBuildConversation = (designId: string): void => {
@@ -2020,8 +2029,14 @@ export default function App() {
               error={null}
               pollError={journalError}
               designAvailable={health ? (health.design_available ?? null) : null}
+              analysisSolvers={analysisSolvers}
+              integrations={integrations}
               onOpenPanel={openBuildPanel}
               onOpenConversation={openBuildConversation}
+              onAnalyzeDesign={(designId) => openBuildTab(designId, 'analysis')}
+              onOpenDrawing={(designId) => openBuildTab(designId, '2d')}
+              onExportDesign={(designId, format) => openExport(designId, format)}
+              onOpenCadSettings={() => openSettings('cad')}
               onOpenLogs={() => navigate('logs')}
               onRefresh={() => void useJournal.getState().pollNow()}
               onExportCsv={exportCsv}
@@ -2163,8 +2178,11 @@ export default function App() {
         designCount={designCount}
         appVersion={APP_VERSION}
         onOpenConnection={() => openSettings('about')}
+        onOpenCadTools={() => openSettings('cad')}
         onRetry={() => void useSession.getState().retry()}
         engine={cadProviders.find((provider) => provider.id === cadProviderId)?.name ?? cadProviderId}
+        analysisSolvers={analysisSolvers}
+        integrations={integrations}
         workspace={workspace}
         selectionCount={selectedCount}
         turnActive={activeTurnConversationId !== null}
@@ -2203,7 +2221,11 @@ export default function App() {
         cadLoading={cadQuery.isLoading}
         cadError={cadError}
         onReprobeCad={() => void cadQuery.refetch()}
-        integrations={integrationsQuery.data ?? []}
+        analysisSolvers={analysisSolvers}
+        analysisLoading={analysisSolversQuery.isLoading}
+        analysisError={analysisError}
+        onReprobeAnalysis={() => void analysisSolversQuery.refetch()}
+        integrations={integrations}
         onDisconnect={() => setConfirm({ kind: 'disconnect' })}
         onReconnect={() => void reconnect()}
         onRunSetup={() => {

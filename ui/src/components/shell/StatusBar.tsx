@@ -1,6 +1,7 @@
 import { Lock } from 'lucide-react';
 
-import type { HealthResponse } from '../../api/types';
+import type { AnalysisSolverRecord } from '../../api/analysis';
+import type { HealthResponse, IntegrationRecord } from '../../api/types';
 import type { ConnectionStatus } from '../../state/session';
 import { formatCount } from '../../lib/format';
 import { Tooltip } from '../shared/Tooltip';
@@ -12,8 +13,11 @@ export interface StatusBarProps {
   designCount: number;
   appVersion: string;
   onOpenConnection(): void;
+  onOpenCadTools?: (() => void) | undefined;
   onRetry?(): void;
   engine?: string | null;
+  analysisSolvers?: readonly AnalysisSolverRecord[] | undefined;
+  integrations?: readonly IntegrationRecord[] | undefined;
   workspace?: { revision: number; units: string; proposal: { status: string } | null } | undefined;
   selectionCount?: number;
   turnActive?: boolean;
@@ -22,8 +26,42 @@ const CONNECTION_WORDS: Record<ConnectionStatus, string> = {
   connected: 'Connected', connecting: 'Connecting', disconnected: 'Disconnected', reconnecting: 'Reconnecting',
 };
 
-export function StatusBar({ status, health, runningBuildCount, designCount, appVersion, onOpenConnection, onRetry, engine, workspace, selectionCount = 0, turnActive = false }: StatusBarProps) {
+export function StatusBar({
+  status,
+  health,
+  runningBuildCount,
+  designCount,
+  appVersion,
+  onOpenConnection,
+  onOpenCadTools,
+  onRetry,
+  engine,
+  analysisSolvers,
+  integrations,
+  workspace,
+  selectionCount = 0,
+  turnActive = false,
+}: StatusBarProps) {
   const cadReady = health?.design_available ?? health?.geometry_worker?.design_available;
+  const availableSolvers = analysisSolvers?.filter((solver) => solver.available) ?? [];
+  const hasSolverProbe = analysisSolvers !== undefined && analysisSolvers.length > 0;
+  const feaReady = availableSolvers.length > 0;
+  const feaTooltip = hasSolverProbe
+    ? analysisSolvers
+        .map((solver) =>
+          solver.available
+            ? `${solver.name}${solver.version ? ` ${solver.version}` : ''} ready`
+            : `${solver.name} unavailable`,
+        )
+        .join(' · ')
+    : '';
+  const connectorList = integrations ?? [];
+  const cadConnectors = connectorList.filter((item) => item.category === 'cad').length;
+  const caeConnectors = connectorList.filter((item) => item.category === 'analysis').length;
+  const connectorTooltip =
+    connectorList.length > 0
+      ? `${cadConnectors} CAD · ${caeConnectors} CAE connectors: ${connectorList.map((item) => item.name).join(', ')}`
+      : '';
   const details = [
     `Dawn CAD ${appVersion}`, `Backend ${health?.version ?? '—'}`,
     health?.geometry_worker ? `CAD engine ${health.geometry_worker.state} ${health.geometry_worker.version ?? ''}`.trim() : '',
@@ -49,6 +87,34 @@ export function StatusBar({ status, health, runningBuildCount, designCount, appV
         aria-label={`Backend details. ${cadReady ? 'CAD ready' : 'CAD unavailable'}`}>
         {cadReady ? 'CAD ready' : 'CAD unavailable'}
       </span></Tooltip> : null}
+      {hasSolverProbe ? (
+        <span className="statusbar__segment">
+          <Tooltip label={feaTooltip}>
+            <button
+              type="button"
+              className="statusbar__connection"
+              onClick={onOpenCadTools ?? onOpenConnection}
+              aria-label={`Analysis solver status. ${feaReady ? 'FEA ready' : 'FEA unavailable'}`}
+            >
+              <span>{feaReady ? 'FEA ready' : 'FEA unavailable'}</span>
+            </button>
+          </Tooltip>
+        </span>
+      ) : null}
+      {connectorList.length > 0 ? (
+        <span className="statusbar__segment">
+          <Tooltip label={connectorTooltip}>
+            <button
+              type="button"
+              className="statusbar__connection"
+              onClick={onOpenCadTools ?? onOpenConnection}
+              aria-label={`${connectorList.length} CAD and CAE connectors configured. Open CAD & Analysis settings`}
+            >
+              <span>{`${formatCount(connectorList.length)} connectors`}</span>
+            </button>
+          </Tooltip>
+        </span>
+      ) : null}
       <span className="statusbar__spacer" />
       <span className="statusbar__segment statusbar__builds">
         {turnActive ? 'Agent turn active' : null}

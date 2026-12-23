@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
+import type { AnalysisSolverRecord } from '../../api/analysis';
 import type { CadProviderRecord, HealthResponse, IntegrationRecord, ProviderRecord, SettingsResponse } from '../../api/types';
 import type { Connection } from '../../api/connection';
 import type { StoragePruneResult, StorageSnapshot } from '../../api/state';
@@ -46,6 +47,10 @@ export interface SettingsDialogProps {
   cadLoading: boolean;
   cadError: string | null;
   onReprobeCad(): void;
+  analysisSolvers?: readonly AnalysisSolverRecord[] | undefined;
+  analysisLoading?: boolean | undefined;
+  analysisError?: string | null | undefined;
+  onReprobeAnalysis?: (() => void) | undefined;
   integrations: readonly IntegrationRecord[];
   onDisconnect(): void;
   onReconnect(): void;
@@ -126,6 +131,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
     cadLoading,
     cadError,
     onReprobeCad,
+    analysisSolvers,
+    analysisLoading,
+    analysisError,
+    onReprobeAnalysis,
     integrations,
     onDisconnect,
     onReconnect,
@@ -283,6 +292,10 @@ export function SettingsDialog(props: SettingsDialogProps) {
                 cadLoading={cadLoading}
                 cadError={cadError}
                 onReprobeCad={onReprobeCad}
+                analysisSolvers={analysisSolvers}
+                analysisLoading={analysisLoading}
+                analysisError={analysisError}
+                onReprobeAnalysis={onReprobeAnalysis}
                 integrations={integrations}
                 cadProviderId={cadProviderId}
                 onCadProviderChange={onCadProviderChange}

@@ -13,6 +13,7 @@ import type {
 import { formatApiError } from '../../api/errors';
 import { EM_DASH, formatCount, formatDuration, formatNumber } from '../../lib/format';
 import { useConversations } from '../../state/conversations';
+import { usePreferences } from '../../state/preferences';
 import { useRouting } from '../../state/routing';
 import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
@@ -72,13 +73,19 @@ function statusTone(status: AnalysisRunStatus): 'success' | 'danger' | 'warning'
   return 'danger';
 }
 
-function defaultMaterial(material: string | null | undefined): string {
-  if (!material) return '6061-T6';
+function defaultMaterial(
+  material: string | null | undefined,
+  preferredDefault = '6061-T6',
+): string {
+  const fallback =
+    MATERIALS.find((option) => option.toLowerCase() === preferredDefault.trim().toLowerCase()) ??
+    '6061-T6';
+  if (!material) return fallback;
   const normalized = material.trim().toLowerCase();
   const exact = MATERIALS.find((option) => option.toLowerCase() === normalized);
   if (exact) return exact;
   const ordered = [...MATERIALS].sort((left, right) => right.length - left.length);
-  return ordered.find((option) => normalized.includes(option.toLowerCase())) ?? '6061-T6';
+  return ordered.find((option) => normalized.includes(option.toLowerCase())) ?? fallback;
 }
 
 function parseLoad(text: string): number | null {
@@ -188,13 +195,17 @@ export interface AnalysisTabProps {
 /** Live local FEA: CalculiX + Gmsh static structural analysis. */
 export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) {
   const baseId = useId();
+  const preferredMaterial = usePreferences((state) => state.defaultAnalysisMaterial);
+  const preferredSf = usePreferences((state) => state.defaultSafetyFactor);
   const [probe, setProbe] = useState<SolverProbe>({ status: 'loading' });
-  const [material, setMaterial] = useState<string>(() => defaultMaterial(design.material));
+  const [material, setMaterial] = useState<string>(() =>
+    defaultMaterial(design.material, preferredMaterial),
+  );
   const [fixedFace, setFixedFace] = useState<BoundaryFace>('min_z');
   const [loadFace, setLoadFace] = useState<BoundaryFace>('max_z');
   const [loadText, setLoadText] = useState('200');
   const [direction, setDirection] = useState<DirectionValue>('-Z');
-  const [targetSfText, setTargetSfText] = useState('2.0');
+  const [targetSfText, setTargetSfText] = useState(() => preferredSf.toFixed(1));
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<AnalysisRunResult | null>(null);
   const [lastRunInputs, setLastRunInputs] = useState<AnalysisBoundaryInputs | null>(null);
@@ -223,11 +234,12 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
     runAbortRef.current?.abort();
     runAbortRef.current = null;
     setRunning(false);
-    setMaterial(defaultMaterial(design.material));
+    setMaterial(defaultMaterial(design.material, preferredMaterial));
+    setTargetSfText(preferredSf.toFixed(1));
     setResult(null);
     setLastRunInputs(null);
     setRunError(null);
-  }, [design.design_id, design.material]);
+  }, [design.design_id, design.material, preferredMaterial, preferredSf]);
 
   useEffect(
     () => () => {
@@ -302,7 +314,7 @@ export function AnalysisTab({ design, onSendRevisionPrompt }: AnalysisTabProps) 
         setResult(response);
         setLastRunInputs(runInputs);
         const ctx = toAnalysisFeedbackContext(response, runInputs);
-        if (ctx && targetConversationId) {
+        if (ctx && targetConversationId && usePreferences.getState().analysisAutoFeedback) {
           useRouting.getState().setAnalysisContext(targetConversationId, ctx);
         }
       }

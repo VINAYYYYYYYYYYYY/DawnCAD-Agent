@@ -1,27 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Box,
   Download,
   Pause,
+  Plug,
   RefreshCw,
   Search,
   ShieldQuestion,
 } from 'lucide-react';
 
-import type { DesignResult, JournalEvent } from '../../api/types';
+import type { AnalysisSolverRecord } from '../../api/analysis';
+import type { DesignResult, IntegrationRecord, JournalEvent } from '../../api/types';
 import { downloadText } from '../../lib/download';
 import {
   EM_DASH,
   formatCount,
-  formatDuration,
+  formatDimensions,
+  formatNumber,
   formatTimestamp,
   pluralize,
 } from '../../lib/format';
 import { shortId } from '../../lib/ids';
+import type { ExportFormat } from '../../lib/ids';
 import { BUILD_STATUS_LABELS, deriveBuildRows } from '../../state/journal';
 import type { BuildRow, BuildStatus } from '../../state/journal';
 import { AnimatedNumber } from '../shared/AnimatedNumber';
-import { Badge } from '../shared/Badge';
 import { Button } from '../shared/Button';
 import { EmptyState } from '../shared/EmptyState';
 import { Input } from '../shared/Input';
@@ -34,7 +39,6 @@ import { MultiSelectMenu } from './MultiSelectMenu';
 import {
   BUILD_STATUS_ORDER,
   buildChecksText,
-  buildDurationText,
   buildLabelOf,
   buildProviderLine,
   buildStatusEvidence,
@@ -60,8 +64,14 @@ export interface BuildsScreenProps {
   pollError: string | null;
   /** Null with `design_available` absent on an older backend. */
   designAvailable: boolean | null;
+  analysisSolvers?: readonly AnalysisSolverRecord[] | undefined;
+  integrations?: readonly IntegrationRecord[] | undefined;
   onOpenPanel(designId: string): void;
   onOpenConversation(designId: string): void;
+  onAnalyzeDesign?: ((designId: string) => void) | undefined;
+  onOpenDrawing?: ((designId: string) => void) | undefined;
+  onExportDesign?: ((designId: string, format: ExportFormat) => void) | undefined;
+  onOpenCadSettings?: (() => void) | undefined;
   onOpenLogs(): void;
   onRefresh(): void;
   onExportCsv(): void;
@@ -112,9 +122,38 @@ interface FrozenBuildView {
   at: number;
 }
 
-/** The Builds screen. Rows derive from journal events and the client store. */
+function partSpecsSummary(design: DesignResult | undefined): string | null {
+  if (!design) return null;
+  const parts: string[] = [];
+  if (design.measured.size_mm) {
+    const envelope = formatDimensions(design.measured.size_mm);
+    if (envelope !== EM_DASH) parts.push(envelope);
+  }
+  if (design.component_count > 1) {
+    parts.push(`${formatCount(design.component_count)} parts`);
+  }
+  if (design.measured.mass_g !== null) {
+    parts.push(`${formatNumber(design.measured.mass_g)} g`);
+  } else if (design.measured.volume_mm3 !== null) {
+    parts.push(`${formatNumber(design.measured.volume_mm3 / 1000)} cm³`);
+  }
+  if (design.material) parts.push(design.material);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/** The Builds & Parts workbench screen. Rows derive from journal events and the client store. */
 export function BuildsScreen(props: BuildsScreenProps) {
-  const { events, designs, linkedDesignIds, loading, error, pollError, designAvailable } = props;
+  const {
+    events,
+    designs,
+    linkedDesignIds,
+    loading,
+    error,
+    pollError,
+    designAvailable,
+    analysisSolvers = [],
+    integrations = [],
+  } = props;
   const [query, setQuery] = useState('');
   const [statuses, setStatuses] = useState<BuildStatus[]>([]);
   const [providers, setProviders] = useState<string[]>([]);
@@ -137,6 +176,9 @@ export function BuildsScreen(props: BuildsScreenProps) {
   const selectedRow = rows.find((row) => row.designId === selectedId) ?? null;
   const initialLoading = loading && rows.length === 0;
   const pausedAt = frozen ? formatBuildEventTime(new Date(frozen.at).toISOString()) : null;
+  const availableSolvers = analysisSolvers.filter((solver) => solver.available);
+  const cadConnectorCount = integrations.filter((item) => item.category === 'cad').length;
+  const caeConnectorCount = integrations.filter((item) => item.category === 'analysis').length;
 
   useEffect(() => {
     if (!selectedId) return;
@@ -329,55 +371,67 @@ export function BuildsScreen(props: BuildsScreenProps) {
             />
           ) : (
             <>
-              <section className="builds-kpis" aria-label="Build summary from journal rows">
+              <section className="builds-kpis" aria-label="Part history and connected engineering tools">
                 <div className="builds-kpi">
-                  <div className="builds-kpi__label">Builds</div>
+                  <div className="builds-kpi__label">Parts built</div>
                   <div className="builds-kpi__value">
                     <AnimatedNumber value={kpis.total} />
                   </div>
                   <div className="builds-kpi__meta">
-                    {formatCount(kpis.running)} running · {formatCount(kpis.byStatus.unknown)} unknown
-                  </div>
-                </div>
-                <div className="builds-kpi builds-kpi--success">
-                  <div className="builds-kpi__label">Verified</div>
-                  <div className="builds-kpi__value">
-                    <AnimatedNumber value={kpis.verified} />
-                  </div>
-                  <div className="builds-kpi__meta">design.checked with verified: true</div>
-                </div>
-                <div className="builds-kpi builds-kpi--danger">
-                  <div className="builds-kpi__label">Failed</div>
-                  <div className="builds-kpi__value">
-                    <AnimatedNumber value={kpis.failed} />
-                  </div>
-                  <div className="builds-kpi__meta">
-                    {formatCount(kpis.checksFailed)} checks failed ·{' '}
-                    {formatCount(kpis.buildFailed)} build failed
+                    {formatCount(kpis.verified)} verified
+                    {kpis.failed > 0 ? ` · ${formatCount(kpis.failed)} failed` : ''}
+                    {kpis.running > 0 ? ` · ${formatCount(kpis.running)} running` : ''}
                   </div>
                 </div>
                 <div className="builds-kpi">
-                  <div className="builds-kpi__label">Mean duration</div>
-                  <div className="builds-kpi__value">
-                    {formatDuration(kpis.meanDurationMs)}
+                  <div className="builds-kpi__label">Analysis engine</div>
+                  <div className="builds-kpi__value builds-kpi__value--text">
+                    {analysisSolvers.length === 0
+                      ? 'CalculiX + Gmsh'
+                      : availableSolvers.length > 0
+                        ? 'FEA ready'
+                        : 'Unavailable'}
                   </div>
                   <div className="builds-kpi__meta">
-                    {kpis.durationSamples === 0
-                      ? 'no build reported both start and terminal events'
-                      : `over ${formatCount(kpis.durationSamples)} ${pluralize(
-                          kpis.durationSamples,
-                          'build',
-                          'builds',
-                        )} with start and terminal events`}
+                    {availableSolvers.length > 0
+                      ? availableSolvers
+                          .map((solver) =>
+                            solver.version
+                              ? `${solver.name} ${solver.version.replace(/\bThis is Version\s+/gi, 'v')}`
+                              : solver.name,
+                          )
+                          .join(' · ')
+                      : analysisSolvers.length > 0
+                        ? 'Install CalculiX & Gmsh for local structural FEA'
+                        : 'Local structural FEA & closed-loop chat feedback'}
+                  </div>
+                </div>
+                <div className="builds-kpi">
+                  <div className="builds-kpi__label">Connectors &amp; Fab</div>
+                  <div className="builds-kpi__value builds-kpi__value--text">
+                    {integrations.length > 0
+                      ? `${formatCount(integrations.length)} tools`
+                      : 'STEP · STL'}
+                  </div>
+                  <div className="builds-kpi__meta">
+                    {integrations.length > 0
+                      ? `${formatCount(cadConnectorCount)} CAD · ${formatCount(caeConnectorCount)} CAE · CNC / 3D print hand-off`
+                      : 'Select any part below to run FEA, export STEP/STL, or connect tools'}
+                    {props.onOpenCadSettings ? (
+                      <>
+                        {' · '}
+                        <button
+                          type="button"
+                          className="builds-kpi__link"
+                          onClick={props.onOpenCadSettings}
+                        >
+                          Configure
+                        </button>
+                      </>
+                    ) : null}
                   </div>
                 </div>
               </section>
-
-              <p className="builds-source">
-                <span>from the journal of this data directory</span>
-                <span className="mono-small">source: journal events + local design store</span>
-                <span className="mono-small">missing values show {EM_DASH}; times are local</span>
-              </p>
 
               {filteredRows.length === 0 ? (
                 <EmptyState
@@ -393,8 +447,8 @@ export function BuildsScreen(props: BuildsScreenProps) {
                 <div className="builds-table-wrap">
                   <table className="data-table builds-table">
                     <caption className="visually-hidden">
-                      Builds derived from journal events and the local design store. Select a row
-                      for details.
+                      Part history with engineering analysis, CAD/CAE connectors, and fabrication
+                      actions. Select a row to open the part workbench.
                     </caption>
                     <colgroup>
                       <col className="builds-col-time" />
@@ -402,88 +456,132 @@ export function BuildsScreen(props: BuildsScreenProps) {
                       <col className="builds-col-status" />
                       <col className="builds-col-provider" />
                       <col className="builds-col-checks" />
-                      <col className="builds-col-duration" />
-                      <col className="builds-col-id" />
+                      <col className="builds-col-actions" />
                     </colgroup>
                     <thead>
                       <tr>
-                        <th scope="col">Time</th>
-                        <th scope="col">Design</th>
+                        <th scope="col">Built</th>
+                        <th scope="col">Part</th>
                         <th scope="col">Status</th>
-                        <th scope="col">Provider</th>
+                        <th scope="col">Engine</th>
                         <th scope="col" className="builds-cell-numeric">
                           Checks
                         </th>
-                        <th scope="col" className="builds-cell-numeric">
-                          Duration
+                        <th scope="col" className="builds-cell-actions">
+                          Next steps
                         </th>
-                        <th scope="col">ID</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRows.map((row) => (
-                        <tr
-                          key={row.designId}
-                          className="builds-row"
-                          data-selected={selectedId === row.designId ? 'true' : 'false'}
-                          tabIndex={0}
-                          aria-label={`Open details for ${buildLabelOf(row) ?? shortId(row.designId)}`}
-                          onClick={() => setSelectedId(row.designId)}
-                          onKeyDown={(event) => {
-                            if (event.target !== event.currentTarget) return;
-                            if (event.key !== 'Enter' && event.key !== ' ') return;
-                            event.preventDefault();
-                            setSelectedId(row.designId);
-                          }}
-                        >
-                          <td className="mono" title={row.startedAt ?? undefined}>
-                            {formatTimestamp(row.startedAt)}
-                          </td>
-                          <td>
-                            <div className="builds-design">
-                              <span className="builds-design__label">
-                                {buildLabelOf(row) ?? EM_DASH}
+                      {filteredRows.map((row) => {
+                        const rowDesign = viewDesigns[row.designId];
+                        const specs = partSpecsSummary(rowDesign);
+                        const partLabel = buildLabelOf(row) ?? shortId(row.designId);
+                        return (
+                          <tr
+                            key={row.designId}
+                            className="builds-row"
+                            data-selected={selectedId === row.designId ? 'true' : 'false'}
+                            tabIndex={0}
+                            aria-label={`Open details for ${partLabel}`}
+                            onClick={() => setSelectedId(row.designId)}
+                            onKeyDown={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (event.key !== 'Enter' && event.key !== ' ') return;
+                              event.preventDefault();
+                              setSelectedId(row.designId);
+                            }}
+                          >
+                            <td className="mono" title={row.startedAt ?? undefined}>
+                              {formatTimestamp(row.startedAt)}
+                            </td>
+                            <td>
+                              <div className="builds-design">
+                                <span className="builds-design__label">
+                                  {buildLabelOf(row) ?? EM_DASH}
+                                </span>
+                                <span className="builds-design__subline">
+                                  <button
+                                    type="button"
+                                    className="builds-id-copy"
+                                    title={`Copy design ID ${row.designId}`}
+                                    aria-label={`Copy design ID ${shortId(row.designId)}`}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void copyReportedText(row.designId, 'design ID');
+                                    }}
+                                  >
+                                    {shortId(row.designId)}
+                                  </button>
+                                  {specs ? (
+                                    <span className="builds-design__specs mono-small">{specs}</span>
+                                  ) : null}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className="builds-status"
+                                data-tone={STATUS_TONE[row.status]}
+                                title={buildStatusEvidence(row)}
+                              >
+                                <span className="builds-status__dot" aria-hidden="true" />
+                                <span>
+                                  {row.status === 'unknown'
+                                    ? EM_DASH
+                                    : BUILD_STATUS_LABELS[row.status]}
+                                </span>
                               </span>
-                              <span className="builds-design__id mono">
-                                {shortId(row.designId)}
-                              </span>
-                            </div>
-                          </td>
-                          <td>
-                            <Badge
-                              tone={STATUS_TONE[row.status]}
-                              title={buildStatusEvidence(row)}
-                            >
-                              {row.status === 'unknown'
-                                ? EM_DASH
-                                : BUILD_STATUS_LABELS[row.status]}
-                            </Badge>
-                          </td>
-                          <td className="mono builds-provider" title={buildProviderLine(row)}>
-                            {buildProviderLine(row)}
-                          </td>
-                          <td className="mono builds-cell-numeric">
-                            <span data-tone={checksTone(row)}>{buildChecksText(row)}</span>
-                          </td>
-                          <td className="mono builds-cell-numeric">
-                            {buildDurationText(row)}
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="builds-id-copy"
-                              title={row.designId}
-                              aria-label={`Copy design ID ${shortId(row.designId)}`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void copyReportedText(row.designId, 'design ID');
-                              }}
-                            >
-                              {shortId(row.designId)}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                            <td className="mono builds-provider" title={buildProviderLine(row)}>
+                              {buildProviderLine(row)}
+                            </td>
+                            <td className="mono builds-cell-numeric">
+                              <span data-tone={checksTone(row)}>{buildChecksText(row)}</span>
+                            </td>
+                            <td className="builds-cell-actions">
+                              <div
+                                className="builds-row-actions"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="builds-action-btn"
+                                  title="Run structural FEA (CalculiX + Gmsh)"
+                                  aria-label={`Analyze ${partLabel}`}
+                                  onClick={() => {
+                                    if (props.onAnalyzeDesign) props.onAnalyzeDesign(row.designId);
+                                    else setSelectedId(row.designId);
+                                  }}
+                                >
+                                  <Activity size={12} strokeWidth={1.6} aria-hidden="true" />
+                                  <span>Analyze</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="builds-action-btn"
+                                  title="Connect CAD/CAE tools or export for fabrication"
+                                  aria-label={`Connect or export ${partLabel}`}
+                                  onClick={() => setSelectedId(row.designId)}
+                                >
+                                  <Plug size={12} strokeWidth={1.6} aria-hidden="true" />
+                                  <span>Plug-in / Fab</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="builds-action-btn"
+                                  title="Inspect 3D geometry"
+                                  aria-label={`Inspect 3D ${partLabel}`}
+                                  onClick={() => props.onOpenPanel(row.designId)}
+                                >
+                                  <Box size={12} strokeWidth={1.6} aria-hidden="true" />
+                                  <span>3D</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -497,8 +595,25 @@ export function BuildsScreen(props: BuildsScreenProps) {
             row={selectedRow}
             design={viewDesigns[selectedRow.designId] ?? null}
             linkedToConversation={linked.has(selectedRow.designId)}
+            analysisSolvers={analysisSolvers}
+            integrations={integrations}
             onOpenPanel={() => props.onOpenPanel(selectedRow.designId)}
             onOpenConversation={() => props.onOpenConversation(selectedRow.designId)}
+            onAnalyze={
+              props.onAnalyzeDesign
+                ? () => props.onAnalyzeDesign?.(selectedRow.designId)
+                : undefined
+            }
+            onOpenDrawing={
+              props.onOpenDrawing
+                ? () => props.onOpenDrawing?.(selectedRow.designId)
+                : undefined
+            }
+            onExportDesign={
+              props.onExportDesign
+                ? (format) => props.onExportDesign?.(selectedRow.designId, format)
+                : undefined
+            }
             onClose={() => setSelectedId(null)}
           />
         ) : null}
