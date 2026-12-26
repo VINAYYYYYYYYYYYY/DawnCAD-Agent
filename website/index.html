@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dawn CAD: Local AI CAD agent with CalculiX multi-physics verification</title>
+  <meta name="description" content="Open-source local mechanical CAD agent driving OpenCascade, FreeCAD, and Solid Edge with six local CalculiX and Gmsh checks and closed-loop auto-repair.">
+  <link rel="icon" type="image/svg+xml" href="./images/dawn-mark-pure.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container">
+      <nav class="nav-bar cut" aria-label="Primary">
+        <a class="brand" href="#top" aria-label="Dawn CAD home">
+          <img class="brand__mark" src="./images/dawn-mark-pure.svg" width="28" height="28" alt="">
+          <span class="brand__name">Dawn CAD</span>
+        </a>
+
+        <div class="nav-links" id="nav-links">
+          <a href="#physics">Physics</a>
+          <a href="#workbench">Workbench</a>
+          <a href="#repair">Auto-repair</a>
+          <a href="#engines">Engines</a>
+        </div>
+
+        <div class="nav-actions">
+          <a class="key key--quiet" href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent" target="_blank" rel="noopener">GitHub</a>
+          <button class="key key--quiet nav-toggle" type="button" aria-expanded="false" aria-controls="nav-drawer">Menu</button>
+        </div>
+      </nav>
+
+      <div class="nav-drawer cut" id="nav-drawer" hidden>
+        <a href="#physics">Physics</a>
+        <a href="#workbench">Workbench</a>
+        <a href="#repair">Auto-repair</a>
+        <a href="#engines">Engines</a>
+        <a href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" data-loop>
+      <canvas class="ascii-field" data-ascii-field="hero" aria-hidden="true"></canvas>
+      <div class="container hero__inner">
+        <div class="hero__copy">
+          <h1>Prompt real CAD. Auto-repair in CalculiX.</h1>
+          <p class="lead">Local CAD agent driving OpenCascade, FreeCAD, and Solid Edge with six checks.</p>
+          <div class="hero__actions">
+            <a class="key key--primary" href="#download">Get Dawn CAD</a>
+            <a class="key" href="#repair">See auto-repair</a>
+          </div>
+          <div class="cmd-chip cut--sm">
+            <code class="cmd-chip__code" id="hero-cmd">$ gh repo clone VINAYYYYYYYYYYYY/DawnCAD-Agent</code>
+            <button class="cmd-chip__copy" type="button" data-copy-target="hero-cmd" data-copy-value="gh repo clone VINAYYYYYYYYYYYY/DawnCAD-Agent" aria-label="Copy clone command">Copy</button>
+          </div>
+          <div class="hero__field-bar">
+            <span class="field-caption">Runs locally with Gmsh 4.15.2 and CalculiX 2.24. Zero telemetry.</span>
+            <button class="field-toggle" type="button" data-loop-toggle aria-pressed="false">Pause field</button>
+          </div>
+        </div>
+
+        <div class="hero__stage">
+          <figure class="screen-frame hero__visual" data-slot="hero" data-kind="product" data-alt="Dawn CAD 3D inspector showing a verified 60 by 45 by 40 mm aluminium L-bracket with a CalculiX Von Mises stress contour peaking at 14.04 MPa">
+            <img src="./images/hero-stress-3d.png" width="480" height="680" alt="Dawn CAD 3D Von Mises Stress inspector showing a verified 60 by 45 by 40 mm aluminium L-bracket peaking at 14.04 MPa with 1x deformation" fetchpriority="high">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band--paper2" id="physics">
+      <div class="container">
+        <div class="head-split">
+          <h2>One STEP part, six local checks</h2>
+          <p class="lead">Run structural, modal, buckling, thermal, fatigue, and DFM on one mesh.</p>
+        </div>
+
+        <div class="physics-triptych">
+          <article class="physics-item">
+            <figure class="screen-frame physics-item__frame" data-slot="physics-suite" data-kind="product" data-alt="Dawn CAD Multi-Physics Suite showing all six checks passing on an aluminium L-bracket with boundary schematic">
+              <img src="./images/pair-suite6.png" width="479" height="598" alt="Dawn CAD Multi-Physics Suite passing 6 of 6 checks: Structural, Modal at 3802.4 Hz, Buckling, Thermal, Fatigue, and DFM Mass with load schematic" loading="lazy">
+            </figure>
+            <div class="physics-item__meta">
+              <h3>Six-check suite</h3>
+              <p class="physics-item__spec">
+                All six modes pass in <span class="mono">2.9&nbsp;s</span>, including <span class="mono">3802.4&nbsp;Hz</span> mode 1 and <span class="mono">76.8&nbsp;g</span> mass.
+              </p>
+            </div>
+          </article>
+
+          <dl class="mesh-ledger" aria-label="Shared mesh parameters">
+            <div class="mesh-ledger__row">
+              <dt>Envelope</dt>
+              <dd class="mono">60&times;45&times;40&nbsp;mm</dd>
+            </div>
+            <div class="mesh-ledger__row">
+              <dt>Material</dt>
+              <dd class="mono">6061-T6</dd>
+            </div>
+            <div class="mesh-ledger__row">
+              <dt>Nodes</dt>
+              <dd class="mono">1,731</dd>
+            </div>
+            <div class="mesh-ledger__row">
+              <dt>Elements</dt>
+              <dd class="mono">826 C3D10</dd>
+            </div>
+            <div class="mesh-ledger__row">
+              <dt>Solver</dt>
+              <dd class="mono">ccx 2.24</dd>
+            </div>
+          </dl>
+
+          <article class="physics-item">
+            <figure class="screen-frame physics-item__frame" data-slot="physics-thermal" data-kind="product" data-alt="Dawn CAD 3D steady-state thermal contour peaking at 49.59 degrees Celsius on the same aluminium L-bracket">
+              <img src="./images/pair-thermal-3d.png" width="479" height="598" alt="3D Temperature heatmap showing 25.00 to 49.59 degrees Celsius across the same aluminium L-bracket" loading="lazy">
+            </figure>
+            <div class="physics-item__meta">
+              <h3>Steady-state thermal</h3>
+              <p class="physics-item__spec">
+                <span class="mono">25&nbsp;W</span> source, <span class="mono">25&nbsp;&deg;C</span> sink, peak <span class="mono">49.59&nbsp;&deg;C</span>.
+              </p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-stack" id="workbench">
+      <div class="container sticky-stack">
+        <div class="pane-sticky">
+          <h2>OpenCascade, FreeCAD, and CalculiX traced locally</h2>
+          <p class="lead">Inspect mode shapes, mesh timings, and STEP hand-off.</p>
+
+          <ol class="stack-index">
+            <li>
+              <a href="#cap-modal">
+                <span class="stack-index__title">Modal modes</span>
+                <span class="stack-index__desc">Six vibration modes in CalculiX.</span>
+              </a>
+            </li>
+            <li>
+              <a href="#cap-trace">
+                <span class="stack-index__title">Solver trace</span>
+                <span class="stack-index__desc">Gmsh timings and raw <code class="inline-code">ccx</code> logs.</span>
+              </a>
+            </li>
+            <li>
+              <a href="#cap-plugins">
+                <span class="stack-index__title">Engine builds</span>
+                <span class="stack-index__desc">FreeCAD, OpenCascade, and CNC hand-off.</span>
+              </a>
+            </li>
+            <li>
+              <a href="#cap-connectors">
+                <span class="stack-index__title">Local connectors</span>
+                <span class="stack-index__desc">CalculiX presets and STEP exports.</span>
+              </a>
+            </li>
+          </ol>
+        </div>
+
+        <div class="pane-scroll">
+          <div class="capture-block capture-block--inspector" id="cap-modal">
+            <figure class="screen-frame capture-frame--modal-pane" data-slot="feat-modal" data-kind="product" data-alt="Dawn CAD Modal analysis inspector showing 3802.44 Hz first natural frequency and six mode frequency bars">
+              <img src="./images/feat-modal.png" width="479" height="676" alt="CalculiX Modal analysis pane displaying Mode 1 at 3802.44 Hz and frequency bars through Mode 6 at 23547.5 Hz" loading="lazy">
+            </figure>
+            <div class="capture-aside">
+              <h3>Modal vibration</h3>
+              <p class="capture-caption">Six <span class="mono">6061-T6</span> eigenmodes solved in <span class="mono">1.0&nbsp;s</span>.</p>
+            </div>
+          </div>
+
+          <div class="capture-block capture-block--inspector" id="cap-trace">
+            <figure class="screen-frame capture-frame--trace-pane" data-slot="feat-trace" data-kind="product" data-alt="Dawn CAD background timing trace showing STEP load, Gmsh tetrahedral mesh, CalculiX solve, and Use FEA Data in Chat button">
+              <img src="./images/feat-trace-pane.png" width="479" height="652" alt="Background timing trace showing 0.8 second solve, Gmsh meshing log, and Use FEA Data in Chat button" loading="lazy">
+            </figure>
+            <div class="capture-aside">
+              <h3>Live solver trace</h3>
+              <p class="capture-caption">Gmsh steps and raw <code class="inline-code">ccx</code> logs feed back into chat.</p>
+            </div>
+          </div>
+
+          <div class="capture-block" id="cap-plugins">
+            <figure class="screen-frame capture-frame--plugins" data-slot="feat-plugins" data-kind="product" data-alt="Dawn CAD Builds table showing verified FreeCAD and OpenCascade builds with ANSYS Mechanical and CNC export plug-ins">
+              <img src="./images/feat-plugins.png" width="1212" height="874" alt="Dawn CAD Builds workbench with FreeCAD 1.1.4 and OpenCascade 7.9.3 builds beside Structural FEA, ANSYS Mechanical, and CNC STEP export drawer" loading="lazy">
+            </figure>
+            <p class="capture-caption">FreeCAD and OpenCascade builds tracked side by side with ANSYS Mechanical, CNC, and 3D print hand-off.</p>
+          </div>
+
+          <div class="capture-block" id="cap-connectors">
+            <figure class="screen-frame capture-frame--connectors" data-slot="feat-connectors" data-kind="product" data-alt="Dawn CAD Settings CAD and Analysis view showing local CalculiX readiness, default material, and export destinations">
+              <img src="./images/feat-connectors.png" width="880" height="684" alt="Dawn CAD CAD and Analysis settings displaying local CalculiX ready badge, 6061-T6 default alloy, 2.0x safety factor target, and SOLIDWORKS, Solid Edge, AutoCAD, Fusion 360, and FreeCAD destinations" loading="lazy">
+            </figure>
+            <p class="capture-caption">Local CalculiX readiness, safety factor presets, and verified STEP destinations.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band--graphite" id="repair">
+      <canvas class="ascii-field" data-ascii-field="graphite" data-ascii-static="true" aria-hidden="true"></canvas>
+      <div class="container repair__inner">
+        <div class="head-split head-split--graphite">
+          <h2>Closed-loop repair when geometry fails</h2>
+          <p class="lead">Failed solids and coarse meshes recover automatically before results land.</p>
+        </div>
+
+        <div class="switcher" data-switch>
+          <div class="tray cut--sm" role="tablist" aria-label="Auto-repair pipelines">
+            <button class="tray__tab" role="tab" id="tab-ccx" aria-selected="true" aria-controls="panel-ccx" type="button">CalculiX recovery</button>
+            <button class="tray__tab" role="tab" id="tab-fc" aria-selected="false" aria-controls="panel-fc" tabindex="-1" type="button">FreeCAD repair</button>
+          </div>
+
+          <div class="mapping-panel" role="tabpanel" id="panel-ccx" aria-labelledby="tab-ccx">
+            <div class="mapping-grid cut">
+              <div class="mapping-head">
+                <div class="mapping-head__cell">Failure caught</div>
+                <div class="mapping-head__mid" aria-hidden="true"></div>
+                <div class="mapping-head__cell">Automatic recovery</div>
+              </div>
+
+              <ol class="mapping-rows">
+                <li class="mapping-row">
+                  <div class="mapping-cell"><code>ccx exit 201: inverted C3D10 tet</code></div>
+                  <svg class="mapping-connector" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1" />
+                    <circle cx="4" cy="8" r="2.5" fill="currentColor" />
+                    <circle cx="68" cy="8" r="2.5" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code>retry 2: refine C3D10 to 0.65x</code></div>
+                </li>
+                <li class="mapping-row mapping-row--active">
+                  <div class="mapping-cell"><code class="token">retry 2: Jacobian still non-positive</code></div>
+                  <svg class="mapping-connector mapping-connector--accent" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1.5" />
+                    <circle cx="4" cy="8" r="3" fill="currentColor" />
+                    <circle cx="68" cy="8" r="3" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code class="token">retry 3: fallback C3D4 linear mesh</code></div>
+                </li>
+                <li class="mapping-row">
+                  <div class="mapping-cell"><code>mesh converged, contour extracted</code></div>
+                  <svg class="mapping-connector" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1" />
+                    <circle cx="4" cy="8" r="2.5" fill="currentColor" />
+                    <circle cx="68" cy="8" r="2.5" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code>attach peak MPa and SF to chat</code></div>
+                </li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="mapping-panel" role="tabpanel" id="panel-fc" aria-labelledby="tab-fc" hidden>
+            <div class="mapping-grid cut">
+              <div class="mapping-head">
+                <div class="mapping-head__cell">Failure caught</div>
+                <div class="mapping-head__mid" aria-hidden="true"></div>
+                <div class="mapping-head__cell">Automatic recovery</div>
+              </div>
+
+              <ol class="mapping-rows">
+                <li class="mapping-row">
+                  <div class="mapping-cell"><code>part wheel_front_left: open shell</code></div>
+                  <svg class="mapping-connector" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1" />
+                    <circle cx="4" cy="8" r="2.5" fill="currentColor" />
+                    <circle cx="68" cy="8" r="2.5" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code>round 1: send part name to agent</code></div>
+                </li>
+                <li class="mapping-row mapping-row--active">
+                  <div class="mapping-cell"><code class="token">_shape_is_valid() returned false</code></div>
+                  <svg class="mapping-connector mapping-connector--accent" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1.5" />
+                    <circle cx="4" cy="8" r="3" fill="currentColor" />
+                    <circle cx="68" cy="8" r="3" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code class="token">round 2: isolate failing part cleanly</code></div>
+                </li>
+                <li class="mapping-row">
+                  <div class="mapping-cell"><code>remaining assembly verified</code></div>
+                  <svg class="mapping-connector" viewBox="0 0 72 16" width="72" height="16" aria-hidden="true">
+                    <line x1="4" y1="8" x2="68" y2="8" stroke="currentColor" stroke-width="1" />
+                    <circle cx="4" cy="8" r="2.5" fill="currentColor" />
+                    <circle cx="68" cy="8" r="2.5" fill="currentColor" />
+                  </svg>
+                  <div class="mapping-cell"><code>export watertight STEP to Gmsh</code></div>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-engines" id="engines">
+      <div class="container">
+        <div class="head-split">
+          <h2>Three CAD kernels, 23 model APIs</h2>
+          <p class="lead">Swap engines or models on one STEP workflow.</p>
+        </div>
+
+        <table class="spec-table">
+          <thead>
+            <tr>
+              <th scope="col">Layer</th>
+              <th scope="col">Software</th>
+              <th scope="col">Formats</th>
+              <th scope="col">Mode</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" data-label="Layer">CAD kernels</th>
+              <td data-label="Software">OpenCascade <span class="mono">7.9.3</span>, FreeCAD, Solid Edge</td>
+              <td data-label="Formats" class="mono">STEP, STL, FCStd</td>
+              <td data-label="Mode">Local</td>
+            </tr>
+            <tr class="spec-table__highlight">
+              <th scope="row" data-label="Layer">Physics solvers</th>
+              <td data-label="Software">CalculiX <span class="mono">2.24</span>, Gmsh <span class="mono">4.15.2</span></td>
+              <td data-label="Formats" class="mono">FRD, INP, mesh</td>
+              <td data-label="Mode">Closed loop</td>
+            </tr>
+            <tr>
+              <th scope="row" data-label="Layer">CAE and fab</th>
+              <td data-label="Software">ANSYS, Abaqus, SolidWorks, Fusion, CNC</td>
+              <td data-label="Formats" class="mono">STEP, STL, DXF</td>
+              <td data-label="Mode"><span class="mono">11</span> tools</td>
+            </tr>
+            <tr>
+              <th scope="row" data-label="Layer">Models</th>
+              <td data-label="Software"><span class="mono">23</span> APIs, Ollama, LM Studio</td>
+              <td data-label="Formats" class="mono">OpenAI-compatible</td>
+              <td data-label="Mode">BYO or local</td>
+            </tr>
+            <tr>
+              <th scope="row" data-label="Layer">Desktop</th>
+              <td data-label="Software">Linux AppImage, macOS, Windows</td>
+              <td data-label="Formats" class="mono">MIT / Apache-2.0</td>
+              <td data-label="Mode">Offline</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section-close" id="download">
+      <div class="container">
+        <div class="install-well cut">
+          <div class="close-copy">
+            <h2>Build Dawn CAD from source</h2>
+            <p class="lead">OpenCascade 7.9, Rust, Node 20, Gmsh, CalculiX.</p>
+            <div class="close-actions">
+              <a class="key" href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent" target="_blank" rel="noopener">Source on GitHub</a>
+            </div>
+          </div>
+
+          <ol class="cmd-list">
+            <li>
+              <span class="cmd-list__label">Clone</span>
+              <div class="cmd-chip cut--sm">
+                <code class="cmd-chip__code" id="cmd-clone">$ git clone https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent.git</code>
+                <button class="cmd-chip__copy" type="button" data-copy-target="cmd-clone" data-copy-value="git clone https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent.git" aria-label="Copy git clone command">Copy</button>
+              </div>
+            </li>
+            <li>
+              <span class="cmd-list__label">Studio</span>
+              <div class="cmd-chip cut--sm">
+                <code class="cmd-chip__code" id="cmd-rust">$ cd backend &amp;&amp; cargo build --release -p dawn-cad-studio --locked</code>
+                <button class="cmd-chip__copy" type="button" data-copy-target="cmd-rust" data-copy-value="cd backend && cargo build --release -p dawn-cad-studio --locked" aria-label="Copy cargo build command">Copy</button>
+              </div>
+            </li>
+            <li>
+              <span class="cmd-list__label">Desktop</span>
+              <div class="cmd-chip cut--sm">
+                <code class="cmd-chip__code" id="cmd-ui">$ cd ui &amp;&amp; npm install &amp;&amp; npm run desktop</code>
+                <button class="cmd-chip__copy" type="button" data-copy-target="cmd-ui" data-copy-value="cd ui && npm install && npm run desktop" aria-label="Copy desktop launch command">Copy</button>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p class="footer-statement">Prompted in chat, solved locally in CalculiX.</p>
+      <div class="footer-bar">
+        <a class="brand" href="#top" aria-label="Back to top">
+          <img class="brand__mark" src="./images/dawn-mark-pure.svg" width="24" height="24" alt="">
+          <span class="brand__name">Dawn CAD</span>
+        </a>
+        <div class="footer-links">
+          <a href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent/blob/main/README.md" target="_blank" rel="noopener">Docs</a>
+          <a href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent/blob/main/LICENSE-MIT" target="_blank" rel="noopener">MIT</a>
+          <a href="https://github.com/VINAYYYYYYYYYYYY/DawnCAD-Agent/blob/main/LICENSE-APACHE" target="_blank" rel="noopener">Apache</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    window.hallmarkSlots = (m) => { for (const [k, v] of Object.entries(m)) { const s = document.querySelector(`[data-slot="${k}"]`); if (!s) continue; const im = new Image(); im.src = typeof v === 'string' ? v : v.src; im.alt = (typeof v === 'object' && v.alt) || s.dataset.alt || ''; s.querySelectorAll(':scope > img').forEach((o) => o.remove()); s.prepend(im); } };
+    document.querySelectorAll('[data-slot] img').forEach((i) => { if (i.complete && !i.naturalWidth) i.remove(); else i.addEventListener('error', () => i.remove(), { once: true }); });
+  </script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
